@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
+import java.lang.ref.WeakReference
 import java.util.UUID
 import com.adamessenmacher.oahu.abi.OahuMounts
 import com.adamessenmacher.oahu.abi.OahuScreenHandle
@@ -33,11 +34,11 @@ public class OahuComposeScreen(
     private var owner: ContainerLifecycle? = null
     private var mountId: Long? = null
 
-    /** Saved with each of this container's compositions, so close can tell its own saved-state providers apart. */
+    /** Identifies this container's compositions in their saved state while each starts. */
     private val marker = UUID.randomUUID().toString()
 
-    /** The host registries and keys this container's compositions were registered under. */
-    private val slots = LinkedHashSet<Pair<SavedStateRegistry, String>>()
+    /** The saved-state providers this container's compositions registered and may still hold. */
+    private val slots = mutableListOf<OwnSlot>()
 
     override val view: View
         get() {
@@ -53,9 +54,9 @@ public class OahuComposeScreen(
                 view.setContent {
                     val saveable = LocalSaveableStateRegistry.current
                     val host = LocalSavedStateRegistryOwner.current.savedStateRegistry
-                    // Remembered before the screen's content, so it is forgotten after it, and a throwing effect
-                    // in the content leaves the marker in this composition's saved state.
-                    remember(saveable, host) { saveable?.let { ContainerMarker(it, host, slotKey(view)) } }
+                    // Remembered before the screen's content, so it is remembered before any of the content's
+                    // saveable values register, and finding the marker runs none of the screen's savers.
+                    remember(saveable, host) { saveable?.let { OwnSlotFinder(it, host, slotKey(view)) } }
                     draw?.invoke()
                 }
             } catch (failure: Throwable) {
@@ -108,44 +109,62 @@ public class OahuComposeScreen(
 
     /**
      * A disposal that throws, during close or an earlier detach, stops before Compose unregisters that composition's
-     * provider. Unregister each provider still in a slot this container used whose saved state carries its marker.
-     * A provider of another view, or one whose save throws, stays.
+     * provider. Unregister each provider this container's compositions registered that still holds its slot.
      */
     private fun releaseOwnSlots() {
-        val used = slots.toList()
+        val own = slots.toList()
         slots.clear()
-        for ((registry, key) in used) {
-            val provider = registry.getSavedStateProvider(key) ?: continue
-            val saved = try {
-                provider.saveState()
-            } catch (_: Throwable) {
-                continue
-            }
-            if (saved.getStringArrayList(MARKER_KEY)?.contains(marker) == true) registry.unregisterSavedStateProvider(key)
-        }
+        for (slot in own) slot.release()
     }
 
-    /** Registers the marker in one composition's saveable registry while that composition holds it. */
-    private inner class ContainerMarker(
+    /**
+     * When a composition starts, find whether the provider in its slot is the one Compose registered for it. Register
+     * the marker in the composition's saveable registry and save the provider in the slot: only this composition's
+     * provider returns the marker. The screen's own saveable values register after this, so their savers do not run.
+     */
+    private inner class OwnSlotFinder(
         private val saveable: SaveableStateRegistry,
         private val host: SavedStateRegistry,
         private val key: String,
     ) : RememberObserver {
-        private var entry: SaveableStateRegistry.Entry? = null
-
         override fun onRemembered() {
-            // A marker restored from an earlier container in this slot is not this one's. Consume it.
-            saveable.consumeRestored(MARKER_KEY)
-            entry = saveable.registerProvider(MARKER_KEY) { marker }
-            slots += host to key
+            val provider = host.getSavedStateProvider(key) ?: return
+            val entry = saveable.registerProvider(MARKER_KEY) { marker }
+            val saved = try {
+                provider.saveState()
+            } catch (_: Throwable) {
+                // Another view's provider, whose save fails. This composition's would save only the marker.
+                return
+            } finally {
+                entry.unregister()
+            }
+            if (saved.getStringArrayList(MARKER_KEY)?.contains(marker) != true) return
+            slots.removeAll { !it.held() }
+            slots += OwnSlot(host, key, provider)
         }
 
-        override fun onForgotten() {
-            entry?.unregister()
-            entry = null
-        }
+        override fun onForgotten() = Unit
 
         override fun onAbandoned() = Unit
+    }
+
+    /**
+     * A provider one of this container's compositions registered. Weak references let a host registry and a provider
+     * it no longer holds be collected. A provider cannot return to a slot once unregistered, so an entry whose slot no
+     * longer holds it is done.
+     */
+    private class OwnSlot(registry: SavedStateRegistry, private val key: String, provider: SavedStateRegistry.SavedStateProvider) {
+        private val registry = WeakReference(registry)
+        private val provider = WeakReference(provider)
+
+        fun held(): Boolean {
+            val provider = provider.get() ?: return false
+            return registry.get()?.getSavedStateProvider(key) === provider
+        }
+
+        fun release() {
+            if (held()) registry.get()?.unregisterSavedStateProvider(key)
+        }
     }
 
     private companion object {

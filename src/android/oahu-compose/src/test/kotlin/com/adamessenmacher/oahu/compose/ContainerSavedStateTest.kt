@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -322,6 +323,72 @@ class ContainerSavedStateTest {
             host.removeView(view)
         }
         ui.runOnIdle { assertEquals(1, closes) }
+        restoresAReplacement(host, id)
+    }
+
+    @Test
+    fun aSaverThatReplacesTheSlotDuringCloseKeepsTheReplacement() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        var replace: (() -> Unit)? = null
+        val first = ui.runOnIdle {
+            OahuComposeScreen(ui.activity, {}) {
+                val saver = Saver<Int, Int>(save = { value -> replace?.also { replace = null }?.invoke(); value }, restore = { it })
+                rememberSaveable(saver = saver) { 1 }
+                DisposableEffect(Unit) { onDispose { throw failure } }
+                BasicText("first")
+            }.also { it.view.id = id }
+        }
+        val firstView = ui.runOnIdle { first.view.also { host.addView(it) } }
+        ui.onNodeWithText("first").assertExists()
+        val next = ui.runOnIdle {
+            val next = counter("next", 10, id)
+            // A saver that runs during close frees the slot and attaches a replacement with the same ID.
+            replace = {
+                ui.activity.savedStateRegistry.unregisterSavedStateProvider("SaveableStateRegistry:$id")
+                host.removeView(firstView)
+                host.addView(next.view)
+            }
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { first.close() })
+            // Close need not run the saver. Then attach the replacement here.
+            replace?.also { replace = null }?.invoke()
+            next
+        }
+        ui.onNodeWithText("next 10").performClick()
+        ui.onNodeWithText("next 11").assertExists()
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            next.close()
+            counter("next", -1, id).also { ui.activity.setContentView(it.view) }
+        }
+        ui.onNodeWithText("next 11").assertExists()
+        ui.runOnIdle { restored.close() }
+    }
+
+    @Test
+    fun aThrowingCloseReleasesItsSlotWhenAScreenSaverAlsoThrows() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        var broken = false
+        val first = ui.runOnIdle {
+            OahuComposeScreen(ui.activity, {}) {
+                val saver = Saver<Int, Int>(save = { value -> check(!broken) { "saver" }; value }, restore = { it })
+                rememberSaveable(saver = saver) { 1 }
+                DisposableEffect(Unit) { onDispose { throw failure } }
+                BasicText("first")
+            }.also { it.view.id = id }
+        }
+        val firstView = ui.runOnIdle { first.view.also { host.addView(it) } }
+        ui.onNodeWithText("first").assertExists()
+        ui.runOnIdle {
+            // From here the screen's saver fails, as one reading a resource its effects released can.
+            broken = true
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { first.close() })
+            host.removeView(firstView)
+            assertNull(ui.activity.savedStateRegistry.getSavedStateProvider("SaveableStateRegistry:$id"))
+        }
         restoresAReplacement(host, id)
     }
 
