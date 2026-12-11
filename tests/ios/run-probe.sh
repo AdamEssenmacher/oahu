@@ -52,14 +52,18 @@ if [[ -z $device_type ]]; then
 fi
 
 work=$(mktemp -d)
-# A simulator of this run's own: nothing installed or printed by an earlier run is on it, and it is deleted after.
-device=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime")
+device=
 cleanup() {
-    bounded 60 xcrun simctl shutdown "$device" > /dev/null 2>&1 || true
-    bounded 60 xcrun simctl delete "$device" || echo "Could not delete the simulator $device." >&2
+    if [[ -n $device ]]; then
+        bounded 60 xcrun simctl shutdown "$device" > /dev/null 2>&1 || true
+        bounded 60 xcrun simctl delete "$device" || echo "Could not delete the simulator $device." >&2
+    fi
     rm -rf "$work"
 }
+# Set before the simulator exists, so a failure to create it still removes the work directory.
 trap cleanup EXIT
+# A simulator of this run's own: nothing installed or printed by an earlier run is on it, and it is deleted after.
+device=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime")
 echo "Simulator $device: $device_type on $runtime."
 
 if ! bounded 300 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; then
@@ -75,10 +79,11 @@ timeout=${PROBE_TIMEOUT_SECONDS:-120}
 status=0
 bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" > "$work/console.txt" 2>&1 || status=$?
 # The pseudo-terminal ends each line with a carriage return. .NET for iOS writes the console through NSLog,
-# which puts the time, the process name and its process and thread IDs before each line.
+# which puts the time, the process name and its process and thread IDs before each line. The time may end in
+# a UTC offset, such as -0800.
 tr -d '\r' < "$work/console.txt"
 lines=$(tr -d '\r' < "$work/console.txt" |
-    sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+ [^[]+\[[0-9]+:[0-9a-f]+\] //')
+    sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+([+-][0-9]{4})? [^[]+\[[0-9]+:[0-9a-f]+\] //')
 
 if grep -q '^FAIL' <<< "$lines"; then
     echo "$bundle_id reported a failure." >&2
