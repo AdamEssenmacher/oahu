@@ -173,9 +173,17 @@ struct ApplyLimitTests {
     /// Registers a change that runs member `stream`, whose port answers with the next value of the same stream, until
     /// `last` changes have been applied, or a few past the limit, so a connection without it ends the test.
     func feedBack(_ opened: OahuOpened<Int32>, _ stream: Int32, last: Int = 1_000_010) -> () -> Int {
+        Self.feedBack(port, connection, opened, stream, last: last)
+    }
+
+    static func feedBack(
+        _ port: LimitPort, _ connection: OahuConnection, _ opened: OahuOpened<Int32>, _ stream: Int32,
+        last: Int = 1_000_010
+    ) -> () -> Int {
         var changes = 0
-        port.onRun = { [port] member in port.sendInt(member, 2) }
-        opened.onChange { [connection] _ in
+        // Unowned: the port holds the first closure and the connection's target the second, and the suite owns both.
+        port.onRun = { [unowned port] member in port.sendInt(member, 2) }
+        opened.onChange { [unowned connection] _ in
             changes += 1
             guard changes < last else { return }
             connection.run(stream) { _ in }
@@ -215,7 +223,10 @@ struct ApplyLimitTests {
         let opened = openHeldState(1)
         var changes: () -> Int = { 0 }
         // The sink call's own message counts one, the held value one, and 999,998 changes reach the limit.
-        openInts(0) { _ in changes = feedBack(opened, 1) }
+        // Unowned, and not through the suite: the connection holds this handler, and the suite holds the connection.
+        openInts(0) { [unowned port, unowned connection] _ in
+            changes = Self.feedBack(port, connection, opened, 1)
+        }
         port.sendInt(0, 0)
         #expect(changes() == 999_999)
         #expect(port.faults == ["Stream 1 exceeded the limit of 1,000,000 messages applied in one delivery."])

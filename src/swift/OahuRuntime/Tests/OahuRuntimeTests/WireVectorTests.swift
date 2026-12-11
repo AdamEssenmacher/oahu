@@ -555,6 +555,9 @@ extension OahuFormatError.Reason {
         case .batchCountExceedsBytes: "batch-count-exceeds-bytes"
         case .tagOutOfRange: "tag-range"
         case .tooDeep: "too-deep"
+        // Swift reasons, not rules of the format, so no vector names them: a vector that gets one fails.
+        case .insufficientStack: "insufficient-stack"
+        case .unfinishedList: "unfinished-list"
         case .leftoverBytes: "leftover-bytes"
         }
     }
@@ -567,6 +570,10 @@ extension OahuWriteError {
         case .emptyBatch: "empty-batch"
         case .invalidRowKey: "row-key"
         case .tooDeep: "too-deep"
+        // Swift refusals, not rules of the format, so no vector names them: a vector that gets one fails.
+        case .insufficientStack: "insufficient-stack"
+        case .unfinishedList: "unfinished-list"
+        case .listCountMismatch: "list-count-mismatch"
         case .foreignWriter: "foreign-writer"
         case .countTooLarge: "count-too-large"
         case .intOverflow: "int-overflow"

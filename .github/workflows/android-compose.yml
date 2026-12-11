@@ -39,7 +39,7 @@ jobs:
       - name: Lint, assemble and run the Robolectric presentation tests
         id: gradle-build
         working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon -p oahu-compose :lintRelease :assembleRelease :testDebugUnitTest
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
 
       - name: Verify the release AAR keeps the Compose JNI entry points
         working-directory: src/android/oahu-compose/build/outputs/aar
