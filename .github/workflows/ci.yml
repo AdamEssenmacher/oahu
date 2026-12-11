@@ -105,6 +105,7 @@ jobs:
         run: |
           set -o pipefail
           source=src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuColor.kt
+          test -f "$source"
           trap 'git checkout -- "$source"' EXIT
           echo '// changed by CI' >> "$source"
           export JAVA_HOME="$JAVA_HOME_21_X64"
