@@ -78,12 +78,14 @@ internal static class ExporterMatch
         exporter.GetAttributes().FirstOrDefault(ExporterEmitter.GeneratedByOahu)?.ApplicationSyntaxReference?.SyntaxTree;
 
     /// <summary>
-    /// Whether the file is the one Oahu's generator writes the contract's exporter in, by its path, and not the
-    /// project's source: written by this compilation's run, which no generator read. A class like an exporter anywhere
-    /// else is a copy of one that every generator, Oahu's too, read.
+    /// Whether the file can be the one this compilation's run of Oahu's generator wrote the contract's exporter in: at
+    /// that file's path, and no Compile item of the project, of either marker value, which the generator read. A
+    /// class like an exporter anywhere else is a copy of one that every generator, Oahu's too, read. A file at that
+    /// path that the project compiles with no marker, as without the package's props, is told apart only by a list of
+    /// the generator's inputs, which an exporter of this run records.
     /// </summary>
     internal static bool WrittenByThisRun(SyntaxTree tree, INamedTypeSymbol contract, AnalyzerConfigOptionsProvider options) =>
-        ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options);
+        ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsCompileItem(tree, options);
 
     /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
     internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>

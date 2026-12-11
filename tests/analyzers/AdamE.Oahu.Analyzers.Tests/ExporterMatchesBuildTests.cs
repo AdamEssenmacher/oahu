@@ -593,6 +593,43 @@ public sealed class ExporterMatchesBuildTests
             second.Analyzer.Select(diagnostic => diagnostic.Id + " " + diagnostic.GetMessage(CultureInfo.InvariantCulture)));
     }
 
+    // A generated exporter the project compiles again from where the generator wrote it has the path of the file the
+    // generator writes, but it is a file the generator read: the generator writes no exporter of its own for that
+    // contract. A Compile item is one whichever its marker says; without a marker, the files the screen's exporter
+    // records as read tell it. A late alias that names it gets the general message, not the one for Oahu's own output.
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData(null)]
+    public async Task A_generated_exporter_compiled_again_from_its_own_path_is_no_exporter_of_this_run(string? marker)
+    {
+        const string Detail = "namespace Remote { [OahuContract] public interface IDetail { void Go(); } }";
+        var project = CSharpSyntaxTree.ParseText(Usings + "using Old;\n" + Detail + "\nnamespace Old { public sealed record Payload(int Count); }\n" +
+            "namespace App { [OahuContract] public interface IScreen { void Take(Payload value); } }",
+            path: "Screen.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var copy = CSharpSyntaxTree.ParseText(Generated.Run(Usings + Detail).Files.Single().Text,
+            path: $"obj/generated/AdamE.Oahu.Analyzers/{typeof(ExporterGenerator).FullName}/DetailExporter.g.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = GeneratorCompilations.Create(Usings).RemoveAllSyntaxTrees().AddSyntaxTrees(project, copy);
+        var options = new ProjectSourceOptions(marker == "true" ? [project, copy] : [project], marker == "false" ? [copy] : []);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes("global using Payload = Remote.DetailExporter;").AsSourceGenerator()],
+            optionsProvider: options, parseOptions: (CSharpParseOptions)project.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
+        Assert.Contains(output.SyntaxTrees, tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+        Assert.Contains("Problem: OAHU053 ", Assert.Single(generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var found = await output.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
+                new AnalyzerOptions([], options), onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false))
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.StartsWith("Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built",
+            Assert.Single(found, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains(ContractRules.NotAValue, found.Select(diagnostic => diagnostic.Id));
+        // A copy that is a Compile item is the name taken, as the generator says. Without a marker, the contract of the
+        // copy has no exporter of this run to say which files the generator read, so the copy is not told apart.
+        Assert.Equal(marker is not null, found.Any(diagnostic => diagnostic.Id == ContractRules.ExporterName));
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]

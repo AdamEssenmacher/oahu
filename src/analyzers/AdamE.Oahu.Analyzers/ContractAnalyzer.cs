@@ -449,7 +449,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     }
 
     // A problem's stream, parameter or field whose type in the build has one of Oahu's exporters where the same
-    // declaration, as the generator read it, bound another type.
+    // declaration, as the generator read it, bound another type. The exporter is one this run wrote: in this assembly,
+    // at the path the generator writes it at, and in none of the files the generator read for the contract.
     private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument, Compilation Inputs)? Shadowed(
         Compilation build, ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
@@ -467,7 +468,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 ExporterMatch.Shadowed(built, type) is var (exporter, former, argument) &&
                 SymbolEqualityComparer.Default.Equals(exporter.ContainingAssembly, build.Assembly) &&
                 ExporterMatch.WrittenTree(exporter) is { } written && ExporterMatch.ContractOf(exporter) is INamedTypeSymbol owner &&
-                ExporterMatch.WrittenByThisRun(written, owner, options))
+                ExporterMatch.WrittenByThisRun(written, owner, options) && !compilation.ContainsSyntaxTree(written))
             {
                 return (problem.Symbol, exporter, former, argument, compilation);
             }
@@ -476,11 +477,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     }
 
     // A class that looks like the exporter, of one declaration, is the one Oahu's generator wrote only where it is in
-    // the file the generator writes it in, by that file's path, and that file is not the project's source. One anywhere
-    // else came from somewhere the generator read: the project's source, as a generated file copied into it or one the
-    // compiler wrote to disk and the project then compiles, or another generator's post-initialization output. Neither
-    // the copy's own record of what the generator read, which is the one it was copied from, nor the files the
-    // generator reads now, which the analyzer cannot list, tells this: where the class is does. The generator, which
+    // the file the generator writes it in, by that file's path, and that file is no Compile item of the project, of
+    // either marker value. One anywhere else came from somewhere the generator read: the project's source, as a
+    // generated file copied into it or one the compiler wrote to disk and the project then compiles, whatever its
+    // marker says, or another generator's post-initialization output. The copy's own record of what the generator read
+    // is the one it was copied from, and the contract has no exporter of this run to list the files the generator reads
+    // now: where the class is tells this, and that a Compile item is one. A file at the path the project compiles with
+    // no marker, as without the package's props, is not told from the generator's own here. The generator, which
     // read it, took it for a type of the exporter's name and wrote no exporter, so the names are asked as the generator
     // asks them, with no exporter written. A copy in another generator's ordinary output is one the generator did not
     // read: it wrote the exporter beside it, and the compiler made one class of the two, which is not of one declaration.
