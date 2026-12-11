@@ -58,7 +58,12 @@ internal fun connectGreetingScreen(port: OahuPort, present: (GreetingModel) -> O
     try {
         return present(model)
     } catch (failure: Throwable) {
-        model._close()
+        // The build failure is what the caller sees. A failure to close the model travels with it.
+        try {
+            model._close()
+        } catch (cleanup: Throwable) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
         throw failure
     }
 }
