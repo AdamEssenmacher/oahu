@@ -30,7 +30,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
-import com.adamessenmacher.oahu.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

@@ -4517,6 +4517,161 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // A host can give the saved inventory and this run's different separators, and the analyzer config still gives both
+    // the Compile item's options. This run's inventory is still the one read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_inventory_compiled_again_with_other_separators_is_not_read(bool savedWithBackslashes)
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        // Both spellings are made from the path the run gives, whichever separator the platform uses there.
+        var slashed = inventory.FilePath.Replace('\\', '/');
+        var backslashed = inventory.FilePath.Replace('/', '\\');
+        Assert.NotEqual(slashed, backslashed);
+        Assert.DoesNotContain('\\', slashed);
+        Assert.DoesNotContain('/', backslashed);
+        var (savedPath, freshPath) = savedWithBackslashes ? (backslashed, slashed) : (slashed, backslashed);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var stale = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, savedPath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(stale);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)stale.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.NotSame(stale, fresh);
+        output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(freshPath));
+        Assert.Equal([savedPath, freshPath],
+            output.SyntaxTrees.Select(tree => tree.FilePath).Where(path => path.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal)));
+
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
+    // Two paths are one inventory path exactly when the analyzer config gives both the options of one section: asked of a
+    // real analyzer config with one absolute section, the compiler's own matching decides, and PathOf agrees with it.
+    [Theory]
+    [InlineData("{root}work/generated/{inventory}", true)]
+    [InlineData("{root}work\\generated\\{inventory}", true)]
+    [InlineData("{root}work/generated//{inventory}", true)]
+    [InlineData("{root}work/generated/./{inventory}", true)]
+    [InlineData("{root}work/other/../generated/{inventory}", true)]
+    [InlineData("{lower}work/generated/{inventory}", true)]
+    [InlineData("{root}work/Generated/{inventory}", false)]
+    [InlineData("work/generated/{inventory}", false)]
+    [InlineData("{root}other/generated/{inventory}", false)]
+    public void An_inventory_path_is_matched_as_the_analyzer_config_matches_it(string spelling, bool marked)
+    {
+        // A global section's name is an absolute path: under a drive on Windows, under '/' elsewhere.
+        var root = OperatingSystem.IsWindows() ? "C:/" : "/";
+        var lower = OperatingSystem.IsWindows() ? "c:/" : "/";
+        const string Inventory = "AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.Generation.ExporterGenerator/Oahu.ContractDiscovery.g.cs";
+        var section = root + "work/generated/" + Inventory;
+        var path = spelling.Replace("{root}", root, StringComparison.Ordinal).Replace("{lower}", lower, StringComparison.Ordinal)
+            .Replace("{inventory}", Inventory, StringComparison.Ordinal);
+        var config = AnalyzerConfig.Parse($"is_global = true\n[{section}]\nbuild_metadata.Compile.OahuProjectSource = true\n", root + "work/.globalconfig");
+        var options = AnalyzerConfigSet.Create(new[] { config }).GetOptionsForSourcePath(path).AnalyzerOptions;
+
+        Assert.Equal(marked, options.ContainsKey("build_metadata.Compile.OahuProjectSource"));
+        Assert.Equal(marked, ContractDiscovery.PathOf(path) == ContractDiscovery.PathOf(section));
+    }
+
+    // Reading the inventory looks at every tree's path, so it costs little for a tree that is no inventory: only paths that
+    // end with the inventory's file name are normalised.
+    [Fact]
+    public async Task Reading_the_inventory_normalises_only_inventory_paths()
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var options = (CSharpParseOptions)inventory.Options;
+        var plain = Enumerable.Range(0, 5000).Select(index => CSharpSyntaxTree.ParseText("", options, $"/work/src/./Folder{index}//File{index}.cs",
+            cancellationToken: TestContext.Current.CancellationToken)).ToArray();
+        var compilation = GeneratorCompilations.Create("namespace App;").AddSyntaxTrees(plain).AddSyntaxTrees(inventory);
+        var provider = new ProjectSourceOptions(plain, [], build: true);
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocated, 0, 256 * 1024);
+    }
+
+    // A project that targets two frameworks, each with its own generated-files folder, and compiles both folders again has
+    // two saved inventories at different paths, each a Compile item alone at its path. Without Oahu's generator neither
+    // is this run's, so nothing is read.
+    [Fact]
+    public async Task Saved_inventories_at_two_paths_without_one_from_this_run_are_not_read()
+    {
+        var (compilation, _) = await WithSavedInventories(["namespace App;"]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
+    // The same two saved inventories, which list the contract, with Oahu's generator run: this run's inventory, at its own
+    // path or at one of theirs, is the one read, and it does not list the contract another generator writes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Of_saved_inventories_at_two_paths_this_runs_is_read(bool atSavedPath)
+    {
+        var (compilation, saved) = await WithSavedInventories([Contract("IOahuState<int> Value { get; }")]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(fresh, saved);
+        if (atSavedPath)
+            output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(saved[1].FilePath));
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
+    // A compilation with the inventory of a build of these sources saved under two framework folders, as Compile items.
+    private static async Task<(Compilation Compilation, SyntaxTree[] Saved)> WithSavedInventories(string[] sources)
+    {
+        var before = await RunWithDiscovery(sources, null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        SyntaxTree[] saved = [.. new[] { "net8.0", "net9.0" }.Select(framework => CSharpSyntaxTree.ParseText(
+            inventory.GetText(TestContext.Current.CancellationToken), (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
+            $"Generated/{framework}/" + inventory.FilePath.Replace('\\', '/'), TestContext.Current.CancellationToken))];
+        return (compilation.AddSyntaxTrees(saved), saved);
+    }
+
+    // An analyzer run without Oahu's generator, as a host that runs analyzers alone, over a project that compiles the
+    // generator's output folder again: the only inventory is the previous build's, a Compile item. Discovery did not
+    // run, so nothing is compared, as with no inventory at all.
+    [Fact]
+    public async Task A_saved_inventory_without_one_from_this_run_is_not_read()
+    {
+        var before = await RunWithDiscovery(["namespace App;"], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain("// App.", inventory.GetText(TestContext.Current.CancellationToken).ToString(), StringComparison.Ordinal);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var saved = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, inventory.FilePath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(saved);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)saved.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {
@@ -4546,6 +4701,7 @@ public sealed class OtherGeneratorPartTests
 
     private const string RootAlias = "global using RootAlias = App.Shape;";
 
+    // The case is in the union as built and not in the exporter: the error names it on the stream that reaches the union.
     [Theory]
     [InlineData("int N", "", "public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
     [InlineData("int N", "", "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
@@ -4566,9 +4722,9 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
         var error = Assert.Single(late.Analyzer);
-        Assert.Equal(ContractRules.UnseenCase, error.Id);
-        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
-        Assert.Contains($"ScreenExporter omits union case Shape.{missing}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Source0.cs", error.Location.SourceTree!.FilePath);
+        Assert.Equal(MissingCase(missing), error.GetMessage(CultureInfo.InvariantCulture));
         Assert.DoesNotContain($"case global::App.Shape.{missing} ", late.Exporter, StringComparison.Ordinal);
         Assert.Contains($"case global::App.Shape.{missing} ", early.Exporter, StringComparison.Ordinal);
         Assert.Empty(early.Compiler);
@@ -4596,7 +4752,7 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(late.Exporter);
         Assert.Contains("OAHU900", late.Generator);
-        Assert.DoesNotContain(ContractRules.UnseenCase, late.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.DoesNotContain(ContractRules.UnseenParts, late.Analyzer.Select(diagnostic => diagnostic.Id));
         Assert.NotEmpty(early.Exporter);
         Assert.Empty(early.Analyzer);
     }
@@ -4624,34 +4780,11 @@ public sealed class OtherGeneratorPartTests
             "public sealed record Helper : GeneratedBase; }";
         var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
         Assert.Empty(run.Analyzer);
-        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
 
         var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
         var edited = CSharpSyntaxTree.ParseText(Shape.Replace("record End", "record Extra : Shape; public sealed record End", StringComparison.Ordinal),
             (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
-    }
-
-    // Binding candidate bases costs a rebind per nested record. The exporter records them; the analyzer reads the
-    // exporter's record, so a build that does not ask for them binds none.
-    [Fact]
-    public async Task Case_candidates_are_recorded_only_when_asked_for()
-    {
-        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
-            "public sealed record Helper : GeneratedBase; }";
-        var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
-        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
-
-        var contract = run.Output.GetTypeByMetadataName("App.IScreen")!;
-        var values = ContractValues.Create(run.Output)!;
-        var recorded = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
-        var skipped = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
-
-        Assert.NotEmpty(recorded.Model!.Types.Single(type => type.Name == "Shape").CaseCandidates);
-        Assert.All(skipped.Model!.Types, type => Assert.Empty(type.CaseCandidates));
-        Assert.Equal(recorded.Model.Signature, skipped.Model.Signature);
-        Assert.Empty(recorded.Problems);
-        Assert.Empty(skipped.Problems);
     }
 
     private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
@@ -4669,12 +4802,124 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("App.Shape", late.Output.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
         Assert.DoesNotContain("case global::App.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(late.Analyzer);
-        Assert.Equal(ContractRules.UnseenCase, error.Id);
-        Assert.Contains("ScreenExporter omits union case Shape.Extra", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
         Assert.Empty(early.Compiler);
         Assert.Empty(early.Generator);
         Assert.Empty(early.Analyzer);
         Assert.Contains("case global::App.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
+    // An unrelated stream added in the editor makes the exporter one the generator would not write now. The generator's
+    // view as it is now still lacks the case, so the error stays until the base is fixed, and regeneration keeps it.
+    [Fact]
+    public async Task A_missing_case_stays_reported_while_an_unrelated_stream_edit_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        Assert.Equal(MissingCase("Extra"), Assert.Single(late.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<Shape> Value { get; } IOahuState<int> Count { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = Assert.Single(await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources));
+        Assert.Equal("Value", pending.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(pending.Location.SourceSpan));
+        Assert.Equal(MissingCase("Extra"), pending.GetMessage(CultureInfo.InvariantCulture));
+
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        Assert.Equal(MissingCase("Extra"), Assert.Single(regenerated.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A second stream of the union added while the exporter awaits regeneration: the generator's view as it is now still
+    // lacks the case, and it reaches the union from both streams, so both report, as after regeneration.
+    [Fact]
+    public async Task A_missing_case_is_reported_on_a_stream_added_while_the_exporter_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        Assert.Single(late.Analyzer);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<Shape> Value { get; } IOahuState<Shape> Other { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources);
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        foreach (var found in new[] { pending, regenerated.Analyzer })
+        {
+            Assert.Equal([("Value", MissingCase("Extra")), ("Other", MissingCase("Extra"))],
+                found.OrderBy(diagnostic => diagnostic.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+                .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+                    diagnostic.GetMessage(CultureInfo.InvariantCulture))));
+        }
+    }
+
+    // The edit that makes the exporter stale is the first stream that reaches the union: the generator's view as it is now
+    // reaches it and lacks the case, so the editor reports it as regeneration does.
+    [Fact]
+    public async Task A_missing_case_is_reported_on_the_first_stream_that_reaches_the_union_while_the_exporter_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract("IOahuState<int> Count { get; }"), Shape], new Writes(RootAlias));
+        Assert.Empty(late.Analyzer);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<int> Count { get; } IOahuState<Shape> Value { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources);
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        foreach (var found in new[] { pending, regenerated.Analyzer })
+        {
+            var error = Assert.Single(found);
+            Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
+        }
+    }
+
+    // Another generator writes, in this project, a union with the qualified name of a referenced assembly's union, with
+    // other cases. The build reads the generated one: the replacement is reported, and no case, as the two are different
+    // unions with one name.
+    [Fact]
+    public async Task A_generated_union_that_replaces_a_referenced_one_with_its_name_reports_no_case()
+    {
+        var library = GeneratorCompilations.Create("namespace Lib; public abstract record Detail { public sealed record Old : Detail; }")
+            .WithAssemblyName("Library");
+        var run = await Run([Contract("IOahuState<Lib.Detail> Value { get; }")],
+            new Writes("namespace Lib; public abstract record Detail { public sealed record New : Detail; }"), library.ToMetadataReference());
+        Assert.Empty(run.Generator);
+        Assert.Equal(["CS0426"], run.Compiler);
+        Assert.Equal(["CS0436"], run.Output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Warning).Select(diagnostic => diagnostic.Id).Distinct());
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("The exporter of Screen was written for Lib.Detail from a referenced assembly, but the built contract uses the type " +
+            "of that name in this project. The wire definition at this use differs from the exporter's. Declare the type in source, or " +
+            "have its generator write it in post-initialization output so Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Another generator's union of the same name in the contract's namespace replaces the one in source, and their cases
+    // differ. Each case still derives from its own union: the replacement is what the generated-type diagnostic names,
+    // and no case is reported.
+    [Fact]
+    public async Task A_generated_union_that_replaces_one_with_other_cases_reports_no_case()
+    {
+        const string Screen = Usings + "namespace App.Screens;\n[OahuContract] public interface IScreen { IOahuState<Detail> Value { get; } }";
+        const string Detail = "namespace App; public abstract record Detail { public sealed record A : Detail; }";
+        var run = await Run([Screen, Detail], new Writes("namespace App.Screens; public abstract record Detail { public sealed record B : Detail; }"));
+        Assert.Empty(run.Generator);
+        Assert.Equal(["CS1503"], run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("The exporter of Screen uses App.Detail, but the built contract uses App.Screens.Detail. The wire definition at this " +
+            "use differs from the exporter's. Declare the type in source, or have its generator write it in post-initialization output so " +
+            "Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -4690,10 +4935,8 @@ public sealed class OtherGeneratorPartTests
         var stale = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
         Assert.Empty(stale.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
         var error = Assert.Single(await Analyze(stale, []));
-        Assert.Equal(ContractRules.UnseenCase, error.Id);
-        var message = error.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("ScreenExporter omits union case Shape.Extra", message, StringComparison.Ordinal);
-        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
 
         Assert.Empty(regenerated.Compiler);
         Assert.Empty(regenerated.Generator);
@@ -4709,7 +4952,6 @@ public sealed class OtherGeneratorPartTests
         var other = new Writes("namespace App; public abstract record GeneratedBase;");
         var run = await Run([Contract(), Shape], other);
         Assert.Empty(run.Analyzer);
-        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
 
         var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
         var changed = Shape.Replace("Helper : GeneratedBase", "Helper : Shape", StringComparison.Ordinal);
@@ -4763,8 +5005,8 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenCase, error.Id);
-        Assert.Contains("If the case is still missing, name the union directly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
 
         var direct = await Run([contract, shape.Replace(baseName, "Shape", StringComparison.Ordinal), alias], other);
         Assert.Empty(direct.Compiler);
@@ -4820,14 +5062,16 @@ public sealed class OtherGeneratorPartTests
         var late = await Run([contract, Shape, Parent], new Writes(Import));
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
-        Assert.Equal(ContractRules.UnseenCase, Assert.Single(late.Analyzer).Id);
+        Assert.Equal(MissingCase("Extra"),
+            Assert.Single(late.Analyzer).GetMessage(CultureInfo.InvariantCulture));
         Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
 
         var source = late.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
         var edited = CSharpSyntaxTree.ParseText("using System; " + Shape, (CSharpParseOptions)source.Options, source.FilePath,
             cancellationToken: TestContext.Current.CancellationToken);
         var stale = late.Output.ReplaceSyntaxTree(source, edited);
-        Assert.Equal(ContractRules.UnseenCase, Assert.Single(await Analyze(stale, late.ProjectSources)).Id);
+        Assert.Equal(MissingCase("Extra"),
+            Assert.Single(await Analyze(stale, late.ProjectSources)).GetMessage(CultureInfo.InvariantCulture));
 
         var early = await Run([contract, Shape, Parent, Import]);
         Assert.Empty(early.Compiler);
@@ -4835,6 +5079,40 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(early.Analyzer);
         Assert.Contains("case global::App.Holder.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
     }
+
+    // One generator's output changes a case's field codec and gives the union a case it did not have, on one stream:
+    // each cause is reported. An assembly attribute in the same output gives the build's own assembly another identity
+    // than the generator's view has: the union is still the project's own in both, and the case is still reported.
+    [Theory]
+    [InlineData("")]
+    [InlineData("[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]")]
+    public async Task A_missing_case_beside_a_field_codec_change_on_one_stream_is_reported_with_it(string attribute)
+    {
+        const string Shape = "using System; namespace App; public abstract record Shape { public sealed record End(Double Count) : Shape; " +
+            "public sealed record Extra : RootAlias; }";
+        var run = await Run([Contract(), Shape], new Writes(CountAlias + "\n" + RootAlias + "\n" + attribute));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                ("Value", MissingCase("Extra")),
+                ("Count", "The exporter uses double for App.Shape.End.Count, but the built contract uses int. Regenerate the exporter " +
+                    "after a source edit. If another generator supplies any of these global using aliases (Double, RootAlias), use " +
+                    "project source or post-initialization output so Oahu sees the same aliases."),
+            ],
+            run.Analyzer.OrderBy(diagnostic => diagnostic.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+                .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+                diagnostic.GetMessage(CultureInfo.InvariantCulture))));
+        Assert.All(run.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+    }
+
+    // The error for a case of union Shape that the built contract has and the exporter does not write.
+    private static string MissingCase(string @case) =>
+        $"Oahu's generator does not see case Shape.{@case} of union Shape, which the built contract has, and does not write it in " +
+        "exporter ScreenExporter: its base does not bind to the union in the sources the generator reads. Regenerate the exporter after a source edit. If the case is still " +
+        "missing, name the union directly in the case's base list, or supply the alias or qualifying type in source or in the other " +
+        "generator's post-initialization output so Oahu can include the case and its tag.";
 
     // A field writer's conversion warning, beside the error that the exporter is not the one Oahu's generator writes for
     // the contract as built: the warning names no cause of a different exporter.
@@ -4899,7 +5177,7 @@ public sealed class OtherGeneratorPartTests
 
             // In a multi-contract fixture, identify this exporter's diagnostics using only its
             // exporter tree. Require the diagnostic to have been reported in the full run too.
-            var omissions = diagnostics.Where(d => d.Id is ContractRules.UnseenParts or ContractRules.UnseenCase);
+            var omissions = diagnostics.Where(d => d.Id is ContractRules.UnseenParts);
             if (exporters.Count > 1 && omissions.Any())
             {
                 var isolated = output.RemoveSyntaxTrees(exporters.Values.Where(other => other != tree));
@@ -5026,15 +5304,18 @@ public sealed class OtherGeneratorPartTests
 // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
 internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources, bool build = false) : AnalyzerConfigOptionsProvider
 {
-    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+    // As the analyzer config does, a path matches with either separator.
+    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
+    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
     private static readonly AnalyzerConfigOptions ProjectFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "true");
     private static readonly AnalyzerConfigOptions OtherFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "false");
     public override AnalyzerConfigOptions GlobalOptions { get; } = build
         ? new SingleOption("build_property.OahuCheckContractDiscovery", "true")
         : new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
-        _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
+        _projectFiles.Contains(Path(tree)) ? ProjectFile : _otherFiles.Contains(Path(tree)) ? OtherFile : GlobalOptions;
+
+    private static string Path(SyntaxTree tree) => tree.FilePath.Replace('\\', '/');
     public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
     private sealed class SingleOption(string option, string setting) : AnalyzerConfigOptions

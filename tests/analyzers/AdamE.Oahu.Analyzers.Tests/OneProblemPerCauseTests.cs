@@ -1607,7 +1607,7 @@ public sealed partial class OneProblemPerCauseTests
         var values = ContractValues.Create(compilation)!;
         foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
         {
-            var (model, problems, _, left, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+            var (model, problems, _, left, _) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
             if (model is not null)
                 continue;
 
