@@ -1,0 +1,108 @@
+import Foundation
+
+extension OahuConnection {
+    /// Opens a state or editable stream and returns its current value, which the port replays within this call.
+    ///
+    /// `read` decodes one whole value. The replay is the stream's first message: its value is ``OahuOpened/initial``,
+    /// taken when the replay is decoded, so an open made while another stream's change is being applied has its value
+    /// although the replay is applied after `openState` returns. The replay never calls the function that
+    /// ``OahuOpened/onChange(_:)`` registers; each later value does, in arrival order.
+    ///
+    /// A missing replay, a stream that ends or a screen that closes during it, and a value that does not decode are
+    /// faults, as for every stream. In an app a fault stops the process, so `openState` returns only with a value. If a
+    /// fault has stopped the connection when the port returns, which happens only where a test's stop returns, it
+    /// traps.
+    public func openState<V>(
+        _ stream: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> V
+    ) -> OahuOpened<V> {
+        let target = StateTarget<V>(stream: stream)
+        open(
+            stream: stream, requiresReplay: true,
+            handler: StreamHandler(
+                decode: { reader throws(StreamDecodeFailure) in
+                    let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+                    // The first message is the replay, the value the opener returns. Applying it changes nothing.
+                    guard target.hasInitial else {
+                        target.initial = value
+                        return {}
+                    }
+                    return { target.change(value) }
+                },
+                finish: { target.finish() }))
+        // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
+        guard !isClosed, let initial = target.initial else {
+            fatalError("Stream \(stream) has no current value: the connection stopped on a fault while opening it.")
+        }
+        return OahuOpened(initial: initial, target: target)
+    }
+}
+
+/// A state's value when it was opened, and the way to hear of each later value.
+public struct OahuOpened<Value> {
+    /// The value the port replayed when the stream was opened.
+    public let initial: Value
+    private let target: StateTarget<Value>
+
+    init(initial: Value, target: StateTarget<Value>) {
+        self.initial = initial
+        self.target = target
+    }
+
+    /// Registers the function that receives each value after ``initial``, in arrival order, on the main actor.
+    ///
+    /// Register it once, as soon as the model can store a value. A value applied before then is not lost: the newest
+    /// one is passed to `apply` within this call. After the stream is unsubscribed or the screen closes, `apply` is not
+    /// called again. The connection keeps `apply` until then, so it should capture its model weakly. Registering a
+    /// second function for the same stream is a programming error and traps.
+    @MainActor
+    public func onChange(_ apply: @escaping @MainActor (Value) -> Void) {
+        target.register(apply)
+    }
+}
+
+/// Where one state stream's values go: held until the model registers, then passed on.
+@MainActor
+final class StateTarget<Value> {
+    let stream: Int32
+    // Set once, when the replay is decoded. Value may itself be optional, so nil means only that none arrived.
+    var initial: Value?
+    private var apply: (@MainActor (Value) -> Void)?
+    private var registered = false
+    // The newest value applied before the model registered.
+    private var held: Value?
+    private var ended = false
+
+    init(stream: Int32) {
+        self.stream = stream
+    }
+
+    var hasInitial: Bool { initial != nil }
+
+    func change(_ value: Value) {
+        guard !ended else { return }
+        if let apply {
+            apply(value)
+        } else {
+            held = value
+        }
+    }
+
+    func register(_ apply: @escaping @MainActor (Value) -> Void) {
+        // fatalError, not precondition, so an optimized build still says why it stopped.
+        guard !registered else { fatalError("onChange was registered twice for stream \(stream).") }
+        registered = true
+        guard !ended else { return }
+        self.apply = apply
+        // In place before the held value goes out, so a value that arrives while it is applied is not held again.
+        if let value = held {
+            held = nil
+            apply(value)
+        }
+    }
+
+    func finish() {
+        ended = true
+        apply = nil
+        held = nil
+    }
+}
