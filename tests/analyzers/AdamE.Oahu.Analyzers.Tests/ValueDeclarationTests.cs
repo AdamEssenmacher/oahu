@@ -522,8 +522,8 @@ public sealed class ValueDeclarationTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal("OAHU038 Name", Described(diagnostic));
         Assert.Equal(
-            "Field Item.Name accepts and may return null, but its wire type has no ?. " +
-            "Declare a nullable type to carry null, or remove the nullability attribute.",
+"Field Item.Name accepts and may return null, but its wire type has no ?, so a stream that writes Item would " +
+            "fault when Name is null. Declare a nullable type to carry null, or remove [AllowNull] and [MaybeNull].",
             diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
@@ -878,13 +878,16 @@ public sealed class ValueDeclarationTests
     }
 
     // Each contract asks whether it reaches the record in the direction of the conflict: [DisallowNull] where it decodes
-    // the record, [AllowNull] where it writes it. One that reaches it only the other way keeps its exporter. The analyzer
+    // the record, [AllowNull] and a property's [MaybeNull] where it writes it. One that reaches it only the other way keeps
+    // its exporter. The analyzer
     // reports a problem of a declaration once however many contracts reach it, through whichever streams.
     [Theory]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ViewExporter.g.cs" })]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
     [InlineData("[AllowNull] string Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ScreenExporter.g.cs" })]
     [InlineData("[AllowNull] string Name", "IOahuEvents<Item> Shown { get; }", "IOahuState<Item> Value { get; }", new string[0])]
+    [InlineData("[property: MaybeNull] string Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ScreenExporter.g.cs" })]
+    [InlineData("[property: AllowNull] string Name", "IOahuEvents<Item> Shown { get; }", "IOahuState<Item> Value { get; }", new string[0])]
     public async Task Each_contract_that_reaches_a_shared_record_in_the_conflicts_direction_loses_its_exporter(
         string field, string screen, string view, string[] files)
     {
@@ -1105,6 +1108,183 @@ public sealed class ValueDeclarationTests
             "Referenced.Item.Name, in Values: Parameter Item.Name accepts null, but its wire type has no ?, so the app can " +
             "build Item with a null Name, and a stream that writes Item would fault. Declare a nullable type to carry null, " +
             "or remove [AllowNull].",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A positional property that accepts or may return null on a required field is the same: generated code reads a
+    // property only where it writes the record, and never sets one. A record the exporter only decodes is built by its
+    // constructor, so its exporter is the one written without the attribute. A record written through several uses is
+    // reported once, with the property's message, which names no stream.
+    [Theory]
+    [InlineData("[property: AllowNull] string Name",
+        "Field Item.Name accepts null, but its wire type has no ?, so the app can set Name to null, and a stream that " +
+        "writes Item would fault. Declare a nullable type to carry null, or remove [AllowNull].")]
+    [InlineData("[property: MaybeNull] string Name",
+        "Field Item.Name may return null, but its wire type has no ?, so a stream that writes Item would fault when Name " +
+        "returns null. Declare a nullable type to carry null, or remove [MaybeNull].")]
+    [InlineData("[property: AllowNull, MaybeNull] string Name",
+        "Field Item.Name accepts and may return null, but its wire type has no ?, so a stream that writes Item would " +
+        "fault when Name is null. Declare a nullable type to carry null, or remove [AllowNull] and [MaybeNull].")]
+    public async Task A_record_property_that_accepts_or_may_return_null_is_reported_only_where_generated_code_writes_the_record(
+        string field, string message)
+    {
+        string Source(string members, string declared) => $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{members}} }
+            public sealed record Item({{declared}});
+            public sealed record Outer(Item Inner);
+            public sealed record Many(OahuList<Item> Items);
+            public sealed record Maybe(Item? Inner);
+            public abstract record Choice { public sealed record One(Item Inner) : Choice; }
+            public sealed record Row(string Key, Item Inner) : IOahuKeyed;
+            """;
+
+        foreach (var members in new[]
+        {
+            "void Submit(Item value);", "void Submit(Outer value);", "void Submit(Many value);", "void Submit(Maybe value);",
+            "void Submit(Choice value);",
+        })
+        {
+            var source = Source(members, field);
+            Assert.Empty(await Diagnostics(source));
+            var run = Generated.Run(source);
+            Assert.Empty(run.Diagnostics);
+            run.AssertCompilesClean();
+            Assert.Equal(Generated.Run(Source(members, "string Name")).Files, run.Files);
+        }
+
+        foreach (var members in new[]
+        {
+            "IOahuState<Item> Value { get; }", "IOahuEvents<Outer> Value { get; }", "IOahuEditable<Item> Value { get; }",
+            "IOahuKeyedList<Row> Value { get; }", "IOahuState<Choice> Value { get; }", "IOahuState<Maybe> Value { get; }",
+            "void Submit(Item value); IOahuState<Many> Value { get; } IOahuEvents<Item> Other { get; }",
+        })
+        {
+            var source = Source(members, field);
+            var diagnostic = Assert.Single(await Diagnostics(source));
+            Assert.Equal("OAHU038 Name", Described(diagnostic));
+            Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
+            var run = Generated.Run(source);
+            Assert.Empty(run.Files);
+            Assert.Contains("OAHU038", Assert.Single(run.Diagnostics, error => error.Id == "OAHU900").GetMessage(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+        }
+    }
+
+    // The issues' scenario as written: a record taken only by a method keeps its exporter with [property: MaybeNull] or
+    // [property: AllowNull]. A stream that then writes the record makes it a problem.
+    [Theory]
+    [InlineData("MaybeNull", "may return null, but its wire type has no ?, so a stream that writes Item would fault when " +
+        "Name returns null. Declare a nullable type to carry null, or remove [MaybeNull].")]
+    [InlineData("AllowNull", "accepts null, but its wire type has no ?, so the app can set Name to null, and a stream that " +
+        "writes Item would fault. Declare a nullable type to carry null, or remove [AllowNull].")]
+    public async Task A_record_only_a_method_takes_keeps_its_exporter_with_a_property_that_accepts_or_may_return_null(
+        string attribute, string message)
+    {
+        string Source(string members) => $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{members}} }
+            public sealed record Item([property: {{attribute}}] string Name);
+            """;
+        var source = Source("void Submit(Item value);");
+
+        Assert.Empty(await Diagnostics(source));
+        var run = Generated.Run(source);
+        Assert.Empty(run.Diagnostics);
+        Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
+        run.AssertCompilesClean();
+
+        var written = Assert.Single(await Diagnostics(Source("void Submit(Item value); IOahuState<Item> Value { get; }")));
+        Assert.Equal("OAHU038 Name", Described(written));
+        Assert.Equal("Field Item.Name " + message, written.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A union's positional property and a case's are each reported where they are declared, when generated code writes
+    // the union, and not when it only decodes it.
+    [Theory]
+    [InlineData("public abstract record Choice([property: MaybeNull] string Label) { public sealed record One(string Label) : Choice(Label); }",
+        "void Submit(Choice value);")]
+    [InlineData("public abstract record Choice { public sealed record One([property: AllowNull] string Text) : Choice; }",
+        "void Submit(Choice value);")]
+    [InlineData("public abstract record Choice([property: MaybeNull] string Label) { public sealed record One(string Label) : Choice(Label); }",
+        "IOahuState<Choice> Value { get; }", "OAHU038 Label",
+        "Field Choice.Label may return null, but its wire type has no ?, so a stream that writes Choice would fault when " +
+        "Label returns null. Declare a nullable type to carry null, or remove [MaybeNull].")]
+    [InlineData("public abstract record Choice { public sealed record One([property: AllowNull] string Text) : Choice; }",
+        "void Submit(Choice value); IOahuEvents<OahuList<Choice>> Seen { get; }", "OAHU038 Text",
+        "Field One.Text accepts null, but its wire type has no ?, so the app can set Text to null, and a stream that " +
+        "writes One would fault. Declare a nullable type to carry null, or remove [AllowNull].")]
+    public async Task A_union_or_case_property_that_accepts_or_may_return_null_is_reported_where_it_is_declared_when_written(
+        string union, string members, string? expected = null, string? message = null)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{members}} }
+            {{union}}
+            """;
+
+        var diagnostics = await Diagnostics(source);
+        var run = Generated.Run(source);
+        Assert.Equal(expected is null, run.Files.Count == 1);
+        if (expected is null)
+        {
+            Assert.Empty(diagnostics);
+            run.AssertCompilesClean();
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(expected, Described(diagnostic));
+        Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A referenced record shows [property: MaybeNull] on its property's getter, in each representation. The problem is
+    // placed at the first use that writes the record, in the order the members are declared, never at a method that only
+    // decodes it; a record the project declares that holds the referenced one is a use in source on that way.
+    [Theory]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsAssembly, "IOahuEvents<Referenced.Item> First { get; } IOahuState<Referenced.Item> Second { get; }", "First")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Second { get; } IOahuEvents<Referenced.Item> First { get; }", "Second")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Outer> Shown { get; }", "Inner")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Outer outer); IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
+    public async Task A_referenced_record_property_that_may_return_null_is_placed_at_a_use_that_writes_it(
+        Referenced how, string members, string? at)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public sealed record Item([property: MaybeNull] string Name);
+            """, how);
+
+        var diagnostics = await Diagnostics($$"""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { {{members}} }
+            public sealed record Outer(Referenced.Item Inner);
+            """, values);
+
+        if (at is null)
+        {
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal($"OAHU038 {at}", Described(diagnostic));
+        Assert.Equal(
+            "Referenced.Item.Name, in Values: Field Item.Name may return null, but its wire type has no ?, so a stream that " +
+            "writes Item would fault when Name returns null. Declare a nullable type to carry null, or remove [MaybeNull].",
             diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
