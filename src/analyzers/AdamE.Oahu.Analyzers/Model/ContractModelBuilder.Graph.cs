@@ -375,11 +375,10 @@ internal sealed partial class ContractModelBuilder
     // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
     // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
     // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
-    // identity, with its version, culture and key, when another of them is of an assembly of that name too, or when
-    // an assembly's name reads as the identity another is named with: then every one of them. An assembly's name or
-    // culture with any mark but a dot, underscore or hyphen is quoted, as in R, in "Other; R.Missing". The field of a
-    // step is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by
-    // semicolons.
+    // identity, with its version, culture and key, when another of them is of an assembly of that name too. An
+    // assembly's name or culture with any mark but a dot, underscore or hyphen is quoted, as in R, in "Other; R.Missing",
+    // so that a name never reads as another's identity. The field of a step is named before its record's assembly, as
+    // in R.Next, in Library, and then the steps are set apart by semicolons.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
@@ -403,7 +402,8 @@ internal sealed partial class ContractModelBuilder
                 : Quoted(record.ContainingAssembly.Name))).ToArray();
 
             // Labels as written are compared, and should two be alike, every record of the group is named with its
-            // assembly's identity, which two assemblies never share.
+            // assembly's identity, which two assemblies never share. With names quoted, none are: a name unquoted has no
+            // comma, which an identity always has, and of two names alike, each is named with its identity already.
             if (labels.Select(label => label.Label).Distinct(StringComparer.Ordinal).Count() < labels.Length)
                 labels = alike.Select(record => (record, Identity(record.ContainingAssembly.Identity))).ToArray();
             foreach (var (record, label) in labels)
