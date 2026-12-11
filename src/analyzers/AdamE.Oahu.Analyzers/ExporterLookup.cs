@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -5,6 +7,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace AdamE.Oahu.Analyzers;
 
@@ -15,49 +18,100 @@ internal static class ExporterLookup
         "{0} infers the class '{1}', which has no exporter registration. Specify the contract interface as the type argument.",
         "Hosting", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    // The methods that look up the exporter registered for their type argument, of those the compilation references:
-    // OahuExporter.Create, from the core, and the test loop's Mount, which calls it, from the referenced testing
-    // assembly, found as the core is, by its name. A type of the same name that the project declares is not the test loop.
-    internal static Lookups Methods(Compilation compilation, INamedTypeSymbol exporter)
+    // A lookup is a generic method with a type parameter marked as the contract it looks up, by the core's
+    // OahuContractLookupAttribute: OahuExporter.Create, the test loop's Mount, and a host's own methods that wrap them.
+    // A same-named attribute declared elsewhere is not the marker, and one on a type's type parameter is not read.
+    // Each call and each method-group conversion is read from its operation, which holds the method with its type
+    // arguments, inferred or written. A method that is not generic is left at that. Which type parameters of a generic
+    // method are marked is read once for its definition in the compilation.
+    internal sealed class Lookups(INamedTypeSymbol marker, INamedTypeSymbol registration)
     {
-        var methods = ImmutableArray.CreateBuilder<IMethodSymbol>();
-        methods.AddRange(exporter.GetMembers("Create").OfType<IMethodSymbol>()
-            .Where(method => method is { IsStatic: true, Parameters.Length: 1 } && TakesTheViewModel(method)));
-        if (compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == "AdamE.Oahu.Testing")
-                ?.GetTypeByMetadataName("AdamE.Oahu.Testing.OahuTestLoop") is { } testLoop)
-            methods.AddRange(testLoop.GetMembers("Mount").OfType<IMethodSymbol>().Where(TakesTheViewModel));
-        return new Lookups(methods.ToImmutable(), methods.Select(method => method.Name).Distinct().ToImmutableArray());
-    }
+        private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<int>> _marked = new(SymbolEqualityComparer.Default);
 
-    // A lookup takes the view model first, typed as its one type parameter, the contract it looks up.
-    private static bool TakesTheViewModel(IMethodSymbol method) =>
-        method is { Arity: 1, Parameters.Length: > 0 } &&
-        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[0]);
-
-    internal static void Check(SyntaxNodeAnalysisContext context, Lookups lookups, INamedTypeSymbol registration)
-    {
-        // An inferred call is an identifier in both an invocation and a method-group conversion. An explicit type
-        // argument, as in Create<TContract>, is a GenericName instead.
-        var name = (IdentifierNameSyntax)context.Node;
-        if (!lookups.Names.Contains(name.Identifier.ValueText))
-            return;
-
-        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol { Arity: 1 } method &&
-            lookups.Methods.Contains(method.OriginalDefinition, SymbolEqualityComparer.Default) &&
-            method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } inferred &&
-            !IsOpen(inferred) &&
-            !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
+        // A call or method group of an extension method on a receiver holds the method as declared, with every type
+        // argument, the one inferred from the receiver included.
+        internal void CheckInvocation(OperationAnalysisContext context)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(),
-                method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
+            var invocation = (IInvocationOperation)context.Operation;
+            if (invocation.TargetMethod.IsGenericMethod && invocation.Syntax is InvocationExpressionSyntax syntax)
+                Check(context, invocation.TargetMethod, syntax.Expression);
         }
-    }
 
-    internal sealed class Lookups(ImmutableArray<IMethodSymbol> methods, ImmutableArray<string> names)
-    {
-        internal ImmutableArray<IMethodSymbol> Methods { get; } = methods;
+        internal void CheckReference(OperationAnalysisContext context)
+        {
+            var reference = (IMethodReferenceOperation)context.Operation;
+            if (reference.Method.IsGenericMethod)
+                Check(context, reference.Method, reference.Syntax);
+        }
 
-        internal ImmutableArray<string> Names { get; } = names;
+        private void Check(OperationAnalysisContext context, IMethodSymbol method, SyntaxNode expression)
+        {
+            // An inferred type argument is written as a plain name, Create or OahuExporter.Create; one that is written
+            // is a GenericName, as in Create<TContract>.
+            if (Name(expression) is not IdentifierNameSyntax name)
+                return;
+
+            foreach (var ordinal in Marked(method.OriginalDefinition))
+            {
+                if (method.TypeArguments[ordinal] is INamedTypeSymbol { TypeKind: TypeKind.Class } inferred &&
+                    !IsOpen(inferred) &&
+                    !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
+                {
+                    // The method is named by the type that declares it and its own name: for an extension method, its
+                    // static class; for a local function, the type it is in; for a member of a generic or nested type,
+                    // that type's own name, without type arguments or the types that contain it.
+                    context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(),
+                        method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
+                }
+            }
+        }
+
+        private static SimpleNameSyntax? Name(SyntaxNode expression) => expression switch
+        {
+            SimpleNameSyntax name => name,
+            MemberAccessExpressionSyntax access => access.Name,
+            MemberBindingExpressionSyntax binding => binding.Name,
+            _ => null,
+        };
+
+        // A type parameter is marked on the method itself, or on the same ordinal of a method it overrides or an
+        // interface method it implements, since C# does not carry the attributes of a type parameter to an override or
+        // an implementation. A call or method group never names an explicit implementation, only the interface's
+        // method. The compiler merges the attributes of a partial method's two parts.
+        private ImmutableArray<int> Marked(IMethodSymbol definition) => _marked.GetOrAdd(definition, ReadMarked);
+
+        private ImmutableArray<int> ReadMarked(IMethodSymbol method)
+        {
+            var marked = new bool[method.Arity];
+            foreach (var source in Declarations(method))
+            {
+                foreach (var parameter in source.OriginalDefinition.TypeParameters)
+                {
+                    if (parameter.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, marker)))
+                        marked[parameter.Ordinal] = true;
+                }
+            }
+            return [.. Enumerable.Range(0, marked.Length).Where(ordinal => marked[ordinal])];
+        }
+
+        private static IEnumerable<IMethodSymbol> Declarations(IMethodSymbol method)
+        {
+            for (var current = method; current is not null; current = current.OverriddenMethod)
+            {
+                yield return current;
+                foreach (var contract in current.ContainingType.AllInterfaces)
+                {
+                    foreach (var member in contract.GetMembers(current.Name))
+                    {
+                        if (member is IMethodSymbol candidate && candidate.Arity == current.Arity &&
+                            SymbolEqualityComparer.Default.Equals(
+                                current.ContainingType.FindImplementationForInterfaceMember(candidate)?.OriginalDefinition,
+                                current.OriginalDefinition))
+                            yield return candidate;
+                    }
+                }
+            }
+        }
     }
 
     private static bool HasRegistration(INamedTypeSymbol inferred, INamedTypeSymbol registration, Compilation compilation,
