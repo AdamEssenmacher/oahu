@@ -32,6 +32,13 @@ internal static class NativeRules
     internal const string RegisteredTwice = "OAHU207";
 
     /// <summary>
+    /// Two assemblies register one contract, by its full name and the assembly that defines it, with different
+    /// signatures, as two builds against different builds of the contract's assembly do, or a copy of an assembly
+    /// changed after its build.
+    /// </summary>
+    internal const string SignaturesDiffer = "OAHU208";
+
+    /// <summary>
     /// A planned file's path in an owned folder, or a folder on it, holds something the generator did not write: a
     /// user's file or folder, or a link. An error, and nothing is written.
     /// </summary>

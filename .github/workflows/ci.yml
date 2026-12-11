@@ -39,10 +39,13 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Build and run the wire conformance tests on the JVM
+      # The Compose library is a project of the same Gradle build and is configured too. Without an Android SDK in
+      # the environment, the runtime's tasks must still run: the Android Gradle plugin looks for the SDK only when a
+      # task that needs it is scheduled.
+      - name: Build and run the wire conformance tests on the JVM without an Android SDK
         id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
 
       - name: Verify the unchanged Android API check is up to date
         id: gradle-up-to-date
