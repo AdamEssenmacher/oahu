@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed partial class ContractModelTests
 {
-    private static readonly string VectorsDirectory = Path.Combine(AppContext.BaseDirectory, "ContractModel");
+    private static readonly string VectorsDirectory = SignatureTexts.VectorsDirectory;
 
     private static readonly MetadataReference[] References =
     [
@@ -25,8 +25,7 @@ public sealed partial class ContractModelTests
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
-    public static TheoryData<string> Vectors =>
-        [.. Directory.GetDirectories(VectorsDirectory).Select(directory => Path.GetFileName(directory)!).Order(StringComparer.Ordinal)];
+    public static TheoryData<string> Vectors => SignatureTexts.Vectors;
 
     [Theory]
     [MemberData(nameof(Vectors))]
@@ -454,7 +453,8 @@ public sealed partial class ContractModelTests
     // The mirror: a record's input that accepts null on a required field matters where generated code writes the record.
     // A value read alone that is itself a stream's value is written, so it has no codec; a method's value is only
     // decoded, so it has one, and a record's field is read for its wire definition only. A method's argument that itself
-    // accepts null on a required value is only decoded too. Where the value is a member's own, the full read agrees.
+    // accepts null on a required value is only decoded too. Where the value is a member's own, the full read agrees. A
+    // positional property that accepts or may return null is the same: generated code reads it only where it writes.
     [Theory]
     [InlineData("IOahuState<Item> Value { get; }", "Value", false)]
     [InlineData("IOahuEvents<Item> Value { get; }", "Value", false)]
@@ -464,8 +464,13 @@ public sealed partial class ContractModelTests
     [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
     [InlineData("void Submit([System.Diagnostics.CodeAnalysis.AllowNull] string Value);", "Submit", true)]
     [InlineData("void Submit(string Value);", "Submit", true)]
+    [InlineData("IOahuState<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
+    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
+    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
+    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
+    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
     public void A_value_read_alone_has_no_codec_where_it_is_written_with_an_input_that_accepts_null(
-        string member, string name, bool read)
+        string member, string name, bool read, string field = "[System.Diagnostics.CodeAnalysis.AllowNull] string Name")
     {
         var compilation = Compile($$"""
             #nullable enable
@@ -477,7 +482,7 @@ public sealed partial class ContractModelTests
             public interface IScreen { {{member}} }
 
             public sealed record Outer(Item Inner);
-            public sealed record Item([System.Diagnostics.CodeAnalysis.AllowNull] string Name);
+            public sealed record Item({{field}});
             """);
         var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
         ISymbol use = name == "Outer.Inner"

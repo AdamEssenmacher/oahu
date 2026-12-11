@@ -13,10 +13,11 @@ private final class TestPort: NSObject, OahuPort {
     func connect(_ sink: OahuSink) { self.sink = sink }
 
     func subscribe(_ stream: Int32) {
-        var writer = OahuWriter()
-        try! writer.writeString("Draft \(stream)")
-        writer.writeLong(-65)
-        writer.withUnsafeBytes { sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) }
+        let message = try! OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeString("Draft \(stream)")
+            writer.writeLong(-65)
+        }
+        message.withUnsafeBytes { sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) }
     }
 
     func unsubscribe(_ stream: Int32) { unsubscribed.append(stream) }
@@ -69,6 +70,8 @@ struct PortTests {
         let port = TestPort()
         let sink = TestSink()
         port.connect(sink)
+        // The port holds the sink, and this callback holds the port.
+        defer { sink.onReceive = nil }
         sink.onReceive = {
             let argument: [UInt8] = [1, 0x80, 1]
             argument.withUnsafeBytes { port.run(7, bytes: $0.baseAddress, length: $0.count) }
@@ -97,9 +100,11 @@ struct PortTests {
         #expect(received?.isNull == true)
     }
 
+    /// Calls through the protocol, so the bridged `reportFault:` goes through Objective-C dispatch.
     @Test func aTestPortRecordsAFaultAndReturns() {
         let port = TestPort()
-        port.reportFault("bad batch")
+        let objcPort: OahuPort = port
+        objcPort.reportFault("bad batch")
         #expect(port.faults == ["bad batch"])
     }
 }
@@ -149,6 +154,7 @@ struct PortObjectiveCNameTests {
         let proto = try #require(objc_getProtocol(name))
         var count: UInt32 = 0
         let list = protocol_copyProtocolList(proto, &count)
+        defer { free(list.map { UnsafeMutableRawPointer($0) }) }
         let names = (0..<Int(count)).map { String(cString: protocol_getName(list![$0])) }
         #expect(names == ["NSObject"])
     }

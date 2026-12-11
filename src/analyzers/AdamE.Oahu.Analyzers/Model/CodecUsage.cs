@@ -74,90 +74,62 @@ internal static class CodecUsage
         return Components(byName.Values, name => byName.TryGetValue(name, out var type) ? type : null);
     }
 
-    // Tarjan's algorithm, with an explicit stack of the types being entered and the names each still has to visit.
-    // A name the declaration does not know is not a type of the graph.
+    // The components ContractChecks.Components finds, over the types numbered in the order the walk first reaches them,
+    // each numbered by its type that was reached first. A type is looked up by its name only when the walk first
+    // reaches that name; a name the declaration does not know is not a type of the graph.
     internal static Dictionary<string, int> Components(IEnumerable<NamedTypeModel> roots, Func<string, NamedTypeModel?> declaration)
     {
+        var numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+        var reached = new List<NamedTypeModel>();
         var components = new Dictionary<string, int>(StringComparer.Ordinal);
-        var order = new Dictionary<string, int>(StringComparer.Ordinal);
-        var low = new Dictionary<string, int>(StringComparer.Ordinal);
-        var open = new Stack<string>();
-        var entering = new Stack<(string Name, IEnumerator<string> Held)>();
-        foreach (var root in roots)
+        foreach (var component in ContractChecks.Components(Roots(), Next, CancellationToken.None))
         {
-            if (order.ContainsKey(root.Name))
-                continue;
-
-            Enter(root);
-            while (entering.Count > 0)
-            {
-                var (name, held) = entering.Peek();
-                if (held.MoveNext())
-                {
-                    var next = held.Current;
-                    if (!order.TryGetValue(next, out var nextOrder))
-                    {
-                        if (declaration(next) is { } type)
-                            Enter(type);
-                    }
-                    else if (!components.ContainsKey(next))
-                    {
-                        low[name] = Math.Min(low[name], nextOrder);
-                    }
-
-                    continue;
-                }
-
-                entering.Pop();
-                if (entering.Count > 0)
-                {
-                    var holder = entering.Peek().Name;
-                    low[holder] = Math.Min(low[holder], low[name]);
-                }
-
-                if (low[name] != order[name])
-                    continue;
-
-                // The type is the first entered of its component, and the types entered after it are the rest.
-                var component = order[name];
-                string member;
-                do
-                {
-                    member = open.Pop();
-                    components[member] = component;
-                }
-                while (member != name);
-            }
+            // The type the walk entered first is the last of its component to leave the walk's stack.
+            var number = component[component.Count - 1];
+            foreach (var member in component)
+                components[reached[member].Name] = number;
         }
 
         return components;
 
-        void Enter(NamedTypeModel type)
+        int Number(NamedTypeModel type)
         {
-            var index = order.Count;
-            order[type.Name] = index;
-            low[type.Name] = index;
-            open.Push(type.Name);
-            entering.Push((type.Name, Held(type).GetEnumerator()));
+            numbers.Add(type.Name, reached.Count);
+            reached.Add(type);
+            return reached.Count - 1;
         }
 
-        static IEnumerable<string> Held(NamedTypeModel type)
+        IEnumerable<int> Roots()
         {
-            foreach (var field in type.Fields)
+            foreach (var root in roots)
+                yield return numbers.TryGetValue(root.Name, out var number) ? number : Number(root);
+        }
+
+        // The types a type's fields and its cases' fields name, each looked up the first time it is reached.
+        IEnumerable<int> Next(int type)
+        {
+            var holder = reached[type];
+            foreach (var field in holder.Fields)
             {
-                if (NamedItem(field.Type) is { } name)
-                    yield return name;
+                if (Reach(field) is { } number)
+                    yield return number;
             }
 
-            foreach (var @case in type.Cases)
+            foreach (var @case in holder.Cases)
             {
                 foreach (var field in @case.Fields)
                 {
-                    if (NamedItem(field.Type) is { } name)
-                        yield return name;
+                    if (Reach(field) is { } number)
+                        yield return number;
                 }
             }
         }
+
+        int? Reach(FieldModel field) =>
+            NamedItem(field.Type) is not { } name ? null
+            : numbers.TryGetValue(name, out var number) ? number
+            : declaration(name) is { } held ? Number(held)
+            : null;
     }
 
     internal static string? NamedItem(ValueTypeModel value)

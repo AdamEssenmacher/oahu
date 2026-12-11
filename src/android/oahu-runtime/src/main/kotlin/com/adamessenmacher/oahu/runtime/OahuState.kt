@@ -24,12 +24,17 @@ internal fun <T> OahuConnection.subscribeEditable(
     return OahuEditable(flow, bindEdit(stream, member, write))
 }
 
-/** A null holder means no replay yet. The replayed value itself may be null. */
+/**
+ * A null holder means no replay yet. The replayed value itself may be null. A replay that waits behind
+ * another message being applied still starts the flow, so the caller gets its current value.
+ */
 internal fun <T> OahuConnection.subscribeState(stream: Int, read: (OahuReader) -> T): StateFlow<T> {
     var state: MutableStateFlow<T>? = null
-    openSubscription(stream, read, hasReplay = { state != null }) { value, _ ->
-        val current = state
-        if (current == null) state = MutableStateFlow(value) else current.value = value
-    }
+    openSubscription(
+        stream,
+        read,
+        { value -> value.also { if (state == null) state = MutableStateFlow(it) } },
+        requiresReplay = true,
+    ) { value, _ -> checkNotNull(state).value = value }
     return checkNotNull(state).asStateFlow()
 }
