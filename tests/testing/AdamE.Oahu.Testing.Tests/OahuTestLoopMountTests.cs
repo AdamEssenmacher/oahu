@@ -1,0 +1,636 @@
+using AdamE.Oahu.Hosting;
+using Xunit;
+
+namespace AdamE.Oahu.Testing.Tests;
+
+/// <summary>
+/// Stand-in mounts and native calls: a view model that composes child screens is given the core's own mounts, with no
+/// native screen behind them, and the test calls its code inside a native call, where a close waits for a later pass.
+/// <see cref="OahuTestLoop.Finish"/> checks that every mount was closed.
+/// </summary>
+public sealed class OahuTestLoopMountTests
+{
+    // Mount.
+
+    [Fact]
+    public void Mount_returns_an_open_mount_with_a_positive_ID()
+    {
+        using var test = new OahuTestLoop();
+
+        var mount = test.Mount<IChild>(new Child());
+
+        Assert.Equal(OahuMountState.Open, mount.State);
+        Assert.True(mount.Id > 0);
+        mount.Dispose();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_IDs_are_positive_and_distinct_across_test_loops_on_parallel_threads()
+    {
+        const int Threads = 4;
+        const int MountsEach = 50;
+        using var start = new Barrier(Threads);
+        var ids = new long[Threads][];
+        var thrown = new Exception?[Threads];
+        var threads = Enumerable.Range(0, Threads).Select(index => new Thread(() =>
+        {
+            try
+            {
+                using var test = new OahuTestLoop();
+                start.SignalAndWait();
+                var mounts = Enumerable.Range(0, MountsEach).Select(_ => test.Mount<IChild>(new Child())).ToList();
+                ids[index] = [.. mounts.Select(mount => mount.Id)];
+                mounts.ForEach(mount => mount.Dispose());
+                test.Finish();
+            }
+            catch (Exception exception)
+            {
+                thrown[index] = exception;
+            }
+        })).ToList();
+
+        threads.ForEach(thread => thread.Start());
+        threads.ForEach(thread => thread.Join());
+
+        Assert.All(thrown, Assert.Null);
+        var all = ids.SelectMany(each => each).ToList();
+        Assert.Equal(Threads * MountsEach, all.Distinct().Count());
+        Assert.All(all, id => Assert.True(id > 0));
+    }
+
+    // The stand-in connects no sink: the test can connect its own, which a second sink could not. It opens no stream.
+    [Fact]
+    public void The_stand_in_screen_connects_no_sink_and_opens_no_stream()
+    {
+        using var test = new OahuTestLoop();
+        var child = new Child();
+
+        var mount = test.Mount<IChild>(child);
+
+        Assert.Equal(0, child.OpenedStreams);
+        test.Run(() => child.Exporter!.Connect(new Sink()));
+        Assert.Null(test.Loop.GetFirstFault());
+        mount.Dispose();
+        Assert.Equal(0, child.OpenedStreams);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Disposing_a_mount_outside_a_native_call_closes_it_at_once_and_disposes_owned_once_after_the_exporter()
+    {
+        using var test = new OahuTestLoop();
+        var child = new Child();
+        bool? exporterDisposedFirst = null;
+        var owned = new Owned(() => exporterDisposedFirst = child.Token.IsCancellationRequested);
+        var mount = test.Mount<IChild>(child, owned);
+        test.Run(() => child.Exporter!.Run(Child.TakesToken, []));
+        Assert.False(child.Token.IsCancellationRequested);
+
+        mount.Dispose();
+
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+        Assert.True(exporterDisposedFirst);
+        mount.Dispose();
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_succeeds_inside_a_native_call()
+    {
+        using var test = new OahuTestLoop();
+        OahuMount? mount = null;
+
+        test.RunAsNativeCall(() => mount = test.Mount<IChild>(new Child()));
+
+        Assert.Equal(OahuMountState.Open, mount!.State);
+        mount.Dispose();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_succeeds_inside_a_delivery()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        OahuMount? mount = null;
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                mount = test.Mount<IChild>(new Child());
+        }));
+
+        test.Run(() => source.Set(1));
+
+        Assert.Equal(OahuMountState.Open, mount!.State);
+        mount.Dispose();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_of_a_contract_with_no_registration_names_it_and_leaves_owned()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount<IUnregistered>(new Child(), owned));
+
+        Assert.Contains(typeof(IUnregistered).ToString(), thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(0, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_with_a_class_as_its_contract_names_the_class()
+    {
+        using var test = new OahuTestLoop();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount(new UnregisteredChild()));
+
+        Assert.Contains(typeof(UnregisteredChild).ToString(), thrown.Message, StringComparison.Ordinal);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_on_another_thread_throws_and_raises_no_fault()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var thrown = OnOtherThread(() => test.Mount<IChild>(new Child(), owned));
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("Mount must be called on the thread that created the test loop.", thrown.Message);
+        Assert.Null(test.Loop.GetFirstFault());
+        Assert.Equal(0, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Mount_after_the_end_throws_ObjectDisposedException()
+    {
+        var test = new OahuTestLoop();
+        test.Finish();
+        var owned = new Owned();
+
+        Assert.Throws<ObjectDisposedException>(() => test.Mount<IChild>(new Child(), owned));
+        Assert.Equal(0, owned.Disposals);
+    }
+
+    [Fact]
+    public void Mount_on_a_faulted_loop_throws_and_leaves_owned()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        OnOtherThread(() => source.Set(1));
+        var owned = new Owned();
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(new Child(), owned));
+
+        Assert.Equal(0, owned.Disposals);
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void Mount_of_a_null_view_model_throws_ArgumentNullException()
+    {
+        using var test = new OahuTestLoop();
+
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>(null!));
+
+        Assert.Equal("viewModel", thrown.ParamName);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_owned_resource_that_throws_is_one_aggregate_failure()
+    {
+        using var test = new OahuTestLoop();
+        var broke = new InvalidOperationException("Owned broke.");
+        var mount = test.Mount<IChild>(new Child(), new Owned(() => throw broke));
+
+        mount.Dispose();
+
+        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()));
+        Assert.Same(broke, Assert.Single(failure.InnerExceptions));
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        test.Finish();
+    }
+
+    // RunAsNativeCall.
+
+    [Fact]
+    public void A_close_requested_inside_a_native_call_runs_after_the_call_returns()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+        OahuMountState? inside = null;
+        var disposalsInside = -1;
+
+        test.RunAsNativeCall(() =>
+        {
+            mount.Dispose();
+            inside = mount.State;
+            disposalsInside = owned.Disposals;
+        });
+
+        Assert.Equal(OahuMountState.Closing, inside);
+        Assert.Equal(0, disposalsInside);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_close_requested_in_a_native_call_inside_a_run_waits_for_the_run_to_run_the_queue()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+        OahuMountState? afterTheCall = null;
+
+        test.Run(() =>
+        {
+            test.RunAsNativeCall(mount.Dispose);
+            afterTheCall = mount.State;
+        });
+
+        Assert.Equal(OahuMountState.Closing, afterTheCall);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_nested_native_call_has_no_drain_of_its_own()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        source.Subscribe(observer);
+        int[] afterTheNestedCall = [];
+
+        test.RunAsNativeCall(() =>
+        {
+            test.RunAsNativeCall(() => source.Set(1));
+            afterTheNestedCall = [.. observer.Values];
+        });
+
+        Assert.Equal([0], afterTheNestedCall);
+        Assert.Equal([0, 1], observer.Values);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_native_call_delivers_what_it_changed_before_posted_work_runs()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var order = new List<string>();
+        source.Subscribe(new Observer<int>(value => order.Add("delivered " + value)));
+        order.Clear();
+
+        test.RunAsNativeCall(() =>
+        {
+            SynchronizationContext.Current!.Post(_ => order.Add("posted"), null);
+            source.Set(1);
+        });
+
+        Assert.Equal(["delivered 1", "posted"], order);
+        test.Finish();
+    }
+
+    [Fact]
+    public void What_the_action_throws_is_thrown_as_itself_after_the_drain_keeps_the_queue_and_is_no_failure()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        source.Subscribe(observer);
+        var broke = new FormatException("The action broke.");
+        var posted = false;
+
+        var thrown = Record.Exception(() => test.RunAsNativeCall(() =>
+        {
+            SynchronizationContext.Current!.Post(_ => posted = true, null);
+            source.Set(1);
+            throw broke;
+        }));
+
+        Assert.Same(broke, thrown);
+        Assert.Equal([0, 1], observer.Values);
+        Assert.False(posted);
+        Assert.Empty(test.TakeFailures());
+        test.RunPosted();
+        Assert.True(posted);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_await_inside_the_action_resumes_on_the_test_thread()
+    {
+        using var test = new OahuTestLoop();
+        int? resumedOn = null;
+
+        test.RunAsNativeCall(() => _ = Resume());
+
+        Assert.Equal(Environment.CurrentManagedThreadId, resumedOn);
+        test.Finish();
+
+        async Task Resume()
+        {
+            await Task.Yield();
+            resumedOn = Environment.CurrentManagedThreadId;
+        }
+    }
+
+    [Fact]
+    public void A_run_inside_a_native_call_throws()
+    {
+        using var test = new OahuTestLoop();
+
+        Assert.Throws<InvalidOperationException>(() => test.RunAsNativeCall(test.RunPosted));
+        Assert.Throws<InvalidOperationException>(() => test.RunAsNativeCall(() => test.Run(() => { })));
+
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_native_call_on_another_thread_throws_and_raises_no_fault()
+    {
+        using var test = new OahuTestLoop();
+        var ran = false;
+
+        var thrown = OnOtherThread(() => test.RunAsNativeCall(() => ran = true));
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("A native call must be called on the thread that created the test loop.", thrown.Message);
+        Assert.False(ran);
+        Assert.Null(test.Loop.GetFirstFault());
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_native_call_after_the_end_throws_ObjectDisposedException()
+    {
+        var test = new OahuTestLoop();
+        test.Finish();
+        var ran = false;
+
+        Assert.Throws<ObjectDisposedException>(() => test.RunAsNativeCall(() => ran = true));
+        Assert.False(ran);
+    }
+
+    [Fact]
+    public void A_native_call_of_a_null_action_throws_ArgumentNullException()
+    {
+        using var test = new OahuTestLoop();
+
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.RunAsNativeCall(null!));
+
+        Assert.Equal("action", thrown.ParamName);
+        test.Finish();
+    }
+
+    // Finish and Dispose.
+
+    [Fact]
+    public void Finish_throws_for_a_mount_still_open_and_names_its_contract()
+    {
+        var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+
+        var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
+
+        Assert.Equal(
+            "The test loop finished with 1 mount(s) still open, of contract(s) " + ChildExporter.ContractNativeName +
+            ": nothing requested their close. A view model closes the child mounts it holds.",
+            thrown.Message);
+        Assert.Equal(OahuMountState.Open, mount.State);
+        Assert.Equal(0, owned.Disposals);
+
+        // After the end, the mount still closes at once.
+        mount.Dispose();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+    }
+
+    [Fact]
+    public void Finish_passes_when_every_mount_was_closed()
+    {
+        var test = new OahuTestLoop();
+        var first = test.Mount<IChild>(new Child());
+        var second = test.Mount<IChild>(new Child());
+
+        first.Dispose();
+        test.RunAsNativeCall(second.Dispose);
+
+        test.Finish();
+    }
+
+    [Fact]
+    public void Finish_reports_the_queued_close_of_a_mount_left_closing_as_work_never_run()
+    {
+        var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+        LeaveClosing(test, mount);
+
+        var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
+
+        Assert.Contains("never run", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        Assert.Equal(0, owned.Disposals);
+    }
+
+    // Each case leaves what the later checks find as well, and Finish throws the first in order.
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("failure")]
+    [InlineData("work")]
+    [InlineData("mount")]
+    public void Finish_checks_the_fault_the_failures_the_work_then_the_mounts(string first)
+    {
+        var test = new OahuTestLoop();
+        var child = new Child();
+        test.Mount<IChild>(child);
+        if (first is "fault" or "failure")
+            test.RunAsNativeCall(() => child.Exporter!.Run(Child.Fails, []));
+        if (first is "fault" or "failure" or "work")
+            ContextOf(test).Post(_ => { }, null);
+        if (first is "fault")
+        {
+            var source = new StateSource<int>(0);
+            source.Subscribe(new Observer<int>());
+            OnOtherThread(() => source.Set(1));
+        }
+
+        var thrown = Record.Exception(test.Finish);
+
+        switch (first)
+        {
+            case "fault":
+                Assert.IsType<OahuFaultException>(thrown);
+                break;
+            case "failure":
+                Assert.Contains("failure(s) the test never took", thrown!.Message, StringComparison.Ordinal);
+                break;
+            case "work":
+                Assert.Contains("never run", thrown!.Message, StringComparison.Ordinal);
+                break;
+            default:
+                Assert.Contains("mount(s) still open", thrown!.Message, StringComparison.Ordinal);
+                break;
+        }
+    }
+
+    [Fact]
+    public void Dispose_closes_no_mount_and_disposes_no_owned_resource()
+    {
+        var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+
+        test.Dispose();
+
+        Assert.Equal(OahuMountState.Open, mount.State);
+        Assert.Equal(0, owned.Disposals);
+
+        mount.Dispose();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+    }
+
+    [Fact]
+    public void A_mount_left_closing_at_the_end_closes_on_a_second_Dispose()
+    {
+        var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+        LeaveClosing(test, mount);
+
+        test.Dispose();
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        Assert.Equal(0, owned.Disposals);
+
+        mount.Dispose();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+        Assert.Empty(test.TakeFailures());
+    }
+
+    // The example in docs/loop.md, with the child contract here.
+    [Fact]
+    public void Opening_a_book_closes_the_one_before()
+    {
+        using var test = new OahuTestLoop();
+        var books = new List<OahuMount>();
+        var shelf = new Shelf(book =>
+        {
+            var mount = test.Mount<IChild>(book);
+            books.Add(mount);
+            return mount;
+        });
+
+        test.RunAsNativeCall(() => shelf.Open(new Child()));
+        var first = shelf.OpenBook.Current;
+        test.RunAsNativeCall(() => shelf.Open(new Child()));
+
+        Assert.NotEqual(first, shelf.OpenBook.Current);
+        Assert.Equal([OahuMountState.Closed, OahuMountState.Open], books.Select(book => book.State));
+        shelf.Dispose();
+        test.Finish();
+    }
+
+    /// <summary>
+    /// Requests the mount's close inside a native call whose action throws, so the run leaves the queued close in place.
+    /// </summary>
+    private static void LeaveClosing(OahuTestLoop test, OahuMount mount)
+    {
+        var stop = new FormatException("Stop before the queue runs.");
+        var thrown = Record.Exception(() => test.RunAsNativeCall(() =>
+        {
+            mount.Dispose();
+            throw stop;
+        }));
+        Assert.Same(stop, thrown);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+    }
+
+    /// <summary>The context a run of <paramref name="test"/> installs, which posts to the test loop.</summary>
+    private static SynchronizationContext ContextOf(OahuTestLoop test)
+    {
+        SynchronizationContext? context = null;
+        test.Run(() => context = SynchronizationContext.Current);
+        return context!;
+    }
+
+    /// <summary>Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.</summary>
+    private static Exception? OnOtherThread(Action action)
+    {
+        Exception? thrown = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                thrown = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return thrown;
+    }
+
+    /// <summary>The view model of the example in docs/loop.md.</summary>
+    private sealed class Shelf(Func<Child, OahuMount> mountBook) : IDisposable
+    {
+        private OahuMount? _book;
+
+        public StateSource<long> OpenBook { get; } = new(0);
+
+        public void Open(Child book)
+        {
+            _book?.Dispose();
+            _book = mountBook(book);
+            OpenBook.Set(_book.Id);
+        }
+
+        public void Dispose() => _book?.Dispose();
+    }
+
+    private sealed class Sink : IOahuSink
+    {
+        public void Receive(int stream, ReadOnlySpan<byte> message)
+        {
+        }
+    }
+
+    /// <summary>An observer that records each value, then does what the test gives it.</summary>
+    private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
+    {
+        public List<T> Values { get; } = [];
+
+        public void OnNext(T value)
+        {
+            Values.Add(value);
+            then?.Invoke(value);
+        }
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
+}

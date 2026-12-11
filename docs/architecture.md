@@ -217,13 +217,13 @@ Three properties hold across the layers:
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
 | `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift emitter, and the build targets that run it. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
-| `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model. |
+| `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens. |
 
 An iOS app references the first three. Its view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 
 The `AdamE.Oahu.Hosting` namespace is for platform hosts. `OahuMount`, which `RegisterMount` returns, and `OahuMountState` are app-facing and are in the `AdamE.Oahu` namespace, so such a library can hold the mounts of the child screens its view models compose.
 
-A platform host uses only the core's public hosting surface. The core grants no other package access to its internals.
+A platform host uses only the core's public hosting surface. The core grants no other package access to its internals. The testing package builds its stand-in mounts and native calls on the same public surface.
 
 A host **must**:
 

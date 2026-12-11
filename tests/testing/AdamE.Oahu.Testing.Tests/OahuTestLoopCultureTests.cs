@@ -71,6 +71,8 @@ public sealed class OahuTestLoopCultureTests
     [Theory]
     [InlineData("Finish")]
     [InlineData("RunPosted")]
+    [InlineData("RunAsNativeCall")]
+    [InlineData("Mount")]
     public void A_finished_test_loop_says_it_is_over_in_a_message_that_reads_under_an_unreadable_UI_culture(
         string call) =>
         OnItsOwnThread(() =>
@@ -83,10 +85,21 @@ public sealed class OahuTestLoopCultureTests
             {
                 try
                 {
-                    if (call == "Finish")
-                        test.Finish();
-                    else
-                        test.RunPosted();
+                    switch (call)
+                    {
+                        case "Finish":
+                            test.Finish();
+                            break;
+                        case "RunPosted":
+                            test.RunPosted();
+                            break;
+                        case "RunAsNativeCall":
+                            test.RunAsNativeCall(() => { });
+                            break;
+                        default:
+                            test.Mount<IChild>(new Child());
+                            break;
+                    }
                 }
                 catch (ObjectDisposedException over)
                 {
@@ -100,6 +113,96 @@ public sealed class OahuTestLoopCultureTests
                 "The test loop is over. Posted work threw, a run timed out, a run threw this loop's first-fault " +
                 "diagnostic, or the loop was finished or disposed.",
                 message);
+        });
+
+    [Theory]
+    [InlineData("RunAsNativeCall", "action")]
+    [InlineData("Mount", "viewModel")]
+    public void A_null_argument_to_a_native_call_or_a_mount_throws_ArgumentNullException_when_the_UI_culture_name_cannot_be_read(
+        string call, string parameter) =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+
+            var thrown = Under(UICulture, () =>
+            {
+                if (call == "RunAsNativeCall")
+                    test.RunAsNativeCall(null!);
+                else
+                    test.Mount<IChild>(null!);
+            });
+
+            var refused = Assert.IsType<ArgumentNullException>(thrown);
+            Assert.Equal(parameter, refused.ParamName);
+            var runtimes = Assert.IsType<ArgumentNullException>(
+                Record.Exception(() => ArgumentNullException.ThrowIfNull((object?)null, parameter)));
+            Assert.Equal(runtimes.Message, refused.Message);
+            test.Finish();
+        });
+
+    // The refusal is the test loop's own, made before anything reaches the core.
+    [Theory]
+    [InlineData("RunAsNativeCall", "A native call")]
+    [InlineData("Mount", "Mount")]
+    public void A_native_call_or_a_mount_on_another_thread_is_refused_in_a_message_that_reads_under_an_unreadable_UI_culture(
+        string call, string what) =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+
+            string? message = null;
+            Exception? thrown = null;
+            OnItsOwnThread(() => thrown = Under(UICulture, () =>
+            {
+                try
+                {
+                    if (call == "RunAsNativeCall")
+                        test.RunAsNativeCall(() => { });
+                    else
+                        test.Mount<IChild>(new Child());
+                }
+                catch (InvalidOperationException refused)
+                {
+                    message = refused.Message;
+                    throw;
+                }
+            }));
+
+            Assert.IsType<InvalidOperationException>(thrown);
+            Assert.Equal(what + " must be called on the thread that created the test loop.", message);
+            test.Finish();
+        });
+
+    // The count of open mounts is written with no culture.
+    [Theory]
+    [InlineData(UICulture)]
+    [InlineData(Culture)]
+    public void Finish_names_the_mounts_still_open_in_a_message_that_reads_under_an_unreadable_culture(string culture) =>
+        OnItsOwnThread(() =>
+        {
+            var test = new OahuTestLoop();
+            var mounts = new[] { test.Mount<IChild>(new Child()), test.Mount<IChild>(new Child()) };
+
+            string? message = null;
+            var thrown = Under(culture, () =>
+            {
+                try
+                {
+                    test.Finish();
+                }
+                catch (InvalidOperationException open)
+                {
+                    message = open.Message;
+                    throw;
+                }
+            });
+
+            Assert.IsType<InvalidOperationException>(thrown);
+            Assert.Equal(
+                "The test loop finished with 2 mount(s) still open, of contract(s) ChildViewModel, ChildViewModel: " +
+                "nothing requested their close. A view model closes the child mounts it holds.",
+                message);
+            Array.ForEach(mounts, mount => mount.Dispose());
         });
 
     // The runtime makes the exception for a task cancelled without one, with a message from its own text.
