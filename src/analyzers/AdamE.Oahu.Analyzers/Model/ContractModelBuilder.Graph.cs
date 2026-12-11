@@ -396,18 +396,13 @@ internal sealed partial class ContractModelBuilder
         var assemblies = new Dictionary<INamedTypeSymbol, string>(SymbolEqualityComparer.Default);
         foreach (var alike in records.GroupBy(Name, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
         {
-            var labels = alike.Select(record => (Record: record, Label: alike.Count(other =>
-                    other.ContainingAssembly.Name == record.ContainingAssembly.Name) > 1
-                ? Identity(record.ContainingAssembly.Identity)
-                : Quoted(record.ContainingAssembly.Name))).ToArray();
-
-            // Labels as written are compared, and should two be alike, every record of the group is named with its
-            // assembly's identity, which two assemblies never share. With names quoted, none are: a name unquoted has no
-            // comma, which an identity always has, and of two names alike, each is named with its identity already.
-            if (labels.Select(label => label.Label).Distinct(StringComparer.Ordinal).Count() < labels.Length)
-                labels = alike.Select(record => (record, Identity(record.ContainingAssembly.Identity))).ToArray();
-            foreach (var (record, label) in labels)
-                assemblies.Add(record, label);
+            // No two match: unquoted names have no comma, identities always do, and quoted names start with a quote.
+            foreach (var record in alike)
+            {
+                assemblies.Add(record, alike.Count(other => other.ContainingAssembly.Name == record.ContainingAssembly.Name) > 1
+                    ? Identity(record.ContainingAssembly.Identity)
+                    : Quoted(record.ContainingAssembly.Name));
+            }
         }
 
         // A record's assembly is set off by commas, and the comma or full stop after a step closes it.
