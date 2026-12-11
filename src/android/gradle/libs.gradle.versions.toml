@@ -21,6 +21,7 @@ compose-foundation = { module = "androidx.compose.foundation:foundation", versio
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "compose" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "compose" }
 lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version = "2.11.0" }
+savedstate-compose = { module = "androidx.savedstate:savedstate-compose", version = "1.3.2" }
 activity = { module = "androidx.activity:activity", version = "1.13.0" }
 robolectric = { module = "org.robolectric:robolectric", version = "4.17" }
 espresso-core = { module = "androidx.test.espresso:espresso-core", version = "3.7.0" }
