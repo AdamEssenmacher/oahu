@@ -101,10 +101,10 @@ public struct OahuReader: ~Copyable {
     //   throws with a list still open      sets the mark                 sets the mark, back to its depth
     //   left on another reader             outside the checks            sets the mark, throws `.unfinishedList`
     //
-    // A thrown error goes on in every case, even when the mark is set, so the first cause is reported; a codec that catches it and
-    // goes on finds the level as it was, or the mark, which `ensureEnd` reports. A list item or batch row that
-    // returns must also have read a byte, or the process stops, but only when the mark is not set: a misuse is
-    // reported, not stopped on. A nullable value or record may read nothing.
+    // A thrown error goes on in every case, even when the mark is set, so the first cause is reported; a codec that
+    // catches it and goes on finds the level as it was, or the mark, which `ensureEnd` reports. A list item or batch
+    // row that returns must also have read a byte, or the process stops, but only when the mark is not set: a misuse
+    // is reported, not stopped on. A nullable value or record may read nothing.
     //
     // So no cursor outlives the scope it was opened in, and `openLists + depth` names one open cursor. Until the mark
     // is set, the open scopes and cursor lists form a stack whose height is `openLists + depth`: each opens on top; a
