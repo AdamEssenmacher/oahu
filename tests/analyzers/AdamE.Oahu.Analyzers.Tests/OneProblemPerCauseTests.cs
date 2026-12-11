@@ -967,6 +967,25 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: Oahu's generator cannot resolve its base.", text, StringComparison.Ordinal);
     }
 
+    private const string ContractWithACircularBase = Head +
+        "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+        "public abstract record Shape { public record A : B; public record B : A; }";
+
+    // Nested types that derive from each other have bases the compiler binds, and its error is at each type's name, not
+    // in a base list. The union is left to it all the same. The source is one constant, so the sweeps read it.
+    [Fact]
+    public async Task Nested_types_that_derive_from_each_other_are_the_compiler_s_error_at_their_names()
+    {
+        var compilation = Compile(ContractWithACircularBase);
+
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Equal(["CS0146", "CS0146"], errors.Select(error => error.Id));
+        Assert.Equal(["A", "B"], errors.Select(error => ContractWithACircularBase.Substring(error.Location.SourceSpan.Start, error.Location.SourceSpan.Length)));
+        Assert.Empty(await Diagnostics(compilation));
+        var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
+    }
+
     // A union with no case beside a nested type whose base binds is reported as main reports it, with no type named:
     // the analyzer sees the same as the generator.
     [Fact]

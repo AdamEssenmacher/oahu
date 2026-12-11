@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -290,8 +291,8 @@ public sealed class NoExporterTests
                             Assert.Equal(TypeKind.Error, nested.BaseType!.TypeKind);
                             var sites = BaseErrorSites(run.Input, nested, cancellation).ToArray();
                             Assert.True(compilerErrors.Any(error => sites.Any(site =>
-                                    site.SyntaxTree == error.Location.SourceTree && site.Span.Contains(error.Location.SourceSpan))),
-                                $"No compiler error at a base or alias of {nested.ToDisplayString()}.\n" +
+                                    site.Tree == error.Location.SourceTree && site.Span.Contains(error.Location.SourceSpan))),
+                                $"No compiler error at the name, a base or an alias of {nested.ToDisplayString()}.\n" +
                                 $"Compiler errors:\n{Generated.Lines(compilerErrors)}\nThe source:\n{held}");
                         }
 
@@ -328,15 +329,17 @@ public sealed class NoExporterTests
         Assert.True(unbound >= 1, found);
     }
 
-    // An unresolved base can be reported at the use or at the target of a using alias in the base list.
-    private static IEnumerable<SyntaxNode> BaseErrorSites(Compilation compilation, INamedTypeSymbol nested, CancellationToken cancellation)
+    // An unresolved base can be reported at the use or at the target of a using alias in the base list. A base that
+    // binds and is an error only for deriving from the type itself is reported at the type's name.
+    private static IEnumerable<(SyntaxTree Tree, TextSpan Span)> BaseErrorSites(Compilation compilation, INamedTypeSymbol nested, CancellationToken cancellation)
     {
         foreach (var reference in nested.DeclaringSyntaxReferences)
         {
-            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases })
+            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases } declaration)
                 continue;
 
-            yield return bases;
+            yield return (declaration.SyntaxTree, declaration.Identifier.Span);
+            yield return (bases.SyntaxTree, bases.Span);
             var model = compilation.GetSemanticModel(bases.SyntaxTree);
             foreach (var name in bases.DescendantNodes().OfType<IdentifierNameSyntax>())
             {
@@ -353,7 +356,7 @@ public sealed class NoExporterTests
                 }
 
                 if (alias?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellation) is UsingDirectiveSyntax directive)
-                    yield return directive.NamespaceOrType;
+                    yield return (directive.SyntaxTree, directive.NamespaceOrType.Span);
             }
         }
     }
