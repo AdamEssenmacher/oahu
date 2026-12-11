@@ -197,12 +197,14 @@ private enum Codec: CaseIterable, Sendable {
 }
 
 // The codecs recurse on the call stack. Measured from the top of the thread's stack at entry to the 64th Node of
-// chain(64), the closure codec has used 349 KiB to write and 345 KiB to read unoptimized, and 173 KiB and 117 KiB
-// optimized; the inline codec 141 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
-// default stack of a secondary thread on Apple platforms, holds either codec in either direction and build with
-// more than the reader's and writer's 64 KiB reserve left, so the tests of the deepest Node run on a thread asked
-// for that size and check what they found on the test's own thread. A Thread reports 12 KiB more than it asked for,
-// 524 KiB here.
+// chain(64), the closure codec has used 429 KiB to write and 345 KiB to read unoptimized, and 177 KiB and 117 KiB
+// optimized; the inline codec 150 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. At the 64th Wrapped
+// record of wrappedChain(64), the closure codec has used 629 KiB and 474 KiB unoptimized, and 274 KiB and 120 KiB
+// optimized; the inline codec 263 KiB and 187 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
+// default stack of a secondary thread on Apple platforms, holds each of them with more than the reader's and
+// writer's 64 KiB reserve left except the unoptimized closure codec of Wrapped, which the floor refuses. The tests
+// of the deepest values run on a thread asked for that size and check what they found on the test's own thread.
+// A Thread reports 12 KiB more than it asked for, 524 KiB here.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
@@ -242,6 +244,323 @@ private func chainStarts(_ levels: Int32) throws -> Set<Int> {
         starts.insert(try chainBytes(number).count - last.count)
     }
     return starts
+}
+
+/// A record that holds itself through eight lists, with a present nullable value around each list and around the
+/// child: the shape of issue 584.
+private struct Wrapped: Equatable {
+    let number: Int32
+    let children: Lists1
+}
+
+/// Nullable lists, outermost first: `Lists1` is `[Lists2]?`, down to `Lists8`, which is `[Wrapped?]?`.
+private typealias Lists1 = [Lists2]?
+private typealias Lists2 = [Lists3]?
+private typealias Lists3 = [Lists4]?
+private typealias Lists4 = [Lists5]?
+private typealias Lists5 = [Lists6]?
+private typealias Lists6 = [Lists7]?
+private typealias Lists7 = [Lists8]?
+private typealias Lists8 = [Wrapped?]?
+
+// A closure for each list and each nullable value.
+private func readWrapped(_ reader: inout OahuReader) throws(OahuFormatError) -> Wrapped {
+    try reader.nested { reader throws(OahuFormatError) in
+        Wrapped(number: try reader.readInt(), children: try readLists(&reader))
+    }
+}
+
+// The lists one inside another, written out because each level has its own type.
+private func readLists(_ reader: inout OahuReader) throws(OahuFormatError) -> Lists1 {
+    try reader.readNullable { reader throws(OahuFormatError) in
+        try reader.readList { reader throws(OahuFormatError) in
+            try reader.readNullable { reader throws(OahuFormatError) in
+                try reader.readList { reader throws(OahuFormatError) in
+                    try reader.readNullable { reader throws(OahuFormatError) in
+                        try reader.readList { reader throws(OahuFormatError) in
+                            try reader.readNullable { reader throws(OahuFormatError) in
+                                try reader.readList { reader throws(OahuFormatError) in
+                                    try reader.readNullable { reader throws(OahuFormatError) in
+                                        try reader.readList { reader throws(OahuFormatError) in
+                                            try reader.readNullable { reader throws(OahuFormatError) in
+                                                try reader.readList { reader throws(OahuFormatError) in
+                                                    try reader.readNullable { reader throws(OahuFormatError) in
+                                                        try reader.readList { reader throws(OahuFormatError) in
+                                                            try reader.readNullable { reader throws(OahuFormatError) in
+                                                                try reader.readList { reader throws(OahuFormatError) in
+                                                                    try reader.readNullable(readWrapped)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private func writeWrapped(_ writer: inout OahuWriter, _ node: Wrapped) throws(OahuWriteError) {
+    try writer.nested { writer throws(OahuWriteError) in
+        writer.writeInt(node.number)
+        try writer.writeNullable(node.children) { writer, lists throws(OahuWriteError) in
+            try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                    try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                        try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                            try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                                try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                                    try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                                        try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                                            try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                                                try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                                                    try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                                                        try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                                                            try writer.writeList(lists) { writer, lists throws(OahuWriteError) in
+                                                                try writer.writeNullable(lists) { writer, lists throws(OahuWriteError) in
+                                                                    try writer.writeList(lists) { writer, child throws(OahuWriteError) in
+                                                                        try writer.writeNullable(child, writeWrapped)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The same codec as a generated one writes it: presence bytes with readPresence and writePresence, and each
+// list's loop written out.
+private func readWrappedInline(_ reader: inout OahuReader) throws(OahuFormatError) -> Wrapped {
+    try reader.nested { reader throws(OahuFormatError) in
+        let number = try reader.readInt()
+        var value1: Lists1 = nil
+        if try reader.readPresence() {
+            var items1: [Lists2] = []
+            var list1 = try reader.readListCount()
+            items1.reserveCapacity(list1.count)
+            while reader.nextItem(&list1) {
+                var value2: Lists2 = nil
+                if try reader.readPresence() {
+                    var items2: [Lists3] = []
+                    var list2 = try reader.readListCount()
+                    items2.reserveCapacity(list2.count)
+                    while reader.nextItem(&list2) {
+                        var value3: Lists3 = nil
+                        if try reader.readPresence() {
+                            var items3: [Lists4] = []
+                            var list3 = try reader.readListCount()
+                            items3.reserveCapacity(list3.count)
+                            while reader.nextItem(&list3) {
+                                var value4: Lists4 = nil
+                                if try reader.readPresence() {
+                                    var items4: [Lists5] = []
+                                    var list4 = try reader.readListCount()
+                                    items4.reserveCapacity(list4.count)
+                                    while reader.nextItem(&list4) {
+                                        var value5: Lists5 = nil
+                                        if try reader.readPresence() {
+                                            var items5: [Lists6] = []
+                                            var list5 = try reader.readListCount()
+                                            items5.reserveCapacity(list5.count)
+                                            while reader.nextItem(&list5) {
+                                                var value6: Lists6 = nil
+                                                if try reader.readPresence() {
+                                                    var items6: [Lists7] = []
+                                                    var list6 = try reader.readListCount()
+                                                    items6.reserveCapacity(list6.count)
+                                                    while reader.nextItem(&list6) {
+                                                        var value7: Lists7 = nil
+                                                        if try reader.readPresence() {
+                                                            var items7: [Lists8] = []
+                                                            var list7 = try reader.readListCount()
+                                                            items7.reserveCapacity(list7.count)
+                                                            while reader.nextItem(&list7) {
+                                                                var value8: Lists8 = nil
+                                                                if try reader.readPresence() {
+                                                                    var items8: [Wrapped?] = []
+                                                                    var list8 = try reader.readListCount()
+                                                                    items8.reserveCapacity(list8.count)
+                                                                    while reader.nextItem(&list8) {
+                                                                        items8.append(try reader.readPresence() ? try readWrappedInline(&reader) : nil)
+                                                                    }
+                                                                    value8 = items8
+                                                                }
+                                                                items7.append(value8)
+                                                            }
+                                                            value7 = items7
+                                                        }
+                                                        items6.append(value7)
+                                                    }
+                                                    value6 = items6
+                                                }
+                                                items5.append(value6)
+                                            }
+                                            value5 = items5
+                                        }
+                                        items4.append(value5)
+                                    }
+                                    value4 = items4
+                                }
+                                items3.append(value4)
+                            }
+                            value3 = items3
+                        }
+                        items2.append(value3)
+                    }
+                    value2 = items2
+                }
+                items1.append(value2)
+            }
+            value1 = items1
+        }
+        return Wrapped(number: number, children: value1)
+    }
+}
+
+private func writeWrappedInline(_ writer: inout OahuWriter, _ node: Wrapped) throws(OahuWriteError) {
+    try writer.nested { writer throws(OahuWriteError) in
+        writer.writeInt(node.number)
+        writer.writePresence(node.children != nil)
+        if let items1 = node.children {
+            var list1 = try writer.writeListCount(items1)
+            while let value2 = writer.nextItem(&list1) {
+                writer.writePresence(value2 != nil)
+                if let items2 = value2 {
+                    var list2 = try writer.writeListCount(items2)
+                    while let value3 = writer.nextItem(&list2) {
+                        writer.writePresence(value3 != nil)
+                        if let items3 = value3 {
+                            var list3 = try writer.writeListCount(items3)
+                            while let value4 = writer.nextItem(&list3) {
+                                writer.writePresence(value4 != nil)
+                                if let items4 = value4 {
+                                    var list4 = try writer.writeListCount(items4)
+                                    while let value5 = writer.nextItem(&list4) {
+                                        writer.writePresence(value5 != nil)
+                                        if let items5 = value5 {
+                                            var list5 = try writer.writeListCount(items5)
+                                            while let value6 = writer.nextItem(&list5) {
+                                                writer.writePresence(value6 != nil)
+                                                if let items6 = value6 {
+                                                    var list6 = try writer.writeListCount(items6)
+                                                    while let value7 = writer.nextItem(&list6) {
+                                                        writer.writePresence(value7 != nil)
+                                                        if let items7 = value7 {
+                                                            var list7 = try writer.writeListCount(items7)
+                                                            while let value8 = writer.nextItem(&list7) {
+                                                                writer.writePresence(value8 != nil)
+                                                                if let items8 = value8 {
+                                                                    var list8 = try writer.writeListCount(items8)
+                                                                    while let child = writer.nextItem(&list8) {
+                                                                        writer.writePresence(child != nil)
+                                                                        if let child { try writeWrappedInline(&writer, child) }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `levels` Wrapped records, each the only child of the one before; the last has no lists.
+private func wrappedChain(_ levels: Int32) -> Wrapped {
+    var node = Wrapped(number: levels, children: nil)
+    for number in (1..<levels).reversed() {
+        node = Wrapped(number: number, children: [[[[[[[[node]]]]]]]])
+    }
+    return node
+}
+
+/// The bytes of wrappedChain(levels), built without recursion.
+private func wrappedChainBytes(_ levels: Int32) throws -> [UInt8] {
+    try OahuWriter.encode { writer throws(OahuWriteError) in
+        for number in 1...levels {
+            writer.writeInt(number)
+            guard number < levels else {
+                writer.writePresence(false)
+                break
+            }
+            for _ in 0..<8 {
+                writer.writePresence(true)
+                try writer.writeCount(1)
+            }
+            writer.writePresence(true)
+        }
+    }
+}
+
+/// Where each Wrapped record of wrappedChainBytes(levels) starts.
+private func wrappedChainStarts(_ levels: Int32) throws -> Set<Int> {
+    var starts: Set<Int> = []
+    for number in 1...levels {
+        // Record `number` ends wrappedChainBytes(number) as its number and an absent outer list.
+        let last = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeInt(number)
+            writer.writePresence(false)
+        }
+        starts.insert(try wrappedChainBytes(number).count - last.count)
+    }
+    return starts
+}
+
+private enum WrappedCodec: CaseIterable, Sendable {
+    /// A closure for each list and each nullable value.
+    case closures
+    /// Presence bytes and list loops written out, as a generated codec writes them.
+    case inline
+
+    func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Wrapped {
+        switch self {
+        case .closures: try readWrapped(&reader)
+        case .inline: try readWrappedInline(&reader)
+        }
+    }
+
+    func write(_ writer: inout OahuWriter, _ node: Wrapped) throws(OahuWriteError) {
+        switch self {
+        case .closures: try writeWrapped(&writer, node)
+        case .inline: try writeWrappedInline(&writer, node)
+        }
+    }
+
+    /// Whether 64 levels fit above the reserve on a thread asked for 512 KiB. The closure codec does not in an
+    /// unoptimized build, where it is refused instead: see the figures above `guaranteedStack`.
+    var fitsTheGuaranteedStack: Bool {
+        #if DEBUG
+        self == .inline
+        #else
+        true
+        #endif
+    }
 }
 
 // Holds chain(64) for a thread whose closure must not be the one to free it.
@@ -404,6 +723,45 @@ struct RecursionTests {
         }
         #expect(refusal == .tooDeep)
         #expect(throws: OahuWriteError.tooDeep) { try encoded.get() }
+    }
+
+    @Test(arguments: WrappedCodec.allCases)
+    private func writesTheDeepestWrappedRecordOnA512KiBStackOrRefusesIt(_ codec: WrappedCodec) throws {
+        let encoded = try onGuaranteedStack {
+            let node = wrappedChain(64)
+            return Result { () throws(OahuWriteError) in
+                try OahuWriter.encode { writer throws(OahuWriteError) in try codec.write(&writer, node) }
+            }
+        }
+        if codec.fitsTheGuaranteedStack {
+            #expect(try encoded.get() == (try wrappedChainBytes(64)))
+        } else {
+            #expect(throws: OahuWriteError.insufficientStack) { try encoded.get() }
+        }
+    }
+
+    @Test(arguments: WrappedCodec.allCases)
+    private func readsTheDeepestWrappedRecordOnA512KiBStackOrRejectsIt(_ codec: WrappedCodec) throws {
+        let bytes = try wrappedChainBytes(64)
+        let (outcome, remaining) = try onGuaranteedStack {
+            var reader = OahuReader(bytes)
+            let outcome = Result { () throws(OahuFormatError) in try codec.read(&reader) == wrappedChain(64) }
+            return (outcome, reader.remaining)
+        }
+        if codec.fitsTheGuaranteedStack {
+            #expect(try outcome.get())
+            #expect(remaining == 0)
+        } else {
+            guard case .failure(let error) = outcome else {
+                Issue.record("The closure codec read 64 levels on 512 KiB unoptimized; update fitsTheGuaranteedStack")
+                return
+            }
+            #expect(error.reason == .insufficientStack)
+            // Some records were read before the floor, and the reader stays at the start of the one it rejected.
+            #expect(error.offset > 0)
+            #expect(try wrappedChainStarts(64).contains(error.offset))
+            #expect(remaining == bytes.count - error.offset)
+        }
     }
 
     @Test func aRecordWithOneListReachesTheLimitOnTheTestsOwnStack() throws {

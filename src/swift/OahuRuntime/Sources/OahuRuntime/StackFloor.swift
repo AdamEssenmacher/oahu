@@ -1,10 +1,11 @@
 import Darwin
 
-/// The stack a thread must have left when a codec starts a record or union value. One level of the deepest contract
-/// value, a record holding itself through eight lists, takes at most about 5.5 KiB from one check to the next, in an
-/// unoptimized build of a codec that passes a closure for each list. The reserve holds more than ten such levels, for
-/// the reads and writes below the last record and for wider records, and still leaves that deepest value, 64 records
-/// deep, room on a 512 KiB thread in every build.
+/// The stack a thread must have left when a codec starts a record or union value. The widest level measured, of a
+/// record holding itself through eight nullable lists in an unoptimized build of a codec that passes a closure for each
+/// list and nullable value, takes about 10 KiB from one check to the next, so the reserve holds six such levels for the
+/// reads and writes below the last record. A codec that writes its lists' loops and presence bytes out, as generated
+/// codecs do, takes about 4 KiB a level of that record unoptimized, and 64 levels of it still have room on a 512 KiB
+/// thread in every build.
 let stackReserve = 64 << 10
 
 /// Where a thread's stack would leave less than `stackReserve`.
