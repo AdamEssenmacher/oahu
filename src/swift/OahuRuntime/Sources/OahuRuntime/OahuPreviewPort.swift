@@ -27,6 +27,12 @@ import Foundation
 /// lists and nullable values compare the same both ways, field by field. Occurrences are always delivered, and an
 /// empty batch is never sent, as in C#.
 ///
+/// The port learns a stream's kind from what it is given: a value from ``setState(_:_:)``, rows from
+/// ``setRows(_:_:writeRow:)``, and nothing for an events stream. So until a stream has a value or rows, the port
+/// cannot tell an events stream from a state: ``setState(_:_:)`` on a subscribed events stream is delivered as an
+/// occurrence, and ``emit(_:_:)`` on a state given no value, while it is not subscribed, is dropped. A generated
+/// preview handle calls each stream only by its kind, so neither can happen through one.
+///
 /// A fault the connection detects is reported here: the port keeps the first report in ``reportedFault`` and
 /// returns, and the connection then stops with `fatalError`, so the preview shows the message rather than going
 /// on without a value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that
