@@ -378,7 +378,7 @@ internal static class ExporterEmitter
     private static void RecordReader(Code code, ValueCode values, NamedTypeModel record)
     {
         var type = record.QualifiedName;
-        var storage = FieldStorage(code, values, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
+        var storage = FieldStorage(code, values, record.Name, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
         var method = ValueCode.ReaderName(record.Name);
         code.Line($"public static {type} {method}(ref {ValueCode.Reader} reader)");
         code.Open();
@@ -470,7 +470,7 @@ internal static class ExporterEmitter
         for (var index = 0; index < union.Cases.Length; index++)
         {
             var @case = union.Cases[index];
-            storage[index] = FieldStorage(code, values, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
+            storage[index] = FieldStorage(code, values, union.Name, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
         }
 
         code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union.Name)}(ref {ValueCode.Reader} reader)");
@@ -566,9 +566,12 @@ internal static class ExporterEmitter
     }
 
     // Keep a bounded number of ordinary constructor arguments on the stack. A contract record struct's layout
-    // can be wider than its wire fields suggest, so even one such argument can require separate storage.
+    // can be wider than its wire fields suggest, so even one such argument can require separate storage. The owner
+    // is the record, or the union of a case: the type whose reader the input can enter again while it reads these
+    // fields.
     private static string? FieldStorage(
-        Code code, ValueCode values, string name, string type, EquatableArray<FieldModel> fields, bool inlineResult = false)
+        Code code, ValueCode values, string owner, string name, string type, EquatableArray<FieldModel> fields,
+        bool inlineResult = false)
     {
         bool InlineRecord(ValueTypeModel field) =>
             field.Kind == ValueKind.Named && values.Named(field) is { Kind: NamedKind.Record, IsValueType: true };
@@ -582,8 +585,16 @@ internal static class ExporterEmitter
         if (!needsStorage)
             return null;
 
-        // A call-local box keeps the codec stateless. Name the tuple slots by position, so a field's name
-        // cannot conflict with another slot or a member of ValueTuple. The one-field case needs no tuple.
+        // Only an owner that can contain itself has its reader entered again while this method runs, once for each
+        // level the input nests. Its fields wait in a call-local box, which keeps that stack use bounded and the codec
+        // stateless. Any other owner's fields wait in this method's own frame, which is on the stack once at most
+        // and is gone before the caller reads its next field. That frame is never inlined into a caller's, which
+        // may be one the input repeats.
+        var reentered = CodecUsage.Reached(
+            fields.Select(field => field.Type), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal).Contains(owner);
+
+        // Name the tuple slots by position, so a field's name cannot conflict with another slot or a member of
+        // ValueTuple. The one-field case needs no tuple.
         string Slot(int i) => fields.Length == 1 ? "slots" : "slots.Field" + Number(i);
 
         var types = new List<string>();
@@ -599,9 +610,13 @@ internal static class ExporterEmitter
         }
 
         var slots = fields.Length == 1 ? types[0] : $"({string.Join(", ", types)})";
+        if (!reentered)
+            code.Line(NoInlining);
         code.Line($"private static void {name}(ref {ValueCode.Reader} reader, out {type} value)");
         code.Open();
-        code.Line($"ref {slots} slots = ref new global::System.Runtime.CompilerServices.StrongBox<{slots}>().Value;");
+        code.Line(reentered
+            ? $"ref {slots} slots = ref new global::System.Runtime.CompilerServices.StrongBox<{slots}>().Value;"
+            : $"{slots} slots = default!;");
         for (var i = 0; i < fields.Length; i++)
         {
             var field = fields[i].Type;

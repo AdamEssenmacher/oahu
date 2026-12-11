@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -159,13 +160,14 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0, named = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0, named = 0, unbound = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
             if (Contracts(run.Input).Count == 0)
                 run = Generated.Run(Usings + held);
 
+            Diagnostic[]? compilerErrors = null;
             var contracts = Contracts(run.Input);
             var readings = run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(ExporterGenerator.ReadingsStep, out var steps)
                 ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
@@ -264,15 +266,39 @@ public sealed class NoExporterTests
                 if (reading.Refused is not { } refused)
                     continue;
 
-                // The error counts the builder's problems as the builder gives them, and quotes the first of them.
+                // The error counts the builder's problems as the builder gives them, and quotes the first of them. A
+                // union's problem beside a nested type whose base the compiler cannot bind is the generator's alone:
+                // the analyzer sees the build, where that base is the compiler's error, and reports nothing of it. The
+                // compiler reports an error wherever it fails to bind a name, so the source has one: in the type's base
+                // list, or at an alias it names, however the alias is written.
                 var contract = Assert.Single(contracts, contract => contract.ToDisplayString() == reading.Contract);
                 var built = ContractModelBuilder.Build(contract, ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken).Problems;
                 counted++;
                 Assert.Equal(built.Length, refused.Count);
                 Assert.Equal(Math.Min(refused.Count, NoExporter.Quoted), refused.Problems.Length);
-                foreach (var problem in refused.Problems)
+                foreach (var (problem, index) in refused.Problems.Select((problem, index) => (problem, index)))
                 {
                     quoted++;
+                    if (!built[index].Unbound.IsEmpty)
+                    {
+                        unbound++;
+                        Assert.DoesNotContain(reported, diagnostic => Quotes(problem, diagnostic));
+                        var cancellation = TestContext.Current.CancellationToken;
+                        compilerErrors ??= run.Input.GetDiagnostics(cancellation)
+                            .Where(error => error.Severity == DiagnosticSeverity.Error && error.Location.IsInSource).ToArray();
+                        foreach (var nested in built[index].Unbound)
+                        {
+                            Assert.Equal(TypeKind.Error, nested.BaseType!.TypeKind);
+                            var sites = BaseErrorSites(run.Input, nested, cancellation).ToArray();
+                            Assert.True(compilerErrors.Any(error => sites.Any(site =>
+                                    site.Tree == error.Location.SourceTree && site.Span.Contains(error.Location.SourceSpan))),
+                                $"No compiler error at the name, a base or an alias of {nested.ToDisplayString()}.\n" +
+                                $"Compiler errors:\n{Generated.Lines(compilerErrors)}\nThe source:\n{held}");
+                        }
+
+                        continue;
+                    }
+
                     Assert.True(
                         reported.Any(diagnostic => Quotes(problem, diagnostic)),
                         $"The analyzer reports nothing that this quotes:\n{problem}\nIt reports:\n{Generated.Lines(reported)}\nThe source:\n{held}");
@@ -284,12 +310,14 @@ public sealed class NoExporterTests
             if (contracts.Count == 1 && readings[0].Refused is { } only)
             {
                 alone++;
-                Assert.True(reported.Length == only.Count, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
+                var generatorsAlone = ContractModelBuilder.Build(contracts.Single(), ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken)
+                    .Problems.Count(problem => !problem.Unbound.IsEmpty);
+                Assert.True(reported.Length == only.Count - generatorsAlone, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
             }
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors, {named} naming a type the generator could not find.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors, {named} naming a type the generator could not find, {unbound} the generator's alone, beside a base the compiler cannot bind.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
         Assert.True(counted >= 200, found);
@@ -298,6 +326,43 @@ public sealed class NoExporterTests
         Assert.True(clashing >= 30, found);
         Assert.True(left >= 3, found);
         Assert.True(named >= 50, found);
+        Assert.True(unbound >= 1, found);
+    }
+
+    // An unresolved base can be reported at the use or at the target of a using alias in the base list. A base that
+    // binds and is an error only for deriving from the type itself is reported at the type's name, in its first
+    // declaration, which may be a part with no base list.
+    private static IEnumerable<(SyntaxTree Tree, TextSpan Span)> BaseErrorSites(Compilation compilation, INamedTypeSymbol nested, CancellationToken cancellation)
+    {
+        foreach (var reference in nested.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax declaration)
+                continue;
+
+            yield return (declaration.SyntaxTree, declaration.Identifier.Span);
+            if (declaration.BaseList is not { } bases)
+                continue;
+
+            yield return (bases.SyntaxTree, bases.Span);
+            var model = compilation.GetSemanticModel(bases.SyntaxTree);
+            foreach (var name in bases.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name ||
+                    name.Parent is AliasQualifiedNameSyntax aliased && aliased.Name == name)
+                    continue;
+
+                // Roslyn may return no alias at the use when the target is unresolved. The alias is still in scope.
+                var alias = model.GetAliasInfo(name, cancellation);
+                if (alias is null && model.GetSymbolInfo(name, cancellation).Symbol is null or IErrorTypeSymbol)
+                {
+                    alias = model.GetImportScopes(name.SpanStart, cancellation).SelectMany(scope => scope.Aliases)
+                        .FirstOrDefault(candidate => candidate.Name == name.Identifier.ValueText);
+                }
+
+                if (alias?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellation) is UsingDirectiveSyntax directive)
+                    yield return (directive.SyntaxTree, directive.NamespaceOrType.Span);
+            }
+        }
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,

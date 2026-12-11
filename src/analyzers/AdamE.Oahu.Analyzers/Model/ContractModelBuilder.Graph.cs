@@ -126,7 +126,7 @@ internal sealed partial class ContractModelBuilder
             {
                 var blocked = parts[type].Select(part =>
                     $"{part.Owner.Name}.{part.Fields.First(field => field.Type is { } held && !built.Contains(held)).Field.Name}");
-                Problem(ContractRules.Buildable, type,
+                UnionProblem(ContractRules.Buildable, type,
                     $"Union {type.Name} has no case that can be built: each holds a value that cannot be built, through " +
                     $"{string.Join(", ", blocked)}. No value of it could ever be sent. Add a case that ends it, or make a " +
                     "field on the way nullable or a list.");

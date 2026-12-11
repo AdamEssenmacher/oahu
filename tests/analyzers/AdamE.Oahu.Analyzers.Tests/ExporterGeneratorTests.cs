@@ -241,6 +241,158 @@ public sealed class ExporterGeneratorTests
         Assert.Equal(needsFrame, destinationReader.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
     }
 
+    // Records and cases whose readers keep their fields aside: those of a type that cannot contain itself, and those
+    // of one that can, directly, through another record, a nullable field, a list, its own case or another union's,
+    // as a record struct, as a keyed list's row, and with more than eight fields.
+    internal const string KeptFields = """
+        #nullable enable
+        namespace App.Screens
+        {
+            [global::AdamE.Oahu.OahuContract]
+            public interface IKeptFields
+            {
+                global::AdamE.Oahu.IOahuKeyedList<Line> Lines { get; }
+
+                void TakeRows(global::AdamE.Oahu.OahuList<Row> rows);
+                void TakeStructRows(global::AdamE.Oahu.OahuList<StructRow> rows);
+                void TakeLeaf(Leaf leaf);
+                void TakeNine(Nine nine);
+                void TakeNode(Node node);
+                void TakeOuter(Outer outer);
+                void TakeMaybe(MaybeA maybe);
+                void TakeShape(Shape shape);
+                void TakeHolder(Holder holder);
+                void TakeBranch(Branch branch);
+                void TakeWideNine(WideNine nine);
+                void TakeLine(Line line);
+                void TakeShared(global::Shared.SharedNode node);
+                void TakeSharedRows(global::AdamE.Oahu.OahuList<global::Shared.SharedRow> rows);
+            }
+
+            public readonly record struct Point(int X, int Y);
+
+            public sealed record Row(string Key, Point At, Point? Was);
+
+            public readonly record struct StructRow(string Key, Point At, global::AdamE.Oahu.OahuList<int> Tags);
+
+            public abstract record Leaf
+            {
+                public sealed record Dot(Point? At) : Leaf;
+            }
+
+            public sealed record Nine(
+                string A, int B, long C, double D, string? E, int? F, global::AdamE.Oahu.OahuList<int> G, int H, string I);
+
+            public sealed record Node(Point At, global::AdamE.Oahu.OahuList<Node> Kids);
+
+            public sealed record Outer(Point At, Inner In);
+
+            public sealed record Inner(global::AdamE.Oahu.OahuList<Outer> Back);
+
+            public sealed record MaybeA(Point At, MaybeB? B);
+
+            public sealed record MaybeB(MaybeA? A);
+
+            public abstract record Shape
+            {
+                public sealed record Group(Point At, global::AdamE.Oahu.OahuList<Shape> Items) : Shape;
+                public sealed record Empty : Shape;
+            }
+
+            public sealed record Holder(Point At, Tree Tree);
+
+            public abstract record Tree
+            {
+                public sealed record Fork(Holder Left) : Tree;
+                public sealed record Tip : Tree;
+            }
+
+            public readonly record struct Branch(Point At, Twig Twig);
+
+            public abstract record Twig
+            {
+                public sealed record More(global::AdamE.Oahu.OahuList<Branch> Items) : Twig;
+                public sealed record None : Twig;
+            }
+
+            public sealed record WideNine(
+                string A, int B, long C, double D, string? E, int? F, global::AdamE.Oahu.OahuList<WideNine> G, int H, string I);
+
+            public sealed record Line(string Key, Point At, global::AdamE.Oahu.OahuList<Line> Replies) : global::AdamE.Oahu.IOahuKeyed;
+        }
+        """;
+
+    // Values the contract above takes from another assembly, or from its own.
+    internal const string KeptSharedFields = """
+        #nullable enable
+        namespace Shared
+        {
+            public readonly record struct SharedPoint(int X, int Y);
+
+            public sealed record SharedNode(SharedPoint At, global::AdamE.Oahu.OahuList<SharedNode> Kids);
+
+            public sealed record SharedRow(string Key, SharedPoint At);
+        }
+        """;
+
+    // Only a type that can contain itself keeps its fields in a box on the heap while they are read. Any other keeps
+    // them in a frame of its own, which is never inlined.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_fields_of_a_type_that_can_contain_itself_are_kept_on_the_heap(bool referenced)
+    {
+        Generated run;
+        if (referenced)
+        {
+            using var image = new MemoryStream();
+            var shared = GeneratorCompilations.Compile(KeptSharedFields).WithAssemblyName("Shared");
+            Assert.True(shared.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+            run = Generated.Run(
+                GeneratorCompilations.Create(KeptFields).AddReferences(MetadataReference.CreateFromImage(image.ToArray())));
+        }
+        else
+        {
+            run = Generated.Run(KeptFields, KeptSharedFields);
+        }
+
+        run.AssertCompilesClean();
+        var codec = run.Output.GetTypeByMetadataName("App.Screens.KeptFieldsExporter+Codec")!;
+        (string Method, bool OnTheHeap)[] expected =
+        [
+            ("Fields_Row", false),
+            ("Fields_StructRow", false),
+            ("CaseFields_Leaf_0", false),
+            ("Fields_Nine", false),
+            ("Fields_SharedRow", false),
+            ("Fields_Node", true),
+            ("Fields_Outer", true),
+            ("Fields_MaybeA", true),
+            ("CaseFields_Shape_0", true),
+            ("Fields_Holder", true),
+            ("Fields_Branch", true),
+            ("Fields_WideNine", true),
+            ("Fields_Line", true),
+            ("Fields_SharedNode", true),
+        ];
+        Assert.Equal(
+            expected.Select(method => method.Method).Order(StringComparer.Ordinal),
+            codec.GetMembers().OfType<IMethodSymbol>().Select(method => method.Name)
+                .Where(name => name.StartsWith("Fields_", StringComparison.Ordinal) || name.StartsWith("CaseFields_", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal));
+        foreach (var (name, onTheHeap) in expected)
+        {
+            var method = Assert.Single(codec.GetMembers(name).OfType<IMethodSymbol>());
+            var text = method.DeclaringSyntaxReferences.Single().GetSyntax(TestContext.Current.CancellationToken).ToString();
+            Assert.True(
+                onTheHeap == text.Contains("new global::System.Runtime.CompilerServices.StrongBox<", StringComparison.Ordinal),
+                $"{name} keeps its fields {(onTheHeap ? "on the stack" : "on the heap")}.");
+            Assert.True(
+                onTheHeap != method.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining),
+                $"{name} {(onTheHeap ? "is" : "is not")} kept out of its caller's frame.");
+        }
+    }
+
     // Types of the app's own with the names generated code would otherwise reach for.
     internal const string NamesOfTheApps = """
         namespace App.Screens

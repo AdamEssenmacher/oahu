@@ -172,8 +172,9 @@ public sealed class OtherGeneratorTests
 
     // A union's nested record whose base another generator writes may be a case: an alias of the union, as here. The
     // generator cannot know it, and writes no case for it: the union's known cases never end it, and the generator says
-    // so, though the analyzer, which sees the alias, does not. A known case that ends the union is enough on its own, and
-    // the alias in source is the union, whose exporter writes each case.
+    // so, naming the record whose base it could not read and where a base that names the union is seen, though the
+    // analyzer, which sees the alias, says nothing. A known case that ends the union is enough on its own, and the alias
+    // in source is the union, whose exporter writes each case.
     [Theory]
     [InlineData("public sealed record End(int N) : RootAlias(N);", true, false)]
     [InlineData("public sealed record End(int N) : Shape(N);", true, true)]
@@ -198,13 +199,47 @@ public sealed class OtherGeneratorTests
         if (!exported)
         {
             Assert.Empty(oahu.GeneratedSources);
-            Assert.Contains("Problem: OAHU034 on record App.Shape ",
-                Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains("Problem: OAHU034 on record App.Shape ", text, StringComparison.Ordinal);
+            Assert.Contains(" Shape.End, which derives from RootAlias, is not read as a case: Oahu's generator cannot resolve its base. A nested " +
+                "record is a case once its base names the union in source or in a generator's post-initialization output, which " +
+                "Oahu's generator sees.", text, StringComparison.Ordinal);
             return;
         }
 
         Assert.Empty(diagnostics);
         Assert.Equal([0x01, 0x02], Written(output, "App.ScreenExporter", "WriteShape", "App.Shape+End", 1));
+    }
+
+    // A union whose only nested record that could be a case derives from a type another generator writes gets no
+    // exporter: the generator cannot tell whether that type is the union. It says so, naming the record. The analyzer
+    // sees the build: where the type is an alias of the union, the record is a case, and it reports nothing; where it is
+    // another record, the union has no case there either, and it reports that, as it did.
+    [Theory]
+    [InlineData("public sealed record End(int N) : RootAlias(N);", "global using RootAlias = App.Shape;", "OAHU030", "End", "RootAlias", "")]
+    [InlineData("public sealed record Helper(int N) : GeneratedBase<int>(N);", "namespace App; public abstract record GeneratedBase<T>(T N);", "OAHU030", "Helper", "GeneratedBase<int>", "OAHU030")]
+    [InlineData("public sealed record Loop(int N, Shape Inner) : Shape(N);\n    public sealed record Helper(int N) : GeneratedBase<int>(N);",
+        "namespace App; public abstract record GeneratedBase<T>(T N);", "OAHU034", "Helper", "GeneratedBase<int>", "OAHU034")]
+    public async Task A_union_whose_only_possible_case_derives_from_a_type_another_generator_writes_is_said_to_rest_on_it(
+        string nested, string other, string rule, string record, string @base, string analyzer)
+    {
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\n" +
+            "public abstract record Shape(int N)\n{\n    " + nested + "\n}";
+        var input = GeneratorCompilations.Create(contract);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(other).AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
+        driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+
+        Assert.Empty(driver.GetRunResult().Results[0].GeneratedSources);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(analyzer.Length == 0 ? [] : [analyzer],
+            (await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(error => error.Id));
+        var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains($" Problem: {rule} on record App.Shape at ", text, StringComparison.Ordinal);
+        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: Oahu's generator cannot resolve its base. A nested " +
+            "record is a case once its base names the union in source or in a generator's post-initialization output, which Oahu's " +
+            "generator sees.", text, StringComparison.Ordinal);
     }
 
     // A record a case holds is no case, whatever its base: when another generator writes an interface it implements,
