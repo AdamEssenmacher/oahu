@@ -233,7 +233,7 @@ public sealed partial class ContractModelTests
 
         var problem = ContractSignature.Parse(Sample.Remove(index, from.Length).Insert(index, to)).Problem!;
 
-        var otherVersion = what is "another version" or "a version with a zero before it";
+        var otherVersion = what is "another version";
         Assert.Equal(otherVersion, problem.IsOtherVersion);
         Assert.Equal(otherVersion, message.StartsWith(ContractSignature.OtherVersion, StringComparison.Ordinal));
         Assert.True(otherVersion || line != 1 || message.StartsWith("At column ", StringComparison.Ordinal), $"{what}: {message}");

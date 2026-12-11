@@ -138,6 +138,15 @@ internal static partial class ContractSignature
             var version = Digits();
             if (version.Length == 0)
                 Fail(starts);
+
+            // A version is written as a number is, without a 0 before it: one that has one is no version, and is not
+            // another version than this.
+            if (version.Length > 1 && version[0] == '0')
+            {
+                _at -= version.Length;
+                Fail(starts);
+            }
+
             if (version != Version.ToString(CultureInfo.InvariantCulture))
             {
                 Refuse(0, $"{OtherVersion}{version}, and this reads version " +
