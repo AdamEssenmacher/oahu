@@ -99,12 +99,13 @@ public sealed class ContractAnalyzerTests
     }
 
     [Fact]
-    public async Task Exporter_lookup_matches_the_closed_runtime_type_of_generic_models()
+    public async Task Exporter_lookup_matches_closed_generic_models_and_leaves_open_ones_to_run_time()
     {
         var compilation = Compiled("""
             using AdamE.Oahu.Hosting;
             [assembly: Factory]
             public class Screen<T, U> { }
+            public class Outer<T> { public class Inner { } }
             public sealed class Factory : OahuExporterRegistrationAttribute<Screen<object, int[]>>
             {
                 public override OahuExporter CreateExporter(Screen<object, int[]> model) => throw new System.NotImplementedException();
@@ -112,162 +113,25 @@ public sealed class ContractAnalyzerTests
             public class Host
             {
                 public void Test<T>(Screen<T, int[]> open, Screen<dynamic, int[]> alias, Screen<object, T[]> openArray,
-                    Screen<string, T[]> incompatible, Screen<string, int[]> closed, Screen<T, T[]> repeated)
+                    Screen<string, T[]> unknown, Screen<string, int[]> closed, Screen<object, int[]> registered,
+                    Outer<T>.Inner nested, Outer<int>.Inner closedNested)
                 {
                     _ = OahuExporter.Create(open);
                     _ = OahuExporter.Create(alias);
                     _ = OahuExporter.Create(openArray);
-                    _ = OahuExporter.Create(incompatible);
+                    _ = OahuExporter.Create(unknown);
                     _ = OahuExporter.Create(closed);
-                    _ = OahuExporter.Create(repeated);
+                    _ = OahuExporter.Create(registered);
+                    _ = OahuExporter.Create(nested);
+                    _ = OahuExporter.Create(closedNested);
                 }
             }
             """).AddReferences(MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Linq.Expressions.dll")));
-        await AssertLookupWarnings(compilation, "Create(incompatible)", "Create(closed)", "Create(repeated)");
+        await AssertLookupWarnings(compilation, "Create(closed)", "Create(closedNested)");
     }
 
     [Fact]
-    public async Task Exporter_lookup_checks_the_constraints_of_the_forwarding_method()
-    {
-        var compilation = Compiled("""
-            using System;
-            using System.IO;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Model<T, U> { }
-            public class Factory : OahuExporterRegistrationAttribute<Model<string, int>>
-            {
-                public override OahuExporter CreateExporter(Model<string, int> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter StreamOnly<T>(Model<T, int> model) where T : Stream => OahuExporter.Create(model);
-                public OahuExporter Comparable<T>(Model<T, int> model) where T : IComparable<T> => OahuExporter.Create(model);
-                public OahuExporter CrossParameter<T, U>(Model<T, U> model) where T : IComparable<U> => OahuExporter.Create(model);
-                public OahuExporter Unknown<U, T>(Model<T, int> model) where T : IComparable<U> => OahuExporter.Create(model);
-                public OahuExporter Constructible<T>(Model<T, int> model) where T : new() => OahuExporter.Create(model);
-                public OahuExporter Boxed<T>(Model<string, T> model) where T : IComparable => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "StreamOnly<T>", "CrossParameter<T, U>", "Constructible<T>");
-    }
-
-    [Theory]
-    [InlineData("int", true)]
-    [InlineData("List<string>", false)]
-    [InlineData("IEnumerable<string>", false)]
-    [InlineData("string[]", false)]
-    public async Task Exporter_lookup_checks_the_interface_of_an_open_constraint(string registered, bool warns)
-    {
-        var compilation = Compiled($$"""
-            using System.Collections.Generic;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Model<T> { }
-            public class Factory : OahuExporterRegistrationAttribute<Model<{{registered}}>>
-            {
-                public override OahuExporter CreateExporter(Model<{{registered}}> model) => throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Forward<T, U>(Model<T> model) where T : IEnumerable<U> => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>"] : []);
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_checks_known_arguments_of_an_open_constraint()
-    {
-        var compilation = Compiled("""
-            using System.Collections.Generic;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Model<T> { }
-            public interface IView<in TKey, out TValue, TTag> { }
-            public class Table : Dictionary<string, List<int>>, IView<object, string, int> { }
-            public class Factory : OahuExporterRegistrationAttribute<Model<Table>>
-            {
-                public override OahuExporter CreateExporter(Model<Table> model) => throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Match<T, U>(Model<T> m) where T : IDictionary<string, U> => OahuExporter.Create(m);
-                public OahuExporter WrongKey<T, U>(Model<T> m) where T : IDictionary<int, U> => OahuExporter.Create(m);
-                public OahuExporter Entries<T, U>(Model<T> m) where T : IEnumerable<KeyValuePair<string, U>> => OahuExporter.Create(m);
-                public OahuExporter WrongEntries<T, U>(Model<T> m) where T : IEnumerable<KeyValuePair<int, U>> => OahuExporter.Create(m);
-                public OahuExporter Variant<T, U>(Model<T> m) where T : IView<string, object, U> => OahuExporter.Create(m);
-                public OahuExporter WrongVariance<T, U>(Model<T> m) where T : IView<string, System.IO.Stream, U> => OahuExporter.Create(m);
-                public OahuExporter Base<T, U>(Model<T> m) where T : Dictionary<string, U> => OahuExporter.Create(m);
-                public OahuExporter WrongBase<T, U>(Model<T> m) where T : Dictionary<int, U> => OahuExporter.Create(m);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "WrongKey<T, U>", "WrongEntries<T, U>", "WrongVariance<T, U>", "WrongBase<T, U>");
-    }
-
-    [Theory]
-    [InlineData("List<string>", true)]
-    [InlineData("List<int>", false)]
-    public async Task Exporter_lookup_validates_type_parameters_bound_by_an_interface(string registered, bool warns)
-    {
-        var compilation = Compiled($$"""
-            using System.Collections.Generic;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Model<T> { }
-            public class Factory : OahuExporterRegistrationAttribute<Model<{{registered}}>>
-            {
-                public override OahuExporter CreateExporter(Model<{{registered}}> model) => throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Forward<T, U>(Model<T> m) where T : IList<U> where U : struct => OahuExporter.Create(m);
-                public OahuExporter NestedList<T, U>(Model<T> m) where T : IEnumerable<List<U>> => OahuExporter.Create(m);
-                public OahuExporter AnyElement<T, U>(Model<T> m) where T : IList<U> => OahuExporter.Create(m);
-            }
-            """);
-        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>", "NestedList<T, U>"] : ["NestedList<T, U>"]);
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_preserves_nested_types_in_variant_constraints()
-    {
-        var compilation = Compiled("""
-            using System.Collections.Generic;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Model<T> { }
-            public class Entries : List<string> { }
-            public interface IConsumer<in T> { }
-            public interface ISource<out T> { }
-            public interface ISlot<T> { }
-            public class DerivedList<T> : List<T> { }
-            public class Screen : List<Entries>, IComparer<object>, IConsumer<List<string>>, ISource<Entries[]>, ISlot<string>, ISlot<int>
-            {
-                public int Compare(object x, object y) => 0;
-            }
-            public class Factory : OahuExporterRegistrationAttribute<Model<Screen>>
-            {
-                public override OahuExporter CreateExporter(Model<Screen> model) => throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Derived<T, U>(Model<T> m) where T : IEnumerable<List<U>> => OahuExporter.Create(m);
-                public OahuExporter Nested<T, U>(Model<T> m) where T : IEnumerable<IEnumerable<U>> => OahuExporter.Create(m);
-                public OahuExporter WrongElement<T, U>(Model<T> m) where T : IEnumerable<Dictionary<int, U>> => OahuExporter.Create(m);
-                public OahuExporter DerivedInput<T, U>(Model<T> m) where T : IConsumer<DerivedList<U>> => OahuExporter.Create(m);
-                public OahuExporter Array<T, U>(Model<T> m) where T : ISource<List<U>[]> => OahuExporter.Create(m);
-                public OahuExporter WrongRank<T, U>(Model<T> m) where T : ISource<List<U>[,]> => OahuExporter.Create(m);
-                public OahuExporter EitherSlot<T, U>(Model<T> m) where T : ISlot<U> where U : struct => OahuExporter.Create(m);
-                public OahuExporter WrongInput<T, U>(Model<T> m) where T : IConsumer<Dictionary<int, U>> => OahuExporter.Create(m);
-                public OahuExporter WiderInput<T, U>(Model<T> m) where T : IComparer<List<U>> => OahuExporter.Create(m);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "WrongElement<T, U>", "WrongInput<T, U>", "WrongRank<T, U>");
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_matches_pointer_elements_in_generic_model_arguments()
+    public async Task Exporter_lookup_finds_type_parameters_in_pointer_and_function_pointer_arguments()
     {
         var compilation = Compiled("""
             using AdamE.Oahu.Hosting;
@@ -279,263 +143,16 @@ public sealed class ContractAnalyzerTests
             }
             public unsafe class Host
             {
-                public OahuExporter Forward<T>(Model<T*[]> model) where T : unmanaged => OahuExporter.Create(model);
-                public OahuExporter InvalidArgument<T>(Model<T[]> model) => OahuExporter.Create(model);
+                public OahuExporter Pointer<T>(Model<T*[]> model) where T : unmanaged => OahuExporter.Create(model);
+                public OahuExporter Parameter<T>(Model<delegate*<T, void>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Return<T>(Model<delegate*<T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Registered(Model<int*[]> model) => OahuExporter.Create(model);
                 public OahuExporter WrongElement(Model<long*[]> model) => OahuExporter.Create(model);
-                public OahuExporter WrongDepth<T>(Model<T**[]> model) where T : unmanaged => OahuExporter.Create(model);
+                public OahuExporter ClosedFunction(Model<delegate*<int, void>[]> model) => OahuExporter.Create(model);
             }
             """);
         await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
-            "InvalidArgument<T>", "WrongElement(", "WrongDepth<T>");
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_matches_the_runtime_shape_of_function_pointers()
-    {
-        var compilation = Compiled("""
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Box<T> { }
-            public unsafe class Factory : OahuExporterRegistrationAttribute<Box<delegate* unmanaged[Cdecl]<ref int, int>[]>>
-            {
-                public override OahuExporter CreateExporter(Box<delegate* unmanaged[Cdecl]<ref int, int>[]> model) => throw new System.NotImplementedException();
-            }
-            public unsafe class Host
-            {
-                public OahuExporter Forward<T>(Box<delegate* unmanaged[Cdecl]<ref T, T>[]> model) => OahuExporter.Create(model);
-                public OahuExporter RuntimeAlias<T>(Box<delegate* unmanaged[Stdcall]<out T, T>[]> model) => OahuExporter.Create(model);
-                public OahuExporter WrongReturn<T>(Box<delegate* unmanaged[Cdecl]<ref T, long>[]> model) => OahuExporter.Create(model);
-                public OahuExporter ByRefReturn<T>(Box<delegate* unmanaged[Cdecl]<ref T, ref T>[]> model) => OahuExporter.Create(model);
-                public OahuExporter ByValue<T>(Box<delegate* unmanaged[Cdecl]<T, T>[]> model) => OahuExporter.Create(model);
-                public OahuExporter Arity<T>(Box<delegate* unmanaged[Cdecl]<ref T, T, T>[]> model) => OahuExporter.Create(model);
-                public OahuExporter Managed<T>(Box<delegate*<ref T, T>[]> model) => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
-            "WrongReturn<T>", "ByRefReturn<T>", "ByValue<T>", "Arity<T>", "Managed<T>");
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_checks_CSharp_identity_in_function_pointer_constraints()
-    {
-        var compilation = Compiled("""
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public interface IHas<T, U> { }
-            public unsafe class Screen : IHas<delegate* unmanaged[Stdcall]<ref int, int>[], int> { }
-            public class Box<T, U> { }
-            public class Factory : OahuExporterRegistrationAttribute<Box<Screen, int>>
-            {
-                public override OahuExporter CreateExporter(Box<Screen, int> model) => throw new System.NotImplementedException();
-            }
-            public unsafe class Host
-            {
-                public OahuExporter ClosedMatch<T>(Box<T, int> model)
-                    where T : IHas<delegate* unmanaged[Stdcall]<ref int, int>[], int> => OahuExporter.Create(model);
-                public OahuExporter ClosedMismatch<T>(Box<T, int> model)
-                    where T : IHas<delegate* unmanaged[Cdecl]<ref int, int>[], int> => OahuExporter.Create(model);
-                public OahuExporter BoundMatch<T, U>(Box<T, U> model)
-                    where T : IHas<delegate* unmanaged[Stdcall]<ref U, U>[], int> => OahuExporter.Create(model);
-                public OahuExporter BoundMismatch<T, U>(Box<T, U> model)
-                    where T : IHas<delegate* unmanaged[Stdcall]<out U, U>[], int> => OahuExporter.Create(model);
-                public OahuExporter OpenMatch<T, U>(Box<T, int> model)
-                    where T : IHas<delegate* unmanaged[Stdcall]<ref U, U>[], U> => OahuExporter.Create(model);
-                public OahuExporter OpenMismatch<T, U>(Box<T, int> model)
-                    where T : IHas<delegate* unmanaged[Cdecl]<ref U, U>[], U> => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
-            "unmanaged[Cdecl]<ref int, int>", "unmanaged[Stdcall]<out U, U>", "unmanaged[Cdecl]<ref U, U>");
-    }
-
-    [Theory]
-    [InlineData("unmanaged[Stdcall]<int>", false)]
-    [InlineData("unmanaged[Stdcall]<long>", true)]
-    [InlineData("<int>", true)]
-    public async Task Exporter_lookup_uses_runtime_identity_for_repeated_arguments(string second, bool warns)
-    {
-        var compilation = Compiled($$"""
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Pair<T, U> { }
-            public unsafe class Factory : OahuExporterRegistrationAttribute<Pair<delegate* unmanaged[Cdecl]<int>[], delegate* {{second}}[]>>
-            {
-                public override OahuExporter CreateExporter(Pair<delegate* unmanaged[Cdecl]<int>[], delegate* {{second}}[]> model) =>
-                    throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Forward<T>(Pair<T, T> model) => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)), warns ? ["Forward<T>"] : []);
-    }
-
-    [Theory]
-    [InlineData("Uninitialized", true)]
-    [InlineData("Initialized", false)]
-    [InlineData("RequiredStruct", true)]
-    [InlineData("int", false)]
-    public async Task Exporter_lookup_checks_required_members_for_the_constructor_constraint(string registered, bool warns)
-    {
-        var compilation = Compiled($$"""
-            using System.Diagnostics.CodeAnalysis;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Box<T> { }
-            public class Base { public required int Value { get; init; } }
-            public class Uninitialized : Base { }
-            public class Initialized : Base { [SetsRequiredMembers] public Initialized() { Value = 1; } }
-            public struct RequiredStruct { public required int Value; }
-            public class Factory : OahuExporterRegistrationAttribute<Box<{{registered}}>>
-            {
-                public override OahuExporter CreateExporter(Box<{{registered}}> model) => throw new System.NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Forward<T>(Box<T> model) where T : new() => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, warns ? ["Forward<T>"] : []);
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_follows_bounds_on_parameters_outside_the_model()
-    {
-        var compilation = Compiled("""
-            using System;
-            using System.IO;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Box<T> { }
-            public class Factory : OahuExporterRegistrationAttribute<Box<string>>
-            {
-                public override OahuExporter CreateExporter(Box<string> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter StreamOnly<T, U>(Box<T> model) where T : U where U : Stream => OahuExporter.Create(model);
-                public OahuExporter Chained<T, U, V>(Box<T> model) where T : U where U : V where V : IDisposable => OahuExporter.Create(model);
-                public OahuExporter Compatible<T, U>(Box<T> model) where T : U where U : IComparable => OahuExporter.Create(model);
-                public OahuExporter ConstructibleBase<T, U>(Box<T> model) where T : U where U : new() => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "StreamOnly<T, U>", "Chained<T, U, V>");
-    }
-
-    [Theory]
-    [InlineData("object", false)]
-    [InlineData("ValueType", false)]
-    [InlineData("Enum", true)]
-    [InlineData("IComparable", true)]
-    public async Task Exporter_lookup_checks_nullable_boxing_for_a_type_parameter_bound(string bound, bool warns)
-    {
-        var compilation = Compiled($$"""
-            using System;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Pair<T, U> { }
-            public class Factory : OahuExporterRegistrationAttribute<Pair<DayOfWeek?, {{bound}}>>
-            {
-                public override OahuExporter CreateExporter(Pair<DayOfWeek?, {{bound}}> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Forward<T, U>(Pair<T, U> model) where T : U => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>"] : []);
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_checks_whether_the_type_parameter_allows_a_ref_struct()
-    {
-        var compilation = Compiled("""
-            using System;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Box<T> where T : allows ref struct { }
-            public class Factory : OahuExporterRegistrationAttribute<Box<Span<int>>>
-            {
-                public override OahuExporter CreateExporter(Box<Span<int>> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Ordinary<T>(Box<T> model) => OahuExporter.Create(model);
-                public OahuExporter AllowsRefStruct<T>(Box<T> model) where T : allows ref struct => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "Ordinary<T>");
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_checks_interface_constraints_on_ref_structs_without_boxing()
-    {
-        var compilation = Compiled("""
-            using System;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            [assembly: InterfaceFactory]
-            [assembly: ObjectFactory]
-            public interface IView<out T> { }
-            public interface IScreen : IView<string> { }
-            public ref struct Screen : IScreen { }
-            public class Box<T> where T : allows ref struct { }
-            public class Pair<T, U, V> where T : allows ref struct { }
-            public class Factory : OahuExporterRegistrationAttribute<Box<Screen>>
-            {
-                public override OahuExporter CreateExporter(Box<Screen> model) => throw new NotImplementedException();
-            }
-            public class InterfaceFactory : OahuExporterRegistrationAttribute<Pair<Screen, IView<object>, string>>
-            {
-                public override OahuExporter CreateExporter(Pair<Screen, IView<object>, string> model) => throw new NotImplementedException();
-            }
-            public class ObjectFactory : OahuExporterRegistrationAttribute<Pair<Screen, object, object>>
-            {
-                public override OahuExporter CreateExporter(Pair<Screen, object, object> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter Direct<T>(Box<T> model) where T : IScreen, allows ref struct => OahuExporter.Create(model);
-                public OahuExporter Variant<T>(Box<T> model) where T : IView<object>, allows ref struct => OahuExporter.Create(model);
-                public OahuExporter Unrelated<T>(Box<T> model) where T : IDisposable, allows ref struct => OahuExporter.Create(model);
-                public OahuExporter ViaParameter<T, U>(Pair<T, U, string> model) where T : U, allows ref struct => OahuExporter.Create(model);
-                public OahuExporter Boxing<T, U>(Pair<T, U, object> model) where T : U, allows ref struct => OahuExporter.Create(model);
-
-                public void CheckSpecializations()
-                {
-                    _ = Direct(new Box<Screen>());
-                    _ = Variant(new Box<Screen>());
-                    _ = ViaParameter(new Pair<Screen, IView<object>, string>());
-                }
-            }
-            """);
-        await AssertLookupWarnings(compilation, "Unrelated<T>", "Boxing<T, U>");
-    }
-
-    [Fact]
-    public async Task Exporter_lookup_checks_known_bounds_on_a_covariant_type_argument()
-    {
-        var compilation = Compiled("""
-            using System;
-            using System.Collections.Generic;
-            using System.IO;
-            using AdamE.Oahu.Hosting;
-            [assembly: Factory]
-            public class Box<T> { }
-            public class Factory : OahuExporterRegistrationAttribute<Box<List<string>>>
-            {
-                public override OahuExporter CreateExporter(Box<List<string>> model) => throw new NotImplementedException();
-            }
-            public class Host
-            {
-                public OahuExporter StreamOnly<T, U>(Box<T> model) where T : IEnumerable<U> where U : Stream => OahuExporter.Create(model);
-                public OahuExporter Chained<T, U, V>(Box<T> model) where T : IEnumerable<U> where U : V where V : IDisposable => OahuExporter.Create(model);
-                public OahuExporter Comparable<T, U>(Box<T> model) where T : IEnumerable<U> where U : IComparable => OahuExporter.Create(model);
-                public OahuExporter Constructible<T, U>(Box<T> model) where T : IEnumerable<U> where U : new() => OahuExporter.Create(model);
-            }
-            """);
-        await AssertLookupWarnings(compilation, "StreamOnly<T, U>", "Chained<T, U, V>");
+            "WrongElement(", "ClosedFunction(");
     }
 
     [Theory]
@@ -680,7 +297,7 @@ public sealed class ContractAnalyzerTests
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
             .Order(StringComparer.Ordinal);
-        var ids = new ContractAnalyzer().SupportedDiagnostics.Where(rule => rule.Category == "Contracts").Select(rule => rule.Id).ToArray();
+        var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).Where(id => id != "OAHU100").ToArray();
 
         Assert.Equal(rules, ids);
     }
