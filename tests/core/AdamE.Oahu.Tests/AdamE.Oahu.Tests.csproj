@@ -18,6 +18,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- The hosts' exception description, which every host project links, is tested here on plain .NET. -->
+        <Compile Include="..\..\..\src\hosts\OahuExceptionDescription.cs" Link="Hosting\OahuExceptionDescription.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\..\..\src\core\AdamE.Oahu\AdamE.Oahu.csproj" />
 
         <!-- The tests of a fault's real end start this app. It is built first and not referenced. -->

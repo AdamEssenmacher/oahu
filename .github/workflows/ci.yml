@@ -39,10 +39,13 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Build and run the wire conformance tests on the JVM
+      # The Compose library is a project of the same Gradle build and is configured too. Without an Android SDK in
+      # the environment, the runtime's tasks must still run: the Android Gradle plugin looks for the SDK only when a
+      # task that needs it is scheduled.
+      - name: Build and run the wire conformance tests on the JVM without an Android SDK
         id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
 
       - name: Verify the unchanged Android API check is up to date
         id: gradle-up-to-date
@@ -342,14 +345,30 @@ jobs:
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
       # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
-      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both.
+      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both. The
+      # SwiftUI library's package depends on the runtime's package by a relative path; on the build machine its tests
+      # run on macOS, and the simulator job runs them on iOS.
       - name: Test Swift runtime with the debug build
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime
 
+      # The app check shares the SwiftUI library's build directory, so that it builds only its own small target.
+      - name: Test the SwiftUI library with the debug build
+        id: swiftui-debug
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuSwiftUI --scratch-path "$RUNNER_TEMP/swiftui-debug"
+
+      - name: Check that an app linking both Swift libraries has one runtime
+        if: ${{ !cancelled() && steps.swiftui-debug.outcome == 'success' }}
+        run: swift run --package-path tests/swift/OneRuntime --scratch-path "$RUNNER_TEMP/swiftui-debug"
+
       - name: Test Swift runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+
+      - name: Test the SwiftUI library
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 
   swiftui:
     name: Test the SwiftUI library on a simulator
@@ -383,15 +402,16 @@ jobs:
           fi
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
-      # Only the SwiftUI library's tests: the Foundation runtime's run on the build machine in the macOS check. The
-      # summary must report at least one test, so a run that finds none fails.
+      # Only the SwiftUI library's tests: the Foundation runtime's run on the build machine in the macOS check. Xcode
+      # resolves the runtime's package from the relative path in the manifest. The summary must report at least one
+      # test, so a run that finds none fails.
       - name: Test the SwiftUI library
-        working-directory: src/swift/OahuRuntime
+        working-directory: src/swift/OahuSwiftUI
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -o pipefail
-          xcodebuild test -scheme OahuRuntime-Package -only-testing:OahuSwiftUITests \
+          xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests \
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
 
