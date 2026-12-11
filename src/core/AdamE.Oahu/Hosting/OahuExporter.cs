@@ -212,7 +212,9 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
-    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// While the provider's hash is being read, creation is refused and native calls to this exporter do nothing.
+    /// A native connection treats a subscribe that brings no current value as a fault, so a provider that subscribes
+    /// while its hash is read ends the app.
     /// A failed hash check keeps the exporter guarded until the enclosing delivery and pending edit checks finish.
     /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks editable identity before returning.
