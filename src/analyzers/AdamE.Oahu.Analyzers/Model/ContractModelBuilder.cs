@@ -123,6 +123,12 @@ internal sealed partial class ContractModelBuilder
     // is reported before that reason, as a field's is.
     private readonly List<ValueTypeModel> _decoded = [];
 
+    // The types refused as values, and the nullability attributes met on a required reference value, each with the
+    // value's type. A refused type is unknown as a whole, so an attribute on a value of one is not reported. A record's
+    // attributes are met before its fields' types are read, so they are reported once every value is read.
+    private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
+    private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message)> _nullabilityConflicts = [];
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
@@ -369,6 +375,9 @@ internal sealed partial class ContractModelBuilder
                 method.Parameters.Select(parameter => ((ISymbol)parameter, parameter.Type)),
             _ => Enumerable.Empty<(ISymbol, ITypeSymbol)>(),
         }));
+
+        foreach (var (type, symbol, message) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
+            Problem(ContractRules.NullableReferenceTypes, symbol, message);
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
@@ -628,9 +637,10 @@ internal sealed partial class ContractModelBuilder
     private static bool RequiredReference(ITypeSymbol type) =>
         type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.NotAnnotated;
 
-    private void ConflictingNullability(ISymbol symbol, string subject, string direction) =>
-        Problem(ContractRules.NullableReferenceTypes, symbol,
-            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.");
+    // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
+    private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>
+        _nullabilityConflicts.Add((type, symbol,
+            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute."));
 
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
@@ -732,9 +742,10 @@ internal sealed partial class ContractModelBuilder
                 CheckName(parameter, "Parameter");
 
             // A parameter refused for its modifier is unknown to the checks that read it: its nullability is not read.
+            // Nor is that of one whose type is refused, which is known once the type is read, below.
             if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
                 RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
-                ConflictingNullability(parameter, $"Parameter {method.Name}.{parameter.Name}", "accepts");
+                ConflictingNullability(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "accepts");
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
@@ -838,7 +849,9 @@ internal sealed partial class ContractModelBuilder
     {
         Meet(type, where);
         var value = ReadValue(type, where, unitAllowed, 0, out var named);
-        if (value is not null && named is not null)
+        if (value is null)
+            _refusedValues.Add(type);
+        else if (named is not null)
             _bindings.Add(value, new BoundValue(named, where, _unfound.Count));
         return value;
     }

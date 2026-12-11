@@ -395,7 +395,7 @@ internal sealed partial class ContractModelBuilder
             }
             else if (RequiredReference(input.Type))
             {
-                ConflictingNullability(input, $"Parameter {record.Name}.{input.Name}", "accepts");
+                ConflictingNullability(input, input.Type, $"Parameter {record.Name}.{input.Name}", "accepts");
             }
         }
 
@@ -476,7 +476,7 @@ internal sealed partial class ContractModelBuilder
         if (property.Name == "Key" && HoldsRowKey(record))
             return;
 
-        ConflictingNullability(property, $"Field {record.Name}.{property.Name}",
+        ConflictingNullability(property, property.Type, $"Field {record.Name}.{property.Name}",
             accepts && returns ? "accepts and may return" : accepts ? "accepts" : "may return");
     }
 

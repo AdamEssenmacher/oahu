@@ -560,6 +560,55 @@ public sealed class ValueDeclarationTests
         }
     }
 
+    // A value whose type is refused is unknown as a whole: its nullability attribute is not reported beside the type.
+    [Theory]
+    [InlineData("[AllowNull] object Name", "string Text")]
+    [InlineData("[AllowNull] string[] Name", "string Text")]
+    [InlineData("[AllowNull] OahuList<object> Name", "string Text")]
+    [InlineData("string Name", "[AllowNull] object Text")]
+    [InlineData("string Name", "[property: MaybeNull] string[] Text")]
+    [InlineData("string Name", "[property: AllowNull, MaybeNull] OahuList<object> Text")]
+    public async Task A_nullability_attribute_on_a_value_of_a_refused_type_is_not_reported(string argument, string field)
+    {
+        var diagnostics = await Diagnostics($$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<Item> State { get; }
+                void Submit({{argument}});
+            }
+            public sealed record Item({{field}});
+            """);
+
+        Assert.Equal(argument.Contains("AllowNull", StringComparison.Ordinal) ? "OAHU019 Name" : "OAHU019 Text",
+            Described(Assert.Single(diagnostics)));
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_nullability_attribute_on_a_referenced_field_of_a_refused_type_is_not_reported(Referenced how)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public abstract record Choice([AllowNull] object Tag)
+            {
+                public sealed record One(object Tag, [AllowNull] string[] Names, [property: MaybeNull] object More) : Choice(Tag);
+            }
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Choice> Value { get; } }
+            """, values);
+
+        Assert.NotEmpty(diagnostics);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU019", diagnostic.Id));
+    }
+
     [Theory]
     [InlineData(Referenced.AsProject, false)]
     [InlineData(Referenced.AsProject, true)]
