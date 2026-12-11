@@ -105,6 +105,34 @@ struct WriterFailureTests {
         }
     }
 
+    // Issue 609: a restored copy brought back its own count of open lists, so a list could be ended twice, or one
+    // ended in place of another. The count is the call's, and each cursor ends once.
+    @Test func aListEndedAfterARestoreCannotCancelAnotherLeftEarly() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                var first = try writer.writeListCount([Int32(1)])
+                writer = saved
+                while let item = writer.nextItem(&first) { writer.writeInt(item) }
+                var second = try writer.writeListCount([Int32(1), 2])
+                if let item = writer.nextItem(&second) { writer.writeInt(item) }
+            }
+        }
+    }
+
+    @Test func anEmptyListEndedAfterARestoreCannotEndAnotherList() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                var empty = try writer.writeListCount([Int32]())
+                writer = saved
+                let other = try writer.writeListCount([Int32(1)])
+                _ = consume other
+                _ = writer.nextItem(&empty)
+            }
+        }
+    }
+
     @Test func anItemThatRestoredACopyAfterACaughtRefusalEndsItsListWithTheRefusal() {
         var items = 0
         let encoded = Result { () throws(OahuWriteError) in
