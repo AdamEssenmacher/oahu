@@ -6,7 +6,7 @@ The Android binding builds the Kotlin runtime with the Gradle wrapper. It genera
 
 ## Automated emulator check
 
-CI builds the ARM64 and x86-64 Debug APKs and runs the x86-64 one on an API 28 emulator. The same emulator then runs the fully trimmed Release build of the [registration probe](../analyzers/RegistrationProbe). To use the same result check locally, use Perl and `adb` from your PATH, set `ANDROID_SERIAL` to a dedicated test emulator, and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. For another app, add its package, its activity, its log tag and the exact line it logs on success, as CI does for the probe; the app logs a line starting with `FAIL` for a failure. The script clears the emulator's main log before launch, retrying while the log is busy, and fails if the launch is rejected or the activity logs `FAIL`. It polls for a result for up to 60 seconds, however long the process takes to appear. It bounds each `adb` call so a stalled transport cannot hold the poll open past the deadline. If a process the script has seen exits without a result or the deadline expires, the script prints any available main and crash logs, allowing up to three seconds for each diagnostic read.
+CI builds the ARM64 and x86-64 Debug APKs and runs the x86-64 one on an API 28 emulator. The same emulator then runs the x86-64 Release build of the smoke app, published with the SDK's Release defaults, and the fully trimmed Release build of the [registration probe](../analyzers/RegistrationProbe). Each run requires its own fresh success line. To use the same result check locally, use Perl and `adb` from your PATH, set `ANDROID_SERIAL` to a dedicated test emulator, and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. For another app, add its package, its activity, its log tag and the exact line it logs on success, as CI does for the probe; the app logs a line starting with `FAIL` for a failure. The script clears the emulator's main log before launch, retrying while the log is busy, and fails if the launch is rejected or the activity logs `FAIL`. It polls for a result for up to 60 seconds, however long the process takes to appear. It bounds each `adb` call so a stalled transport cannot hold the poll open past the deadline. If a process the script has seen exits without a result or the deadline expires, the script prints any available main and crash logs, allowing up to three seconds for each diagnostic read.
 
 ## Run on an ARM64 emulator
 
@@ -21,9 +21,20 @@ adb -s emulator-5554 logcat -s OahuJniSmoke:I
 
 Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` confirms that all checks completed. The activity logs `FAIL` for a caught exception and finishes without drawing a window. A fatal bridge error can terminate the process before either entry appears. If the process exits without a result, treat the run as failed and inspect the crash log with `adb -s emulator-5554 logcat -b crash -d`. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
 
+## Run the Release build
+
+A .NET 11 Android app runs on CoreCLR. Its Release build trims with `TrimMode=partial`, which still trims the binding because the binding is marked trimmable, and compiles the app ahead of time with composite ReadyToRun. It does not shrink Java code with R8 unless the app sets `AndroidLinkTool`. Marshal methods apply only to the Mono runtime, which .NET 11 no longer supports for Android, so they are off. The trimmer keeps the hand-written `run` connector because the SDK's `PreserveRegistrations` linker step reads the `[Register]` attribute on `IOahuPort.Run` and keeps the handler it names, `IOahuPortInvoker.GetRunHandler`. The handler returns a static delegate created from `NativeRun`, so ordinary references keep the callback and `DispatchRun`. The Debug build is not trimmed, so only the Release run checks this.
+
+Publish and run the Release build with the same runner. The APK has the Debug build's package name and replaces it on the emulator.
+
+```sh
+dotnet publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk
+ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-arm64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
+```
+
 ## Verify the shrunk JNI interfaces
 
-To check a release consumer, build the same project with `-c Release -p:AndroidLinkTool=r8 -p:RuntimeIdentifier=android-arm64`. Install the signed APK from the corresponding `bin/Release` directory and run the activity as above. A fresh `PASS` exercises the managed lookup of the Kotlin sink and calls through the port after shrinking. The Kotlin runtime JAR ships the consumer rules for both interfaces in `META-INF/proguard/oahu-jni.pro`.
+To check a release consumer that also shrinks Java code, build the same project with `-c Release -p:AndroidLinkTool=r8 -p:RuntimeIdentifier=android-arm64`. Install the signed APK from the corresponding `bin/Release` directory and run the activity as above. A fresh `PASS` exercises the managed lookup of the Kotlin sink and calls through the port after shrinking. The Kotlin runtime JAR ships the consumer rules for both interfaces in `META-INF/proguard/oahu-jni.pro`.
 
 The .NET Android build generates additional keep rules for the bound interfaces. To check the rules in the runtime JAR itself, run R8 directly from the repository root. This example uses JDK 21 (`JAVA_HOME`) and Android SDK Build Tools 36.0.0 (`ANDROID_HOME`).
 
