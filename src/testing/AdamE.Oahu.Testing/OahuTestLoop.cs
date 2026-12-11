@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu.Testing;
@@ -18,7 +21,8 @@ namespace AdamE.Oahu.Testing;
 /// the test, which frees the thread for another loop. Posting may happen on any thread. Call the other operations on
 /// this thread outside a run, <see cref="Dispose"/> included: the thread that creates the test loop ends it. The one
 /// exception is a <see cref="Dispose"/> of a test loop that has already ended, which returns on any thread, as an
-/// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault. After a refusal
+/// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault.
+/// <see cref="Mount{TContract}"/> and <see cref="RunAsNativeCall(Action)"/> may also be called inside a run. After a refusal
 /// on another thread, the next test loop created on the owner thread outside this test loop's runs disposes it if
 /// the thread still records it as its test loop.
 /// <para>
@@ -26,6 +30,11 @@ namespace AdamE.Oahu.Testing;
 /// does not end a run:
 /// the test loop records it, and the test takes it with <see cref="TakeFailures"/> to assert on it.
 /// <see cref="Finish"/> throws if a failure was never taken.
+/// </para>
+/// <para>
+/// A view model that composes child screens is given real mounts by <see cref="Mount{TContract}"/>, with no native
+/// screen behind them, and <see cref="RunAsNativeCall(Action)"/> calls the test's code inside a native call, where a close
+/// waits for a later pass. <see cref="Finish"/> throws if such a mount is still open.
 /// </para>
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
@@ -47,6 +56,11 @@ public sealed class OahuTestLoop : IDisposable
     // message, and none has a part that the runtime adds to Message from its own text as Message is read, except an
     // argument exception's parameter name and an ArgumentOutOfRangeException's "Actual value was" line.
     private const string AggregateMessage = "The test loop recorded multiple exceptions.";
+
+    private const string AsyncNativeCallMessage =
+        "RunAsNativeCall takes a synchronous Action, and this argument converts to Func<Task>: it is async, returns " +
+        "a Task, never returns, or is null. Cast a synchronous lambda to Action; give async code to Run(Func<Task>) " +
+        "and call RunAsNativeCall inside it.";
 
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
@@ -73,6 +87,17 @@ public sealed class OahuTestLoop : IDisposable
     private bool _running;
 
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
+
+    // The last mount ID issued, by any test loop in the process. It starts at a random positive point, far below
+    // long.MaxValue, and only grows, so an ID is positive and never issued twice, across test loops and threads.
+    private static long s_lastMountId = Random.Shared.NextInt64(1, 1L << 62);
+
+    // The contract name of each mount of this test loop that is open: added when the core registers the stand-in and
+    // removed when it unregisters it, at the close request. The test loop's thread only.
+    private readonly Dictionary<long, string> _openMounts = [];
+
+    // Makes the calls of RunAsNativeCall. Bound to Loop.
+    private readonly NativeCaller _nativeCaller;
 
     /// <summary>Makes the calling thread the UI thread of a test: creates its loop.</summary>
     /// <remarks>
@@ -102,6 +127,8 @@ public sealed class OahuTestLoop : IDisposable
                 alreadyHasALoop);
         }
 
+        // An exporter belongs to the loop of the thread that creates it: this one, created just now.
+        _nativeCaller = new NativeCaller();
         t_current = new WeakReference<OahuTestLoop>(this);
     }
 
@@ -229,6 +256,219 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>
+    /// Calls <paramref name="action"/> as the UI thread inside a native call, then runs queued work until the queue is
+    /// empty. Inside a run it only makes the call, and that run runs the queue.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It is the frame of a call the native side makes into an exporter, and not a member call through one: nothing is
+    /// decoded, no failure is reported and no screen's token or edit settlement is involved. While the action runs, a
+    /// screen close it requests waits for a later pass, except that a mount is removed at once. When an outermost call
+    /// returns, a delivery turn has run, so observers have what the action changed before any posted work runs, and a
+    /// deferred close is posted to the test loop's queue, which the run then runs. A call made inside another native
+    /// call has no drain of its own: the enclosing call drains.
+    /// </para>
+    /// <para>
+    /// Outside a run it is a run, under the rules of <see cref="Run(Action)"/>: the time of the action counts, and
+    /// another run inside the action throws. What the action throws is thrown as itself once the call has returned, after
+    /// its drain and before any queued work runs, and leaves the queue in place. It is not a failure for
+    /// <see cref="TakeFailures"/>.
+    /// </para>
+    /// <para>
+    /// A call made from code the core is already calling, such as a member run through an exporter outside a run, is
+    /// nested in that call, and is still a run, so that the context exists. Before this returns, that run runs what was
+    /// posted to the test loop: work posted to the run's context, such as an <see langword="await"/>'s continuation,
+    /// and the delivery turn the loop posted for what the action changed. What the core holds for the outer call waits
+    /// for that call to end, and then for a later run, such as <see cref="RunPosted"/>: a close the action requested,
+    /// and work of the core's that the dispatcher reached during the call.
+    /// </para>
+    /// <para>
+    /// A native call is synchronous: of async code, only what runs before its first incomplete
+    /// <see langword="await"/> would be inside the call. So an argument that converts to a
+    /// <see cref="Func{TResult}"/> of <see cref="Task"/> does not compile: an async lambda, a lambda or method group
+    /// that returns a <see cref="Task"/>, such as <c>() => model.SaveAsync()</c>, a lambda that never returns, such as
+    /// one that only throws, a lambda that returns <see langword="dynamic"/>, and <see langword="null"/>. Cast a
+    /// synchronous lambda among them, or a null argument, to <see cref="Action"/>. For
+    /// awaited work, give the async code to <see cref="Run(Func{Task})"/> and call this inside it. Some async code does
+    /// compile, and still runs only up to its first incomplete <see langword="await"/> inside the call: an
+    /// <see langword="async"/> <see langword="void"/> method, and a lambda that only calls a method returning a
+    /// <see cref="ValueTask"/>. An action must not be either: what an <see langword="async"/> <see langword="void"/>
+    /// method throws after its first incomplete <see langword="await"/> is posted to the run's context, and ends the
+    /// test loop as queued work that throws does.
+    /// </para>
+    /// <para>
+    /// If the core refuses the call, as it does from code that reads or writes a value, the action does not run and
+    /// this throws the loop's first fault. Outside a run, that fault escapes this run and ends the test loop while the
+    /// exporter call that ran the value code is still in progress; that call then returns on the disposed loop.
+    /// </para>
+    /// </remarks>
+    /// <param name="action">The test's code, called as the native side's call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline. It throws it at once if the core refused the call, as it does from code
+    /// that reads or writes a value.
+    /// </exception>
+    /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
+    /// <exception cref="InvalidOperationException">Called on another thread.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly, so it is no longer the thread's loop,
+    /// whether the thread has another test loop, a loop created directly, or none.
+    /// </exception>
+    public void RunAsNativeCall(Action action)
+    {
+        if (action is null)
+            throw NullArgument(nameof(action));
+        CheckThread("A native call");
+        CheckInForce();
+
+        if (_running)
+        {
+            CallNative(action);
+            return;
+        }
+
+        InRun(() =>
+        {
+            var clock = Stopwatch.StartNew();
+            CallNative(action);
+            RunQueued(clock, until: null);
+        });
+    }
+
+    /// <summary>Not supported: a native call is synchronous. An argument that converts to this does not compile.</summary>
+    /// <remarks>
+    /// It exists so that an argument to <see cref="RunAsNativeCall(Action)"/> that converts to a
+    /// <see cref="Func{TResult}"/> of <see cref="Task"/> is an error at compile time: an async lambda, a lambda or
+    /// method group that returns a <see cref="Task"/>, a lambda that never returns or returns
+    /// <see langword="dynamic"/>, and <see langword="null"/>. Of async code, only what runs before its first incomplete
+    /// <see langword="await"/> would be inside the call. Cast a synchronous lambda to <see cref="Action"/>; give async
+    /// code to <see cref="Run(Func{Task})"/> and call <see cref="RunAsNativeCall(Action)"/> inside it.
+    /// </remarks>
+    /// <param name="action">Not used.</param>
+    /// <exception cref="NotSupportedException">Always.</exception>
+    [Obsolete(AsyncNativeCallMessage, error: true)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void RunAsNativeCall(Func<Task> action) => throw new NotSupportedException(AsyncNativeCallMessage);
+
+    /// <summary>
+    /// Gives a view model's child-screen factory a real <see cref="OahuMount"/> for <paramref name="viewModel"/>, with no
+    /// native screen behind it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It takes the path a host takes: <see cref="OahuExporter.Create{TContract}"/> creates the exporter registered for
+    /// the contract, <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/> creates an owned screen with
+    /// <paramref name="owned"/>, and <see cref="OahuScreen{TScreen}.RegisterMount"/> registers it with the test loop's
+    /// stand-in registry, which issues its <see cref="OahuMount.Id"/>. The mount is the core's, so its
+    /// <see cref="OahuMount.State"/>, its close, deferred inside a native call, and the teardown order are the core's:
+    /// the stand-in screen, then the exporter, then <paramref name="owned"/>.
+    /// </para>
+    /// <para>
+    /// The stand-in screen connects no sink, subscribes to no stream and calls no member, so it receives nothing. Its
+    /// contract check runs and cannot fail: it reports the exporter's own hash. Each ID is positive and is never issued
+    /// again in the process, by this test loop or another. The test loop keeps the ID from registration until the close
+    /// is requested, and <see cref="Finish"/> throws for a mount still open. Neither <see cref="Finish"/> nor
+    /// <see cref="Dispose"/> closes a mount: after the end, disposing it on the test's thread closes it at once.
+    /// </para>
+    /// <para>
+    /// Call it on the test loop's thread, inside or outside a run, inside a native call or a delivery. If it throws,
+    /// <paramref name="owned"/> is untouched, as the screen's teardown disposes it only if the mount was returned, and
+    /// no mount is recorded as open. Outside a native call, a stand-in screen it created is closed at once, which
+    /// disposes its exporter, as when the drain that ends screen creation faults the loop. If the core refuses the
+    /// call, as from code that reads or writes a value, or the loop faults while it is inside a native call, the
+    /// stand-in's exporter may be left undisposed; it holds the view model and nothing of a screen.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">
+    /// The contract whose registered exporter the mount's screen uses. Inferred, it is the compile-time type of
+    /// <paramref name="viewModel"/>: a concrete view-model class when the argument is typed as that class, and the
+    /// contract interface when it is typed as the interface. The testing package brings the core's analyzer, so in a
+    /// project that references it OAHU100 warns at build time of an inferred class that has no exporter registration,
+    /// unless the class names a type parameter of the calling code.
+    /// </typeparam>
+    /// <param name="viewModel">The child view model the mount's exporter exposes.</param>
+    /// <param name="owned">An optional resource for the child, disposed last when the mount closes.</param>
+    /// <returns>The mount. Dispose it to close it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called on another thread; or the contract has no registered exporter or several; or the loop has faulted and
+    /// refuses to create a screen. When the type argument is a class and creating its exporter throws exactly this type,
+    /// it is thrown in a new one that adds, after its message, that a class may have been inferred from the view model
+    /// in place of the contract interface, with the original as the inner exception.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// Called from code that reads or writes a value, where the core refuses every call into an exporter. The loop
+    /// faults.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly, so it is no longer the thread's loop,
+    /// whether the thread has another test loop, a loop created directly, or none.
+    /// </exception>
+    public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
+    {
+        if (viewModel is null)
+            throw NullArgument(nameof(viewModel));
+        CheckThread(nameof(Mount));
+        CheckInForce();
+
+        OahuExporter exporter;
+        try
+        {
+            exporter = OahuExporter.Create(viewModel);
+        }
+        catch (InvalidOperationException notCreated)
+            when (!typeof(TContract).IsInterface && notCreated.GetType() == typeof(InvalidOperationException))
+        {
+            // Create's own refusal cannot be told apart from what else it throws as exactly this type without reading
+            // its message, so each such exception is wrapped, with a sentence true in every case. A subclass, such as an
+            // ObjectDisposedException a registration throws, is left as it is.
+            throw new InvalidOperationException(
+                notCreated.Message + " If Mount inferred the view model's class, pass the contract interface as the " +
+                "type argument, as in Mount<IContract>(viewModel).",
+                notCreated);
+        }
+
+        // The core owns the slot, and disposes it last in the teardown. It holds owned only once the mount is the
+        // test's, so a Mount that throws, whatever closed the screen and when, leaves owned untouched.
+        var slot = owned is null ? null : new OwnedSlot();
+        OahuScreen<StandIn> screen;
+        try
+        {
+            screen = exporter.CreateOwnedScreen(new StandInProvider(exporter.ContractHash), static _ => { }, slot);
+        }
+        catch
+        {
+            exporter.Dispose();
+            throw;
+        }
+
+        var contractName = exporter.ContractName;
+        OahuMount mount;
+        try
+        {
+            mount = screen.RegisterMount(
+                _ =>
+                {
+                    var id = Interlocked.Increment(ref s_lastMountId);
+                    _openMounts.Add(id, contractName);
+                    return id;
+                },
+                id => _openMounts.Remove(id));
+        }
+        catch
+        {
+            // Such as a loop that ended in the drain that ended screen creation: nothing is left open. A close the
+            // core already ran or queued is not run again.
+            screen.Dispose();
+            throw;
+        }
+
+        slot?.Hold(owned!);
+        return mount;
+    }
+
+    /// <summary>
     /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
     /// </summary>
     /// <remarks>
@@ -245,13 +485,18 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>
     /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
-    /// throws if a failure was never taken, or if work was still queued. It runs no queued work.
+    /// throws if a failure was never taken, if work was still queued, or if a mount from <see cref="Mount{TContract}"/>
+    /// was still open. It runs no queued work and closes no mount.
     /// </summary>
+    /// <remarks>
+    /// A mount whose close was requested and still waits for a later pass has that close queued, so it is reported as
+    /// work that was never run.
+    /// </remarks>
     /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
     /// <exception cref="InvalidOperationException">
     /// A failure was recorded and <see cref="TakeFailures"/> never took it: the failure is the inner exception, or an
-    /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or it was
-    /// called on another thread, or inside a run.
+    /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or a mount
+    /// was still open, and the message names its contract; or it was called on another thread, or inside a run.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
     public void Finish()
@@ -290,6 +535,16 @@ public sealed class OahuTestLoop : IDisposable
             throw new InvalidOperationException(
                 "Work was posted to the test loop and never run. Run it with RunPosted or Run before Finish.");
         }
+
+        if (_openMounts.Count > 0)
+        {
+            // In the order the mounts were registered. A count is written with no culture.
+            var contracts = string.Join(", ", _openMounts.OrderBy(mount => mount.Key).Select(mount => mount.Value));
+            throw new InvalidOperationException(
+                "The test loop finished with " + _openMounts.Count.ToString(CultureInfo.InvariantCulture) +
+                " mount(s) still open, of contract(s) " + contracts + ": nothing requested their close. A view model " +
+                "closes the child mounts it holds.");
+        }
     }
 
     /// <summary>
@@ -306,6 +561,8 @@ public sealed class OahuTestLoop : IDisposable
     /// After a refusal, the next test loop created on the owner thread outside this test loop's runs disposes it if
     /// the thread still records it. If you disposed <see cref="Loop"/> directly and created another test loop,
     /// dispose this instance explicitly on its creating thread outside a run.
+    /// It closes no mount from <see cref="Mount{TContract}"/> and disposes no resource given with one. After the end, a
+    /// mount disposed on the test loop's thread closes at once, also one whose close was still waiting for a pass.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
@@ -431,10 +688,46 @@ public sealed class OahuTestLoop : IDisposable
 
     private void CheckThreadAndNotRunning(string what)
     {
-        if (!IsOnThread)
-            throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
+        CheckThread(what);
         if (_running)
             throw new InvalidOperationException(what + " cannot be called inside a run of the test loop.");
+    }
+
+    // The test loop's own check, made before anything reaches the core, so a call on another thread raises no fault.
+    private void CheckThread(string what)
+    {
+        if (!IsOnThread)
+            throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
+    }
+
+    // For Mount and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose Loop
+    // was disposed directly, where the core would reach the thread's other loop, or none. Only a disposed Loop lets the
+    // thread have another loop or test loop, so its own state is the whole check: nothing is asked of another loop.
+    private void CheckInForce()
+    {
+        if (IsOver)
+            throw Over();
+        if (Loop.IsDisposed)
+            throw NotInForce();
+    }
+
+    // No object name, as for Over.
+    private static ObjectDisposedException NotInForce() =>
+        new(null, "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
+            "reach the thread's other loop, if it has one.");
+
+    // Makes one native call into the core and calls the action inside it. Then throws what the action threw, as
+    // itself, or the loop's first fault if the core refused the call and the action never ran.
+    private void CallNative(Action action)
+    {
+        var (ran, thrown) = _nativeCaller.Call(action);
+        if (!ran)
+        {
+            throw Loop.GetFirstFault()
+                ?? new InvalidOperationException("The loop refused the native call and recorded no fault.");
+        }
+
+        thrown?.Throw();
     }
 
     // Runs queued work until the queue is empty and, if until is given, until it returns true; waits for work to arrive
@@ -553,6 +846,79 @@ public sealed class OahuTestLoop : IDisposable
         Drop();
         _host.Detach();
         DisposeLoop();
+    }
+
+    // What the core is given as a mount's owned resource. It disposes the test's resource only once Mount has returned
+    // the mount and handed it over.
+    private sealed class OwnedSlot : IDisposable
+    {
+        private IDisposable? _owned;
+
+        public void Hold(IDisposable owned) => _owned = owned;
+
+        public void Dispose()
+        {
+            var owned = _owned;
+            _owned = null;
+            owned?.Dispose();
+        }
+    }
+
+    // The screen of a mount the test loop gives: nothing. It is never connected, subscribed or called.
+    private sealed class StandIn;
+
+    // Creates the stand-in screen. It reports the exporter's own hash, so the core's contract check runs and passes, and
+    // it touches nothing of the exporter.
+    private sealed class StandInProvider(ulong contractHash) : IOahuScreenProvider<StandIn>
+    {
+        public ulong ContractHash => contractHash;
+
+        StandIn IOahuScreenProvider<StandIn>.CreateScreen(OahuExporter exporter) => new();
+    }
+
+    // The frame of a call the native side makes. Run enters the core's native call; CallMember calls the pending
+    // action through Call, catching what it throws, so the exporter reports no failure and raises no fault for it.
+    private sealed class NativeCaller() : OahuExporter("OahuTestNativeCall", 0)
+    {
+        private Action? _pending;
+        private bool _ran;
+        private ExceptionDispatchInfo? _thrown;
+
+        // A call made inside the action has its own pending action, and puts the outer call's back.
+        public (bool Ran, ExceptionDispatchInfo? Thrown) Call(Action action)
+        {
+            var outer = (_pending, _ran, _thrown);
+            (_pending, _ran, _thrown) = (action, false, null);
+            try
+            {
+                Run(0, default);
+                return (_ran, _thrown);
+            }
+            finally
+            {
+                (_pending, _ran, _thrown) = outer;
+            }
+        }
+
+        protected override IDisposable? OpenStream(int stream) => null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            var action = _pending!;
+            _pending = null;
+            Call(argument, () =>
+            {
+                _ran = true;
+                try
+                {
+                    action();
+                }
+                catch (Exception thrown)
+                {
+                    _thrown = ExceptionDispatchInfo.Capture(thrown);
+                }
+            });
+        }
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
