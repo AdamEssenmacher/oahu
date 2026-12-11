@@ -23,21 +23,26 @@ public sealed class OwnedFolderTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var folder in _directory.EnumerateDirectories("*", SearchOption.AllDirectories))
-        {
-            if (folder.LinkTarget is null)
-                folder.Attributes &= ~FileAttributes.ReadOnly;
-        }
-
-        foreach (var file in _directory.EnumerateFiles("*", SearchOption.AllDirectories))
-            file.Attributes &= ~FileAttributes.ReadOnly;
-        if (!OperatingSystem.IsWindows())
-        {
-            foreach (var folder in _directory.EnumerateDirectories("*", SearchOption.AllDirectories).Where(folder => folder.LinkTarget is null))
-                File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
+        // Links are not walked into: one of these tests links a folder to its own parent, and Windows would follow it
+        // without end.
+        Unlock(_directory);
         _directory.Delete(recursive: true);
+    }
+
+    private static void Unlock(DirectoryInfo folder)
+    {
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        folder.Attributes &= ~FileAttributes.ReadOnly;
+        foreach (var entry in folder.EnumerateFileSystemInfos())
+        {
+            if (entry.LinkTarget is not null)
+                continue;
+            if (entry is DirectoryInfo inner)
+                Unlock(inner);
+            else
+                entry.Attributes &= ~FileAttributes.ReadOnly;
+        }
     }
 
     private string Out => Path.Combine(_directory.FullName, "out");
