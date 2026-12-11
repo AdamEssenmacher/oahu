@@ -58,12 +58,16 @@ internal static class ExporterMatch
 
     /// <summary>
     /// The type's name as C# shows it, with its assembly where the compilation has another type of its full name, or
-    /// where another type it is told apart from has the same name.
+    /// where another type it is told apart from has the same full name. A nullable annotation is shown after the name.
     /// </summary>
-    internal static string Shown(INamedTypeSymbol type, Compilation compilation, INamedTypeSymbol other) =>
-        type.ToDisplayString() + (type.ToDisplayString() == other.OriginalDefinition.ToDisplayString() ||
-            compilation.GetTypesByMetadataName(ExporterGenerator.MetadataName(type.OriginalDefinition)).Length > 1
+    internal static string Shown(INamedTypeSymbol type, Compilation compilation, INamedTypeSymbol other)
+    {
+        // By the definitions' full names, so that a nullable annotation shown on one does not tell them apart.
+        var name = ExporterGenerator.MetadataName(type.OriginalDefinition);
+        return type.ToDisplayString() + (name == ExporterGenerator.MetadataName(other.OriginalDefinition) ||
+            compilation.GetTypesByMetadataName(name).Length > 1
                 ? $", in {type.ContainingAssembly.Name}" : "");
+    }
 
     /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
     internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>
