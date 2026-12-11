@@ -33,7 +33,8 @@ public final class OahuConnection: NSObject, OahuSink {
         port.connect(self)
     }
 
-    /// Whether the screen has closed or the connection has faulted. Either way, it calls the port no more.
+    /// Whether the screen has closed or the connection has faulted. After close the connection calls the port only
+    /// to report a fault, and after a fault not at all.
     public var isClosed: Bool { closed || faultLine.isFaulted }
 
     /// Installs `handler` for the stream and subscribes it. The handler is in place before the port is called,
