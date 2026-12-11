@@ -38,11 +38,19 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         var suffix = typeof(ExporterGenerator).FullName + "/" + Hint;
         // A project that compiles the generator's output folder again has the previous run's inventory too, at the path
         // of this run's, so with its Compile item's options. The compiler adds generated files after the project's: this
-        // run's inventory is the last.
+        // run's inventory is the last at its path. A Compile item alone at its path is a saved inventory with none from
+        // this run beside it, as where the analyzer runs without the generator: discovery did not run.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tree in compilation.SyntaxTrees.Reverse())
         {
             if (!tree.FilePath.Replace('\\', '/').EndsWith("/" + suffix, StringComparison.Ordinal))
                 continue;
+            var last = seen.Add(tree.FilePath);
+            if (GeneratorInputs.IsCompileItem(tree, options) &&
+                !(last && compilation.SyntaxTrees.Count(other => other.FilePath == tree.FilePath) > 1))
+            {
+                continue;
+            }
 
             var lines = tree.GetText(cancellation).Lines;
             if (lines.Count < 2 || lines[0].ToString() != Header || !lines[1].ToString().StartsWith("// ", StringComparison.Ordinal))

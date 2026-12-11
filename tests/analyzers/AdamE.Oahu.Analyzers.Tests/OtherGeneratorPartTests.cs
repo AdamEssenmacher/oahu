@@ -4517,6 +4517,29 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // An analyzer run without Oahu's generator, as a host that runs analyzers alone, over a project that compiles the
+    // generator's output folder again: the only inventory is the previous build's, a Compile item. Discovery did not
+    // run, so nothing is compared, as with no inventory at all.
+    [Fact]
+    public async Task A_saved_inventory_without_one_from_this_run_is_not_read()
+    {
+        var before = await RunWithDiscovery(["namespace App;"], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain("// App.", inventory.GetText(TestContext.Current.CancellationToken).ToString(), StringComparison.Ordinal);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var saved = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, inventory.FilePath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(saved);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)saved.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {
