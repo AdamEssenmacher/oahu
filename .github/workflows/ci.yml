@@ -79,6 +79,7 @@ jobs:
           global-json-file: global.json
 
       - name: Install the Android workload and SDK dependencies
+        id: workload
         run: |
           dotnet workload restore "$SMOKE_PROJECT"
           dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
@@ -98,6 +99,13 @@ jobs:
           api-level: 28
           arch: x86_64
           script: bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk
+
+      # This compiles the probe's Android variant and links it with full trimming. The APK is not installed or run.
+      # It runs whenever the workload was installed, also after a failed step before it, so that neither failure
+      # hides the other.
+      - name: Publish the registration probe for Android with full trimming
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish tests/analyzers/RegistrationProbe -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -p:ProbePlatform=-android -r android-x64 -p:AndroidPackageFormats=apk
 
   build:
     name: Build and test (${{ matrix.name }})
