@@ -329,7 +329,9 @@ public sealed partial class ContractModelTests
         { "void Step([System.Diagnostics.CodeAnalysis.AllowNull] out string name);", "OAHU015", "Parameter name of Step is out." },
         { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
         { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
-        { "void Step(CancellationToken first, CancellationToken second = default);", "OAHU014", "Method Step takes more than one token." },
+        { "Task Step(CancellationToken first, CancellationToken second);", "OAHU014", "Method Step takes more than one token." },
+        { "void Step(CancellationToken cancellation);", "OAHU014", "Method Step returns void and takes a token: its work is over when it returns, so there is nothing to cancel." },
+        { "Task Step(CancellationToken cancellation, Query query);", "OAHU014", "Method Step takes its token before its value." },
         { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
         { "void Step() { }", "OAHU010", "Method Step has a body." },
         { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
@@ -390,6 +392,56 @@ public sealed partial class ContractModelTests
             contract, contract.GetMembers("State").Single(), ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
 
         Assert.Equal(read, codec is not null);
+    }
+
+    // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,
+    // a token before a value, the void return, a default value. A token that only another token follows is not before a
+    // value: that is the count's problem. An optional value beside them is a problem of another rule.
+    public static TheoryData<string, string[]> TokenCauses => new()
+    {
+        {
+            "void Step(CancellationToken first, CancellationToken second = default);",
+            [
+                "Step: Method Step takes more than one token.",
+                "Step: Method Step returns void and takes a token: its work is over when it returns, so there is nothing to cancel.",
+                "second: Method Step gives its token a default value.",
+            ]
+        },
+        {
+            "void Step(CancellationToken first = default, Query? query = null, CancellationToken second = default);",
+            [
+                "Step: Method Step takes more than one token.",
+                "first: Method Step takes its token before its value.",
+                "Step: Method Step returns void and takes a token: its work is over when it returns, so there is nothing to cancel.",
+                "first: Method Step gives its token a default value.",
+                "second: Method Step gives its token a default value.",
+            ]
+        },
+        {
+            "void Step(CancellationToken cancellation = default);",
+            [
+                "cancellation: Method Step returns void and takes a token: its work is over when it returns, so there is nothing to cancel.",
+                "cancellation: Method Step gives its token a default value.",
+            ]
+        },
+        { "Task Step(CancellationToken first, CancellationToken second, CancellationToken third);", ["Step: Method Step takes more than one token."] },
+    };
+
+    [Theory]
+    [MemberData(nameof(TokenCauses))]
+    public void Each_cause_of_a_methods_tokens_is_one_problem_in_one_build(string member, string[] expected)
+    {
+        var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        var tokens = problems.Where(problem => problem.Rule == "OAHU014").ToArray();
+        Assert.Equal(
+            expected,
+            tokens.Select(problem => $"{problem.Symbol.Name}: {problem.Message[..(problem.Message.IndexOf(". A Task method", StringComparison.Ordinal) + 1)]}"));
+        Assert.All(tokens, problem => Assert.EndsWith(
+            ". A Task method may take one CancellationToken, as its last parameter, with no default value.", problem.Message, StringComparison.Ordinal));
     }
 
     // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
