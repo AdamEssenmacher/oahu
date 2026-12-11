@@ -596,15 +596,20 @@ public sealed partial class OneProblemPerCauseTests
     // type reaches: through a contravariant type argument, an array's element, or a base class's interface. The
     // interface the call needs is the one a later field needs: one cause, at the call's use.
     [Theory]
-    [InlineData("a contravariant type argument")]
-    [InlineData("an array's element")]
-    [InlineData("a base class's interface")]
-    [InlineData("a missing base class")]
-    public async Task An_interface_a_conversion_reaches_is_the_cause_a_field_shares(string through)
+    [InlineData("a contravariant type argument", true)]
+    [InlineData("a contravariant type argument", false)]
+    [InlineData("an array's element", true)]
+    [InlineData("an array's element", false)]
+    [InlineData("a base class's interface", true)]
+    [InlineData("a base class's interface", false)]
+    [InlineData("a missing base class", true)]
+    [InlineData("a missing base class", false)]
+    public async Task An_interface_a_conversion_reaches_is_the_cause_a_field_shares(string through, bool compiled)
     {
         var types = ConversionPaths[through];
         var detail = Library("Detail", DetailTypes);
-        var values = Library("Values", types + (types.Contains("record Keeper(", StringComparison.Ordinal) ? "" : " public sealed record Keeper(IDetail D);"), detail);
+        types += types.Contains("record Keeper(", StringComparison.Ordinal) ? "" : " public sealed record Keeper(IDetail D);";
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
         const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }";
         var compilation = Compile(Head + contract, values);
         const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
