@@ -823,23 +823,190 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
     }
 
-    // With no case, or none that ends the union, the union is reported for that beside the compiler's error, as it is
-    // where nothing else is wrong: a nested record whose base cannot be found is not taken for a case.
+    private const string MadeACase = " A nested record is a case once its base names the union in source or in a generator's " +
+        "post-initialization output, which Oahu's generator sees.";
+
+    // With no case, or none that ends the union, beside a nested type whose base cannot be found, the union may have the
+    // case that type was meant to be. Oahu's generator cannot tell a base that is mistyped from one another generator
+    // writes, so it writes no exporter, and says why, naming the type and its base, and what makes a nested record a
+    // case, which holds whatever the base is.
+    // The analyzer sees the build with every generator's output, where the base is the compiler's error, and that is the
+    // one cause: it reports nothing, in the contract's compilation or in the generator's output.
     [Theory]
-    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030 Shape")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030 Shape")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030 Shape")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030 Shape")]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030", "Shape.Circle, which derives from System.Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Ap.Shape, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030", "Shape.Circle, which derives from Shape<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap<int>(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Other.Hidden(N); }\npublic class Other { private record Hidden(int N); }", "CS0122", "OAHU030", "Shape.Circle, which derives from Other.Hidden, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed class Circle : Shap { } }", "CS0246", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle<T>, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030",
+        "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : Shap; public sealed record Square(int S) : Ap.Shape; }", "CS0246", "OAHU030",
+        "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, and Shape.C, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 1 more nested type are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; public sealed record E(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 2 more nested types are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record Circle(int R); public sealed partial record Circle : Shape<int>; }", "CS0308", "OAHU030",
+        "Shape.Circle, which derives from Shape<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record End : System.IDisposable { public void Dispose() { } } public sealed partial record End : Missing; }", "CS0246", "OAHU030",
+        "Shape.End, which derives from Missing, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record End : IMissing { } public sealed partial record End : Shap; }", "CS0246", "OAHU030",
+        "Shape.End, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record End : Shap; public sealed partial record End : IMissing { } }", "CS0246", "OAHU030",
+        "Shape.End, which derives from IMissing, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public record A : B; public record B : A; }", "CS0146", "OAHU030",
+        "Shape.A, which derives from B, and Shape.B, which derives from A, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
+    [InlineData("public abstract record Shape { public partial record End : System.IDisposable { public void Dispose() { } public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146", "OAHU030",
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public partial record End : Other.Shap { } public partial record End : Shap; }\npublic class Other { public interface Shap { } }", "CS0246", "OAHU030",
+        "Shape.End, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public record End : Shape.End.Inner, IMissing { public record Inner; } }", "CS0146,CS0246", "OAHU030",
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public partial record End : IMissing { public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146,CS0246", "OAHU030",
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
+        "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
-        "CS0246,CS1729", "OAHU034 Shape")]
-    public async Task A_union_with_no_case_that_ends_it_beside_a_nested_record_whose_base_cannot_be_found_is_reported_for_that(
-        string types, string errors, string diagnostic)
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record Loop(Holder Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +
+        "public sealed record Holder(Shape Inner) { public sealed record Junk(int N) : Shap; }",
+        "CS0246", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(Shape In) : Shap(0); }",
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    public async Task A_union_with_no_case_that_ends_it_beside_a_nested_type_whose_base_cannot_be_found_is_the_compiler_s_error_and_the_generator_names_it(
+        string types, string errors, string rule, string named)
     {
         var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" + types);
 
         Assert.Equal(errors.Split(','), Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Empty(await Diagnostics(run.Output));
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains($" Problem: {rule} on record App.Shape at ", text, StringComparison.Ordinal);
+        Assert.EndsWith(" " + named, text, StringComparison.Ordinal);
+    }
+
+    // The generator names a nested type only in the problem of its own union: a union that holds that one is quoted as
+    // any other that cannot be built.
+    [Fact]
+    public void A_union_that_holds_one_with_a_nested_type_whose_base_cannot_be_found_names_no_nested_type()
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(A value); }\n" +
+            "public abstract record A { public sealed record A1(B Held) : A; }\n" +
+            "public abstract record B { public sealed record B1(A Held) : B; public sealed record Square(int N) : Shap; }");
+
+        var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" The contract has 2 problems.", text, StringComparison.Ordinal);
+        Assert.Contains("Union A has no case that can be built: each holds a value that cannot be built, through A1.Held. No value of it could " +
+            "ever be sent. Add a case that ends it, or make a field on the way nullable or a list. Problem 2 of 2: OAHU034 on record App.B at ", text,
+            StringComparison.Ordinal);
+        Assert.EndsWith(" or make a field on the way nullable or a list. B.Square, which derives from Shap, is not read as a case: Oahu's " +
+            "generator cannot resolve its base." + MadeACase, text, StringComparison.Ordinal);
+    }
+
+    // Only a union's own nested types leave its verdict to the compiler. Another union that cannot be built, one that
+    // holds a union with such a type, each other or one way, or holds one that can be built, and a union with such a
+    // type nested in a record it holds, which is no case, each keep their own verdict, and the analyzer reports it
+    // beside the compiler's error: fixing the base may end them, and if it does, the verdict goes with it.
+    [Theory]
+    [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); void Take(Other value); }\n" +
+        "public abstract record Shape { public sealed record Loop(Shape Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +
+        "public abstract record Other { public sealed record Again(Other Inner) : Other; }", "OAHU034 Other")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+        "public abstract record Shape { public sealed record Loop(Holder Inner) : Shape; }\n" +
+        "public sealed record Holder(Shape Inner) { public sealed record Junk(int N) : Shap; }", "OAHU034 Shape")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record Both(A Inner, X Held) : A; }\n" +
+        "public abstract record X { public sealed record End(int N) : X; public sealed record Typo(int N) : Shap; }", "OAHU034 A")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record Loop(A Inner, B Held) : A; }\n" +
+        "public abstract record B { public sealed record Again(B Inner) : B; public sealed record End(int N) : Missing; }", "OAHU034 A")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record A1(B Held) : A; }\n" +
+        "public abstract record B { public sealed record B1(A Held) : B; public sealed record Square(int N) : Shap; }", "OAHU034 A")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record Loop(A Inner) : A; public sealed record HoldsC(C Held) : A; }\n" +
+        "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", "OAHU034 A")]
+    public async Task A_union_is_still_reported_where_the_nested_type_whose_base_cannot_be_found_is_not_its_own(string source, string diagnostic)
+    {
+        var compilation = Compile(Head + "namespace App;\n" + source);
+
+        Assert.Equal(["CS0246"], Errors(compilation));
         Assert.Equal([diagnostic], await Diagnostics(compilation));
-        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    private const string ContractWithUnboundAlias = "using RootAlias = App.Shap;\n" + Head +
+        "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n";
+
+    // The alias target is where the compiler reports the error, whether the alias names the whole base or qualifies it.
+    [Theory]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias; }", "RootAlias")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias.Inner; }", "RootAlias.Inner")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias::Inner; }", "RootAlias::Inner")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed partial record End : IDisposable { public void Dispose() { } } public sealed partial record End : RootAlias; }", "RootAlias")]
+    public async Task A_nested_type_whose_base_uses_an_unbound_alias_is_the_compiler_s_error_at_the_alias(string source, string baseName)
+    {
+        var compilation = Compile(source);
+
+        var error = Assert.Single(compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("CS0234", error.Id);
+        Assert.Equal("Shap", source.Substring(error.Location.SourceSpan.Start, error.Location.SourceSpan.Length));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Empty(await Diagnostics(run.Output));
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
+        Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: Oahu's generator cannot resolve its base.", text, StringComparison.Ordinal);
+    }
+
+    private const string ContractWithACircularBase = Head +
+        "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+        "public abstract record Shape { public record A : B; public record B : A; }";
+
+    private const string ContractWithAPartialCircularBase = Head +
+        "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+        "public abstract record Shape { public partial record End { public record Inner; } public partial record End : Shape.End.Inner; }";
+
+    // Nested types that derive from each other, or one that derives from its own nested type, have bases the compiler
+    // binds, and its error is at each type's name, not in a base list: for a partial type, at the name in its first
+    // part, which may have no base list. The union is left to it all the same. Each source is one constant, so the
+    // sweeps read it.
+    [Theory]
+    [InlineData(ContractWithACircularBase, "A,B")]
+    [InlineData(ContractWithAPartialCircularBase, "End")]
+    public async Task A_nested_type_that_derives_from_itself_is_the_compiler_s_error_at_its_name(string source, string names)
+    {
+        var compilation = Compile(source);
+
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, error => Assert.Equal("CS0146", error.Id));
+        Assert.Equal(names.Split(','), errors.Select(error => source.Substring(error.Location.SourceSpan.Start, error.Location.SourceSpan.Length)));
+        Assert.Equal(source.IndexOf(" record " + names.Split(',')[0], StringComparison.Ordinal) + " record ".Length, errors[0].Location.SourceSpan.Start);
+        Assert.Empty(await Diagnostics(compilation));
+        var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
+    }
+
+    // A union with no case beside a nested type whose base binds is reported as main reports it, with no type named:
+    // the analyzer sees the same as the generator.
+    [Fact]
+    public async Task A_union_with_no_case_and_no_nested_type_whose_base_cannot_be_found_is_reported_as_it_was()
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+            "public abstract record Shape { public sealed record Helper(int N); }");
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU030 Shape"], await Diagnostics(compilation));
+        Assert.EndsWith("Union Shape has no case. A union is an abstract record with at least one case: a sealed record declared directly inside it that derives from it.",
+            await Message(compilation), StringComparison.Ordinal);
     }
 
     // A referenced union's nested record that derives from a record of an assembly the project does not reference cannot
@@ -861,6 +1028,25 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         Assert.Equal([diagnostic], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A union of a linked module whose nested record derives from a type of an assembly the project does not reference
+    // has no case. The module was compiled with that base, so the project's compilation has no error for it, and
+    // another generator cannot change it: the analyzer reports the union, and the generator's error suggests no alias.
+    [Fact]
+    public async Task A_linked_union_keeps_its_missing_case_diagnostic_when_a_nested_records_base_is_unavailable()
+    {
+        var holder = Module("Holder", "public abstract record Shape { public sealed record Helper(int N) : DetailRecord(N); }",
+            Library("Detail", DetailTypes));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }", holder);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Contains("OAHU030 Value", await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        var message = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Union Shape has no case.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not read as a case", message, StringComparison.Ordinal);
     }
 
     // A constructor the project declares is not read: a type its parameter names that cannot be found is the compiler's
@@ -1400,8 +1586,11 @@ public sealed partial class OneProblemPerCauseTests
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
         // A linked module's record shows its fields only as its constructors' parameters, which are where it uses the type.
-        var which = user.EndsWith(".netmodule", StringComparison.Ordinal) ? $"{user} uses here" : $"({user} uses here|the constructor .+ in {user} takes)";
-        Assert.Matches($", which {which}, cannot be read: the compiler looked for it in the assembly Detail\\.", message);
+        // A referenced record's constructor that the exporter's call reads is named in the compiler's own words.
+        Assert.Matches(
+            $"(, which {user} uses here, cannot be read: the compiler looked for it in the assembly Detail\\.|: The generated call that constructs " +
+            $"Holder does not compile here: CS0012: The type 'Detail' is defined in an assembly that is not referenced\\.)",
+            message);
         if (user.EndsWith(".netmodule", StringComparison.Ordinal))
             Assert.EndsWith("Reference that assembly from the contract's project, in a version that declares the type.", message, StringComparison.Ordinal);
     }

@@ -24,6 +24,15 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
+    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
+    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
+    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The
+    /// analyzer sees the build with every generator's output, where such a base is the compiler's error, the one cause:
+    /// it does not report the problem. Empty for every other problem.
+    /// </summary>
+    internal ImmutableArray<INamedTypeSymbol> Unbound { get; init; } = [];
+
+    /// <summary>
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
     /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
     /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
@@ -91,6 +100,9 @@ internal sealed partial class ContractModelBuilder
     private readonly CancellationToken _cancellationToken;
     private readonly List<ModelProblem> _problems = [];
 
+    // The most nested types whose base the compiler cannot bind that one problem names; the rest are counted.
+    private const int NamedUnbound = 3;
+
     // The named types reached, in the order they were first reached, and what each is once its fields are read. A type
     // is listed when it is first reached, before its fields are, so a type that reaches itself is listed once.
     private readonly List<INamedTypeSymbol> _order = [];
@@ -118,7 +130,9 @@ internal sealed partial class ContractModelBuilder
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
 
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Arity)> _referencedRecords = [];
+    // The referenced records the exporter may build whose call can read more than their fields, each with the union of
+    // a case, or itself, and the bound positional parameters the call passes.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, ImmutableArray<IParameterSymbol> Fields)> _referencedRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
@@ -396,9 +410,10 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
-        MeetDecodedConstructors();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
+        var model = new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes, ClassesWithoutBase());
+        MeetDecodedConstructors(model);
+        return model;
     }
 
     // A base added to a partial class can change the lookup of a name inside a record or its containing types.
@@ -1237,46 +1252,6 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
-    private void MeetDecodedConstructors()
-    {
-        if (_referencedRecords.Count == 0)
-            return;
-
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
-        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
-            value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
-            symbol => _types[symbol]!, SymbolEqualityComparer.Default, CheckConstructors, _cancellationToken);
-
-        void CheckConstructors(INamedTypeSymbol owner, ValueTypeModel root)
-        {
-            if (!_bindings.TryGetValue(root, out var binding))
-                return;
-
-            foreach (var (_, record, arity) in records[owner])
-            {
-                foreach (var constructor in record.InstanceConstructors)
-                {
-                    if (!NeedsSignature(constructor, arity) || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
-                        continue;
-
-                    foreach (var input in constructor.Parameters)
-                    {
-                        _cancellationToken.ThrowIfCancellationRequested();
-                        foreach (var (unfound, path) in UnfoundParts(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input, path, Reader: binding));
-                    }
-                }
-            }
-        }
-    }
-
-    // Roslyn collects use-site diagnostics from overloads of matching normal-form arity, including ref
-    // parameters. Optional trailing parameters may be omitted. The required __arglist slot is absent from
-    // IMethodSymbol.Parameters. Tests compile the generated positional call with the reference removed.
-    private static bool NeedsSignature(IMethodSymbol constructor, int arguments) =>
-        constructor.IsVararg ? arguments == constructor.Parameters.Length + 1 :
-            arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
-
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
     // unknown as a whole: no rule reads its fields, its key or its name.
     private static IEnumerable<INamedTypeSymbol> ReadCases(INamedTypeSymbol union) =>
@@ -1286,21 +1261,25 @@ internal sealed partial class ContractModelBuilder
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
+    private static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol type)
+    {
+        for (var at = type; at is not null; at = at.BaseType)
+            yield return at;
+    }
+
     // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
     // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it. The
     // first type a declaration's base list names is its base when it cannot be found, though it may be an interface, so
     // a base that cannot be found is noted too.
     private void MeetInterfaces(ITypeSymbol type)
     {
-        var writers = new List<ITypeSymbol>();
-        for (var at = type; at is not null; at = at.BaseType)
+        foreach (var at in BaseTypesAndSelf(type))
         {
-            writers.Add(at);
             if (at.BaseType is { } next)
                 MeetDeclaration(next, type, at, baseUse: BaseUse.KeyedRow);
         }
 
-        foreach (var writer in writers.Concat(type.AllInterfaces))
+        foreach (var writer in BaseTypesAndSelf(type).Concat(type.AllInterfaces))
         {
             for (var i = 0; i < writer.Interfaces.Length; i++)
                 MeetDeclaration(writer.Interfaces[i], type, writer, i);
@@ -1376,6 +1355,57 @@ internal sealed partial class ContractModelBuilder
     // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
     private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
+
+    // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the union's nested types
+    // the verdict may rest on named, and what makes one a case, which holds whatever its base is: a mistyped name, or
+    // one another generator declares, which is no error in the build, so the message says only what Oahu's generator
+    // cannot do. Only the union's own nested types count: a union that cannot be built because
+    // one it holds has such a type is reported as any other, beside the compiler's error. Only the first few are named,
+    // and the rest counted, so a message stays short however many the union has.
+    private void UnionProblem(string rule, INamedTypeSymbol union, string message)
+    {
+        ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
+            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))];
+        if (unbound.Length > 0)
+        {
+            var one = unbound.Length == 1;
+            var each = unbound.Take(NamedUnbound).Select(nested =>
+                $"{union.Name}.{nested.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, which derives from " +
+                WrittenBase(nested)).ToList();
+            var more = unbound.Length - each.Count;
+            if (more > 0)
+                each.Add($"{more} more nested type{(more == 1 ? "" : "s")}");
+            var names = one ? each[0] : string.Join(", ", each.Take(each.Count - 1)) + ", and " + each[each.Count - 1];
+            // The comma closes the last name's clause of what it derives from; a count has none.
+            message += $" {names}{(more > 0 ? "" : ",")} {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: " +
+                $"Oahu's generator cannot resolve {(one ? "its base" : "their bases")}. A nested record is a case once its " +
+                "base names the union in source or in a generator's post-initialization output, which Oahu's generator sees.";
+        }
+
+        _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });
+    }
+
+    // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
+    // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Its declarations' base
+    // lists may give more than one name, and more than one the compiler cannot bind, as an interface may be listed too.
+    // The base is the one of the base type's name: first among the names that cannot be bound, then among every name,
+    // as a base that is an error only for deriving from itself is one the compiler binds. Where none has that name, as
+    // an alias has its own, it is the first that cannot be bound.
+    private string WrittenBase(INamedTypeSymbol nested)
+    {
+        var written = nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken))
+            .OfType<TypeDeclarationSyntax>().SelectMany(declaration => declaration.BaseList?.Types ?? default)
+            .Select(listed => listed.Type).ToArray();
+        var unbound = written.Where(listed => _values.Unbound(listed, _cancellationToken)).ToArray();
+        bool Named(TypeSyntax listed) => listed switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right,
+            AliasQualifiedNameSyntax aliased => aliased.Name,
+            _ => listed as SimpleNameSyntax,
+        } is { } name && name.Identifier.ValueText == nested.BaseType!.Name;
+        return (unbound.FirstOrDefault(Named) ?? written.FirstOrDefault(Named) ?? unbound.FirstOrDefault())?.ToString()
+            ?? nested.BaseType!.ToDisplayString();
+    }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.

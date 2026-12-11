@@ -188,6 +188,57 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(Compile("Conditional", [application, host]), emitted ? [] : ["Create(model)"]);
     }
 
+    // A host usually takes its view models and their registrations from another project or a compiled assembly. A
+    // registration that a condition left out is not in the compiled assembly, and is read as left out from the project.
+    // The condition is the library's: a symbol only the library defines keeps the registration, and one only the host
+    // defines does not.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task Exporter_lookup_reads_registrations_of_a_referenced_library(Referenced how)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var library = Compile("Models", [CSharpSyntaxTree.ParseText("""
+            using System.Diagnostics;
+            using AdamE.Oahu.Hosting;
+            [assembly: RegisteredFactory]
+            [assembly: EnabledFactory]
+            [assembly: SkippedFactory]
+            public class Screen { }
+            public sealed class Registered : Screen { }
+            public sealed class Enabled : Screen { }
+            public sealed class Skipped : Screen { }
+            public sealed class RegisteredFactory : OahuExporterRegistrationAttribute<Registered>
+            {
+                public override OahuExporter CreateExporter(Registered model) => throw new System.NotImplementedException();
+            }
+            [Conditional("LIBRARY_ONLY")]
+            public sealed class EnabledFactory : OahuExporterRegistrationAttribute<Enabled>
+            {
+                public override OahuExporter CreateExporter(Enabled model) => throw new System.NotImplementedException();
+            }
+            [Conditional("HOST_ONLY")]
+            public sealed class SkippedFactory : OahuExporterRegistrationAttribute<Skipped>
+            {
+                public override OahuExporter CreateExporter(Skipped model) => throw new System.NotImplementedException();
+            }
+            """, CSharpParseOptions.Default.WithPreprocessorSymbols("LIBRARY_ONLY"), "Models.cs", cancellationToken: cancellationToken)]);
+        Assert.DoesNotContain(library.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var host = Compile("Host", [CSharpSyntaxTree.ParseText("""
+            #define HOST_ONLY
+            using AdamE.Oahu.Hosting;
+            public class Host
+            {
+                public OahuExporter Base(Screen model) => OahuExporter.Create(model);
+                public OahuExporter Registered(Registered model) => OahuExporter.Create(model);
+                public OahuExporter Enabled(Enabled model) => OahuExporter.Create(model);
+                public OahuExporter Skipped(Skipped model) => OahuExporter.Create(model);
+            }
+            """, path: "Host.cs", cancellationToken: cancellationToken)]).AddReferences(Refer(library, how));
+        await AssertLookupWarnings(host, "Base(", "Skipped(");
+    }
+
     private static async Task AssertLookupWarnings(CSharpCompilation compilation, params string[] expectedLines)
     {
         var cancellationToken = TestContext.Current.CancellationToken;

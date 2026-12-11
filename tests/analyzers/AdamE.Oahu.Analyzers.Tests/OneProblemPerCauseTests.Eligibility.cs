@@ -232,7 +232,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task A_dependency_shared_by_a_constructor_and_a_field_is_reported_at_its_first_requiring_use(
+    public async Task A_dependency_of_a_constructor_and_of_a_field_is_reported_at_each_use(
         bool compiled, bool constructorFirst)
     {
         const string types = "public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } } " +
@@ -245,7 +245,9 @@ public sealed partial class OneProblemPerCauseTests
             compiled ? Library("Values", types, detail) : Project("Values", types, detail));
 
         Assert.Empty(Errors(compilation));
-        Assert.Equal([constructorFirst ? "OAHU045 readerUse" : "OAHU045 fieldUse"], await Diagnostics(compilation));
+        // The call's error is the compiler's, which names no declaration, so the field's type is its own cause.
+        Assert.Equal(constructorFirst ? ["OAHU045 readerUse", "OAHU045 fieldUse"] : ["OAHU045 fieldUse", "OAHU045 readerUse"],
+            await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
@@ -287,11 +289,11 @@ public sealed partial class OneProblemPerCauseTests
             Library("Values", "public sealed record Holder(int N) { public Holder(int n, Detail? item = null) : this(n) { } }",
                 Library("Detail", DetailTypes)));
 
-        Assert.EndsWith(
-            ": Detail, which the constructor Holder.Holder(int, Detail?) in Values takes, cannot be read: the compiler looked " +
-            "for it in the assembly Detail. Reference that assembly from the contract's project, in a version that declares " +
-            "the type. The compiler needs the type when binding the generated call that constructs Holder.",
-            await Message(compilation), StringComparison.Ordinal);
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0012: " +
+            "The type 'Detail' is defined in an assembly that is not referenced. You must add a reference to assembly " +
+            "'Detail, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null'.",
+            await Message(compilation));
     }
 
     // A constructor's own error in a referenced project that does not compile is that project's to fix, as a field's is,

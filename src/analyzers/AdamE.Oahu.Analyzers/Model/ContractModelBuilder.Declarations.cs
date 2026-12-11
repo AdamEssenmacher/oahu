@@ -168,7 +168,7 @@ internal sealed partial class ContractModelBuilder
 
         if (!ContractValues.UnionCases(union).Any() && meant.Length == 0)
         {
-            Problem(ContractRules.Unions, union,
+            UnionProblem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
                 "declared directly inside it that derives from it.");
         }
@@ -422,9 +422,15 @@ internal sealed partial class ContractModelBuilder
                     }
                 }
             }
-            else
+            // The call that builds a referenced record binds the constructors that could take it, and reading another
+            // can need a type the contract's project cannot read. With none but the one that takes the fields, and the
+            // parameterless one a struct has, the call reads only the fields, which the rules read.
+            else if (record.InstanceConstructors.Any(constructor =>
+                (constructor.IsVararg || !MatchesFieldParameters(constructor, positional)) &&
+                !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
+                _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
-                _referencedRecords.Add((union ?? record, record, positional.Length));
+                _referencedRecords.Add((union ?? record, record, positional));
             }
         }
 
