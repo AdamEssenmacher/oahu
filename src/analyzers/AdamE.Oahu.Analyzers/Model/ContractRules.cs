@@ -58,7 +58,6 @@ internal static class ContractRules
     internal const string QualifiedNames = "OAHU046";
     internal const string UnseenParts = "OAHU047";
     internal const string ZeroByteConstruction = "OAHU048";
-    internal const string UnseenCase = "OAHU049";
     internal const string MinimumWireDepth = "OAHU050";
     internal const string UnseenContract = "OAHU051";
     internal const string ConvertedField = "OAHU052";
