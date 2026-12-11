@@ -394,29 +394,48 @@ When faults overlap, the test observes the first fault raised, even if a later o
 
 ### Checking a keyed list
 
-A keyed list that is not Oahu's own, such as one an adapter implements, can deliver a batch that breaks a rule of [Batches](contracts.md#batches). In an app the writer or the native side refuses it, and the app ends. `OahuKeyedListCheck<T>`, in the `AdamE.Oahu.Testing` package, finds such a batch in a test instead. `OahuKeyedListCheck<T>.Attach(list)` subscribes to the list on the test's thread and keeps a copy of its rows, `Rows`. It applies each batch to the copy as a native runtime does: it checks every operation against the copy as the operations before it leave it, and changes the copy only when the whole batch is valid. It fails at the first operation that breaks one of these rules:
+A keyed list that is not Oahu's own, such as one an adapter implements, can deliver a batch that breaks a rule of [Batches](contracts.md#batches). In an app today, the exporter's writer refuses a null row or a row whose key breaks the key rule, and the app ends; it does not check the other rules, which the native side refuses once milestone 8 of the [roadmap](roadmap.md) is built. `OahuKeyedListCheck<T>`, in the `AdamE.Oahu.Testing` package, finds such a batch in a test. `OahuKeyedListCheck<T>.Attach(list)` subscribes to the list on the test's thread and keeps a copy of its rows, `Rows`. It applies each batch to the copy as a native runtime does: it checks every operation against the copy as the operations before it leave it, and changes the copy only when the whole batch is valid. It fails at the first operation that breaks one of these rules:
 
 - **The replay.** The list delivers a batch during `Subscribe`, before it returns, and that first batch is a `Clear`, then an `Insert` at each next index, 0, 1, 2 and on.
 - **The batch.** A batch is not null and not empty, has no null operation, and arrives on the thread that attached the check and never after the check disposed its subscription.
-- **The operations.** Each index is in range as [Operations](contracts.md#operations) says, an insert adds a key the copy does not have, a replace keeps the key of the row it replaces, and a row an insert or a replace holds is not null, nor is its key, which holds no U+0000 and no lone surrogate, as [Rows and keys](contracts.md#rows-and-keys) and **Absence** in [Rules for values](contracts.md#rules-for-values) say.
+- **The operations.** Each index is in range as [Operations](contracts.md#operations) says, an insert adds a key the copy does not have, a replace keeps the key of the row it replaces, keys compare ordinally, and a row an insert or a replace holds is not null, nor is its key, which holds no U+0000 and no lone surrogate, as [Rows and keys](contracts.md#rows-and-keys) and **Absence** in [Rules for values](contracts.md#rules-for-values) say.
 - **The stream.** The list never completes and never fails.
 
-At the first failure the check records an `OahuKeyedListCheckException`, which `FirstFailure` returns, and throws it from the observer callback. Its message names the batch, counting the replay as 1, the operation's position and the operation, the copy's row count before that operation, and the rule; `BatchNumber`, `Position` and `RowCount` give the numbers. A list that delivers through its loop, as one that delegates to a `KeyedListSource<T>` does, raises it as a fault, so the run that delivered the batch throws an `OahuFaultException` with the check's exception inside, and that exception's stack trace shows the list's code that delivered the batch. A list that calls the observer itself throws it to its own caller. After a failure the check applies nothing more and throws nothing more.
+At the first broken rule the check records an `OahuKeyedListCheckException`, which `FirstFault` returns, and throws it from the observer callback. Its message names the batch, counting the replay as 1, the operation's position and the operation, the copy's row count before that operation, and the rule; `BatchNumber`, `Position` and `RowCount` give the numbers. After that the check applies nothing more and throws nothing more. Where the exception goes depends on the list:
 
-`VerifyMatchesItems()` checks that the list's `Items` has the copy's rows, in order and equal, and throws an `OahuKeyedListCheckException` if not, or the first failure again. A batch arrives in a delivery turn after the change, so call it once the run has returned:
+- A list that calls the observer itself, synchronously from the code that changed it, throws it to that code, and its stack trace shows the changing code.
+- A list that delivers through its loop, as one that forwards the batches of a `KeyedListSource<T>` does, has the loop raise it as a fault, so the run that delivered the batch throws an `OahuFaultException` with the check's exception inside. That exception's stack trace shows the forwarding observer and the delivery turn, not the code that made the change.
+
+A list can also lose the exception, if it catches what its observer throws or delivers on another thread. So a test ends by calling `VerifyMatchesItems()`, which throws the first recorded fault again, and otherwise checks that the list's `Items` has the copy's rows, in order and equal, and throws an `OahuKeyedListCheckException` if not. A batch arrives in a delivery turn after the change, so call it once the run has returned:
 
 ```csharp
-using var test = new OahuTestLoop();
-var tasks = new TasksAdapter();
-using var check = OahuKeyedListCheck<TaskRow>.Attach(tasks.Rows);
+public sealed record TaskRow(string Key, string Text) : IOahuKeyed;
 
-test.Run(() => tasks.Add("Milk"));
+public sealed class Tasks
+{
+    private readonly KeyedListSource<TaskRow> _rows = new();
 
-check.VerifyMatchesItems();
-test.Finish();
+    public IOahuKeyedList<TaskRow> Rows => _rows;
+
+    public void Add(string key, string text) =>
+        _rows.Apply([new ListOp<TaskRow>.Insert(_rows.Items.Count, new TaskRow(key, text))]);
+}
+
+[Fact]
+public void Adding_a_task_delivers_a_valid_batch()
+{
+    using var test = new OahuTestLoop();
+    var tasks = new Tasks();
+    using var check = OahuKeyedListCheck<TaskRow>.Attach(tasks.Rows);
+
+    test.Run(() => tasks.Add("t0", "Milk"));
+
+    check.VerifyMatchesItems();
+    test.Finish();
+}
 ```
 
-The check does not see whether a delivered batch or a list `Items` returned changes afterwards.
+The check cannot tell whether a list's loop has faulted. `KeyedListSource<T>` skips the replay when its loop has faulted, or reached a delivery limit, during the running turn, and `Attach` then reports that the list delivered no replay; the test loop still throws the loop's first fault. The check also does not see whether a delivered batch, or a list `Items` returned, changes afterwards.
 
 ## For hosts
 

@@ -42,7 +42,7 @@ public sealed class OahuKeyedListCheckTests
         Step(() => source.Apply([new ListOp<Row>.Clear()]));
 
         Assert.Empty(check.Rows);
-        Assert.Null(check.FirstFailure);
+        Assert.Null(check.FirstFault);
         test.Finish();
     }
 
@@ -60,7 +60,7 @@ public sealed class OahuKeyedListCheckTests
         test.Run(() => source.Apply([new ListOp<Row>.Move(2, 0)]));
         check.VerifyMatchesItems();
         Assert.Equal([C, A, B], check.Rows);
-        Assert.Null(check.FirstFailure);
+        Assert.Null(check.FirstFault);
         test.Finish();
     }
 
@@ -98,7 +98,7 @@ public sealed class OahuKeyedListCheckTests
             "Batch 2 of the keyed list is not valid at the operation at position 1, Insert(5, the row with the key " +
             "\"c\"), where the copy has 2 rows: Index is 5, which is not from 0 to 2.",
             failure.Message);
-        Assert.Same(failure, check.FirstFailure);
+        Assert.Same(failure, check.FirstFault);
         Assert.Equal([A], check.Rows);
     }
 
@@ -119,7 +119,7 @@ public sealed class OahuKeyedListCheckTests
         list.Deliver(new ListOp<Row>.Remove(0), new ListOp<Row>.Insert(1, new Row("a", "again")));
 
         Assert.Equal([B, new Row("a", "again")], check.Rows);
-        Assert.Null(check.FirstFailure);
+        Assert.Null(check.FirstFault);
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class OahuKeyedListCheckTests
             new ListOp<Row>.Insert(2, new Row("")));
 
         Assert.Equal(3, check.Rows.Count);
-        Assert.Null(check.FirstFailure);
+        Assert.Null(check.FirstFault);
     }
 
     [Fact]
@@ -241,6 +241,43 @@ public sealed class OahuKeyedListCheckTests
         Assert.EndsWith("it is null.", failure.Message);
     }
 
+    [Fact]
+    public void An_insert_past_the_count_is_a_check_fault_not_an_argument_exception()
+    {
+        var failure = FailsAt([A], [new ListOp<Row>.Insert(2, B)], position: 0, rowCount: 1);
+        Assert.EndsWith("Index is 2, which is not from 0 to 1.", failure.Message);
+    }
+
+    [Fact]
+    public void Keys_that_differ_only_in_normalization_are_two_keys()
+    {
+        var composed = new Row("\u00E9");
+        var decomposed = new Row("e\u0301");
+        var list = new ScriptedList();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        list.Deliver(new ListOp<Row>.Insert(0, composed), new ListOp<Row>.Insert(1, decomposed));
+
+        Assert.Equal([composed, decomposed], check.Rows);
+        Assert.Null(check.FirstFault);
+
+        var failure = FailsAt([composed], [new ListOp<Row>.Replace(0, decomposed)], position: 0, rowCount: 1);
+        Assert.EndsWith("a replace keeps the key of the row it replaces, \"\\u00E9\".", failure.Message);
+    }
+
+    [Fact]
+    public void A_fault_the_list_swallows_is_thrown_again_by_VerifyMatchesItems()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        list.DeliverSwallowing(new ListOp<Row>.Remove(1));
+
+        var fault = Assert.IsType<OahuKeyedListCheckException>(check.FirstFault);
+        Assert.Same(fault, Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems));
+        Assert.EndsWith("Index is 1, which is not from 0 to 0.", fault.Message);
+    }
+
     // The replay.
 
     [Fact]
@@ -300,6 +337,36 @@ public sealed class OahuKeyedListCheckTests
         Assert.Null(list.Observer);
     }
 
+    [Fact]
+    public void Attaching_to_a_source_whose_loop_faulted_in_the_running_turn_reports_no_replay_and_the_run_throws_the_loop_fault()
+    {
+        using var test = new OahuTestLoop();
+        var trigger = new StateSource<int>(0);
+        var bound = new StateSource<int>(0);
+        var source = new KeyedListSource<Row>();
+        OahuKeyedListCheckException? attached = null;
+        Exception? offThread = null;
+        trigger.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 0)
+                return;
+
+            // A fault that the observer does not throw: a bound source set on another thread.
+            var thread = new Thread(() => offThread = Record.Exception(() => bound.Set(1)));
+            thread.Start();
+            thread.Join();
+            attached = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(source));
+        }));
+        bound.Subscribe(new Observer<int>());
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => trigger.Set(1)));
+
+        Assert.IsType<OahuFaultException>(offThread);
+        Assert.NotNull(attached);
+        Assert.StartsWith("The keyed list delivered no replay during Subscribe", attached.Message, StringComparison.Ordinal);
+        Assert.IsNotType<OahuKeyedListCheckException>(fault.InnerException);
+    }
+
     // The other rules of a stream.
 
     [Fact]
@@ -315,7 +382,7 @@ public sealed class OahuKeyedListCheckTests
         var error = new InvalidOperationException("broken");
         var failed = Assert.Throws<OahuKeyedListCheckException>(() => list.Observer!.OnError(error));
         Assert.Same(error, failed.InnerException);
-        Assert.Same(failed, second.FirstFailure);
+        Assert.Same(failed, second.FirstFault);
     }
 
     [Fact]
@@ -348,7 +415,7 @@ public sealed class OahuKeyedListCheckTests
     }
 
     [Fact]
-    public void After_a_failure_the_check_applies_nothing_and_throws_nothing_more()
+    public void After_a_fault_the_check_applies_nothing_and_throws_nothing_more()
     {
         var list = new ScriptedList(A);
         using var check = OahuKeyedListCheck<Row>.Attach(list);
@@ -357,7 +424,7 @@ public sealed class OahuKeyedListCheckTests
         list.Deliver(new ListOp<Row>.Insert(1, B));
         list.Deliver();
 
-        Assert.Same(first, check.FirstFailure);
+        Assert.Same(first, check.FirstFault);
         Assert.Equal([A], check.Rows);
         var again = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
         Assert.Same(first, again);
@@ -386,13 +453,13 @@ public sealed class OahuKeyedListCheckTests
         var value = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
         Assert.EndsWith("the rows at index 1 both have the key \"b\", and are not equal.", value.Message);
 
-        Assert.Null(check.FirstFailure);
+        Assert.Null(check.FirstFault);
     }
 
     // Under the test loop.
 
     [Fact]
-    public void A_failure_in_a_delivery_turn_reaches_the_test_loop_with_the_list_that_delivered_it_on_the_stack()
+    public void A_broken_rule_in_a_delivery_turn_reaches_the_test_loop_with_the_forwarding_observer_on_the_stack()
     {
         using var test = new OahuTestLoop();
         var list = new InsertsTwiceList();
@@ -401,7 +468,7 @@ public sealed class OahuKeyedListCheckTests
         var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => list.Source.Apply([new ListOp<Row>.Insert(0, A)])));
 
         var failure = Assert.IsType<OahuKeyedListCheckException>(fault.InnerException);
-        Assert.Same(failure, check.FirstFailure);
+        Assert.Same(failure, check.FirstFault);
         Assert.Equal(2, failure.BatchNumber);
         Assert.Equal(1, failure.Position);
         Assert.Equal(1, failure.RowCount);
@@ -451,12 +518,25 @@ public sealed class OahuKeyedListCheckTests
         Assert.Equal(2, failure.BatchNumber);
         Assert.Equal(position, failure.Position);
         Assert.Equal(rowCount, failure.RowCount);
-        Assert.Same(failure, check.FirstFailure);
+        Assert.Same(failure, check.FirstFault);
         Assert.Equal(rows, check.Rows);
         return failure;
     }
 
     public sealed record Row(string Key, string Text = "") : IOahuKeyed;
+
+    private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
+    {
+        public void OnNext(T value) => then?.Invoke(value);
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
 
     /// <summary>
     /// A keyed list that is not Oahu's own: it replays <see cref="Replay"/> in <see cref="Subscribe"/>, if not null,
@@ -489,6 +569,18 @@ public sealed class OahuKeyedListCheckTests
         public void Deliver(params ListOp<Row>[] batch) => DeliverBatch(batch);
 
         public void DeliverBatch(IReadOnlyList<ListOp<Row>> batch) => Observer!.OnNext(batch);
+
+        // Delivers the batch and swallows what the observer throws, as a careless list might.
+        public void DeliverSwallowing(params ListOp<Row>[] batch)
+        {
+            try
+            {
+                Observer!.OnNext(batch);
+            }
+            catch (OahuKeyedListCheckException)
+            {
+            }
+        }
 
         private sealed class Unsubscribe(ScriptedList list) : IDisposable
         {

@@ -26,16 +26,35 @@ namespace AdamE.Oahu.Testing;
 /// lone surrogate. A list that completes or fails fails the check too.
 /// </para>
 /// <para>
-/// At its first failure the check records an <see cref="OahuKeyedListCheckException"/>, which
-/// <see cref="FirstFailure"/> returns, and throws it from the observer callback that received the batch. A list
-/// that delivers through its loop, as one that delegates to a <see cref="KeyedListSource{T}"/> does, then raises it as
-/// a fault of the loop, which a run of an <see cref="OahuTestLoop"/> throws with the exception inside; its stack trace
-/// shows the list's code that delivered the batch. A list that calls the observer itself throws it to its own caller.
-/// After the first failure the check applies nothing and throws nothing more.
+/// At the first broken rule the check records an <see cref="OahuKeyedListCheckException"/>, which
+/// <see cref="FirstFault"/> returns, and throws it from the observer callback that received the batch. After that the
+/// check applies nothing and throws nothing more. Where the exception goes depends on the list:
+/// </para>
+/// <list type="bullet">
+/// <item><description>
+/// A list that calls the observer itself, synchronously from the code that changed it, throws it to that code: its
+/// stack trace shows the changing code.
+/// </description></item>
+/// <item><description>
+/// A list that delivers through its loop, as one that forwards the batches of a <see cref="KeyedListSource{T}"/>
+/// does, has the loop raise it as a fault, which a run of an <see cref="OahuTestLoop"/> throws with the exception
+/// inside. Its stack trace shows the forwarding observer and the delivery turn, not the code that made the change.
+/// </description></item>
+/// </list>
+/// <para>
+/// A list can also lose the exception: one that catches what its observer throws, or delivers on another thread,
+/// where the exception reaches code the test does not watch. So a test ends by calling
+/// <see cref="VerifyMatchesItems"/>, which throws the first recorded fault again before it compares the rows.
 /// </para>
 /// <para>
 /// A batch delivered later in a turn than the change that made it is not yet in the copy, so call
 /// <see cref="VerifyMatchesItems"/> once the run that delivers it has returned.
+/// </para>
+/// <para>
+/// The check cannot tell, through the public surface, whether a list's loop has faulted. A
+/// <see cref="KeyedListSource{T}"/> skips the replay when its loop has faulted, or reached a delivery limit, during
+/// the running turn, and <see cref="Attach"/> then reports a list that delivered no replay; the loop's own fault is
+/// still the one the test loop throws.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of a row.</typeparam>
@@ -45,31 +64,31 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     private readonly IOahuKeyedList<T> _list;
     private readonly int _thread = Environment.CurrentManagedThreadId;
 
-    // The attaching thread only, except _failure, which is written once with an interlocked exchange and read on any
+    // The attaching thread only, except _fault, which is written once with an interlocked exchange and read on any
     // thread, and _batches, which a delivery on another thread counts too.
     private ImmutableList<T> _rows = ImmutableList<T>.Empty;
     private ImmutableHashSet<string> _keys = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
     private IDisposable? _subscription;
     private int _batches;
     private volatile bool _disposed;
-    private OahuKeyedListCheckException? _failure;
+    private OahuKeyedListCheckException? _fault;
 
     private OahuKeyedListCheck(IOahuKeyedList<T> list) => _list = list;
 
     /// <summary>The rows the batches delivered so far give, in order. A list it returned never changes.</summary>
     /// <remarks>
-    /// After a failure, these are the rows before the batch that failed. Any thread.
+    /// After a broken rule, these are the rows before the batch that broke it. Any thread.
     /// </remarks>
     public IReadOnlyList<T> Rows => Volatile.Read(ref _rows);
 
     /// <summary>
-    /// The first failure the check recorded, or <see langword="null"/> while the list has broken no rule. Any thread.
+    /// The first broken rule the check recorded, or <see langword="null"/> while the list has broken none. Any thread.
     /// </summary>
     /// <remarks>
     /// The check records a rule a batch broke, and a list that completed or failed. A difference that
     /// <see cref="VerifyMatchesItems"/> finds is thrown to its caller and not recorded.
     /// </remarks>
-    public OahuKeyedListCheckException? FirstFailure => Volatile.Read(ref _failure);
+    public OahuKeyedListCheckException? FirstFault => Volatile.Read(ref _fault);
 
     /// <summary>Subscribes a new check to <paramref name="list"/> on the calling thread, which receives its replay.</summary>
     /// <param name="list">The keyed list to check.</param>
@@ -100,7 +119,8 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             subscription.Dispose();
             throw check.Record(new(
                 "The keyed list delivered no replay during Subscribe: a new observer receives the current rows during " +
-                "Subscribe, before it returns, as one batch of a Clear and an Insert of each row.",
+                "Subscribe, before it returns, as one batch of a Clear and an Insert of each row. Oahu's own source skips " +
+                "it only when its loop has faulted, or reached a delivery limit, during the running turn.",
                 batchNumber: null, position: null, rowCount: 0));
         }
 
@@ -116,14 +136,15 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     /// such as after the run that made the changes.
     /// </remarks>
     /// <exception cref="OahuKeyedListCheckException">
-    /// The rows differ, or the check failed earlier: that failure is thrown again.
+    /// The rows differ, or the check recorded a fault earlier, which is thrown again: so a fault that the list caught or
+    /// delivered on another thread still fails the test.
     /// </exception>
     /// <exception cref="InvalidOperationException">Called on another thread than the one that attached the check.</exception>
     public void VerifyMatchesItems()
     {
         CheckThread(nameof(VerifyMatchesItems));
-        if (FirstFailure is { } failure)
-            ExceptionDispatchInfo.Throw(failure);
+        if (FirstFault is { } fault)
+            ExceptionDispatchInfo.Throw(fault);
 
         var copy = _rows;
         var items = _list.Items;
@@ -175,17 +196,17 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             Invariant($"The keyed list's Items differs from the check's copy after batch {_batches}: {why}."),
             batchNumber: null, position: null, rowCount);
 
-    // Records the first failure, and returns it to be thrown.
-    private OahuKeyedListCheckException Record(OahuKeyedListCheckException failure)
+    // Records the first fault, and returns it to be thrown.
+    private OahuKeyedListCheckException Record(OahuKeyedListCheckException fault)
     {
-        Interlocked.CompareExchange(ref _failure, failure, null);
-        return failure;
+        Interlocked.CompareExchange(ref _fault, fault, null);
+        return fault;
     }
 
     private void Receive(IReadOnlyList<ListOp<T>>? batch)
     {
         var number = Interlocked.Increment(ref _batches);
-        if (FirstFailure is not null)
+        if (FirstFault is not null)
             return;
 
         if (Environment.CurrentManagedThreadId != _thread)
@@ -236,7 +257,7 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
 
     private void Complete(Exception? error)
     {
-        if (FirstFailure is not null)
+        if (FirstFault is not null)
             return;
 
         var why = error is null
