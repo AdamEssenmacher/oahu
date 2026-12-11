@@ -13,10 +13,11 @@ private final class TestPort: NSObject, OahuPort {
     func connect(_ sink: OahuSink) { self.sink = sink }
 
     func subscribe(_ stream: Int32) {
-        var writer = OahuWriter()
-        try! writer.writeString("Draft \(stream)")
-        writer.writeLong(-65)
-        writer.withUnsafeBytes { sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) }
+        let message = try! OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeString("Draft \(stream)")
+            writer.writeLong(-65)
+        }
+        message.withUnsafeBytes { sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) }
     }
 
     func unsubscribe(_ stream: Int32) { unsubscribed.append(stream) }
