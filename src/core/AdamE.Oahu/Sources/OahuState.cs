@@ -316,8 +316,11 @@ public static class OahuState
     /// caller is thrown an <see cref="OahuFaultException"/>, and nothing changes. That holds for a signal through an
     /// action whose listening has ended too. A signal is never posted to the loop's thread: move the notification to
     /// that thread before it reaches the action. Reading <see cref="IOahuState{T}.Current"/> is not checked, except
-    /// through a derived state, which checks as it does for a state source. Once its loop has stopped, faulted or been
-    /// disposed, a signal still records the change, and no delivery runs.
+    /// through a derived state, which checks as it does for a state source. Before the state binds, separate derived
+    /// states over it may be read on several threads at once, each by one thread at a time: each outermost read takes
+    /// a version of the state of its own, which no other read is given, so a derived state never keeps a value on the
+    /// strength of another read. Once its loop has stopped, faulted or been disposed, a signal still records the
+    /// change, and no delivery runs.
     /// </para>
     /// <para>
     /// <b>Failures.</b> What <paramref name="read"/> throws goes to the code that read <see cref="IOahuState{T}.Current"/>,

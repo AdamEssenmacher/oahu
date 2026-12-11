@@ -640,6 +640,57 @@ public sealed class NotificationStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void A_read_on_another_thread_does_not_replace_what_a_running_read_read()
+    {
+        var value = 1;
+        var mainThread = Environment.CurrentManagedThreadId;
+        IOahuState<int>? state = null;
+        var otherReadDone = false;
+        state = OahuState.FromNotification(
+            () =>
+            {
+                var read = value;
+                if (Environment.CurrentManagedThreadId == mainThread && !otherReadDone)
+                {
+                    // Between the running read's two reads of the state, the other system changes without a signal
+                    // and another thread's independent read reads the state.
+                    otherReadDone = true;
+                    value = 2;
+                    OtherThread.Run(() => Assert.Equal(2, OahuState.Derive(state!, current => current).Current));
+                }
+
+                return read;
+            },
+            _ => throw new InvalidOperationException("Not listened to."));
+        var pair = OahuState.Derive(state, state, (first, second) => (first, second));
+
+        Assert.Equal((1, 1), pair.Current);
+        Assert.True(otherReadDone);
+        Assert.Equal((2, 2), pair.Current);
+    }
+
+    [Fact]
+    public void Nothing_a_read_read_outlives_the_read()
+    {
+        var state = OahuState.FromNotification(() => new object(), _ => throw new InvalidOperationException());
+        var read = ReadThroughADerivedState(state);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(read.IsAlive);
+        GC.KeepAlive(state);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference ReadThroughADerivedState(IOahuState<object> state)
+    {
+        var value = OahuState.Derive(state, current => current).Current;
+        return new WeakReference(value);
+    }
+
     // k diamonds over the input: each is two states over the one below and one over those two, so the value doubles.
     private static IOahuState<int> Diamonds(IOahuState<int> input, int count, int[] computes)
     {

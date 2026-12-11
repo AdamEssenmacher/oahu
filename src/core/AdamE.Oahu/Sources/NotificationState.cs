@@ -49,16 +49,17 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     // Written once, under the binding lock, by the first subscribe or watch; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
 
-    // Moves on every signal while the state listens, and when it starts to listen. While it does not listen, nothing
-    // tells it of a change, so the first ask for the version in each read epoch moves it, and every ask outside one:
-    // a derived state over it then computes afresh once in each outermost read.
+    // A count, moved with Interlocked, from which every version the state gives is taken, so no two are the same.
+    // While the state listens, its version is this count, which moves at each signal and when it starts to listen.
+    // While it does not listen, nothing tells it of a change, so a read takes a new number from the count at its first
+    // ask and keeps it for the rest of the read, in the read's own table, and an ask outside a read takes a new one
+    // each time. A read on another thread takes its own numbers. So a derived state that kept a value at a version
+    // never finds that version again unless the state listened throughout or it is the same read.
     private long _version;
-    private long _versionEpoch;
 
-    // The value read in a read epoch, at a version, so that one outermost read calls read once.
-    private T _epochValue = default!;
-    private long _valueEpoch;
-    private long _valueVersion;
+    // Moves whenever the state starts or stops listening, on the loop's thread, so that a number a read took while
+    // the state did not listen is not given again by that read once the state has listened in between.
+    private long _listenings;
 
     // The loop's thread only. The watchers are the derived states over this one that have observers.
     private List<IOahuStateWatcher>? _watchers;
@@ -87,23 +88,22 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     private bool Listens => _registration is { Stale: false };
 
     // Read afresh at every read outside a read epoch: while the state does not listen, no signal can have said that
-    // the value changed. Inside one, the graph reads it once at each version.
+    // the value changed. Inside one, the graph reads it once at each version, and the read keeps that value until it
+    // ends.
     public T Current
     {
         get
         {
-            var epoch = ReadEpoch.Current;
-            if (epoch == 0)
+            if (ReadEpoch.Current == 0)
                 return _read();
 
             var version = CurrentVersion();
-            if (_valueEpoch == epoch && _valueVersion == version)
-                return _epochValue;
+            if (Snapshots.ForThread().TryGetValue(this, version, out var kept))
+                return kept;
 
+            // Looked up again once read has run: it can read other states, and add to the table.
             var value = _read();
-            _epochValue = value;
-            _valueVersion = version;
-            _valueEpoch = epoch;
+            Snapshots.ForThread().SetValue(this, version, value);
             return value;
         }
     }
@@ -156,16 +156,18 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     private long CurrentVersion()
     {
         if (Listens)
-            return _version;
+            return Volatile.Read(ref _version);
+        if (ReadEpoch.Current == 0)
+            return Interlocked.Increment(ref _version);
 
-        var epoch = ReadEpoch.Current;
-        if (epoch == 0 || _versionEpoch != epoch)
-        {
-            _version++;
-            _versionEpoch = epoch;
-        }
+        var snapshots = Snapshots.ForThread();
+        var listenings = Volatile.Read(ref _listenings);
+        if (snapshots.TryGetVersion(this, listenings, out var version))
+            return version;
 
-        return _version;
+        version = Interlocked.Increment(ref _version);
+        snapshots.SetVersion(this, listenings, version);
+        return version;
     }
 
     void IOahuWatchedState.CheckReadThread(long readToken) =>
@@ -249,10 +251,11 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
 
         _registration = registration;
         _listener = listener;
+        Interlocked.Increment(ref _listenings);
 
         // Nothing told the state of a change while it did not listen, so a derived state that kept a value computed
         // from it must compute again.
-        _version++;
+        Interlocked.Increment(ref _version);
         StateWatch.NoteChange();
         return null;
     }
@@ -265,7 +268,7 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         if (registration.Stale)
             return;
 
-        _version++;
+        Interlocked.Increment(ref _version);
         StateWatch.NoteChange();
 
         // As a state source's set does.
@@ -306,6 +309,7 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
 
         // From now on no signal of this registration changes anything, even one its own disposal sends.
         registration.Stale = true;
+        Interlocked.Increment(ref _listenings);
         _switching = true;
         return [_listener];
     }
@@ -359,6 +363,85 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
                 // Only a test can replace FailFast with a delegate that throws.
             }
         }
+    }
+
+    // What the running read on this thread remembers of each state of this type: the number it took while the state
+    // did not listen, and the value it read at a version.
+    private sealed class Snapshots : IEpochTable
+    {
+        [ThreadStatic]
+        private static Snapshots? t_snapshots;
+
+        private readonly Dictionary<NotificationState<T>, Snapshot> _states = new(ReferenceEqualityComparer.Instance);
+        private bool _written;
+
+        public static Snapshots ForThread() => t_snapshots ??= new Snapshots();
+
+        public bool TryGetVersion(NotificationState<T> state, long listenings, out long version)
+        {
+            if (_states.TryGetValue(state, out var snapshot) && snapshot.Version != 0 && snapshot.Listenings == listenings)
+            {
+                version = snapshot.Version;
+                return true;
+            }
+
+            version = 0;
+            return false;
+        }
+
+        public bool TryGetValue(NotificationState<T> state, long version, out T value)
+        {
+            if (_states.TryGetValue(state, out var snapshot) && snapshot.HasValue && snapshot.ValueVersion == version)
+            {
+                value = snapshot.Value;
+                return true;
+            }
+
+            value = default!;
+            return false;
+        }
+
+        public void SetVersion(NotificationState<T> state, long listenings, long version)
+        {
+            ref var snapshot = ref Slot(state);
+            snapshot.Version = version;
+            snapshot.Listenings = listenings;
+        }
+
+        public void SetValue(NotificationState<T> state, long version, T value)
+        {
+            ref var snapshot = ref Slot(state);
+            snapshot.HasValue = true;
+            snapshot.ValueVersion = version;
+            snapshot.Value = value;
+        }
+
+        // Clears the values too, so that nothing a read read outlives it.
+        public void Clear()
+        {
+            _states.Clear();
+            _written = false;
+        }
+
+        private ref Snapshot Slot(NotificationState<T> state)
+        {
+            if (!_written)
+            {
+                _written = true;
+                ReadEpoch.Written(this);
+            }
+
+            return ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_states, state, out _);
+        }
+    }
+
+    private struct Snapshot
+    {
+        public long Version;
+        public long Listenings;
+        public bool HasValue;
+        public long ValueVersion;
+        public T Value;
     }
 
     // One period of listening. Its signal is the action the listen function was given.

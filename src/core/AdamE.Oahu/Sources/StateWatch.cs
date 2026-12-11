@@ -159,12 +159,24 @@ internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, I
 /// notification state's read function, share it.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Its number is unique in the process, never 0, and never reused, so a state that recorded an epoch on one thread
 /// never mistakes it for a later read on this or another thread. Only reads of derived states with such an input
 /// below them enter an epoch: no other read pays for it.
+/// </para>
+/// <para>
+/// What a notification state remembers for one read, the version it gave and the value it read, belongs to the read
+/// and not to the state: it is kept in tables of the thread, which the outermost read clears as it ends. So another
+/// thread's read never sees or replaces it, and nothing it refers to outlives the read. The tables are kept for the
+/// thread's next read, so a read allocates nothing once they have grown.
+/// </para>
 /// </remarks>
 internal static class ReadEpoch
 {
+    // The tables written in the running epoch, to clear as it ends. Kept, emptied, for the next one.
+    [ThreadStatic]
+    private static List<IEpochTable>? t_written;
+
     private static long s_last;
 
     [ThreadStatic]
@@ -185,9 +197,26 @@ internal static class ReadEpoch
 
     internal static void Exit()
     {
-        if (--t_depth == 0)
-            t_current = 0;
+        if (--t_depth != 0)
+            return;
+
+        t_current = 0;
+        if (t_written is { Count: > 0 } written)
+        {
+            foreach (var table in written)
+                table.Clear();
+            written.Clear();
+        }
     }
+
+    /// <summary>Has the running epoch clear <paramref name="table"/> as it ends. Once for each epoch.</summary>
+    internal static void Written(IEpochTable table) => (t_written ??= []).Add(table);
+}
+
+/// <summary>What one thread's running read remembers, cleared as the read ends. It runs no user code.</summary>
+internal interface IEpochTable
+{
+    void Clear();
 }
 
 internal static class StateWatch
