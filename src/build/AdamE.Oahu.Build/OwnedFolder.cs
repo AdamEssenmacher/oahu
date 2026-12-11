@@ -49,29 +49,44 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// would delete the other's files.
 /// </para>
 /// <para>
-/// <b>Links.</b> No link is followed, a symbolic link or a Windows junction alike: one inside the folder is an entry,
-/// never kept, so writing deletes the link and never what it leads to, and a planned file where a link was is written
-/// as a file of its own.
+/// <b>Paths that are one.</b> Whether a path is the folder, is in it, or holds it is told of the paths as the file
+/// system resolves them, every link on them followed, part by part, as <c>realpath</c> does; a part that is not there
+/// yet is kept as given. Letter case is ignored in this, which refuses more on a file system that keeps case and never
+/// less. So an input assembly given by a path through a link, or by another spelling of its folder, such as macOS's
+/// <c>/var</c> and <c>/private/var</c>, is the input assembly in the folder that it is, and the folder is refused. An
+/// owned folder around it is looked for along the path as given and along the path resolved, either refusing it.
+/// </para>
+/// <para>
+/// <b>Links.</b> Under the folder no link is followed, a symbolic link or a Windows junction alike, and nothing is
+/// written or deleted through one: a link there when the folder is read is an entry, never kept, so writing deletes the
+/// link and never what it leads to, and a planned file where a link was is written as a file of its own. A planned file
+/// at or in a path whose stale entry could not be deleted, a link or not, is not written, and a staged file is made new,
+/// never opened through what is at its name. A link made while a run writes is not guarded against.
 /// </para>
 /// <para>
 /// <b>Writing.</b> Nothing is touched until the plan's paths, the rails and the folder's state are all found good.
-/// Then: the marker is written, before anything else; then each stale entry is deleted, deepest first, which makes
-/// room where a planned file's path had a folder or a link, or the same name in other letter case; then each planned
-/// file whose bytes differ is written. A file is written beside its target as its name with <see cref="Staged"/>
-/// added, flushed to the disk, and renamed over the target, so a file is always its old bytes or its new ones. A file
-/// whose bytes are the same is not written, and keeps its time. A failure to write or delete is
-/// <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done.
+/// Then: the marker is written, before anything else, and if it cannot be, nothing else is done, so that a folder never
+/// holds this tool's files without its marker; then each stale entry is deleted, deepest first, which makes room where
+/// a planned file's path had a folder or a link, or the same name in other letter case; then each planned file whose
+/// bytes differ is written. A file is written beside its target as its name with <see cref="Staged"/> added, flushed to
+/// the disk, and renamed over the target, so a file is always its old bytes or its new ones. A file whose bytes are the
+/// same is not written, and keeps its time; so is a marker that differs only in ending its lines with a carriage return
+/// and a line feed, as a checkout that converts line breaks writes it. A failure to write or delete is
+/// <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done, the marker excepted.
 /// </para>
 /// <para>
 /// <b>A run that stops part way</b>, by a crash or by cancellation, leaves the marker, as it is written first: the
 /// folder is owned, and the next run takes it as it is. What it can leave is a planned file still missing or of its
 /// old bytes, a stale entry not yet deleted, and a staged file. Each of those is what a run repairs: a missing or
 /// different file is written, and a stale entry, a staged file included, is deleted. A folder that was made or taken
-/// and stopped before its marker was written is empty, and is taken again.
+/// and stopped before its marker was in place holds nothing, or the marker's staged file <c>.oahu-generated.oahu-tmp</c>
+/// alone, a file and not a link, at its top; either is empty, and is taken again. No other staged file counts, as only
+/// the marker is ever staged in a folder without a marker, and a folder that holds anything else is still refused.
 /// </para>
 /// <para>
 /// <b>Checking</b> changes nothing. It gives each difference: a planned file, or the marker, missing or changed, and a
-/// stale file or link. An empty folder is no difference.
+/// stale file or link. An empty folder is no difference, and neither is a marker that ends its lines with a carriage
+/// return and a line feed.
 /// </para>
 /// <para>
 /// The text of a file is written as UTF-8 without a byte order mark, with its line breaks written as line feeds. All work and
@@ -132,7 +147,7 @@ internal static class OwnedFolder
             return Refused(diagnostics, $"The output folder {folder} is not a path: {exception.Message}");
         }
 
-        if (Rail(full, inputs) is { } rail)
+        if (Rail(full, Resolve(full), inputs) is { } rail)
             return Refused(diagnostics, rail);
 
         var marker = MarkerBytes(language, planned);
@@ -164,7 +179,7 @@ internal static class OwnedFolder
         var stale = entries.Where(entry => !Kept(entry)).ToList();
 
         var changes = new List<FolderChange>();
-        var markerChange = Difference(full, Marker, marker, byPath);
+        var markerChange = Difference(full, Marker, marker, byPath, anyLineBreaks: true);
         var fileChanges = planned.Select(file => (File: file, Change: Difference(full, file.Path, file.Bytes, byPath))).ToList();
         if (!write)
         {
@@ -189,21 +204,27 @@ internal static class OwnedFolder
             return Result(diagnostics, []);
         }
 
+        // Without its marker a folder that holds this tool's files is refused by every later run: nothing else is done.
         if (markerChange is { } markerKind)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (WriteFile(full, Marker, marker, diagnostics))
-                changes.Add(new FolderChange(markerKind, Marker));
+            if (!WriteFile(full, Marker, marker, diagnostics))
+                return Result(diagnostics, changes);
+            changes.Add(new FolderChange(markerKind, Marker));
         }
 
         // Deepest first: a path sorts after the folder it is in, so the reverse of ordinal order reaches a folder's
-        // entries before the folder.
-        var failedUnder = new List<string>();
+        // entries before the folder. What is not deleted, a folder with an entry in it not deleted included, is kept
+        // in failed: nothing is written at or in it, as it may be a link.
+        var failed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in stale.OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (entry.Kind == EntryKind.Folder && failedUnder.Any(path => path.StartsWith(entry.Path + "/", StringComparison.Ordinal)))
+            if (entry.Kind == EntryKind.Folder && failed.Any(path => path.StartsWith(entry.Path + "/", StringComparison.Ordinal)))
+            {
+                failed.Add(entry.Path);
                 continue;
+            }
 
             try
             {
@@ -219,7 +240,7 @@ internal static class OwnedFolder
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                failedUnder.Add(entry.Path);
+                failed.Add(entry.Path);
                 diagnostics.Add(Error(NativeRules.FileSystemFailure, $"The {language} output {entry.Path} in {full} cannot be deleted: {exception.Message}"));
             }
         }
@@ -230,6 +251,13 @@ internal static class OwnedFolder
                 continue;
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (Folders(file.Path).Append(file.Path).FirstOrDefault(failed.Contains) is { } blocked)
+            {
+                diagnostics.Add(Error(NativeRules.FileSystemFailure,
+                    $"The {language} output {file.Path} in {full} is not written: {blocked}, in its way, could not be deleted, and nothing is written through it."));
+                continue;
+            }
+
             if (WriteFile(full, file.Path, file.Bytes, diagnostics, language))
                 changes.Add(new FolderChange(kind, file.Path));
         }
@@ -237,13 +265,13 @@ internal static class OwnedFolder
         return Result(diagnostics, changes);
     }
 
-    // The planned files, each with its relative path and its bytes, in ordinal order of their paths; and a diagnostic
-    // for each path no file system takes, and for each path that is one with a path before it on a file system that
-    // ignores case: a folder and a file of one name included.
+    // The planned files, each with its relative path and its bytes, in ordinal order of their paths; and, in that order
+    // too, a diagnostic for each path no file system takes, and for each path that is one with a path before it, on
+    // every file system or on one that ignores case: a folder and a file of one name included.
     private static List<Planned> Plan(string language, IEnumerable<OutputFile> files, ImmutableArray<NativeDiagnostic>.Builder diagnostics)
     {
         var planned = new List<Planned>();
-        foreach (var file in files)
+        foreach (var file in files.OrderBy(file => file.Path.Relative, StringComparer.Ordinal))
         {
             var problems = file.Path.Problems().ToList();
             foreach (var (rule, problem) in problems)
@@ -252,26 +280,29 @@ internal static class OwnedFolder
                 planned.Add(new Planned(file.Path.Relative, Utf8.GetBytes(file.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'))));
         }
 
-        planned.Sort((one, other) => string.CompareOrdinal(one.Path, other.Path));
         var named = new Dictionary<string, (string Path, bool IsFile)>(StringComparer.OrdinalIgnoreCase);
         var kept = new List<Planned>();
         foreach (var file in planned)
         {
-            string? clash = null;
+            (string Path, bool IsFile, bool Exact)? clash = null;
             foreach (var folder in Folders(file.Path))
             {
                 if (named.TryGetValue(folder, out var other) && (other.IsFile || !string.Equals(other.Path, folder, StringComparison.Ordinal)))
-                    clash ??= other.Path;
+                    clash ??= (other.Path, other.IsFile, string.Equals(other.Path, folder, StringComparison.Ordinal));
             }
 
             if (named.TryGetValue(file.Path, out var same))
-                clash ??= same.Path;
-            if (clash is not null)
+                clash ??= (same.Path, same.IsFile, string.Equals(same.Path, file.Path, StringComparison.Ordinal));
+            if (clash is { } found)
             {
-                diagnostics.Add(Error(EmitRules.PathCollision, clash == file.Path
-                    ? $"[{language}] the output path {file.Path} is planned twice."
-                    : $"[{language}] the output path {file.Path} is the path {clash} on a file system that ignores letter case, " +
-                        "as the defaults of macOS and Windows do."));
+                diagnostics.Add(Error(EmitRules.PathCollision, found switch
+                {
+                    { Exact: true, Path: var path } when path == file.Path && found.IsFile => $"[{language}] the output path {file.Path} is planned twice.",
+                    { Exact: true, IsFile: true } => $"[{language}] the output path {file.Path} is in {found.Path}, which is planned as a file.",
+                    { Exact: true } => $"[{language}] the output path {file.Path} is planned as a file and as a folder of other output paths.",
+                    _ => $"[{language}] the output path {file.Path} is the path {found.Path} on a file system that ignores letter case, " +
+                        "as the defaults of macOS and Windows do.",
+                }));
                 continue;
             }
 
@@ -284,20 +315,22 @@ internal static class OwnedFolder
         return kept;
     }
 
-    // The reason the tool refuses the folder before looking into it, or null.
-    private static string? Rail(string full, IEnumerable<string> inputs)
+    // The reason the tool refuses the folder before looking into it, or null. The folder is given as the run names it
+    // and as the file system resolves it, and each "is it, or is it in it" is told of resolved paths.
+    private static string? Rail(string full, string resolved, IEnumerable<string> inputs)
     {
-        var root = Path.GetPathRoot(full);
-        if (root is not null && string.Equals(Path.TrimEndingDirectorySeparator(root), full, StringComparison.OrdinalIgnoreCase))
+        var root = Path.GetPathRoot(resolved);
+        if (root is not null && Same(Path.TrimEndingDirectorySeparator(root), resolved))
             return $"The output folder {full} is the root of a file system, which the tool would own whole. Give the output a folder of its own.";
 
-        var info = new DirectoryInfo(full);
-        if (info.LinkTarget is not null)
+        if (new DirectoryInfo(full).LinkTarget is not null)
             return $"The output folder {full} is a link, which the tool does not follow. Give the output a folder of its own.";
         if (File.Exists(full))
             return $"The output folder {full} is a file. Give the output a folder of its own.";
 
-        for (var parent = info.Parent; parent is not null; parent = parent.Parent)
+        // The folders around it as resolved are the ones it is in; those as named are looked at first, for the message.
+        var parents = new[] { full, resolved }.SelectMany(path => Ancestors(new DirectoryInfo(path)));
+        foreach (var parent in parents)
         {
             if (File.Exists(Path.Combine(parent.FullName, Marker)) || Directory.Exists(Path.Combine(parent.FullName, Marker)))
             {
@@ -318,11 +351,8 @@ internal static class OwnedFolder
                 continue;
             }
 
-            if (path.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith(full + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
+            if (Within(resolved, Resolve(path)))
                 return $"The output folder {full} holds the input assembly {path}, which the tool would delete. Give the output a folder of its own.";
-            }
         }
 
         if (Directory.Exists(Path.Combine(full, ".git")) || File.Exists(Path.Combine(full, ".git")))
@@ -340,10 +370,12 @@ internal static class OwnedFolder
                 "whole: each run would delete the other's files. Give the output a folder of its own.";
         }
 
+        // A folder that holds only the marker's staged file, a file at its top, is one a run stopped in before its marker
+        // was in place: it is empty.
         var marker = entries.FirstOrDefault(entry => entry.Path == Marker);
         if (marker is null)
         {
-            return entries.Count == 0
+            return entries.All(entry => entry.Path == Marker + Staged && entry.Kind == EntryKind.File)
                 ? null
                 : $"The output folder {full} holds files, and no {Marker} file that says this tool owns it. The tool writes only " +
                     "to a folder it owns, from which it deletes whatever it did not write: give the output a new or empty folder, " +
@@ -366,7 +398,8 @@ internal static class OwnedFolder
         return null;
     }
 
-    // The marker's format and language, or nulls for a file that is not a marker. Only its start is read.
+    // The marker's format and language, or nulls for a file that is not a marker. Only its start is read. A line may end
+    // in a carriage return before its line feed, as a checkout that converts line breaks writes it.
     private static (string? Format, string? Language) ReadMarker(string path)
     {
         try
@@ -374,7 +407,7 @@ internal static class OwnedFolder
             using var reader = new StreamReader(path, Utf8);
             var buffer = new char[256];
             var read = reader.ReadBlock(buffer);
-            var lines = new string(buffer, 0, read).Split('\n');
+            var lines = new string(buffer, 0, read).Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line).ToArray();
             if (lines.Length < 4 || !lines[0].StartsWith("oahu-generated ", StringComparison.Ordinal) ||
                 lines[1] != "tool " + Tool || !lines[2].StartsWith("language ", StringComparison.Ordinal))
             {
@@ -402,8 +435,9 @@ internal static class OwnedFolder
         return Utf8.GetBytes(text.ToString());
     }
 
-    // What the planned bytes at the path are to what is there: null for the same bytes in a file.
-    private static FolderChangeKind? Difference(string full, string path, byte[] bytes, Dictionary<string, Entry> byPath)
+    // What the planned bytes at the path are to what is there: null for the same bytes in a file, or, with any line
+    // breaks, for bytes that are the same once each carriage return before a line feed is taken out.
+    private static FolderChangeKind? Difference(string full, string path, byte[] bytes, Dictionary<string, Entry> byPath, bool anyLineBreaks = false)
     {
         if (!byPath.TryGetValue(path, out var entry))
             return FolderChangeKind.Missing;
@@ -413,9 +447,12 @@ internal static class OwnedFolder
         try
         {
             var native = Native(full, path);
-            if (new FileInfo(native).Length != bytes.Length)
+            if (!anyLineBreaks && new FileInfo(native).Length != bytes.Length)
                 return FolderChangeKind.Changed;
-            return File.ReadAllBytes(native).AsSpan().SequenceEqual(bytes) ? null : FolderChangeKind.Changed;
+            var there = File.ReadAllBytes(native);
+            if (anyLineBreaks)
+                there = [.. there.Where((value, index) => value != (byte)'\r' || index + 1 >= there.Length || there[index + 1] != (byte)'\n')];
+            return there.AsSpan().SequenceEqual(bytes) ? null : FolderChangeKind.Changed;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -424,7 +461,8 @@ internal static class OwnedFolder
         }
     }
 
-    // Writes the bytes beside the path, flushes them to the disk and renames them over it.
+    // Writes the bytes beside the path, flushes them to the disk and renames them over it. The staged file is made new:
+    // what was at its name, a link included, is deleted first, and never written through.
     private static bool WriteFile(string full, string path, byte[] bytes, ImmutableArray<NativeDiagnostic>.Builder diagnostics, string? language = null)
     {
         var target = Native(full, path);
@@ -432,7 +470,8 @@ internal static class OwnedFolder
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using (var stream = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
+            File.Delete(staged);
+            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
@@ -493,6 +532,84 @@ internal static class OwnedFolder
     }
 
     private static string Native(string full, string path) => Path.Combine(full, path.Replace('/', Path.DirectorySeparatorChar));
+
+    private static IEnumerable<DirectoryInfo> Ancestors(DirectoryInfo folder)
+    {
+        for (var parent = folder.Parent; parent is not null; parent = parent.Parent)
+            yield return parent;
+    }
+
+    // Whether two resolved paths are one, letter case ignored.
+    private static bool Same(string one, string other) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(one), Path.TrimEndingDirectorySeparator(other), StringComparison.OrdinalIgnoreCase);
+
+    // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored.
+    private static bool Within(string folder, string path) =>
+        Same(folder, path) || path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
+    // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it. From the
+    // first part that is not there, the rest is kept as given. Links that lead in a circle are given up after a number of
+    // them, the rest kept as given.
+    private static string Resolve(string path)
+    {
+        const int MostLinks = 40;
+        var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        var current = Path.GetPathRoot(path)!;
+        var rest = new LinkedList<string>(path[current.Length..].Split(separators, StringSplitOptions.RemoveEmptyEntries));
+        var links = 0;
+        while (rest.First is { } first)
+        {
+            var name = first.Value;
+            rest.RemoveFirst();
+            if (name == ".")
+                continue;
+            if (name == "..")
+            {
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
+            var next = Path.Join(current, name);
+            string? target;
+            try
+            {
+                target = links < MostLinks ? new FileInfo(next).LinkTarget : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                target = null;
+            }
+
+            if (target is null)
+            {
+                if (!Path.Exists(next))
+                    return Path.Join([next, .. rest]);
+                current = next;
+                continue;
+            }
+
+            links++;
+            // A Windows junction names its target with the \\?\ prefix, which the rest of the path is not given with.
+            if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && !target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+                target = target[4..];
+            // A target that is not fully qualified is from the link's folder, or, starting at a separator, from its root.
+            if (Path.IsPathFullyQualified(target))
+            {
+                current = Path.GetPathRoot(target)!;
+                target = target[current.Length..];
+            }
+            else if (Path.IsPathRooted(target))
+            {
+                current = Path.GetPathRoot(current)!;
+            }
+
+            foreach (var part in target.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse())
+                rest.AddFirst(part);
+        }
+
+        return current;
+    }
 
     private static FolderResult Refused(ImmutableArray<NativeDiagnostic>.Builder diagnostics, string message)
     {

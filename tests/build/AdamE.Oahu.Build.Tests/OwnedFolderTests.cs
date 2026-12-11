@@ -121,7 +121,12 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal(before, Snapshot(Out));
     }
 
-    public static TheoryData<string> Rails => ["root", "file", "git folder", "git file", "input", "inside an owned folder", "around an owned folder", "link"];
+    public static TheoryData<string> Rails =>
+    [
+        "root", "file", "git folder", "git file", "input", "inside an owned folder", "around an owned folder", "link",
+        "input through a link", "input through a linked parent", "output through a linked parent", "var and private var",
+        "private var and var",
+    ];
 
     // What the tool never owns, whatever it holds: each is refused before anything is touched, writing and checking.
     [Theory]
@@ -162,6 +167,49 @@ public sealed class OwnedFolderTests : IDisposable
             case "around an owned folder":
                 Write(Path.Combine(Out, "kotlin"), "kotlin", [Source("Board.kt", "class Board\n")], []);
                 expected = $"The output folder {Out} holds kotlin/.oahu-generated, which marks a folder in it as generated output";
+                break;
+            case "input through a link":
+                // The input is given through a link that leads into the folder: it is in the folder, and not deleted.
+                Write(folder, "swift", [Source("Board.swift", "x")], []);
+                Directory.CreateDirectory(Path.Combine(folder, "bin"));
+                File.WriteAllText(Path.Combine(folder, "bin", "App.dll"), "assembly");
+                if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(_directory.FullName, "linked"), Path.Combine(folder, "bin"))))
+                {
+                    Assert.Skip("This system does not let the test make a symbolic link.");
+                    return;
+                }
+
+                inputs = [Path.Combine(_directory.FullName, "linked", "App.dll")];
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
+                break;
+            case "input through a linked parent":
+            case "output through a linked parent":
+                if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(_directory.FullName, "alias"), _directory.FullName)))
+                {
+                    Assert.Skip("This system does not let the test make a symbolic link.");
+                    return;
+                }
+
+                var aliased = Path.Combine(_directory.FullName, "alias", "out");
+                if (rail == "output through a linked parent")
+                    (folder, aliased) = (aliased, folder);
+                inputs = [Path.Combine(aliased, "bin", "App.dll")];
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
+                break;
+            case "var and private var":
+            case "private var and var":
+                // macOS's temporary folders are under /var, a link to /private/var: one folder by two spellings.
+                if (!OperatingSystem.IsMacOS() || !_directory.FullName.StartsWith("/var/", StringComparison.Ordinal))
+                {
+                    Assert.Skip("Only macOS has /var as a link to /private/var, and this test's folder is not under it.");
+                    return;
+                }
+
+                var spelled = "/private" + folder;
+                if (rail == "private var and var")
+                    (folder, spelled) = (spelled, folder);
+                inputs = [Path.Combine(spelled, "bin", "App.dll")];
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
                 break;
             default:
                 var target = _directory.CreateSubdirectory("target");
@@ -301,7 +349,8 @@ public sealed class OwnedFolderTests : IDisposable
         { "Board.swift", "BOARD.swift", "[swift] the output path Board.swift is the path BOARD.swift on a file system that ignores letter case, as the defaults of macOS and Windows do." },
         { "a/X.swift", "A/Y.swift", "[swift] the output path a/X.swift is the path A on a file system that ignores letter case, as the defaults of macOS and Windows do." },
         { "Aux.swift", "Aux_.swift", "[swift] the output path Aux_.swift is planned twice." },
-        { "Board.swift", "Board.swift/X.swift", "[swift] the output path Board.swift/X.swift is the path Board.swift on a file system that ignores letter case, as the defaults of macOS and Windows do." },
+        { "Board.swift", "Board.swift/X.swift", "[swift] the output path Board.swift/X.swift is in Board.swift, which is planned as a file." },
+        { "Board.swift", "board.swift/X.swift", "[swift] the output path board.swift/X.swift is the path Board.swift on a file system that ignores letter case, as the defaults of macOS and Windows do." },
         { "Board.swift", "Board.swift", "[swift] the output path Board.swift is planned twice." },
     };
 
@@ -465,6 +514,139 @@ public sealed class OwnedFolderTests : IDisposable
 
         Assert.True(Check(Out, "swift", plan, []).IsCurrent);
         Assert.Equal([".oahu-generated", "A.swift", "B.swift"], Listing(Out));
+    }
+
+    // A marker that cannot be written stops the run before anything else is touched: a folder must never hold this
+    // tool's files without its marker, which every later run would refuse. Here a folder at the marker's staged name
+    // keeps it from being written.
+    [Fact]
+    public void A_marker_that_cannot_be_written_stops_the_run()
+    {
+        Write(Out, "swift", [Source("Old.swift", "o\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, ".oahu-generated.oahu-tmp", "Inside"));
+        var before = Snapshot(Out);
+
+        var result = Write(Out, "swift", [Source("New.swift", "n\n")], []);
+
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+        Assert.StartsWith($"The output .oahu-generated in {Out} cannot be written: ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Changes);
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    public static TheoryData<string, bool> StagedMarkers => new()
+    {
+        { ".oahu-generated.oahu-tmp", true },
+        { ".oahu-generated.oahu-tmp,Notes.txt", false },
+        { "Board.swift.oahu-tmp", false },
+        { ".oahu-generated.oahu-tmp/", false },
+        { "Models/.oahu-generated.oahu-tmp", false },
+    };
+
+    // A run that stopped while it staged the marker of a new or empty folder leaves the marker's staged file alone,
+    // which is taken as empty. Nothing else is: another staged file, the staged name as a folder or deeper in, or the
+    // staged marker beside anything else, is a folder this tool cannot tell from a user's, and is refused.
+    [Theory]
+    [MemberData(nameof(StagedMarkers))]
+    public void A_folder_that_holds_only_the_staged_marker_is_empty(string held, bool taken)
+    {
+        foreach (var path in held.Split(','))
+        {
+            var native = Path.Combine(Out, path.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(path.EndsWith('/') ? native : Path.GetDirectoryName(native)!);
+            if (!path.EndsWith('/'))
+                File.WriteAllText(native, "oahu-generated 1\ntool AdamE.Oahu.Build\nlang");
+        }
+
+        var result = Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+
+        if (taken)
+        {
+            Assert.Empty(result.Diagnostics);
+            Assert.Equal([".oahu-generated", "Board.swift"], Listing(Out));
+        }
+        else
+        {
+            Assert.Equal(NativeRules.FolderRefused, Assert.Single(result.Diagnostics).Id);
+            Assert.DoesNotContain(".oahu-generated", Listing(Out));
+        }
+    }
+
+    // A link where a planned folder goes that cannot be deleted is not written through: the planned file in it is a
+    // diagnostic, and nothing lands where the link leads. On Unix, where a read-only folder keeps its entries.
+    [Fact]
+    public void A_link_that_cannot_be_deleted_is_not_written_through()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Only on Unix does a read-only folder keep a link in it from being deleted.");
+            return;
+        }
+
+        Write(Out, "swift", [Source("A/Keep.swift", "k\n")], []);
+        var outside = _directory.CreateSubdirectory("outside");
+        if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(Out, "A", "Models"), outside.FullName)))
+        {
+            Assert.Skip("This system does not let the test make a symbolic link.");
+            return;
+        }
+
+        File.SetUnixFileMode(Path.Combine(Out, "A"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        if (CanWrite(Path.Combine(Out, "A")))
+        {
+            Assert.Skip("This user writes to a read-only folder, as root does.");
+            return;
+        }
+
+        var result = Write(Out, "swift", [Source("A/Keep.swift", "k\n"), Source("A/Models/Row.swift", "r\n"), Source("B.swift", "b\n")], []);
+
+        Assert.Equal(
+            [
+                $"The swift output A/Models in {Out} cannot be deleted: ",
+                $"The swift output A/Models/Row.swift in {Out} is not written: A/Models, in its way, could not be deleted, and nothing is written through it.",
+            ],
+            result.Diagnostics.Select(diagnostic => diagnostic.Message.Contains("cannot be deleted", StringComparison.Ordinal)
+                ? diagnostic.Message[..(diagnostic.Message.IndexOf(": ", StringComparison.Ordinal) + 2)]
+                : diagnostic.Message));
+        Assert.Contains(new FolderChange(FolderChangeKind.Missing, "B.swift"), result.Changes);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(outside.FullName));
+    }
+
+    // A marker with carriage returns before its line feeds, as a checkout that converts line breaks writes it, is
+    // this tool's, current, and not written again.
+    [Fact]
+    public void A_marker_with_carriage_returns_is_current_and_kept()
+    {
+        OutputFile[] plan = [Source("Board.swift", "b\n")];
+        Write(Out, "swift", plan, []);
+        var marker = Path.Combine(Out, ".oahu-generated");
+        File.WriteAllText(marker, File.ReadAllText(marker).Replace("\n", "\r\n", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(marker, Old);
+        var before = Snapshot(Out);
+
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+        var result = Write(Out, "swift", plan, []);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Empty(result.Changes);
+        Assert.Equal(before, Snapshot(Out));
+        Assert.Equal([new FolderChange(FolderChangeKind.Changed, ".oahu-generated")], Check(Out, "swift", [.. plan, Source("Row.swift", "r\n")], []).Changes.Take(1));
+    }
+
+    // The diagnostics of paths no file system takes are in ordinal order of the paths too, whatever order they are
+    // planned in.
+    [Fact]
+    public void The_order_of_the_plan_does_not_change_the_order_of_diagnostics()
+    {
+        OutputFile[] plan = [Source("9Z.swift", "z"), Source("Fine.swift", "f"), Source("9A.swift", "a")];
+
+        var one = Write(Out, "swift", plan, []);
+        var two = Write(Out, "swift", plan.Reverse(), []);
+
+        Assert.Equal(2, one.Diagnostics.Length);
+        Assert.Contains("\"9A\"", one.Diagnostics[0].Message, StringComparison.Ordinal);
+        Assert.Equal(one, two);
     }
 
     // The order files are planned in changes nothing: not the result, not the marker's bytes.
