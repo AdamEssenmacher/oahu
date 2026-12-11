@@ -45,9 +45,24 @@ case "$*" in
         case "$SMOKE_CASE:$polls:$started" in
             # The process attached and died between two pidof samples.
             early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1) echo "[0,1234,$EXPECT_PACKAGE]" ;;
+            # Android 9 logs the entry before the process takes the package's name.
+            pre_initialized:*) echo "[0,4321,$EXPECT_PACKAGE]" ;;
             # Another app's process, whose name only starts with this one's.
             other_process:*) echo "[0,1234,$EXPECT_PACKAGE.other]" ;;
+            # Another process of the same app, which is not the one launched.
+            remote_process:*) echo "[0,1234,$EXPECT_PACKAGE:remote]" ;;
         esac
+        ;;
+    # The device prints "gone" for each listed process that has no /proc entry.
+    'shell for pid in 1234; do [ -d /proc/$pid ] || echo gone; done; echo checked')
+        case "$SMOKE_CASE:$polls" in
+            # The other processes have ended, which says nothing about the launched one.
+            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*) echo gone ;;
+        esac
+        echo checked
+        ;;
+    'shell for pid in 4321; do [ -d /proc/$pid ] || echo gone; done; echo checked')
+        echo checked
         ;;
     "shell pidof $EXPECT_PACKAGE || echo gone")
         if [[ $SMOKE_CASE == bound_slow_start ]]; then
@@ -68,14 +83,14 @@ case "$*" in
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
-            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*) echo gone ;;
+            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
             # An old PASS that the failed clear left in the log.
             uncleared_log:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
@@ -158,7 +173,10 @@ SMOKE_TIMEOUT_SECONDS=10 check early_crash 1 'The process of com.adamessenmacher
     'main diagnostics' 'crash diagnostics'
 # The process starts between a pidof sample and the next event read, and passes.
 check bound_slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The process has attached but pidof cannot name it yet. It is alive under the entry's ID and passes.
+check pre_initialized 0 'com.adamessenmacher.oahu.jnismoke passed.'
 SMOKE_TIMEOUT_SECONDS=3 check other_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
+SMOKE_TIMEOUT_SECONDS=3 check remote_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check never_started 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'

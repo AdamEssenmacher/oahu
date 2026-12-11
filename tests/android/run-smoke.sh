@@ -70,18 +70,30 @@ poll_adb() {
 
 saw_process=
 while (( SECONDS < deadline )); do
-    # The activity manager logs am_proc_bound once the started process has taken the package's name and attached,
-    # so a process that dies before a pidof sample names it is still seen. Read it before pidof: a process that
-    # starts between the two reads is then named by pidof, not taken as gone.
-    if bound=$(poll_adb logcat -b events -d -v raw -s am_proc_bound:I) &&
-        grep -qF -e ",$package]" -e ",$package," <<< "$bound"; then
-        saw_process=1
+    # The activity manager logs am_proc_bound with the process's ID when the process attaches. On Android 9 that is
+    # before the process takes the package's name, so pidof cannot be asked about it yet; its /proc entry can.
+    # A process that dies before any sample names it is then still seen. Only an entry whose process name is
+    # exactly the package counts, not one of the package's other processes such as "$package:remote".
+    pids=
+    if bound=$(poll_adb logcat -b events -d -v raw -s am_proc_bound:I); then
+        pids=$(awk -F '[][,]' -v name="$package" 'NF == 5 && $4 == name && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound")
     fi
     # Check the process before reading the log, so a result logged just before it exits still counts.
-    # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
-    process=$(poll_adb shell "pidof $package || echo gone") || process=
-    if [[ -n $process && $process != gone ]]; then
+    # The device prints "gone" only when a process is missing; a failed adb call is not taken as an exit.
+    if [[ -n $pids ]]; then
         saw_process=1
+        # Any bound process that ended means the app died, even if it was started again. An ID the system reused
+        # for another process reads as alive, which can only delay a failure to the deadline.
+        process=$(poll_adb shell "for pid in $(echo $pids); do [ -d /proc/\$pid ] || echo gone; done; echo checked") ||
+            process=
+        if [[ $process == *gone* ]]; then
+            process=gone
+        fi
+    else
+        process=$(poll_adb shell "pidof $package || echo gone") || process=
+        if [[ -n $process && $process != gone ]]; then
+            saw_process=1
+        fi
     fi
     # A failed poll is retried until the deadline instead of ending the script.
     if ! messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
