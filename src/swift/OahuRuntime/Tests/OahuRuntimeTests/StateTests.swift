@@ -93,6 +93,22 @@ struct StateTests {
         #expect(changes == ["1: 9", "1: 10"])
     }
 
+    @Test func theOpenerDoesNotKeepTheInitialValue() {
+        final class Payload {}
+        weak var released: Payload?
+        do {
+            let opened = connection.openState(3) { reader throws(OahuFormatError) -> Payload in
+                _ = try reader.readInt()
+                return Payload()
+            }
+            released = opened.initial
+            #expect(released != nil)
+        }
+        // The stream is still open, but only the model keeps its value.
+        #expect(released == nil)
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func aChangeIsNotHeldOnceTheStreamEnds() {
         let opened = connection.openIntState(1)
         port.sendInt(1, 8)

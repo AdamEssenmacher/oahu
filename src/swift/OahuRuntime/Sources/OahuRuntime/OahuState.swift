@@ -23,14 +23,14 @@ extension OahuConnection {
                     let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
                     // The first message is the replay, the value the opener returns. Applying it changes nothing.
                     guard target.hasInitial else {
-                        target.initial = value
+                        target.receiveInitial(value)
                         return {}
                     }
                     return { target.change(value) }
                 },
                 finish: { target.finish() }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
-        guard !isClosed, let initial = target.initial else {
+        guard !isClosed, let initial = target.takeInitial() else {
             fatalError("Stream \(stream) has no current value: the connection stopped on a fault while opening it.")
         }
         return OahuOpened(initial: initial, target: target)
@@ -64,8 +64,10 @@ public struct OahuOpened<Value> {
 @MainActor
 final class StateTarget<Value> {
     let stream: Int32
-    // Set once, when the replay is decoded. Value may itself be optional, so nil means only that none arrived.
-    var initial: Value?
+    // Whether the replay has been decoded. Its value is kept only until the opener takes it.
+    private(set) var hasInitial = false
+    // Value may itself be optional, so nil means only that none is kept.
+    private var initial: Value?
     private var apply: (@MainActor (Value) -> Void)?
     private var registered = false
     // The newest value applied before the model registered.
@@ -76,7 +78,16 @@ final class StateTarget<Value> {
         self.stream = stream
     }
 
-    var hasInitial: Bool { initial != nil }
+    func receiveInitial(_ value: Value) {
+        hasInitial = true
+        initial = value
+    }
+
+    /// The replayed value, which the target then lets go, so the model alone keeps it.
+    func takeInitial() -> Value? {
+        defer { initial = nil }
+        return initial
+    }
 
     func change(_ value: Value) {
         guard !ended else { return }
