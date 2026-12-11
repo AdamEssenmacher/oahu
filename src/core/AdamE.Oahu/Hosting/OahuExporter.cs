@@ -101,7 +101,7 @@ public abstract class OahuExporter : IDisposable
     /// The contract has no registration or more than one, its registrations cannot be read, its registration creates
     /// no exporter, or the calling thread has no loop.
     /// </exception>
-    public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
+    public static OahuExporter Create<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         var factory = Registration<TContract>.Read() switch

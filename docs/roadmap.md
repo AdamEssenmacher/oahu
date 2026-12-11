@@ -97,4 +97,3 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - A fault that the app raises itself
 - Exporter lookup by a `Type` rather than a type argument
 - Mount IDs that a host requests, or a mount path
-- A public way for the testing package to tell that a test loop's `Loop` was replaced by a bare loop
