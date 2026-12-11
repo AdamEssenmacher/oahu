@@ -62,29 +62,15 @@ public sealed class ContractSignatureTests
     }
 
     // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace.
+    // The build copies the project's sources, less bin and obj, beside the tests.
     [Fact]
     public void No_source_of_the_build_project_is_a_copy_of_the_model()
     {
-        var project = Path.Combine(RepositoryRoot(), "src", "build", "AdamE.Oahu.Build");
-        var sources = Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories)
-            .Where(file => Path.GetRelativePath(project, file).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj"))
-            .ToArray();
+        var sources = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "BuildProject"), "*.cs", SearchOption.AllDirectories);
 
         Assert.Contains(sources, file => Path.GetFileName(file) == "NativeSourceWriter.cs");
         Assert.DoesNotContain(sources, file =>
             File.ReadAllText(file).Contains("namespace AdamE.Oahu.Analyzers.Model", StringComparison.Ordinal));
-    }
-
-    private static string RepositoryRoot()
-    {
-        var root = typeof(ContractSignatureTests).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .SingleOrDefault(attribute => attribute.Key == "RepositoryRoot")
-            ?.Value;
-        if (root is null || !File.Exists(Path.Combine(root, "Oahu.slnx")))
-            throw new InvalidOperationException($"The repository root \"{root}\" recorded by the build has no Oahu.slnx.");
-
-        return root;
     }
 
     [Fact]
