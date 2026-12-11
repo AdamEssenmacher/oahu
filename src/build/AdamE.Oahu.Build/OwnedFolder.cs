@@ -49,6 +49,16 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// would delete the other's files.
 /// </para>
 /// <para>
+/// <b>Git attributes.</b> Beside the marker, an owned folder holds a file <see cref="GitAttributes"/> at its top that the
+/// tool writes and keeps, as it does the marker: one comment line, and <c>* -text</c>, which tells Git to convert no
+/// line breaks in the folder when it checks a file in or out, whatever <c>core.autocrlf</c> or a <c>.gitattributes</c>
+/// above says. So a committed folder checked out on any system holds the bytes that were written, and a check compares
+/// them byte for byte. A <c>.gitattributes</c> someone else put at the folder's top is written over. No planned file can
+/// have the marker's name or this one, at the top or deeper, as no planned file's name starts with a dot. A folder
+/// written by a tool before this file was: the next write adds it, and a check finds it missing until then; the
+/// marker's format is the same, as a tool before this file deletes it as stale, which harms nothing.
+/// </para>
+/// <para>
 /// <b>Paths that are one.</b> Whether a path is the folder, is in it, or holds it is told of the paths as the file
 /// system resolves them, every link on them followed, part by part, as <c>realpath</c> does; a part that is not there
 /// yet is kept as given. Letter case is ignored in this, which refuses more on a file system that keeps case and never
@@ -67,12 +77,13 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <b>Writing.</b> Nothing is touched until the plan's paths, the rails and the folder's state are all found good.
 /// Then: the marker is written, before anything else, and if it cannot be, nothing else is done, so that a folder never
 /// holds this tool's files without its marker; then each stale entry is deleted, deepest first, which makes room where
-/// a planned file's path had a folder or a link, or the same name in other letter case; then each planned file whose
+/// a planned file's path had a folder or a link, or the same name in other letter case; then the Git attributes are
+/// written, and if they cannot be, no planned file is, as Git could change its line breaks; then each planned file whose
 /// bytes differ is written. A file is written beside its target as its name with <see cref="Staged"/> added, flushed to
 /// the disk, and renamed over the target, so a file is always its old bytes or its new ones. A file whose bytes are the
 /// same is not written, and keeps its time; so is a marker that differs only in ending its lines with a carriage return
 /// and a line feed, as a checkout that converts line breaks writes it. A failure to write or delete is
-/// <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done, the marker excepted.
+/// <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done, the marker and the Git attributes excepted.
 /// </para>
 /// <para>
 /// <b>A run that stops part way</b>, by a crash or by cancellation, leaves the marker, as it is written first: the
@@ -84,7 +95,8 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// the marker is ever staged in a folder without a marker, and a folder that holds anything else is still refused.
 /// </para>
 /// <para>
-/// <b>Checking</b> changes nothing. It gives each difference: a planned file, or the marker, missing or changed, and a
+/// <b>Checking</b> changes nothing. It gives each difference: a planned file, the marker, or the Git attributes, missing
+/// or changed, and a
 /// stale file or link. An empty folder is no difference, and neither is a marker that ends its lines with a carriage
 /// return and a line feed.
 /// </para>
@@ -101,6 +113,12 @@ internal static class OwnedFolder
     /// <summary>What a file's name takes while it is written beside its target.</summary>
     internal const string Staged = ".oahu-tmp";
 
+    /// <summary>
+    /// The name of the file of Git attributes the tool writes at the top of the folder, which turns Git's line-break
+    /// conversion off for everything in it, so that a checkout holds the bytes that were written.
+    /// </summary>
+    internal const string GitAttributes = ".gitattributes";
+
     /// <summary>The marker's format.</summary>
     internal const int Format = 1;
 
@@ -108,6 +126,12 @@ internal static class OwnedFolder
     internal const string Tool = "AdamE.Oahu.Build";
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    // Unsetting text, for every path in the folder and below, the marker and this file included, tells Git to convert
+    // no line breaks when it checks a file in or out; a .gitattributes deeper in a repository overrides one above it,
+    // and an unset text overrides core.autocrlf and an eol set above.
+    private static readonly byte[] GitAttributesBytes = Utf8.GetBytes(
+        $"# Written by {Tool}, which owns this folder: Git keeps its files' bytes as written, with no line-break conversion.\n* -text\n");
 
     /// <summary>Makes the folder hold the planned files and nothing else, as the remarks of <see cref="OwnedFolder"/> say.</summary>
     /// <param name="folder">The folder's path.</param>
@@ -165,13 +189,14 @@ internal static class OwnedFolder
         if (Ownership(full, language, entries) is { } refusal)
             return Refused(diagnostics, refusal);
 
-        // What is kept: the marker, each planned file that is a file, and each folder a planned file is in.
+        // What is kept: the marker and the Git attributes, each planned file that is a file, and each folder a planned
+        // file is in.
         var plannedPaths = planned.ToDictionary(file => file.Path, StringComparer.Ordinal);
         var keptFolders = new HashSet<string>(
             planned.SelectMany(file => Folders(file.Path)), StringComparer.Ordinal);
         bool Kept(Entry entry) => entry.Kind switch
         {
-            EntryKind.File => entry.Path == Marker || plannedPaths.ContainsKey(entry.Path),
+            EntryKind.File => entry.Path is Marker or GitAttributes || plannedPaths.ContainsKey(entry.Path),
             EntryKind.Folder => keptFolders.Contains(entry.Path),
             _ => false,
         };
@@ -180,15 +205,18 @@ internal static class OwnedFolder
 
         var changes = new List<FolderChange>();
         var markerChange = Difference(full, Marker, marker, byPath, anyLineBreaks: true);
+        var attributesChange = Difference(full, GitAttributes, GitAttributesBytes, byPath);
         var fileChanges = planned.Select(file => (File: file, Change: Difference(full, file.Path, file.Bytes, byPath))).ToList();
         if (!write)
         {
             changes.AddRange(fileChanges.Where(each => each.Change is not null).Select(each => new FolderChange(each.Change!.Value, each.File.Path)));
             if (markerChange is { } kind)
                 changes.Add(new FolderChange(kind, Marker));
+            if (attributesChange is { } attributesKind)
+                changes.Add(new FolderChange(attributesKind, GitAttributes));
 
             // A link or folder where a planned file goes is that file changed; a folder is no difference of its own.
-            changes.AddRange(stale.Where(entry => entry.Kind != EntryKind.Folder && !plannedPaths.ContainsKey(entry.Path) && entry.Path != Marker)
+            changes.AddRange(stale.Where(entry => entry.Kind != EntryKind.Folder && !plannedPaths.ContainsKey(entry.Path) && entry.Path is not (Marker or GitAttributes))
                 .Select(entry => new FolderChange(FolderChangeKind.Stale, entry.Path)));
             return Result(diagnostics, changes);
         }
@@ -235,7 +263,7 @@ internal static class OwnedFolder
                     Directory.Delete(path, recursive: false);
                 else
                     File.Delete(path);
-                if (entry.Kind != EntryKind.Folder && !plannedPaths.ContainsKey(entry.Path))
+                if (entry.Kind != EntryKind.Folder && !plannedPaths.ContainsKey(entry.Path) && entry.Path != GitAttributes)
                     changes.Add(new FolderChange(FolderChangeKind.Stale, entry.Path));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -243,6 +271,24 @@ internal static class OwnedFolder
                 failed.Add(entry.Path);
                 diagnostics.Add(Error(NativeRules.FileSystemFailure, $"The {language} output {entry.Path} in {full} cannot be deleted: {exception.Message}"));
             }
+        }
+
+        // Without its Git attributes a folder's files can be checked out with other line breaks than they were written
+        // with, and no later check finds them current: it is written after what was in its way is deleted, and before
+        // any planned file, and if it cannot be, no planned file is written.
+        if (attributesChange is { } written)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (failed.Contains(GitAttributes))
+            {
+                diagnostics.Add(Error(NativeRules.FileSystemFailure,
+                    $"The output {GitAttributes} in {full} is not written: what is at its name could not be deleted, and nothing is written through it."));
+                return Result(diagnostics, changes);
+            }
+
+            if (!WriteFile(full, GitAttributes, GitAttributesBytes, diagnostics))
+                return Result(diagnostics, changes);
+            changes.Add(new FolderChange(written, GitAttributes));
         }
 
         foreach (var (file, change) in fileChanges)

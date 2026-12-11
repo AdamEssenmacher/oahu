@@ -16,6 +16,9 @@ public sealed class OwnedFolderTests : IDisposable
 {
     private static readonly DateTime Old = new(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
 
+    private const string GitAttributes =
+        "# Written by AdamE.Oahu.Build, which owns this folder: Git keeps its files' bytes as written, with no line-break conversion.\n* -text\n";
+
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-owned-folder-");
 
     public void Dispose()
@@ -47,16 +50,18 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Empty(result.Diagnostics);
         Assert.Equal(
             [
+                new FolderChange(FolderChangeKind.Missing, ".gitattributes"),
                 new FolderChange(FolderChangeKind.Missing, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Missing, "Board.swift"),
                 new FolderChange(FolderChangeKind.Missing, "Models/Row.swift"),
             ],
             result.Changes);
-        Assert.Equal([".oahu-generated", "Board.swift", "Models", "Models/Row.swift"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift", "Models", "Models/Row.swift"], Listing(Out));
         Assert.Equal("struct Board {}\n// é\nend"u8.ToArray(), File.ReadAllBytes(Path.Combine(Out, "Board.swift")));
         Assert.Equal(
             "oahu-generated 1\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfile Models/Row.swift\n",
             File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+        Assert.Equal(GitAttributes, File.ReadAllText(Path.Combine(Out, ".gitattributes")));
         Assert.True(Check(Out, "swift", [Source("Models/Row.swift", "struct Row {}\n"), Source("Board.swift", "struct Board {}\n// é\nend")], []).IsCurrent);
     }
 
@@ -68,7 +73,7 @@ public sealed class OwnedFolderTests : IDisposable
         var result = Write(Out, "kotlin", [Source("Board.kt", "class Board\n")], []);
 
         Assert.Empty(result.Diagnostics);
-        Assert.Equal([".oahu-generated", "Board.kt"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "Board.kt"], Listing(Out));
     }
 
     // A folder that holds anything and no marker is refused, writing and checking, and nothing in it is touched: a
@@ -280,7 +285,7 @@ public sealed class OwnedFolderTests : IDisposable
                 new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
             ],
             result.Changes);
-        Assert.Equal([".oahu-generated", "Models", "Models/Keep.swift", "Upload.swift"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "Models", "Models/Keep.swift", "Upload.swift"], Listing(Out));
     }
 
     // A path planned in other letter case than the file or folder there: on a file system that ignores case (macOS,
@@ -294,7 +299,7 @@ public sealed class OwnedFolderTests : IDisposable
         var result = Write(Out, "swift", [Source("Models/Board.swift", "new\n")], []);
 
         Assert.Empty(result.Diagnostics);
-        Assert.Equal([".oahu-generated", "Models", "Models/Board.swift"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "Models", "Models/Board.swift"], Listing(Out));
         Assert.Equal("new\n", File.ReadAllText(Path.Combine(Out, "Models", "Board.swift")));
         Assert.True(Check(Out, "swift", [Source("Models/Board.swift", "new\n")], []).IsCurrent);
     }
@@ -391,7 +396,7 @@ public sealed class OwnedFolderTests : IDisposable
         var result = Write(Out, "swift", [Source("Board.swift", "b\n"), Source("Row.swift", "r\n")], []);
 
         Assert.Empty(result.Diagnostics);
-        Assert.Equal([".oahu-generated", "Board.swift", "Row.swift"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift", "Row.swift"], Listing(Out));
         Assert.Null(new FileInfo(Path.Combine(Out, "Row.swift")).LinkTarget);
         Assert.Equal("r\n", File.ReadAllText(Path.Combine(Out, "Row.swift")));
         Assert.Equal("precious", File.ReadAllText(Path.Combine(outside.FullName, "Precious.swift")));
@@ -462,7 +467,11 @@ public sealed class OwnedFolderTests : IDisposable
     public void Checking_names_each_difference_and_changes_nothing()
     {
         Assert.Equal(
-            [new FolderChange(FolderChangeKind.Missing, ".oahu-generated"), new FolderChange(FolderChangeKind.Missing, "Board.swift")],
+            [
+                new FolderChange(FolderChangeKind.Missing, ".gitattributes"),
+                new FolderChange(FolderChangeKind.Missing, ".oahu-generated"),
+                new FolderChange(FolderChangeKind.Missing, "Board.swift"),
+            ],
             Check(Out, "swift", [Source("Board.swift", "b\n")], []).Changes);
         Assert.False(Directory.Exists(Out));
 
@@ -513,7 +522,7 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
 
         Assert.True(Check(Out, "swift", plan, []).IsCurrent);
-        Assert.Equal([".oahu-generated", "A.swift", "B.swift"], Listing(Out));
+        Assert.Equal([".gitattributes", ".oahu-generated", "A.swift", "B.swift"], Listing(Out));
     }
 
     // A marker that cannot be written stops the run before anything else is touched: a folder must never hold this
@@ -564,7 +573,7 @@ public sealed class OwnedFolderTests : IDisposable
         if (taken)
         {
             Assert.Empty(result.Diagnostics);
-            Assert.Equal([".oahu-generated", "Board.swift"], Listing(Out));
+            Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift"], Listing(Out));
         }
         else
         {
@@ -649,6 +658,111 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal(one, two);
     }
 
+    // The Git attributes are the tool's, as the marker is: one someone changed or put there is written over, with the
+    // planned files' changes; one missing, as in a folder written before the tool wrote them, is added; a check names
+    // either.
+    [Theory]
+    [InlineData("* text=auto\n")]
+    [InlineData(null)]
+    public void The_Git_attributes_are_written_again_when_changed_or_missing(string? there)
+    {
+        var kind = there is null ? FolderChangeKind.Missing : FolderChangeKind.Changed;
+        OutputFile[] plan = [Source("Board.swift", "b\n")];
+        Write(Out, "swift", plan, []);
+        var attributes = Path.Combine(Out, ".gitattributes");
+        if (there is null)
+            File.Delete(attributes);
+        else
+            File.WriteAllText(attributes, there);
+
+        Assert.Equal([new FolderChange(kind, ".gitattributes")], Check(Out, "swift", plan, []).Changes);
+        var result = Write(Out, "swift", [.. plan, Source("Row.swift", "r\n")], []);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(
+            [new FolderChange(kind, ".gitattributes"), new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Missing, "Row.swift")],
+            result.Changes);
+        Assert.Equal(GitAttributes, File.ReadAllText(attributes));
+        Assert.True(Check(Out, "swift", [.. plan, Source("Row.swift", "r\n")], []).IsCurrent);
+    }
+
+    // No planned file can take the Git attributes' name, at the top or deeper: no name of the plan starts with a dot.
+    [Theory]
+    [InlineData(".gitattributes")]
+    [InlineData("Models/.gitattributes")]
+    public void A_plan_cannot_name_the_Git_attributes(string path)
+    {
+        var result = Write(Out, "swift", [Source(path, "* text\n")], []);
+
+        Assert.NotEmpty(result.Diagnostics);
+        Assert.All(result.Diagnostics, diagnostic => Assert.Equal(EmitRules.UnusablePath, diagnostic.Id));
+        Assert.False(Directory.Exists(Out));
+    }
+
+    // Git attributes that cannot be written stop the run before any planned file is written, as Git could change its
+    // line breaks: here a folder at their name holds a file that cannot be deleted, read-only on Windows and in a
+    // read-only folder on Unix.
+    [Fact]
+    public void Git_attributes_that_cannot_be_written_stop_the_run()
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        File.Delete(Path.Combine(Out, ".gitattributes"));
+        var locked = Directory.CreateDirectory(Path.Combine(Out, ".gitattributes", "Locked")).FullName;
+        File.WriteAllText(Path.Combine(locked, "Kept.txt"), "kept");
+        if (OperatingSystem.IsWindows())
+        {
+            File.SetAttributes(Path.Combine(locked, "Kept.txt"), FileAttributes.ReadOnly);
+        }
+        else
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            if (CanWrite(locked))
+            {
+                Assert.Skip("This user writes to a read-only folder, as root does.");
+                return;
+            }
+        }
+
+        var result = Write(Out, "swift", [Source("Board.swift", "b, changed\n")], []);
+
+        Assert.Equal(
+            [
+                $"The swift output .gitattributes/Locked/Kept.txt in {Out} cannot be deleted: ",
+                $"The output .gitattributes in {Out} is not written: what is at its name could not be deleted, and nothing is written through it.",
+            ],
+            result.Diagnostics.Select(diagnostic => diagnostic.Message.Contains("cannot be deleted", StringComparison.Ordinal)
+                ? diagnostic.Message[..(diagnostic.Message.IndexOf(": ", StringComparison.Ordinal) + 2)]
+                : diagnostic.Message));
+        Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "Board.swift")));
+    }
+
+    // The round trip the Git attributes are for: a folder committed to a repository that converts line breaks, by
+    // core.autocrlf and by a .gitattributes above, and checked out again, is current. Where git can be run.
+    [Fact]
+    public void A_folder_committed_and_checked_out_by_Git_is_current()
+    {
+        var repository = _directory.CreateSubdirectory("repository").FullName;
+        var folder = Path.Combine(repository, "out");
+        OutputFile[] plan = [Source("Board.swift", "struct Board {}\n"), Source("Models/Row.swift", "struct Row {}\n")];
+        if (!Git(repository, "init", "-q"))
+        {
+            Assert.Skip("git cannot be run here.");
+            return;
+        }
+
+        File.WriteAllText(Path.Combine(repository, ".gitattributes"), "* text eol=crlf\n");
+        File.WriteAllText(Path.Combine(repository, "Beside.txt"), "converted\n");
+        Assert.Empty(Write(folder, "swift", plan, []).Diagnostics);
+        Assert.True(Git(repository, "add", "-A"));
+        Assert.True(Git(repository, "commit", "-q", "-m", "Generated"));
+        Directory.Delete(folder, recursive: true);
+        File.Delete(Path.Combine(repository, "Beside.txt"));
+        Assert.True(Git(repository, "checkout", "-q", "--", "."));
+
+        Assert.Equal("converted\r\n", File.ReadAllText(Path.Combine(repository, "Beside.txt")));
+        Assert.True(Check(folder, "swift", plan, []).IsCurrent);
+    }
+
     // The order files are planned in changes nothing: not the result, not the marker's bytes.
     [Fact]
     public void The_order_of_the_plan_changes_nothing()
@@ -661,7 +775,7 @@ public sealed class OwnedFolderTests : IDisposable
 
         Assert.Equal(one, two);
         Assert.Equal(File.ReadAllBytes(Path.Combine(Out, ".oahu-generated")), File.ReadAllBytes(Path.Combine(other, ".oahu-generated")));
-        Assert.Equal(["A.swift", "B/A.swift", "Z.swift", "a/B.swift"], one.Changes.Skip(1).Select(change => change.Path));
+        Assert.Equal(["A.swift", "B/A.swift", "Z.swift", "a/B.swift"], one.Changes.Skip(2).Select(change => change.Path));
     }
 
     // The folder's diagnostics have IDs of the core's range and of the emitters' common range, none of them twice.
@@ -720,6 +834,29 @@ public sealed class OwnedFolderTests : IDisposable
                 foreach (var entry in Walk(inner, path))
                     yield return entry;
             }
+        }
+    }
+
+    // Runs git in the folder, with no configuration but the repository's own and line breaks converted on checkout;
+    // false when it fails or cannot be run.
+    private static bool Git(string folder, params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in (string[])["-c", "core.autocrlf=true", "-c", "user.name=Oahu", "-c", "user.email=oahu@example.invalid", "-c", "commit.gpgsign=false", .. arguments])
+            start.ArgumentList.Add(argument);
+        start.Environment["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+        start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(start)!;
+            process.StandardOutput.ReadToEnd();
+            process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            return process.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
         }
     }
 
