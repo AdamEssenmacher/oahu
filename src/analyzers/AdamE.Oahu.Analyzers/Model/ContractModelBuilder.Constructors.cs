@@ -27,6 +27,8 @@ internal sealed partial class ContractModelBuilder
             .First(name => !scope.GetMembers(name).Any());
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
+        // The readers decide where to keep fields from the whole contract's graph, as the exporter's do.
+        var components = CodecUsage.Components(model.Types);
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
             value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
             symbol => _types[symbol]!, SymbolEqualityComparer.Default, AddReaders, _cancellationToken);
@@ -83,7 +85,7 @@ internal sealed partial class ContractModelBuilder
                 // invalidate them. An omitted field would change the arity and check a different call.
                 if (read.QualifiedName.Length == 0 || fields.Length != parameters.Length || FieldTypes(fields) is not { } fieldTypes)
                     continue;
-                var source = ExporterEmitter.ConstructorReader(model, helper, target, fieldTypes);
+                var source = ExporterEmitter.ConstructorReader(model, components, helper, target, fieldTypes);
                 sites.Add(new(record, parameters, binding, name, CSharpSyntaxTree.ParseText(source, options, cancellationToken: _cancellationToken)));
             }
         }
