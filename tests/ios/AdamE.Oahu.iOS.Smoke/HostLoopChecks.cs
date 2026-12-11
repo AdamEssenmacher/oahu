@@ -39,14 +39,14 @@ internal static class HostLoopChecks
         return passed;
     }
 
-    private static Task<bool> Check(string name, Action check) =>
+    internal static Task<bool> Check(string name, Action check) =>
         Check(name, () =>
         {
             check();
             return Task.CompletedTask;
         });
 
-    private static async Task<bool> Check(string name, Func<Task> check)
+    internal static async Task<bool> Check(string name, Func<Task> check)
     {
         try
         {
@@ -172,11 +172,13 @@ internal static class HostLoopChecks
     // whole description, its notice of the inner exceptions left out included.
     private static async Task VerifyLongDescriptionAsync()
     {
-        var inners = Enumerable.Range(0, 200).Select(static _ => (Exception)new ArgumentOutOfRangeException()).ToArray();
-        var aggregate = new AggregateException(inners);
+        // The description lists 16 inner exceptions of each and stops near its budget with a notice of the rest.
+        var aggregate = new AggregateException(Enumerable.Range(0, 16).Select(static _ =>
+            (Exception)new AggregateException(Enumerable.Range(0, 16).Select(static _ => new ArgumentOutOfRangeException()))));
         var expected = "An Oahu method failed: " + OahuExceptionDescription.Describe(aggregate);
-        if (System.Text.Encoding.UTF8.GetByteCount(expected) < 2500)
-            throw new InvalidOperationException("The description is too short to need several entries.");
+        if (System.Text.Encoding.UTF8.GetByteCount(expected) < 2500 ||
+            !expected.EndsWith("more inner exceptions not listed", StringComparison.Ordinal))
+            throw new InvalidOperationException("The description is too short to need several entries: " + expected.Length);
 
         using var store = OSLog.OSLogStore.CreateStore(OSLog.OSLogStoreScope.CurrentProcessIdentifier, out var error) ??
             throw new InvalidOperationException("The log store did not open: " + error?.LocalizedDescription);
