@@ -737,11 +737,30 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 line++;
             var was = line < generatedLines.Length ? generatedLines[line] : "(end of contract)";
             var built = line < builtLines.Length ? builtLines[line] : "(end of contract)";
+            if (was.Length > 100 || built.Length > 100)
+                (was, built) = Trimmed(was.Split([", "], System.StringSplitOptions.None), built.Split([", "], System.StringSplitOptions.None));
             return new ModelProblem(ContractRules.UnseenParts, location,
                 $"Exporter {ExporterEmitter.ClassName(model)} and the built contract have different wire signatures. " +
                 $"The first difference is '{was}' in the exporter and '{built}' in the built contract. {rebound}" +
                 "Regenerate after a source edit. If another generator changes the contract, move its declaration to project source or post-initialization output.",
                 [location]);
+        }
+
+        // A long line is quoted by the parts that differ, those beside them, its first and its last, with "..." for the rest:
+        // 'type Shape = record {A: int, ..., K: int, Count: double, M: int, ..., Z: int}'.
+        static (string, string) Trimmed(string[] was, string[] built)
+        {
+            var same = 0;
+            while (same < was.Length - 1 && same < built.Length - 1 && was[same] == built[same])
+                same++;
+            var sameEnd = 0;
+            while (sameEnd < was.Length - 1 - same && sameEnd < built.Length - 1 - same && was[was.Length - 1 - sameEnd] == built[built.Length - 1 - sameEnd])
+                sameEnd++;
+            return (Kept(was), Kept(built));
+
+            string Kept(string[] parts) => string.Join(", ", parts.Select((part, i) =>
+                i == 0 || i == parts.Length - 1 || (i >= same - 1 && i <= parts.Length - sameEnd) ? part
+                : i == same - 2 || i == parts.Length - sameEnd + 1 ? "..." : null).Where(part => part is not null));
         }
 
         // One union in two compilations: declared by each compilation's own assembly in both, or by one referenced assembly in

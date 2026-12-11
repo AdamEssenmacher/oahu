@@ -901,6 +901,20 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(error.Location, Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree)).Location);
     }
 
+    // A long line is quoted by the parts that differ, those beside them, its first and its last.
+    [Fact]
+    public async Task A_long_line_is_quoted_by_the_parts_that_differ()
+    {
+        var before = string.Join(", ", Enumerable.Range(0, 12).Select(i => $"int F{i}"));
+        var run = await Run([Contract(), $"using System; namespace App; public sealed record Shape({before}, Double Count, {before.Replace("F", "G", StringComparison.Ordinal)});"],
+            new Writes(CountAlias));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {F0: int, ..., F11: int, Count: double, G0: int, ..., G11: int}",
+            "type Shape = record {F0: int, ..., F11: int, Count: int, G0: int, ..., G11: int}");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(Output.Initialization)]
