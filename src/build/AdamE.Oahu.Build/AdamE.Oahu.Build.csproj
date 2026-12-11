@@ -38,6 +38,7 @@
         <Compile Include="$(ModelDirectory)ContractChecks.Graph.cs" Link="Model/%(Filename)%(Extension)" />
         <Compile Include="$(ModelDirectory)ContractChecks.Shape.cs" Link="Model/%(Filename)%(Extension)" />
         <Compile Include="$(ModelDirectory)ContractChecks.Model.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractChecks.Names.cs" Link="Model/%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>
