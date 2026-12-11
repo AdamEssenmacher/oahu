@@ -871,10 +871,8 @@ public sealed partial class ContractModelTests
 
         var find = Assert.Single(model.Members, member => member.Name == "Find");
         Assert.True(find.ReturnsTask);
-        Assert.True(find.TakesToken);
         var save = Assert.Single(model.Members, member => member.Name == "Save");
         Assert.False(save.ReturnsTask);
-        Assert.False(save.TakesToken);
         var title = Assert.Single(model.Members, member => member.Kind == MemberKind.Edit);
         Assert.Equal(1, title.EditedStream);
     }
@@ -927,7 +925,7 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType",
+                "MemberModel.ReturnsTask", "NamedTypeModel.IsValueType",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()

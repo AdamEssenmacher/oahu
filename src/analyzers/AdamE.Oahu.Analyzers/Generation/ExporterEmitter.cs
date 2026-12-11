@@ -120,10 +120,6 @@ internal static class ExporterEmitter
         // Internal, so that the registration attribute on the assembly can name it: the build reads the signature there.
         var signature = model.Signature;
         code.Line($"internal const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
-        // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
-        var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
-        if (tokenOnly.Length > 0)
-            code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
         if (provenance.InputFiles.Length > 0)
             code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(provenance.InputFiles, quote: true)};");
         code.Line();

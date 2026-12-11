@@ -196,7 +196,7 @@ internal static partial class ContractSignature
                     Expect(")");
                 }
 
-                return new MemberModel(number, MemberKind.Method, name, value, null, false, false);
+                return new MemberModel(number, MemberKind.Method, name, value, null, false);
             }
 
             if (Takes("edit "))
@@ -212,7 +212,7 @@ internal static partial class ContractSignature
                     Fail("an edit names its stream by its number.");
                 }
 
-                return new MemberModel(number, MemberKind.Edit, name, null, stream, false, false);
+                return new MemberModel(number, MemberKind.Edit, name, null, stream, false);
             }
 
             Fail("a member is a `method` or an `edit`.");

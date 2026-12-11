@@ -333,7 +333,8 @@ public sealed class ExporterMatchesBuildTests
     }
 
     // An exporter that an earlier package wrote can carry constants this one no longer reads: the parts it read, the
-    // partial classes without a base class, the types it read from references and the global aliases it saw. The
+    // partial classes without a base class, the types it read from references, the global aliases it saw and the
+    // methods that took only the screen's token. The
     // analyzer reads it without complaint: it is not the exporter this generator writes, so the comparison waits for it.
     [Fact]
     public async Task An_exporter_with_constants_this_package_no_longer_reads_is_read_without_complaint()
@@ -348,6 +349,7 @@ public sealed class ExporterMatchesBuildTests
                     private const string OahuClassesWithoutBase = "App.Outer";
                     private const string OahuReferencedTypes = "Shape";
                     private const string OahuGlobalAliases = "Detail=global::Old.Detail";
+                    private const string OahuTokenOnlyMethods = "Apply";
 
             """);
         var stale = run.Output.ReplaceSyntaxTree(exporter, exporter.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(older)));

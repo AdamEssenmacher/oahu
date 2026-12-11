@@ -25,7 +25,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     private readonly Dictionary<(string Contract, string Inputs), (ContractModel? Model, ImmutableArray<ContractModelBuilder.TypeUse> Types)> _inputModels = [];
 
     internal const string Signature = "OahuSignature";
-    internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
 
     internal static string Recorded(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";

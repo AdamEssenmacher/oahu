@@ -594,7 +594,7 @@ public sealed partial class ContractModelTests
             "Kinds",
             streams,
             streams.Where(stream => stream.Kind == StreamKind.Editable)
-                .Select((stream, index) => new MemberModel(index, MemberKind.Edit, stream.Name, null, stream.Number, false, false))
+                .Select((stream, index) => new MemberModel(index, MemberKind.Edit, stream.Name, null, stream.Number, false))
                 .ToImmutableArray(),
             types.ToImmutableArray(),
             "",

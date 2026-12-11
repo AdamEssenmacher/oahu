@@ -390,7 +390,7 @@ internal sealed partial class ContractModelBuilder
             if (member is IMethodSymbol method)
                 ReadMethod(method, members);
             else
-                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false, false));
+                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false));
         }
 
         CheckMemberNames(named);
@@ -1017,8 +1017,7 @@ internal sealed partial class ContractModelBuilder
 
         if (kept)
         {
-            members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
-                tokens.Length == 1));
+            members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask));
         }
 
         void TokenProblem(ISymbol on, string problem)
