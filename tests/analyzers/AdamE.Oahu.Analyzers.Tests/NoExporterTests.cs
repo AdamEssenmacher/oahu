@@ -166,6 +166,7 @@ public sealed class NoExporterTests
             if (Contracts(run.Input).Count == 0)
                 run = Generated.Run(Usings + held);
 
+            Diagnostic[]? compilerErrors = null;
             var contracts = Contracts(run.Input);
             var readings = run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(ExporterGenerator.ReadingsStep, out var steps)
                 ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
@@ -281,8 +282,19 @@ public sealed class NoExporterTests
                     {
                         unbound++;
                         Assert.DoesNotContain(reported, diagnostic => Quotes(problem, diagnostic));
-                        Assert.All(built[index].Unbound, nested => Assert.Equal(TypeKind.Error, nested.BaseType!.TypeKind));
-                        Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Severity == DiagnosticSeverity.Error);
+                        var cancellation = TestContext.Current.CancellationToken;
+                        compilerErrors ??= run.Input.GetDiagnostics(cancellation)
+                            .Where(error => error.Severity == DiagnosticSeverity.Error && error.Location.IsInSource).ToArray();
+                        foreach (var nested in built[index].Unbound)
+                        {
+                            Assert.Equal(TypeKind.Error, nested.BaseType!.TypeKind);
+                            var sites = BaseErrorSites(run.Input, nested, cancellation).ToArray();
+                            Assert.True(compilerErrors.Any(error => sites.Any(site =>
+                                    site.SyntaxTree == error.Location.SourceTree && site.Span.Contains(error.Location.SourceSpan))),
+                                $"No compiler error at a base or alias of {nested.ToDisplayString()}.\n" +
+                                $"Compiler errors:\n{Generated.Lines(compilerErrors)}\nThe source:\n{held}");
+                        }
+
                         continue;
                     }
 
@@ -314,6 +326,36 @@ public sealed class NoExporterTests
         Assert.True(left >= 3, found);
         Assert.True(named >= 50, found);
         Assert.True(unbound >= 1, found);
+    }
+
+    // An unresolved base can be reported at the use or at the target of a using alias in the base list.
+    private static IEnumerable<SyntaxNode> BaseErrorSites(Compilation compilation, INamedTypeSymbol nested, CancellationToken cancellation)
+    {
+        foreach (var reference in nested.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases })
+                continue;
+
+            yield return bases;
+            var model = compilation.GetSemanticModel(bases.SyntaxTree);
+            foreach (var name in bases.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name ||
+                    name.Parent is AliasQualifiedNameSyntax aliased && aliased.Name == name)
+                    continue;
+
+                // Roslyn may return no alias at the use when the target is unresolved. The alias is still in scope.
+                var alias = model.GetAliasInfo(name, cancellation);
+                if (alias is null && model.GetSymbolInfo(name, cancellation).Symbol is null or IErrorTypeSymbol)
+                {
+                    alias = model.GetImportScopes(name.SpanStart, cancellation).SelectMany(scope => scope.Aliases)
+                        .FirstOrDefault(candidate => candidate.Name == name.Identifier.ValueText);
+                }
+
+                if (alias?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellation) is UsingDirectiveSyntax directive)
+                    yield return directive.NamespaceOrType;
+            }
+        }
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
