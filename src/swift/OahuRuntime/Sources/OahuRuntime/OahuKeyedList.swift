@@ -68,31 +68,76 @@ extension OahuConnection {
         _ stream: Int32, readRow: @escaping (inout OahuReader) throws(OahuFormatError) -> Row
     ) -> OahuOpened<OahuKeyedList<Row>> {
         let projection = ListProjection<Row>()
-        return openCurrent(stream, finish: { projection.list = nil }) { reader throws(StreamDecodeFailure) in
-            let operations = try StreamDecodeFailure.reading { () throws(OahuFormatError) in
+        return openCurrent(stream, finish: { projection.end() }) { reader throws(StreamDecodeFailure) in
+            // Its place among the list's batches is taken before its rows are read, which may deliver another.
+            let batch = projection.arrive()
+            batch.operations = try StreamDecodeFailure.reading { () throws(OahuFormatError) in
                 let operations = try reader.readBatch(readRow)
                 // A malformed message is reported as one before any of its operations is checked.
                 try reader.ensureEnd()
                 return operations
             }
-            let next: OahuKeyedList<Row>
             do throws(BatchRejection) {
-                next = try applyBatch(operations, to: projection.list)
+                try projection.check()
             } catch {
                 throw .refused(error.message)
             }
-            // Only an accepted batch moves the projection, so a refused one leaves it as the applied batches left it.
-            projection.list = next
-            return next
+            // Checked by now, or by the decode of an earlier batch still reading further down the stack, which
+            // finishes before this batch can be applied.
+            return { batch.list! }
         }
     }
 }
 
-/// The rows a keyed list will have once every batch it has decoded is applied. Nil until the replay is decoded and
-/// once the stream ends, so it keeps no rows the model has let go.
+/// A keyed list's batches in arrival order, and the rows the list will have once every batch checked so far is
+/// applied.
+///
+/// A batch is checked against the rows the batches that arrived before it leave. A batch that arrives while an
+/// earlier one is still being read, as when a row's codec runs a member and the port delivers within that call, is
+/// read at once but checked only once every earlier batch has been read and checked: by the decode of the earliest,
+/// when its read finishes, still inside that delivery. A rule it breaks is reported there, and none of it or of the
+/// batches after it is applied.
 @MainActor
 private final class ListProjection<Row: OahuKeyedRow> {
-    var list: OahuKeyedList<Row>?
+    /// One batch: its operations once read, and its rows once checked.
+    final class Batch {
+        var operations: [ListOp<Row>]?
+        var list: OahuKeyedList<Row>?
+    }
+
+    // The rows after every batch checked so far. Nil until the replay is checked and once the stream ends, so it
+    // keeps no rows the model has let go.
+    private var list: OahuKeyedList<Row>?
+    // Batches that have arrived and are not checked yet, in arrival order.
+    private var waiting: [Batch] = []
+    private var checking = false
+
+    func arrive() -> Batch {
+        let batch = Batch()
+        waiting.append(batch)
+        return batch
+    }
+
+    /// Checks, in arrival order, each waiting batch that has been read, up to the first still being read.
+    func check() throws(BatchRejection) {
+        // A row's key getter that delivers another batch leaves it to this loop.
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        while let batch = waiting.first, let operations = batch.operations {
+            let next = try applyBatch(operations, to: list)
+            // Only an accepted batch moves the projection; a refused one stops the connection.
+            list = next
+            batch.list = next
+            batch.operations = nil
+            waiting.removeFirst()
+        }
+    }
+
+    func end() {
+        list = nil
+        waiting = []
+    }
 }
 
 /// A batch operation that broke a rule. The message gives positions, counts and the rule, never a key or a row.

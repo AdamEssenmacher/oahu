@@ -376,7 +376,7 @@ struct KeyedListConformanceTests {
         #expect(output(notAtTheEnd).contains(
             "reported: Stream 4 refused a message: Batch operation at position 2 failed with list size 1. Replay must insert each row at the end."))
         for result in [noClear, clearAgain, notAtTheEnd] {
-            #expect(output(result).contains("Stream 4 has no current value: the connection stopped on a fault while opening it."))
+            #expect(output(result).contains("Stream 4 has no current value: the connection had stopped on a fault when it was opened."))
             #expect(!output(result).contains("returned"))
         }
     }

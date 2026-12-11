@@ -8,31 +8,50 @@ extension OahuConnection {
     }
 }
 
-/// Counts what happened on any task, and lets a test wait, without sleeping, until a count is reached.
+/// Counts what happened on any task, and lets a test wait, without sleeping, until a count is reached. A wait ends
+/// when its task is cancelled, as a test's time limit cancels it, and then records an issue, so a count that is never
+/// reached fails the test instead of stalling the run.
 final class Tally: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var nextWait = 0
+    private var waiters: [Int: (target: Int, continuation: CheckedContinuation<Void, Never>)] = [:]
+    // Waits whose task was cancelled before they were registered.
+    private var abandoned: Set<Int> = []
 
     func add() {
         let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             count += 1
-            let ready = waiters.filter { $0.0 <= count }.map(\.1)
-            waiters.removeAll { $0.0 <= count }
-            return ready
+            let ready = waiters.filter { $0.value.target <= count }
+            for id in ready.keys { waiters[id] = nil }
+            return ready.values.map(\.continuation)
         }
         for waiter in ready { waiter.resume() }
     }
 
-    func reach(_ target: Int) async {
-        await withCheckedContinuation { continuation in
-            let reached = lock.withLock { () -> Bool in
-                guard count < target else { return true }
-                waiters.append((target, continuation))
-                return false
-            }
-            if reached { continuation.resume() }
+    func reach(_ target: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let id = lock.withLock { () -> Int in
+            defer { nextWait += 1 }
+            return nextWait
         }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock { () -> Bool in
+                    guard count < target, !abandoned.contains(id) else { return true }
+                    waiters[id] = (target, continuation)
+                    return false
+                }
+                if ready { continuation.resume() }
+            }
+        } onCancel: {
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                abandoned.insert(id)
+                return waiters.removeValue(forKey: id)?.continuation
+            }
+            waiter?.resume()
+        }
+        let reached = lock.withLock { count >= target }
+        if !reached { Issue.record("The count never reached \(target).", sourceLocation: sourceLocation) }
     }
 }
 
@@ -84,6 +103,87 @@ extension OahuEvents {
             values.append(value)
         }
         return values
+    }
+}
+
+/// An occurrence that, when it is released, makes an iterator of the stream that held it, as an object's deinit can.
+final class Reentrant: Sendable {
+    final class Stream: @unchecked Sendable {
+        weak var events: OahuEvents<Reentrant>?
+    }
+
+    let stream: Stream
+    let log: ConnectionLog
+
+    init(_ stream: Stream, _ log: ConnectionLog) {
+        self.stream = stream
+        self.log = log
+    }
+
+    deinit {
+        if let events = stream.events { _ = events.makeAsyncIterator() }
+        log.add("released")
+    }
+}
+
+/// An occurrence's deinit runs after the stream's lock is released, on every path that lets one go.
+struct ReleaseTests {
+    let log = ConnectionLog()
+    let stream = Reentrant.Stream()
+    let events = OahuEvents<Reentrant>()
+
+    init() { stream.events = events }
+
+    func publish(_ count: Int) {
+        for _ in 0..<count { events.publish(Reentrant(stream, log)) }
+    }
+
+    var released: Int { log.all.count }
+
+    @Test func aFullStartupBufferReleasesItsOldestAfterTheLock() {
+        publish(65)
+        // The released occurrence's iterator was the first collector: it took the other 64 and went away with them.
+        #expect(released == 65)
+        #expect(events.held == nil)
+        #expect(events.buffered == [])
+    }
+
+    @Test func aFullCollectorBufferReleasesItsOldestAfterTheLock() {
+        let iterator = events.makeAsyncIterator()
+        publish(65)
+        #expect(released == 1)
+        #expect(events.buffered == [64])
+        withExtendedLifetime(iterator) {}
+    }
+
+    @Test func endingReleasesTheStartupBufferAfterTheLock() {
+        publish(3)
+        events.finish()
+        #expect(released == 3)
+        #expect(events.held == nil)
+    }
+
+    @Test func anIteratorThatGoesAwayReleasesItsBufferAfterTheLock() {
+        do {
+            let iterator = events.makeAsyncIterator()
+            publish(2)
+            #expect(released == 0)
+            withExtendedLifetime(iterator) {}
+        }
+        #expect(released == 2)
+        #expect(events.buffered == [])
+    }
+
+    @Test func aCancelledCollectorReleasesItsBufferAfterTheLock() async {
+        let iterator = Carried(events.makeAsyncIterator())
+        publish(2)
+        let cancelled = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await iterator.value.next() == nil
+        }
+        #expect(await cancelled.value)
+        #expect(released == 2)
+        #expect(events.buffered == [])
     }
 }
 
@@ -486,6 +586,18 @@ struct EventsTests {
         #expect(await collector.result == [42])
         #expect(seen.value.count == 1)
         #expect(seen.value.allSatisfy { $0 == 5 || $0 == 6 })
+    }
+
+    @Test func anOccurrenceSentWhileAnotherIsReadIsBufferedAfterIt() async {
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendInt(1, 2) } }
+        let events = connection.openEvents(1) { [connection] reader throws(OahuFormatError) in
+            let value = try reader.readInt()
+            if value == 1 { connection.run(5) { _ in } }
+            return value
+        }
+        var iterator = events.makeAsyncIterator()
+        send(1)
+        #expect(await events.next(&iterator, count: 2) == [1, 2])
     }
 
     #if compiler(>=6.2)

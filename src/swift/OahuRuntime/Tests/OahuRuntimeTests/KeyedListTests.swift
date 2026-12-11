@@ -191,7 +191,7 @@ struct KeyedListTests {
         }
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
         #expect(output.contains("reported on the main thread: Stream 5 received no current value during subscribe."))
-        #expect(output.contains("Stream 5 has no current value: the connection stopped on a fault while opening it."))
+        #expect(output.contains("Stream 5 has no current value: the connection had stopped on a fault when it was opened."))
         #expect(!output.contains("returned"))
         #endif
     }
@@ -339,6 +339,51 @@ struct KeyedListTests {
             port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
         }
         port.sendInt(1, 1)
+        #expect(log.faults == [
+            "fault Stream 4 refused a message: Batch operation at position 0 failed with list size 2. Insert repeats an existing key.",
+        ])
+        #expect(model.current == rows("a"))
+        #expect(model.seen.isEmpty)
+    }
+
+    /// Opens stream 4 with a row codec that runs member 7 when it reads a row titled "call", as a codec that calls
+    /// back into the screen could.
+    private func openCalling() -> OahuOpened<OahuKeyedList<TaskRow>> {
+        connection.openList(4) { [connection] reader throws(OahuFormatError) in
+            let row = try TaskRow.read(&reader)
+            if row.title == "call" { connection.run(7) { _ in } }
+            return row
+        }
+    }
+
+    @Test func aBatchArrivingWhileTheReplayIsReadIsAChangeCheckedAgainstTheReplaysRows() {
+        // The nested batch's read finishes first, before the replay's rows exist.
+        port.replay = { [port] stream in port.sendBatch(stream, replayBatch([TaskRow("a", "call")])) }
+        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("x"))]) }
+        let opened = openCalling()
+        #expect(Array(opened.initial) == [TaskRow("a", "call")])
+        // Held until the model registers, then passed on.
+        let model = ListModel(opened)
+        #expect(model.seen == [[TaskRow("a", "call"), TaskRow("x")]])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aBatchArrivingWhileAnEarlierOneIsReadIsCheckedAfterIt() {
+        port.replayRows(rows("a"))
+        let model = ListModel(openCalling())
+        // Valid only after the outer batch, whose read is still running when this one is read.
+        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.remove(index: 1), .insert(index: 0, item: TaskRow("c"))]) }
+        port.sendBatch(4, [.insert(index: 1, item: TaskRow("b", "call"))])
+        #expect(model.seen == [[TaskRow("a"), TaskRow("b", "call")], rows("c", "a")])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aRuleThatABatchArrivingWhileAnEarlierOneIsReadBreaksIsReportedAndNeitherIsApplied() {
+        port.replayRows(rows("a"))
+        let model = ListModel(openCalling())
+        // Valid for [a], which the screen shows while the outer batch is read, but not after it.
+        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))]) }
+        port.sendBatch(4, [.insert(index: 1, item: TaskRow("b", "call"))])
         #expect(log.faults == [
             "fault Stream 4 refused a message: Batch operation at position 0 failed with list size 2. Insert repeats an existing key.",
         ])

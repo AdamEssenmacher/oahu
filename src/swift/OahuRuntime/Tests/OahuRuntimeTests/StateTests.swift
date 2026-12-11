@@ -109,6 +109,22 @@ struct StateTests {
         #expect(log.faults.isEmpty)
     }
 
+    @Test func aValueSentWhileTheReplayIsReadIsAChangeAfterIt() {
+        // Reading the replay runs a member, and the port answers with a newer value within that call.
+        port.replay = { [port] stream in port.sendInt(stream, 20) }
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendInt(1, 30) } }
+        let opened = connection.openState(1) { [connection] reader throws(OahuFormatError) in
+            let value = try reader.readInt()
+            if value == 20 { connection.run(5) { _ in } }
+            return value
+        }
+        var changes: [Int32] = []
+        opened.onChange { changes.append($0) }
+        #expect(opened.initial == 20)
+        #expect(changes == [30])
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func aChangeIsNotHeldOnceTheStreamEnds() {
         let opened = connection.openIntState(1)
         port.sendInt(1, 8)
@@ -156,7 +172,8 @@ struct StateTests {
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
         #expect(output.contains("reported on the main thread: Stream 5 received no current value during subscribe."))
         #expect(output.contains("stopped: Stream 5 received no current value during subscribe."))
-        #expect(output.contains("Stream 5 has no current value: the connection stopped on a fault while opening it."))
+        #expect(output.contains(
+            "Stream 5 has no current value: the connection had stopped on a fault when it was opened."))
         #expect(!output.contains("returned"))
     }
 
