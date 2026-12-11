@@ -102,4 +102,124 @@ internal static partial class ContractChecks
     /// </summary>
     internal static ImmutableArray<GraphFinding> CheckGraph(ModelGraph graph, CancellationToken cancellationToken) =>
         CheckGraph(graph.Graph, set => set.OrderBy(node => graph.Names[node], StringComparer.Ordinal).First(), cancellationToken);
+
+    /// <summary>
+    /// Where in a contract model a rule of its shape is broken: a stream, by its number; a member, by its number; or a
+    /// type, by its index in <see cref="ContractModel.Types"/>, with a union's case and a field by their indexes. What is
+    /// not the place is <see cref="Nothing"/>, and a clash of the members' names is at none of them.
+    /// </summary>
+    internal readonly record struct ShapePlace(
+        int Stream = Nothing, int Member = Nothing, int Type = Nothing, int Case = Nothing, int Field = Nothing);
+
+    /// <summary>A rule a contract model's shape breaks, and where.</summary>
+    /// <param name="Place">Where the rule is broken.</param>
+    /// <param name="Finding">
+    /// The rule. For the members' names, its indexes are in the names of the streams, in order, and then of the methods,
+    /// in order: an edit is its editable's name. For a row, its part is 0 for the row's own fields and a case's index
+    /// plus 1 for that case's.
+    /// </param>
+    internal sealed record ModelShapeFinding(ShapePlace Place, ShapeFinding Finding);
+
+    /// <summary>
+    /// Every rule of its shape a contract model breaks, in this order: the members' names; then each stream's value, and
+    /// for a keyed list its row; then each method's value; then each type, in order: an enum's members; a record's
+    /// fields' names and values; a union with no case, and each case's fields' names and values; and then a row's key
+    /// and Id fields.
+    /// </summary>
+    /// <remarks>
+    /// A model read from a signature keeps a union's fields as each case's, and not the union's own, which a row's key
+    /// is: a keyed union's own fields are taken to be those every case has (<see cref="FieldsEveryCaseHas"/>). A model
+    /// has no type the C# builder refuses, as a type parameter, a meant case or a keyed case of a union that is not
+    /// keyed, so the rules those break are the builder's alone.
+    /// </remarks>
+    internal static ImmutableArray<ModelShapeFinding> CheckShape(ContractModel model)
+    {
+        var findings = ImmutableArray.CreateBuilder<ModelShapeFinding>();
+        void Add(ShapePlace place, IEnumerable<ShapeFinding> found) =>
+            findings.AddRange(found.Select(finding => new ModelShapeFinding(place, finding)));
+
+        var types = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+        foreach (var type in model.Types)
+            types[type.Name] = type;
+        bool IsRow(ValueTypeModel value) =>
+            value is { Kind: ValueKind.Named, Name: { } name } && types.TryGetValue(name, out var type) &&
+            type.Kind != NamedKind.Enum && type.IsKeyed;
+        static RowField Field(FieldModel field) => new(field.Name, IsKey(field));
+
+        Add(default, MemberNames(
+            [.. model.Streams.Select(stream => stream.Name), .. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)]));
+        foreach (var stream in model.Streams)
+        {
+            var place = new ShapePlace(Stream: stream.Number);
+            var unit = UnitOutsideEvents(stream.Type, wholeOfEvents: stream.Kind == StreamKind.Events);
+            Add(place, unit);
+
+            // A value refused as it is is not asked whether it is a row, as the C# builder does not ask it.
+            if (stream.Kind == StreamKind.KeyedList)
+                Add(place, KeyedListRow(stream.Type.IsNullable, rowRead: unit.IsEmpty, IsRow(stream.Type with { IsNullable = false })));
+        }
+
+        foreach (var member in model.Members)
+        {
+            if (member.Value is { } value)
+                Add(new ShapePlace(Member: member.Number), UnitOutsideEvents(value.Type, wholeOfEvents: false));
+        }
+
+        for (var index = 0; index < model.Types.Length; index++)
+        {
+            var type = model.Types[index];
+            switch (type.Kind)
+            {
+                case NamedKind.Enum:
+                    Add(new ShapePlace(Type: index), EnumMembers(type.Members));
+                    continue;
+                case NamedKind.Record:
+                    Fields(new ShapePlace(Type: index), type.Fields);
+                    break;
+                default:
+                    Add(new ShapePlace(Type: index), UnionCases(type.Cases.Length));
+                    for (var @case = 0; @case < type.Cases.Length; @case++)
+                        Fields(new ShapePlace(Type: index, Case: @case), type.Cases[@case].Fields);
+                    break;
+            }
+
+            if (type.IsKeyed)
+            {
+                Add(new ShapePlace(Type: index), Row(type.Kind == NamedKind.Record
+                    ? [[.. type.Fields.Select(Field)]]
+                    : [[.. FieldsEveryCaseHas(type)], .. type.Cases.Select(@case => (IReadOnlyList<RowField>)[.. @case.Fields.Select(Field)])]));
+            }
+        }
+
+        return findings.ToImmutable();
+
+        void Fields(ShapePlace place, EquatableArray<FieldModel> fields)
+        {
+            Add(place, FieldNames([.. fields.Select(field => field.Name)]));
+            for (var field = 0; field < fields.Length; field++)
+                Add(place with { Field = field }, UnitOutsideEvents(fields[field].Type, wholeOfEvents: false));
+        }
+    }
+
+    // Whether a field's type is what a row's key is: a string that is not nullable.
+    private static bool IsKey(FieldModel field) => field.Type is { Kind: ValueKind.String, IsNullable: false };
+
+    // A union's own fields, which a model does not keep, as the fields every case has: each name, compared as C# binds
+    // names, that every case has a field of, in the first case's order, a string never null only when it is one in
+    // every case. A union with no case has none. Its one use: a keyed union's own fields in CheckShape, where a row's
+    // key is, and where a case's field that is the union's is not read again.
+    private static IEnumerable<RowField> FieldsEveryCaseHas(NamedTypeModel union)
+    {
+        if (union.Cases.Length == 0)
+            yield break;
+
+        foreach (var field in union.Cases[0].Fields)
+        {
+            var each = union.Cases.Select(@case => @case.Fields.FirstOrDefault(own => ContractNames.Same(own.Name, field.Name))).ToArray();
+            if (each.Any(own => own is null))
+                continue;
+
+            yield return new RowField(field.Name, each.All(own => IsKey(own!)));
+        }
+    }
 }

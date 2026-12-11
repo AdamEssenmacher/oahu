@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Immutable;
 using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
@@ -86,6 +87,85 @@ public sealed partial class ContractModelTests
             problem => Assert.StartsWith($"Enum member Mode.{first}", problem.Message, StringComparison.Ordinal),
             problem => Assert.StartsWith($"Enum member Mode.{second}", problem.Message, StringComparison.Ordinal));
         Assert.All(problems, problem => Assert.Equal(ContractRules.Enums, problem.Rule));
+    }
+
+    // The rules ContractChecks.CheckShape decides on a model.
+    private static readonly HashSet<string> ShapeRules = new(StringComparer.Ordinal)
+    {
+        ContractRules.StreamShape,
+        ContractRules.MemberNames,
+        ContractRules.NoValueOutsideEvents,
+        ContractRules.Unions,
+        ContractRules.Enums,
+        ContractRules.FieldNames,
+        ContractRules.Rows,
+    };
+
+    [Fact]
+    public void The_sample_breaks_no_rule_of_the_shape() =>
+        Assert.Empty(ShapeFindings(Sample));
+
+    // A row of a rule of the shape breaks that rule once, and a row of any other rule breaks none of the shape's.
+    [Theory]
+    [MemberData(nameof(LeftToTheBuilder))]
+    public void A_text_left_to_the_builder_breaks_the_rule_of_the_shape_it_is_left_for_once(
+        string rule, string what, string from, string to, string sourceFrom, string sourceTo)
+    {
+        Assert.NotEmpty(what);
+        _ = (sourceFrom, sourceTo); // The row's change to the sample as C#, which the builder refuses.
+        var index = Sample.IndexOf(from, StringComparison.Ordinal);
+
+        var findings = ShapeFindings(Sample.Remove(index, from.Length).Insert(index, to));
+
+        if (ShapeRules.Contains(rule))
+            Assert.Equal([rule], findings.Select(finding => finding.Finding.Rule));
+        else
+            Assert.Empty(findings);
+    }
+
+    [Theory]
+    [MemberData(nameof(Signatures))]
+    public void A_text_near_one_that_breaks_a_rule_breaks_no_rule_of_the_shape(string what, string from, string to)
+    {
+        Assert.NotEmpty(what);
+        var index = Sample.IndexOf(from, StringComparison.Ordinal);
+
+        Assert.Empty(ShapeFindings(Sample.Remove(index, from.Length).Insert(index, to)));
+    }
+
+    // Each finding is placed where the model has it: a stream, a method's value, a type, a case and a field.
+    [Fact]
+    public void Each_shape_finding_is_found_at_its_place_in_the_model()
+    {
+        var text = Sample
+            .Replace("stream 2 list Rows: Row", "stream 2 list Rows: Row?", StringComparison.Ordinal)
+            .Replace("member 2 method Find(query: Query)", "member 2 method Find(query: list<unit>)", StringComparison.Ordinal)
+            .Replace("Cat {Name: string}", "Cat {Name: string, N_AME: unit}", StringComparison.Ordinal)
+            .Replace("type Row = keyed record {Key: string, Tags: list<string?>?}", "type Row = keyed union {A {Key: string, Id: int}, B {Id: int, Key: string}}", StringComparison.Ordinal)
+            .Replace("\ntype Query = record {Text: string}", "", StringComparison.Ordinal);
+        var (model, problem) = ContractSignature.Parse(text);
+        Assert.Null(problem);
+
+        var findings = ContractChecks.CheckShape(model!);
+
+        Assert.Equal(
+        [
+            (new ContractChecks.ShapePlace(Stream: 2), ContractRules.StreamShape, ContractChecks.ShapeProblem.NullableRow),
+            (new ContractChecks.ShapePlace(Member: 2), ContractRules.NoValueOutsideEvents, ContractChecks.ShapeProblem.UnitOutsideEvents),
+            (new ContractChecks.ShapePlace(Type: 2, Case: 0), ContractRules.FieldNames, ContractChecks.ShapeProblem.SameName),
+            (new ContractChecks.ShapePlace(Type: 2, Case: 0, Field: 1), ContractRules.NoValueOutsideEvents, ContractChecks.ShapeProblem.UnitOutsideEvents),
+            (new ContractChecks.ShapePlace(Type: 3), ContractRules.Rows, ContractChecks.ShapeProblem.IdField),
+        ], findings.Select(finding => (finding.Place, finding.Finding.Rule, finding.Finding.Problem)));
+
+        // The Id every case has is taken for the union's own, in the first case's order, and reported there once.
+        Assert.Equal((0, 1), (findings[4].Finding.Part, findings[4].Finding.At));
+    }
+
+    private static ImmutableArray<ContractChecks.ModelShapeFinding> ShapeFindings(string text)
+    {
+        var (model, problem) = ContractSignature.Parse(text);
+        Assert.Null(problem);
+        return ContractChecks.CheckShape(model!);
     }
 
     // A builder of the contract of UnitSource that has read nothing, the stream or parameter of that name, and its value's type.
