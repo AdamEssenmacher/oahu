@@ -810,11 +810,12 @@ public sealed class ValueGraphTests
     // counts inside a quoted name.
     private static void OwnersApart(string message)
     {
-        var way = message.Split(": ", 2)[1];
+        // The way is after the first colon and before the first full stop that are not in a quoted name.
+        var way = message[(Unquoted(message).IndexOf(": ", StringComparison.Ordinal) + 2)..];
         way = way[..Unquoted(way).IndexOf(". No value", StringComparison.Ordinal)];
-        var steps = new List<string>();
-        var separator = Unquoted(way).Contains("; ", StringComparison.Ordinal) ? "; " : ", ";
         var masked = Unquoted(way);
+        var separator = masked.Contains("; ", StringComparison.Ordinal) ? "; " : ", ";
+        var steps = new List<string>();
         var start = 0;
         for (var at = masked.IndexOf(separator, StringComparison.Ordinal); at >= 0; at = masked.IndexOf(separator, start, StringComparison.Ordinal))
         {
@@ -823,8 +824,12 @@ public sealed class ValueGraphTests
         }
 
         steps.Add(way[start..]);
-        var owners = steps.Where(step => step.Contains(" holds ", StringComparison.Ordinal))
-            .Select(step => step.Replace("then ", "", StringComparison.Ordinal).Split(" holds ")[0])
+
+        // A step's owner is before the first " holds " that is not in a quoted name; the last step shown after a
+        // shortened way's elided fields starts with "then ".
+        var owners = steps.Select(step => step.StartsWith("then ", StringComparison.Ordinal) ? step[5..] : step)
+            .Where(step => Unquoted(step).Contains(" holds ", StringComparison.Ordinal))
+            .Select(step => step[..Unquoted(step).IndexOf(" holds ", StringComparison.Ordinal)])
             .ToArray();
         Assert.True(owners.Length > 1, message);
         Assert.Equal(owners.Length, owners.Distinct(StringComparer.Ordinal).Count());
@@ -854,7 +859,8 @@ public sealed class ValueGraphTests
     }
 
     // The check of the owners fails on a message whose steps name two owners alike, set apart by commas or semicolons,
-    // and not on one whose only semicolon is quoted.
+    // and not on one whose only semicolon, colon, full stop or " holds " is quoted, or whose quoted name ends with a
+    // backslash.
     [Fact]
     public void The_check_of_the_owners_fails_on_owners_named_alike()
     {
@@ -864,15 +870,24 @@ public sealed class ValueGraphTests
             OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in B; R.Next, in A, holds R, in A{End}"));
         OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in \"B; R.Next, in A\"; " +
             $"R.Next, in \"B; R.Next, in A\", holds R, in A{End}");
+        OwnersApart($"Record R, in \"A: B. No value\", holds itself through record fields alone: R.Next, in \"A holds B\", holds R, " +
+            $"in \"A holds C\"; R.Next, in \"A holds C\", holds R, in \"A holds B\\\\\"{End}");
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in \"A holds B\", holds R, in \"A holds C\"; " +
+                $"R.Next, in \"A holds B\", holds R, in A{End}"));
     }
 
     // An assembly whose name has a mark other than a dot, underscore or hyphen, as a comma, a semicolon or a quote, is
     // named in double quotes, with a backslash before each quote in it, so that its name reads as one name and not as
-    // more of the message. A name cannot have a backslash: the compiler reports CS8203.
+    // more of the message. A line break, tab, other control character or format character, such as a right-to-left
+    // override, is escaped, so that the message stays one line and in its order. A name cannot have a backslash: the
+    // compiler reports CS8203.
     [Theory]
     [InlineData("Other; R.Missing holds R", "\"Other; R.Missing holds R\"")]
     [InlineData("Other\"B", "\"Other\\\"B\"")]
     [InlineData("Other,B", "\"Other,B\"")]
+    [InlineData("Other\nLine", "\"Other\\nLine\"")]
+    [InlineData("Other\r\t\u0001\u202EZ", "\"Other\\r\\t\\u0001\\u202EZ\"")]
     public async Task An_assembly_whose_name_has_the_message_s_marks_is_named_in_quotes(string assembly, string named)
     {
         var project = Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");

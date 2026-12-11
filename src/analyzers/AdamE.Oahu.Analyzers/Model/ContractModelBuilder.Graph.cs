@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
+using System.Text;
 using Microsoft.CodeAnalysis;
 
 namespace AdamE.Oahu.Analyzers.Model;
@@ -421,22 +424,46 @@ internal sealed partial class ContractModelBuilder
             (whole ? way : $"{way}{apart}then {path.Count - Shown - 1} fields more{apart}then {Step(last)}");
 
         // An assembly's identity as the compiler writes it, as in Lib, Version=1.0.0.0, Culture=neutral,
-        // PublicKeyToken=null, with its name and culture each quoted where it needs to be.
+        // PublicKeyToken=null, with its name and culture each quoted where it needs to be. It is written from the
+        // identity's parts, so that nothing in them is checked again.
         static string Identity(AssemblyIdentity identity)
         {
-            var rest = new AssemblyIdentity("a", identity.Version, null, identity.HasPublicKey ? identity.PublicKey : identity.PublicKeyToken, identity.HasPublicKey,
-                identity.IsRetargetable, identity.ContentType).GetDisplayName().Substring(1);
             var culture = identity.CultureName.Length == 0 ? "neutral" : Quoted(identity.CultureName);
-            return Quoted(identity.Name) + rest.Replace(", Culture=neutral,", $", Culture={culture},");
+            var token = identity.PublicKeyToken.IsDefaultOrEmpty
+                ? "null"
+                : string.Concat(identity.PublicKeyToken.Select(part => part.ToString("x2", CultureInfo.InvariantCulture)));
+            return $"{Quoted(identity.Name)}, Version={identity.Version}, Culture={culture}, PublicKeyToken={token}" +
+                (identity.IsRetargetable ? ", Retargetable=Yes" : "") +
+                (identity.ContentType == AssemblyContentType.WindowsRuntime ? ", ContentType=WindowsRuntime" : "");
         }
 
-        // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, with each
-        // quote and backslash in it after a backslash, so that no comma, semicolon or other mark in it reads as the
-        // message's own.
-        static string Quoted(string name) =>
-            name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-')
-                ? name
-                : $"\"{name.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+        // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, so that no
+        // comma, semicolon or other mark in it reads as the message's own. In the quotes, a quote or backslash is after
+        // a backslash, and a line break, tab or other control or format character is written as \n, \r, \t or \uXXXX,
+        // so that the message stays one line and reads as it is ordered.
+        static string Quoted(string name)
+        {
+            if (name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'))
+                return name;
+
+            var quoted = new StringBuilder("\"");
+            foreach (var character in name)
+            {
+                _ = character switch
+                {
+                    '"' or '\\' => quoted.Append('\\').Append(character),
+                    '\n' => quoted.Append("\\n"),
+                    '\r' => quoted.Append("\\r"),
+                    '\t' => quoted.Append("\\t"),
+                    _ when char.IsControl(character) || char.GetUnicodeCategory(character) is UnicodeCategory.Format
+                        or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator =>
+                        quoted.Append("\\u").Append(((int)character).ToString("X4", CultureInfo.InvariantCulture)),
+                    _ => quoted.Append(character),
+                };
+            }
+
+            return quoted.Append('"').ToString();
+        }
     }
 
     // A record's fields, or one case's.
