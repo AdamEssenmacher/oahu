@@ -118,6 +118,64 @@ public sealed class LayeredExporterTests
         Assert.Single(standIn.Calls);
     }
 
+    [Fact]
+    public void Wide_case_fields_of_a_union_that_contains_itself_fit_the_stack_budget_at_the_depth_limit() =>
+        OnThread(8 * 1024 * 1024, ReadWideCases);
+
+    private static void ReadWideCases()
+    {
+        using var loop = new OahuTestLoop();
+        var (viewModel, standIn) = StandInViewModel.Of(typeof(IWideCaseViewModel));
+        var exporter = new WideCaseViewModelExporter((IWideCaseViewModel)viewModel);
+        loop.Run(() => exporter.Connect(new RecordingSink()));
+
+        // Each node's wide field is one level below the node. End, at depth 64, samples the stack.
+        const int nodes = OahuFormat.MaxNestingDepth - 1;
+        var writer = new OahuWriter();
+        for (var i = 0; i < nodes; i++)
+        {
+            writer.WriteIndex(0, 2);
+            writer.WriteInt(i);
+        }
+        writer.WriteIndex(1, 2);
+
+        WideTree expected = new WideTree.End();
+        for (var i = nodes - 1; i >= 0; i--)
+            expected = new WideTree.Node(new WideField(i), expected);
+
+        var bytes = writer.GetCompletedSpan().ToArray();
+        loop.Run(() => AssertReaderStackBudget(() => exporter.Run(0, bytes)));
+        Assert.Equal(expected, Assert.IsType<WideTree>(Assert.Single(standIn.Calls).Value, exactMatch: false));
+    }
+
+    [Fact]
+    public void A_wide_record_that_does_not_contain_itself_fits_the_stack_budget_inside_one_that_does() =>
+        OnThread(8 * 1024 * 1024, ReadHeldLayers);
+
+    private static void ReadHeldLayers()
+    {
+        using var loop = new OahuTestLoop();
+        var (viewModel, standIn) = StandInViewModel.Of(typeof(IWideHolderViewModel));
+        var exporter = new WideHolderViewModelExporter((IWideHolderViewModel)viewModel);
+        loop.Run(() => exporter.Connect(new RecordingSink()));
+
+        // A layer's holder is one level below it and the holder's wide field one more, at depth 64 in the last layer.
+        // Each holder's marker samples the stack while the holder's fields are read.
+        const int layers = OahuFormat.MaxNestingDepth - 2;
+        var writer = new OahuWriter();
+        HeldLayer? expected = null;
+        for (var i = 0; i < layers; i++)
+        {
+            writer.WriteInt(i);
+            writer.WritePresence(i + 1 < layers);
+            expected = new HeldLayer(new WideHolder(new WideField(layers - i - 1), new StackMarker()), expected);
+        }
+
+        var bytes = writer.GetCompletedSpan().ToArray();
+        loop.Run(() => AssertReaderStackBudget(() => exporter.Run(0, bytes)));
+        Assert.Equal(expected, Assert.IsType<HeldLayer>(Assert.Single(standIn.Calls).Value));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
