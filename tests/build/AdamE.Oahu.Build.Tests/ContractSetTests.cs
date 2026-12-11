@@ -214,15 +214,17 @@ public sealed class ContractSetTests : IDisposable
             [
                 ("AlphaViewModel", "App.Several", "App.Deep.IAlphaViewModel"),
                 ("BetaViewModel", "App.Several", "App.Outer+IBetaViewModel"),
-                ("ScreenViewModel", "A.Contracts", "App.IScreenViewModel"),
-                ("ScreenViewModel", "B.Contracts", "App.IScreenViewModel"),
             ],
             expected.Contracts.Select(contract => (contract.Stamp.Model.NativeName, contract.Stamp.Assembly, contract.Stamp.FullName)));
         Assert.Equal(expected.Assemblies.Order(StringComparer.Ordinal), expected.Assemblies);
         Assert.Equal(paths.Length - 1, expected.Assemblies.Length);
         var read = expected.Assemblies.SelectMany(path => StampReader.Read(path).Diagnostics).ToArray();
         Assert.Equal(read, expected.Diagnostics.Take(read.Length));
-        Assert.Equal([NativeRules.SignaturesDiffer, ContractRules.Unions], expected.Diagnostics.Skip(read.Length).Select(diagnostic => diagnostic.Id));
+        // A.Contracts and B.Contracts each define the screen's contract, of one native name: both are refused, A's first.
+        Assert.Equal(
+            [NativeRules.SignaturesDiffer, ContractRules.Unions, ContractRules.NativeNames, ContractRules.NativeNames],
+            expected.Diagnostics.Skip(read.Length).Select(diagnostic => diagnostic.Id));
+        Assert.Equal([first, second], expected.Diagnostics.TakeLast(2).Select(diagnostic => diagnostic.Assembly));
 
         var random = new Random(20261211);
         for (var round = 0; round < 20; round++)

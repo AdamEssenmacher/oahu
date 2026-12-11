@@ -30,8 +30,9 @@ internal sealed record SetContract(StampedContract Stamp, EquatableArray<string>
 /// <param name="Diagnostics">
 /// In this order: the stamp reader's, unchanged, assembly by assembly in the order of <paramref name="Assemblies"/>;
 /// then each contract registered with different signatures, in ordinal order of its full name and then of its
-/// assembly's name; then each rule a contract's signature breaks, contract by contract in the order of
-/// <paramref name="Contracts"/>, each contract's in the order its checks give them.
+/// assembly's name; then each rule a contract's signature breaks, contract by contract in the set's order, each
+/// contract's in the order its checks give them; then each clash of the contracts left with each other, OAHU043,
+/// contract by contract in the set's order.
 /// </param>
 /// <remarks>
 /// Nothing here depends on the order the paths are given in, nor on the order a file system lists files in: two sets of
@@ -69,6 +70,13 @@ internal sealed record ContractSet(
     /// when its shape breaks no rule, the graph's; and then the names' (<see cref="ContractChecks.CheckNames"/>), OAHU042
     /// and OAHU022. Each rule it breaks is a diagnostic with the rule's own ID, and the contract is not one of the set;
     /// the others are.
+    /// </para>
+    /// <para>
+    /// The contracts left are then compared with each other by <see cref="ContractChecks.CheckAcrossContracts"/>, OAHU043:
+    /// each party to a clash is an error naming the contract or type it clashes with, and is not one of the set either.
+    /// A contract refused by its own rules is not compared, so it clashes with none: its own error is its one problem.
+    /// Comparing is linear in the contracts' types where no line is in two contracts, and otherwise at worst k² n for k
+    /// contracts of n types.
     /// </para>
     /// </remarks>
     /// <param name="paths">The paths of the assemblies to read.</param>
@@ -179,8 +187,11 @@ internal sealed record ContractSet(
             }
         }
 
-        diagnostics.AddRange(AcrossContracts(usable, cancellationToken));
-        return new ContractSet(inputs.Select(input => input.Path).ToImmutableArray(), usable.ToImmutable(), diagnostics.ToImmutable());
+        var clashing = AcrossContracts(usable, diagnostics, cancellationToken);
+        return new ContractSet(
+            inputs.Select(input => input.Path).ToImmutableArray(),
+            usable.Where(contract => !clashing.Contains(contract)).ToImmutableArray(),
+            diagnostics.ToImmutable());
     }
 
     // The rules a contract's model breaks, each with its ID and what breaks it, in words. The shape's first, and the
@@ -206,11 +217,57 @@ internal sealed record ContractSet(
 
     // OAHU043, the rule across the contracts of an app: no two contracts have one native name, no type a contract uses
     // has another contract's native name, and no two types that two contracts use have one name unless they are one
-    // type, which for signatures is one line. Its kernel moves out of the analyzer's ContractModelBuilder with OAHU022's;
-    // it plugs in here, given the contracts that break no rule of their own, in the set's order, and its findings are
-    // diagnostics after theirs. Until then no contract is compared with another here.
-    private static IEnumerable<NativeDiagnostic> AcrossContracts(
-        IReadOnlyList<SetContract> contracts, CancellationToken cancellationToken) => [];
+    // type: for signatures, types whose lines, and the lines of all they reach, read alike. Given the contracts that
+    // break no rule of their own, in the set's order: each finding is an error about its contract, contract by contract
+    // in that order, each contract's in the kernel's order, and every contract with one is left out of the set, as the
+    // analyzer refuses each party to a clash. Returns those contracts.
+    private static HashSet<SetContract> AcrossContracts(
+        IReadOnlyList<SetContract> contracts, ImmutableArray<NativeDiagnostic>.Builder diagnostics, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var across = ContractChecks.CheckAcrossContracts(
+            [.. contracts.Select(contract => (contract.Stamp.Assembly, contract.Stamp.FullName, contract.Stamp.Model))]);
+        var clashing = new HashSet<SetContract>(ReferenceEqualityComparer.Instance);
+        foreach (var finding in across.Findings.OrderBy(finding => finding.Contract))
+        {
+            var contract = contracts[finding.Contract];
+            clashing.Add(contract);
+            diagnostics.Add(new NativeDiagnostic(ContractRules.NativeNames, NativeSeverity.Error, Clash(across, finding), contract.Assembly));
+        }
+
+        return clashing;
+    }
+
+    // An OAHU043 finding in words: the contract, the one other contract or type it names, the first of the rest in the
+    // kernel's order, and the number of the rest, so that its words are bounded however many clash.
+    private static string Clash(ContractChecks.AcrossContracts across, ContractChecks.AcrossFinding finding)
+    {
+        const string Compared = "compared ignoring letter case and underscores";
+        string Named(int contract) => $"{across.Contracts[contract].FullName}, of assembly {across.Contracts[contract].Assembly}";
+        string Rest(int count, string what, string after = "") =>
+            count == 0 ? "" : $", and {Count(count)} other {what}{(count == 1 ? "" : "s")}{after}";
+        var contract = Named(finding.Contract);
+        var other = Named(finding.OtherContract);
+        switch (finding.Problem)
+        {
+            case ContractChecks.AcrossProblem.SameNativeName:
+                return $"Contract {contract}, has the native name {across.Contracts[finding.Contract].Model.NativeName}, as does contract " +
+                    $"{other}{Rest(finding.Count - 1, "contract")}, {Compared}. Every contract's native model is in one generated " +
+                    "module: rename all but one of the interfaces.";
+            case ContractChecks.AcrossProblem.OthersNativeName:
+                return $"Contract {contract}, uses the type {Type(finding.Use)}, whose name is the native name of contract " +
+                    $"{other}{Rest(finding.Count - 1, "contract")}, {Compared}. Every contract's native model and the types the " +
+                    "contracts use are in one generated module: rename the type or the interface.";
+            case ContractChecks.AcrossProblem.OthersTypeName:
+                return $"Contract {contract}, uses the type {Type(finding.Use)}, and contract {other}, uses another type " +
+                    $"{across.Types[finding.OtherType].Name}{Rest(finding.Count - 1, "type", " of that name")}, {Compared}: the two read " +
+                    "otherwise, or hold types that do. Every contract's types are in one generated module: rename one.";
+            default:
+                throw new InvalidOperationException($"No words are said for {finding.Problem}.");
+        }
+
+        string Type(int use) => across.Types[across.Uses[finding.Contract][use]].Name;
+    }
 
     // Whether two reads of one module version ID are of one build: the same contracts, by full name, assembly name,
     // signature and the model read from it, and the same diagnostics, by ID, severity and message, whatever path each
