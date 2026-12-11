@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 
@@ -15,26 +16,23 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// name, or by its whole identity, with its version, culture and key, where another of them is of an assembly of that
 /// name too, as two versions of one signed assembly are. Where two of those identities are one, as the project's own
 /// assembly and a reference of the same identity have, the project's is named as this project's assembly and the
-/// other as the referenced assembly. Only the symbols given count. Types of one assembly that read alike,
+/// other as the referenced assembly. Only the types the message names count. Types of one assembly that read alike,
 /// as file-local types of one full name in two files do, are named as they are: their assembly would read alike too.
 /// </summary>
 internal sealed class AssemblyLabels
 {
-    private readonly Dictionary<ISymbol, string> _labels = new(SymbolEqualityComparer.Default);
+    // The names that two or more assemblies of each compilation have, as the use prefix reads them.
+    private static readonly ConditionalWeakTable<Compilation, Dictionary<string, IAssemblySymbol[]>> SharedNames = new();
+
+    private readonly Dictionary<INamedTypeSymbol, string> _labels = new(SymbolEqualityComparer.Default);
 
     /// <summary>
     /// The labels of the types a message names, each named by the text <paramref name="named"/> gives, in the
     /// compilation whose own assembly is <paramref name="own"/>.
     /// </summary>
     internal AssemblyLabels(IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, string> named, IAssemblySymbol own)
-        : this((IEnumerable<ISymbol>)types, symbol => named((INamedTypeSymbol)symbol), own)
     {
-    }
-
-    // The labels of any symbols, such as a field a problem is of, each named by the text named gives.
-    private AssemblyLabels(IEnumerable<ISymbol> types, Func<ISymbol, string> named, IAssemblySymbol own)
-    {
-        var distinct = types.Distinct<ISymbol>(SymbolEqualityComparer.Default);
+        var distinct = types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var alike in distinct.GroupBy(named, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
         {
             if (alike.Select(type => type.ContainingAssembly).Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default).Count() < 2)
@@ -57,25 +55,45 @@ internal sealed class AssemblyLabels
         }
     }
 
-    /// <summary>
-    /// The labels of any symbols a message names, such as the fields problems are of, each named by the text
-    /// <paramref name="named"/> gives, as for types.
-    /// </summary>
-    internal static AssemblyLabels OfSymbols(IEnumerable<ISymbol> symbols, Func<ISymbol, string> named, IAssemblySymbol own) =>
-        new(symbols, named, own);
-
     /// <summary>Whether the message names any type with its assembly.</summary>
     internal bool Any => _labels.Count > 0;
 
     /// <summary>Whether the message names the type with its assembly.</summary>
-    internal bool Has(ISymbol type) => _labels.ContainsKey(type);
+    internal bool Has(INamedTypeSymbol type) => _labels.ContainsKey(type);
 
     /// <summary>
     /// The text that names the type, or something of it such as a field, followed by the type's assembly where the
     /// message names the type with it.
     /// </summary>
-    internal string Named(string text, ISymbol type) =>
+    internal string Named(string text, INamedTypeSymbol type) =>
         _labels.TryGetValue(type, out var assembly) ? In(text, assembly) : text;
+
+    /// <summary>
+    /// The label of an assembly that a problem placed on a use names, in the compilation the problem is shown in: its
+    /// whole identity where another assembly of the compilation, its own or one it references, has the same name, as two
+    /// versions of one signed assembly do, and its name otherwise. Where another also has the same identity, the
+    /// project's is named as this project's assembly and the other as the referenced assembly. It reads the compilation
+    /// alone, so every contract of it, and the generator's error, label the assembly alike. The shared names are found
+    /// once for each compilation.
+    /// </summary>
+    internal static string Of(IAssemblySymbol assembly, Compilation compilation)
+    {
+        var shared = SharedNames.GetValue(compilation, static compilation => compilation.SourceModule.ReferencedAssemblySymbols
+            .Prepend(compilation.Assembly)
+            .Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
+            .GroupBy(each => each.Name, StringComparer.Ordinal)
+            .Where(alike => alike.Count() > 1)
+            .ToDictionary(alike => alike.Key, alike => alike.ToArray(), StringComparer.Ordinal));
+        if (!shared.TryGetValue(assembly.Name, out var alike))
+            return Quoted(assembly.Name);
+
+        var identity = Identity(assembly.Identity);
+        return !alike.Any(other => !SymbolEqualityComparer.Default.Equals(other, assembly) && other.Identity.Equals(assembly.Identity))
+            ? identity
+            : SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly)
+                ? $"this project's assembly {identity}"
+                : $"the referenced assembly {identity}";
+    }
 
     /// <summary>A text that names something, followed by the label of its assembly, as in <c>R.Next, in Library</c>.</summary>
     internal static string In(string text, string assembly) => $"{text}, in {assembly}";

@@ -52,7 +52,10 @@ internal sealed record ModelProblem(
     {
         foreach (var symbol in Uses.Prepend(Symbol).Append(contract))
         {
-            if (DeclaredAt(symbol, compilation) is { } location)
+            if (!SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, compilation.Assembly))
+                continue;
+
+            if (symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)) is { } location)
                 return (symbol, location);
         }
 
@@ -61,18 +64,6 @@ internal sealed record ModelProblem(
             "compilation that declares its contract.",
             nameof(contract));
     }
-
-    /// <summary>
-    /// Whether the problem is placed on a use of what breaks the rule, as <see cref="Place"/> places it: when the
-    /// compilation does not declare that. Its uses are not walked.
-    /// </summary>
-    internal bool OnAUse(Compilation compilation) => DeclaredAt(Symbol, compilation) is null;
-
-    // The symbol's first location in the compilation, when the compilation declares it, as Place says; or null.
-    private static Location? DeclaredAt(ISymbol symbol, Compilation compilation) =>
-        SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, compilation.Assembly)
-            ? symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))
-            : null;
 
     /// <summary>
     /// What the contract's compilation shows of the problem alone, as <see cref="ShownAll"/> shows it among the problems
@@ -88,11 +79,9 @@ internal sealed record ModelProblem(
     /// What the contract's compilation shows of each of the contract's problems that are shown together: where each is
     /// placed, as <see cref="Place"/> says, and its message. A problem placed on a use of what breaks the rule says first
     /// what that is and where it is declared, as in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are
-    /// told apart, and each is found where it is fixed. The assembly is its name, quoted as
-    /// <see cref="AssemblyLabels.Quoted"/> says; or, where another of the problems placed on a use is of something that
-    /// reads alike in another assembly, as a field of one full name in two versions of one assembly is, its label as
-    /// <see cref="AssemblyLabels"/> says, so that the two read apart. Everything that shows problems shows them here, so
-    /// that the analyzer's diagnostics and the generator's error quote them alike.
+    /// told apart, and each is found where it is fixed. The assembly is labelled as <see cref="AssemblyLabels.Of"/> says,
+    /// from the compilation alone. Everything that shows problems shows them here, so that the analyzer's diagnostics and
+    /// the generator's error quote them alike.
     /// </summary>
     /// <param name="problems">The contract's problems shown together, in their order.</param>
     /// <param name="contract">The contract the problems were read from, which the compilation declares.</param>
@@ -105,28 +94,15 @@ internal sealed record ModelProblem(
     internal static IEnumerable<(ISymbol On, Location Location, string Message)> ShownAll(
         IReadOnlyList<ModelProblem> problems, INamedTypeSymbol contract, Compilation compilation, CancellationToken cancellation)
     {
-        // The labels need only which problems are placed on a use, not where: each problem's uses are walked only when
-        // it is shown, so that showing the first few of many walks those alone.
-        var labels = AssemblyLabels.OfSymbols(
-            problems.Where(problem =>
-            {
-                cancellation.ThrowIfCancellationRequested();
-                return problem.OnAUse(compilation);
-            }).Select(problem => problem.Symbol),
-            Named, compilation.Assembly);
+        // Each problem's uses are walked only when it is shown, so that showing the first few of many walks those alone.
         foreach (var problem in problems)
         {
             cancellation.ThrowIfCancellationRequested();
             var (on, location) = problem.Place(contract, compilation);
             yield return SymbolEqualityComparer.Default.Equals(on, problem.Symbol)
                 ? (on, location, problem.Message)
-                : (on, location, $"{Prefix(problem.Symbol)}: {problem.Message}");
+                : (on, location, $"{AssemblyLabels.In(Named(problem.Symbol), AssemblyLabels.Of(problem.Symbol.ContainingAssembly, compilation))}: {problem.Message}");
         }
-
-        // What breaks the rule, and its assembly's label, or else its name.
-        string Prefix(ISymbol symbol) => labels.Has(symbol)
-            ? labels.Named(Named(symbol), symbol)
-            : AssemblyLabels.In(Named(symbol), AssemblyLabels.Quoted(symbol.ContainingAssembly.Name));
 
         // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
         // and its own: a record's field as Widget.Ratio.

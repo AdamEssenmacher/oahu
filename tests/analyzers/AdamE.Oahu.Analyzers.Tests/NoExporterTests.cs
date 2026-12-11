@@ -1089,6 +1089,80 @@ public sealed class NoExporterTests
                 .Location.GetLineSpan().StartLinePosition);
     }
 
+    // Each contract's error quotes the problem at Holder.First as the analyzer reports it, though only one of the two
+    // contracts also uses the second version's Lib.R.
+    [Fact]
+    public async Task One_problem_two_contracts_reach_is_quoted_by_each_as_it_is_reported()
+    {
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
+            ValueGraphTests.SigningKey);
+
+        var run = Generated.Run(GeneratorCompilations.Create("extern alias one;\nextern alias two;\n" + Usings + """
+            public sealed record Holder(one::Lib.R First);
+            [OahuContract] public interface IShared { IOahuState<Holder> Value { get; } }
+            [OahuContract] public interface IBoth { IOahuState<Holder> Value { get; } IOahuState<two::Lib.R> Other { get; } }
+            """).AddReferences(one.WithAliases(["one"]), two.WithAliases(["two"])));
+        var reported = await Analyzed(run.Input);
+
+        var atFirst = Assert.Single(reported, diagnostic => diagnostic.Id == "OAHU019" &&
+            diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Lib.R.X, in Lib, Version=1.0.0.0", StringComparison.Ordinal));
+        Assert.Equal(2, run.Diagnostics.Count);
+        Assert.All(run.Diagnostics, error =>
+        {
+            var quoted = error.GetMessage(CultureInfo.InvariantCulture).Split(" Problem ").Skip(1)
+                .Select(each => each[(each.IndexOf(": ", StringComparison.Ordinal) + 2)..])
+                .Where(each => each.StartsWith("OAHU019 on field First", StringComparison.Ordinal));
+            var each = Assert.Single(quoted);
+            Assert.True(Quotes(each, atFirst), $"Quoted: {each}\nReported: {atFirst.GetMessage(CultureInfo.InvariantCulture)}");
+        });
+    }
+
+    // A referenced record holds Lib.R of two signed versions of Lib, and only the first's has a float. The one problem
+    // at the contract's stream names its assembly by identity, since the compilation references another Lib.
+    [Fact]
+    public async Task A_problem_of_one_of_two_versions_names_its_assembly_by_identity()
+    {
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(double X); }",
+            ValueGraphTests.SigningKey);
+        var wrappers = ValueGraphTests.Emitted("Wrappers", "extern alias one;\nextern alias two;\npublic sealed record Wrap(one::Lib.R A, two::Lib.R B);",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "using AdamE.Oahu;\n[OahuContract] public interface IScreen { IOahuState<Wrap> Value { get; } }",
+            wrappers, one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        Assert.Contains(
+            "OAHU019 Lib.R.X, in Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54: float is not a type a " +
+            "contract value may have. A value is a bool, an int, a long, a double, a string, a DateTimeOffset, a TimeSpan, an " +
+            "OahuColor, an enum, a record, a union, an OahuList<T> of values, or a nullable value of one of them.",
+            diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}"));
+        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU019");
+    }
+
+    // A referenced assembly of the project's own identity holds a record with a float. Its problem names the assembly
+    // as the referenced one, by identity.
+    [Fact]
+    public async Task A_problem_of_a_reference_of_the_projects_identity_names_it_as_the_referenced_assembly()
+    {
+        var same = ValueGraphTests.Emitted("Contracts", "namespace L { public sealed record R(float X); }");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "using AdamE.Oahu;\n[OahuContract] public interface IScreen { IOahuState<L.R> Value { get; } }", same);
+
+        Assert.Equal(
+            [
+                "OAHU019 L.R.X, in the referenced assembly Contracts, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null: " +
+                "float is not a type a contract value may have. A value is a bool, an int, a long, a double, a string, a " +
+                "DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a " +
+                "nullable value of one of them.",
+            ],
+            diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}"));
+    }
+
     // The generator's error quotes the first problems of a refused contract, and places those alone: a contract that
     // uses a chain of 300 referenced records, each with a float, has a problem in each, and the error walks the uses of
     // the problems it quotes, not of all 300.
