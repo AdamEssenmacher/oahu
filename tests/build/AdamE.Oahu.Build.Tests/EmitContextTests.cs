@@ -1,0 +1,397 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using AdamE.Oahu.Analyzers.Model;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests;
+
+/// <summary>
+/// The seam between the core and an emitter, run with the fake emitter over contracts whose signatures are written by
+/// hand: the options are checked before the emitter runs, the planned files come out in ordinal order with line feeds,
+/// every path is checked and named by what it was planned for, the same input gives the same bytes, and an emitter
+/// that breaks the seam's rules is refused.
+/// </summary>
+public sealed class EmitContextTests
+{
+    internal const string Board = "oahu 1 contract Board\nstream 0 state Title: string";
+
+    internal const string Clock = """
+        oahu 1 contract Clock
+        stream 0 state Now: Time
+        type Time = record {Hour: int, Zone: Zone}
+        type Zone = enum {Utc, Local}
+        """;
+
+    internal static readonly string HandPath = Path.GetFullPath("App.dll");
+
+    internal static readonly IReadOnlyDictionary<string, string> Module = new Dictionary<string, string> { ["module"] = "App" };
+
+    [Fact]
+    public void The_fake_plans_a_shared_file_and_a_file_for_each_contract_and_type_in_ordinal_order()
+    {
+        var emitted = Run(new FakeEmitter(), Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Equal("swift", emitted.Language);
+        Assert.Equal(
+            ["Contracts/Board/Board.swift", "Contracts/Clock/Clock.swift", "Contracts/Clock/Types/Time.swift", "Contracts/Clock/Types/Zone.swift", "Oahu.swift"],
+            emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal("// fake\n// Board, Clock\n", emitted.Files[^1].Text);
+    }
+
+    [Fact]
+    public void A_kotlin_emitter_plans_kt_files()
+    {
+        var emitted = Run(new FakeEmitter("kotlin"), Set(("App.IBoardViewModel", Board)));
+
+        Assert.Equal("kotlin", emitted.Language);
+        Assert.Equal(["Contracts/Board/Board.kt", "Oahu.kt"], emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    // Determinism: the files are in ordinal order of their paths whatever order the emitter adds them in.
+    [Fact]
+    public void The_files_are_in_ordinal_order_whatever_order_they_are_added_in()
+    {
+        var set = Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock));
+
+        var forward = Run(new FakeEmitter(), set);
+        var backward = Run(new FakeEmitter { Reversed = true }, set);
+
+        Assert.Equal(forward, backward);
+        Assert.Equal(forward.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal), forward.Files.Select(file => file.Path.Relative));
+    }
+
+    // Determinism: two runs over the same contracts, given in another order and at another time, plan the same bytes.
+    [Fact]
+    public void The_same_contracts_give_the_same_bytes_whatever_order_they_are_given_in()
+    {
+        var one = Run(new FakeEmitter(), Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+        var two = Run(new FakeEmitter(), Set(("App.IClockViewModel", Clock), ("App.IBoardViewModel", Board)));
+
+        Assert.Equal(one, two);
+        Assert.Equal(Bytes(one), Bytes(two));
+    }
+
+    // Determinism: the text is written with line feeds alone, whatever line breaks the emitter writes.
+    [Fact]
+    public void Line_breaks_are_line_feeds()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context => context.AddFile(Swift([], "Lines"), ModelRef.Run, "one\r\ntwo\rthree\n")),
+            Set());
+
+        Assert.Equal("one\ntwo\nthree\n", Assert.Single(emitted.Files).Text);
+    }
+
+    [Fact]
+    public void A_required_option_not_given_is_reported_and_the_emitter_does_not_run()
+    {
+        var fake = new FakeEmitter();
+
+        var emitted = EmitContext.Run(fake, Set(("App.IBoardViewModel", Board)), new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+
+        Assert.Null(fake.Kept);
+        Assert.Empty(emitted.Files);
+        Assert.Equal([new NativeDiagnostic(NativeRules.OptionInvalid, NativeSeverity.Error, "[swift] the option module is required.", null)], emitted.Diagnostics);
+    }
+
+    [Fact]
+    public void Options_the_emitter_does_not_take_and_values_it_refuses_are_reported_in_order_of_their_names()
+    {
+        var options = new Dictionary<string, string> { ["zone"] = "x", ["module"] = "", ["also"] = "y" };
+
+        var emitted = EmitContext.Run(new FakeEmitter(), Set(), options, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [
+                "[swift] the option also is not one the swift emitter takes, which takes header, module.",
+                "[swift] the option module cannot be \"\": a module has a name.",
+                "[swift] the option zone is not one the swift emitter takes, which takes header, module.",
+            ],
+            emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+        Assert.All(emitted.Diagnostics, diagnostic => Assert.Equal(NativeRules.OptionInvalid, diagnostic.Id));
+    }
+
+    [Fact]
+    public void A_validator_may_refuse_with_an_ID_of_the_language()
+    {
+        var emitter = new DelegateEmitter(_ => { }, "kotlin", new EmitterOption("package", true, _ => ("OAHU401", "it is inside Oahu's own package")));
+
+        var emitted = EmitContext.Run(emitter, Set(), new Dictionary<string, string> { ["package"] = "com.adamessenmacher.oahu.x" }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [new NativeDiagnostic("OAHU401", NativeSeverity.Error, "[kotlin] the option package cannot be \"com.adamessenmacher.oahu.x\": it is inside Oahu's own package.", null)],
+            emitted.Diagnostics);
+    }
+
+    [Fact]
+    public void A_validator_may_not_refuse_with_an_ID_of_another_range()
+    {
+        var emitter = new DelegateEmitter(_ => { }, "swift", new EmitterOption("module", true, _ => ("OAHU401", "no")));
+
+        Assert.Throws<ArgumentException>(() => EmitContext.Run(emitter, Set(), Module, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void An_emitter_with_two_options_of_one_name_or_of_no_language_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(_ => { }, "swift", new EmitterOption("a", false), new EmitterOption("a", true)), Set()));
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(_ => { }, "java"), Set()));
+    }
+
+    [Fact]
+    public void An_option_the_emitter_did_not_declare_cannot_be_read()
+    {
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Option("module")), Set()));
+    }
+
+    [Theory]
+    [InlineData("swift", "OAHU300")]
+    [InlineData("kotlin", "OAHU400")]
+    public void A_contract_the_emitter_refuses_is_reported_on_its_assembly_and_has_no_files(string language, string id)
+    {
+        var emitted = Run(new FakeEmitter(language) { Refuses = "Board" }, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            [new NativeDiagnostic(id, NativeSeverity.Error, $"[{language}] contract App.IBoardViewModel: the fake emitter refuses this contract", HandPath)],
+            emitted.Diagnostics);
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Relative.StartsWith("Contracts/Board/", StringComparison.Ordinal));
+        Assert.Contains(emitted.Files, file => file.Path.Relative.StartsWith("Contracts/Clock/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_diagnostic_names_the_type_and_members_it_is_about()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var clock = context.Contracts.Contracts[0];
+                context.Report(EmitRules.ReservedName, new ModelRef(clock, "Time", ImmutableArray.Create("Hour")), "one");
+                context.Report(EmitRules.ReservedName, new ModelRef(clock, Members: ImmutableArray.Create("Now")), "two");
+                context.Report(EmitRules.ReservedName, ModelRef.Run, "three");
+            }),
+            Set(("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            ["[swift] contract App.IClockViewModel, type Time, Hour: one", "[swift] contract App.IClockViewModel, Now: two", "[swift] three"],
+            emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+        Assert.Equal([HandPath, HandPath, null], emitted.Diagnostics.Select(diagnostic => diagnostic.Assembly));
+    }
+
+    [Theory]
+    [InlineData("OAHU205")]
+    [InlineData("OAHU229")]
+    [InlineData("OAHU260")]
+    [InlineData("OAHU299")]
+    [InlineData("OAHU350")]
+    [InlineData("OAHU400")]
+    [InlineData("OAHU035")]
+    [InlineData("OAHU30")]
+    [InlineData("oahu300")]
+    public void A_swift_emitter_reports_only_the_common_range_and_its_own(string id)
+    {
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(id, ModelRef.Run, "no")), Set()));
+    }
+
+    [Fact]
+    public void A_reference_to_no_contract_of_the_set_is_refused()
+    {
+        var other = Set(("App.IBoardViewModel", Board)).Contracts[0];
+
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(other), "no")), Set(("App.IBoardViewModel", Board))));
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(null, "Time"), "no")), Set()));
+        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(context.Contracts.Contracts[0], "A", ImmutableArray.Create("b", "c", "d")), "no")), Set(("App.IBoardViewModel", Board))));
+    }
+
+    // A path planned twice is OAHU233, named by what it was planned for both times, and the file is planned once.
+    [Fact]
+    public void A_path_planned_twice_is_reported_and_planned_once()
+    {
+        var emitted = Run(new FakeEmitter { PlansSharedTwice = true }, Set(("App.IBoardViewModel", Board)));
+
+        Assert.Equal(
+            [new NativeDiagnostic(EmitRules.PathCollision, NativeSeverity.Error, "[swift] the output path Oahu.swift is planned twice, and planned before for the run itself.", null)],
+            emitted.Diagnostics);
+        Assert.Single(emitted.Files, file => file.Path.Relative == "Oahu.swift");
+    }
+
+    // Two paths that are one on a file system that ignores case are OAHU233 on every system, on the later path's origin.
+    [Fact]
+    public void Paths_one_but_for_letter_case_are_reported_with_both_origins()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var (board, clock) = (context.Contracts.Contracts[0], context.Contracts.Contracts[1]);
+                context.AddFile(Swift(["a"], "Note"), new ModelRef(clock, "Time"), "");
+                context.AddFile(Swift(["A"], "Note"), new ModelRef(board), "");
+            }),
+            Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            [new NativeDiagnostic(EmitRules.PathCollision, NativeSeverity.Error,
+                "[swift] contract App.IClockViewModel, type Time: the output path a/Note.swift is the path A on a file system that " +
+                "ignores letter case, as the defaults of macOS and Windows do, and planned before for contract App.IBoardViewModel.",
+                HandPath)],
+            emitted.Diagnostics);
+        Assert.Equal(["A/Note.swift"], emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    // A path no file system takes is reported with what it was planned for, before anything is written.
+    [Fact]
+    public void A_path_no_file_system_takes_is_reported_on_its_origin()
+    {
+        var stem = new string('T', 201);
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var clock = context.Contracts.Contracts[0];
+                context.AddFile(Swift([], stem), new ModelRef(clock, "Time"), "");
+                context.AddFile(Swift(["con"], "Time"), new ModelRef(clock, "Time"), "");
+                context.AddFile(Swift([], "Aux"), new ModelRef(clock), "");
+            }),
+            Set(("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            [
+                (EmitRules.StemTooLong, $"[swift] contract App.IClockViewModel, type Time: the source file {stem}.swift has a stem of 201 characters, and the limit is 200."),
+                (EmitRules.UnusablePath, "[swift] contract App.IClockViewModel, type Time: the output path has a folder named \"con\". A folder's name is ASCII " +
+                    "letters, digits, underscores, hyphens and dots, starts and ends with a letter, a digit or an underscore, has at most 200 " +
+                    "characters, and is not, before its first dot, a name Windows reserves for a device."),
+            ],
+            emitted.Diagnostics.Select(diagnostic => (diagnostic.Id, diagnostic.Message)));
+        Assert.All(emitted.Diagnostics, diagnostic => Assert.Equal(HandPath, diagnostic.Assembly));
+        Assert.Equal(["Aux_.swift"], emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    // Until the owner names an ID for it, a file with another language's extension is the emitter's bug, refused as
+    // it is planned.
+    [Fact]
+    public void A_file_with_another_language_s_extension_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() => Run(
+            new DelegateEmitter(context => context.AddFile(new OutputPath([], "Board", ".kt"), ModelRef.Run, "")), Set()));
+    }
+
+    [Fact]
+    public void A_text_that_is_not_well_formed_UTF16_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() => Run(
+            new DelegateEmitter(context => context.AddFile(Swift([], "Board"), ModelRef.Run, "\uD800")), Set()));
+    }
+
+    // Until the owner settles what a throwing emitter gives, its exception leaves the run as it was thrown, with
+    // nothing planned, and the context it was given takes nothing more.
+    [Fact]
+    public void An_emitter_that_throws_plans_nothing_and_its_context_ends()
+    {
+        var thrown = new InvalidOperationException("the fake emitter's bug");
+        var fake = new FakeEmitter { Throws = thrown };
+
+        var caught = Assert.Throws<InvalidOperationException>(() => Run(fake, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock))));
+
+        Assert.Same(thrown, caught);
+        Assert.Throws<InvalidOperationException>(() => fake.Kept!.AddFile(Swift([], "Late"), ModelRef.Run, ""));
+    }
+
+    [Fact]
+    public void A_context_kept_past_its_run_takes_nothing_more()
+    {
+        var fake = new FakeEmitter();
+        Run(fake, Set(("App.IBoardViewModel", Board)));
+        var kept = fake.Kept!;
+
+        Assert.Throws<InvalidOperationException>(() => kept.AddFile(Swift([], "Late"), ModelRef.Run, ""));
+        Assert.Throws<InvalidOperationException>(() => kept.Report(EmitRules.NameClash, ModelRef.Run, "late"));
+        Assert.Throws<InvalidOperationException>(() => kept.Option("module"));
+        Assert.Throws<InvalidOperationException>(() => kept.Names.Declare("module App", "Late", ModelRef.Run));
+    }
+
+    [Fact]
+    public void A_cancelled_run_does_not_run_the_emitter()
+    {
+        var fake = new FakeEmitter();
+
+        Assert.Throws<OperationCanceledException>(() => EmitContext.Run(fake, Set(("App.IBoardViewModel", Board)), Module, new CancellationToken(canceled: true)));
+        Assert.Null(fake.Kept);
+    }
+
+    // The languages' own ranges are apart from each other, from the core's, 200 to 229, and from the emitters'
+    // common range, 230 to 259; and each language's extension is one a path may have.
+    [Fact]
+    public void Each_language_has_a_range_and_an_extension_of_its_own()
+    {
+        List<(int First, int Last)> ranges = [.. NativeLanguage.All.Select(language => (language.FirstRule, language.LastRule)), (200, 229), (230, 259)];
+
+        Assert.All(ranges, one => Assert.Single(ranges, other => other.First <= one.Last && one.First <= other.Last));
+        Assert.Equal(NativeLanguage.All.Select(language => language.Name).Order(StringComparer.Ordinal), NativeLanguage.All.Select(language => language.Name));
+        Assert.Equal(NativeLanguage.All.Select(language => language.Extension), OutputPath.Extensions);
+        Assert.Equal(NativeLanguage.All.Count, NativeLanguage.All.Select(language => language.Extension).Distinct().Count());
+    }
+
+    // An emitter is pure: no source under the build project's Emitters folder uses the file system, the console, the
+    // environment, the clock or randomness. The build copies the project's sources, less bin and obj, beside the tests.
+    [Fact]
+    public void No_emitter_source_touches_the_world()
+    {
+        var folder = Path.Combine(AppContext.BaseDirectory, "BuildProject", "Emitters");
+        var sources = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories) : [];
+
+        Assert.Empty(sources.SelectMany(file => Impure(File.ReadAllText(file)).Select(use => $"{Path.GetFileName(file)} uses {use}")));
+    }
+
+    [Theory]
+    [InlineData("using System.IO;")]
+    [InlineData("var text = File.ReadAllText(path);")]
+    [InlineData("var now = DateTime.UtcNow;")]
+    [InlineData("var home = Environment.GetEnvironmentVariable(\"HOME\");")]
+    [InlineData("Console.WriteLine(text);")]
+    [InlineData("var id = Guid.NewGuid();")]
+    [InlineData("var random = new Random();")]
+    public void The_purity_scan_finds_a_use_of_the_world(string source) => Assert.NotEmpty(Impure(source));
+
+    [Fact]
+    public void The_purity_scan_passes_the_fake() =>
+        Assert.Empty(Impure("var header = context.Option(\"header\") ?? \"fake\";\ncontext.AddFile(path, origin, text);"));
+
+    // What a source uses that an emitter must not: a namespace or type of the world outside its context.
+    internal static IEnumerable<string> Impure(string source) =>
+        WorldUses.Matches(source).Select(match => match.Value).Distinct(StringComparer.Ordinal);
+
+    private static readonly Regex WorldUses = new(
+        @"\bSystem\.IO\b|(?<![.\w])(?:File|Directory|Console|Environment|DateTime|DateTimeOffset|Stopwatch|TimeProvider|Random|Process)\b(?=\s*[.(])|\bnew\s+Random\b|\bGuid\.NewGuid\b",
+        RegexOptions.CultureInvariant);
+
+    // Runs the emitter with the module App when it takes a module, and with no option when it takes none.
+    internal static Emitted Run(INativeEmitter emitter, ContractSet set) =>
+        EmitContext.Run(emitter, set, emitter.Options.Any(option => option.Name == "module") ? Module : new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+
+    // The contracts read from one assembly, App, whose signatures are written by hand.
+    internal static ContractSet Set(params (string FullName, string Signature)[] contracts)
+    {
+        var set = ContractSet.Read(
+            ["App.dll"],
+            path => new AssemblyStamps(
+                path,
+                Guid.Empty,
+                contracts.Select(contract => new StampedContract(contract.FullName, "App", contract.Signature, Parsed(contract.Signature))).OrderBy(contract => contract.FullName, StringComparer.Ordinal).ToImmutableArray(),
+                ImmutableArray<NativeDiagnostic>.Empty),
+            TestContext.Current.CancellationToken);
+        Assert.Empty(set.Diagnostics);
+        return set;
+    }
+
+    internal static OutputPath Swift(string[] directories, string stem) => new(directories.ToImmutableArray(), stem, ".swift");
+
+    private static ContractModel Parsed(string signature)
+    {
+        var (model, problem) = ContractSignature.Parse(signature);
+        Assert.Null(problem);
+        return model!;
+    }
+
+    private static byte[] Bytes(Emitted emitted) =>
+        Encoding.UTF8.GetBytes(string.Concat(emitted.Files.Select(file => file.Path.Relative + "\0" + file.Text + "\0")));
+}
