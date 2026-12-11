@@ -440,31 +440,40 @@ internal sealed partial class ContractModelBuilder
 
         // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, so that no
         // comma, semicolon or other mark in it reads as the message's own. In the quotes, a quote or backslash is after
-        // a backslash, and a line break, tab or other control or format character is written as \n, \r, \t or \uXXXX,
-        // so that the message stays one line and reads as it is ordered.
+        // a backslash; a line feed, carriage return or tab is \n, \r or \t; and each code point that can be unseen, or
+        // seen as another, is written as \uXXXX, or \UXXXXXXXX past U+FFFF, so that two names never read alike and the
+        // message stays one line in its order: a control (Cc), format (Cf), surrogate (Cs), private use (Co), unassigned
+        // (Cn), nonspacing or enclosing mark (Mn, Me), line or paragraph separator (Zl, Zp), or space (Zs) but U+0020.
         static string Quoted(string name)
         {
             if (name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'))
                 return name;
 
             var quoted = new StringBuilder("\"");
-            foreach (var character in name)
+            for (var at = 0; at < name.Length; at++)
             {
-                _ = character switch
-                {
-                    '"' or '\\' => quoted.Append('\\').Append(character),
-                    '\n' => quoted.Append("\\n"),
-                    '\r' => quoted.Append("\\r"),
-                    '\t' => quoted.Append("\\t"),
-                    _ when char.IsControl(character) || char.GetUnicodeCategory(character) is UnicodeCategory.Format
-                        or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator =>
-                        quoted.Append("\\u").Append(((int)character).ToString("X4", CultureInfo.InvariantCulture)),
-                    _ => quoted.Append(character),
-                };
+                var character = name[at];
+                var pair = char.IsSurrogatePair(name, at);
+                var point = pair ? char.ConvertToUtf32(name, at) : character;
+                if (character is '"' or '\\')
+                    quoted.Append('\\').Append(character);
+                else if (character is '\n' or '\r' or '\t')
+                    quoted.Append(character switch { '\n' => "\\n", '\r' => "\\r", _ => "\\t" });
+                else if (Unseen(CharUnicodeInfo.GetUnicodeCategory(name, at), point))
+                    quoted.Append(pair ? "\\U" : "\\u").Append(point.ToString(pair ? "X8" : "X4", CultureInfo.InvariantCulture));
+                else
+                    quoted.Append(name, at, pair ? 2 : 1);
+                if (pair)
+                    at++;
             }
 
             return quoted.Append('"').ToString();
         }
+
+        static bool Unseen(UnicodeCategory category, int point) => category is UnicodeCategory.Control or UnicodeCategory.Format
+            or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned
+            or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.LineSeparator
+            or UnicodeCategory.ParagraphSeparator || (category is UnicodeCategory.SpaceSeparator && point != ' ');
     }
 
     // A record's fields, or one case's.
