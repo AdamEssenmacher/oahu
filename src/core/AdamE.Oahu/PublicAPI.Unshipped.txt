@@ -35,6 +35,7 @@ AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuLoop
 AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
 AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
+AdamE.Oahu.Hosting.OahuLoop.IsDisposed.get -> bool
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>
