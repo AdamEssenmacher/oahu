@@ -787,7 +787,7 @@ struct KeyedListVectorTests {
         _ input: [UInt8], _ readRow: @escaping (inout OahuReader) throws(OahuFormatError) -> VectorRow
     ) -> [VectorRow] {
         let port = ConnectionPort(ConnectionLog())
-        port.replay = { stream in input.withUnsafeBytes { port.sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) } }
+        port.replay = { [unowned port] stream in input.withUnsafeBytes { port.sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) } }
         return Array(connect(port).openList(9, readRow: readRow).initial)
     }
 
@@ -796,7 +796,7 @@ struct KeyedListVectorTests {
         _ input: [UInt8], _ readRow: @escaping (inout OahuReader) throws(OahuFormatError) -> VectorRow
     ) -> ListOutcome {
         let port = ConnectionPort(ConnectionLog())
-        port.replay = { stream in port.send(stream) { writer throws(OahuWriteError) in try writer.writeBatch([ListOp<VectorRow>.clear], key: \.key) { _, _ in } } }
+        port.replay = { [unowned port] stream in port.send(stream) { writer throws(OahuWriteError) in try writer.writeBatch([ListOp<VectorRow>.clear], key: \.key) { _, _ in } } }
         let connection = connect(port)
         var rows: [VectorRow] = []
         connection.openList(9, readRow: readRow).onChange { rows = Array($0) }

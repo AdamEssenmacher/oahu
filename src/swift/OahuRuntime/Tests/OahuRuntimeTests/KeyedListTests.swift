@@ -326,7 +326,7 @@ struct KeyedListTests {
             await MainActor.run {
                 let port = ConnectionPort(ConnectionLog())
                 port.replayRows([TaskRow("a")])
-                port.onFault = {
+                port.onFault = { [unowned port] in
                     StderrPort.write("\(port.log.faults.count) report: \(port.log.faults.last ?? "")\n")
                 }
                 let connection = OahuConnection(port: port)
@@ -348,7 +348,7 @@ struct KeyedListTests {
     // MARK: Projection
 
     @Test func aBatchDecodedBeforeTheOneBeforeItIsAppliedIsCheckedAgainstTheRowsThatOneLeaves() {
-        port.replay = { [port] stream in
+        port.replay = { [unowned port] stream in
             if stream == 4 { port.sendBatch(4, replayBatch(rows("a"))) } else { port.sendInt(stream, 0) }
         }
         let model = ListModel(connection.openTasks(4))
@@ -365,7 +365,7 @@ struct KeyedListTests {
     }
 
     @Test func aBatchValidOnlyForTheAppliedRowsIsRefusedWhenAnEarlierOneIsStillToApply() {
-        port.replay = { [port] stream in
+        port.replay = { [unowned port] stream in
             if stream == 4 { port.sendBatch(4, replayBatch(rows("a"))) } else { port.sendInt(stream, 0) }
         }
         let model = ListModel(connection.openTasks(4))
@@ -386,7 +386,7 @@ struct KeyedListTests {
     /// Opens stream 4 with a row codec that runs member 7 when it reads a row titled "call", as a codec that calls
     /// back into the screen could.
     private func openCalling() -> OahuOpened<OahuKeyedList<TaskRow>> {
-        connection.openList(4) { [connection] reader throws(OahuFormatError) in
+        connection.openList(4) { [unowned connection] reader throws(OahuFormatError) in
             let row = try TaskRow.read(&reader)
             if row.title == "call" { connection.run(7) { _ in } }
             return row
@@ -395,8 +395,8 @@ struct KeyedListTests {
 
     @Test func aBatchArrivingWhileTheReplayIsReadIsAChangeCheckedAgainstTheReplaysRows() {
         // The nested batch's read finishes first, before the replay's rows exist.
-        port.replay = { [port] stream in port.sendBatch(stream, replayBatch([TaskRow("a", "call")])) }
-        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("x"))]) }
+        port.replay = { [unowned port] stream in port.sendBatch(stream, replayBatch([TaskRow("a", "call")])) }
+        port.onRun = { [unowned port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("x"))]) }
         let opened = openCalling()
         #expect(Array(opened.initial) == [TaskRow("a", "call")])
         // Held until the model registers, then passed on.
@@ -409,7 +409,7 @@ struct KeyedListTests {
         port.replayRows(rows("a"))
         let model = ListModel(openCalling())
         // Valid only after the outer batch, whose read is still running when this one is read.
-        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.remove(index: 1), .insert(index: 0, item: TaskRow("c"))]) }
+        port.onRun = { [unowned port] _, _, _ in port.sendBatch(4, [.remove(index: 1), .insert(index: 0, item: TaskRow("c"))]) }
         port.sendBatch(4, [.insert(index: 1, item: TaskRow("b", "call"))])
         #expect(model.seen == [[TaskRow("a"), TaskRow("b", "call")], rows("c", "a")])
         #expect(log.faults.isEmpty)
@@ -419,7 +419,7 @@ struct KeyedListTests {
         port.replayRows(rows("a"))
         let model = ListModel(openCalling())
         // Valid for [a], which the screen shows while the outer batch is read, but not after it.
-        port.onRun = { [port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))]) }
+        port.onRun = { [unowned port] _, _, _ in port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))]) }
         port.sendBatch(4, [.insert(index: 1, item: TaskRow("b", "call"))])
         #expect(log.faults == [
             "fault Stream 4 refused a message: Batch operation at position 0 failed with list size 2. Insert repeats an existing key.",
@@ -432,7 +432,7 @@ struct KeyedListTests {
 
     @Test func aListAppliedBeforeTheChangeIsRegisteredIsPassedOnWhenItIs() {
         // The second open's subscribe delivers two batches to the list, as the exporter can.
-        port.replay = { [port] stream in
+        port.replay = { [unowned port] stream in
             if stream == 4 {
                 port.sendBatch(4, replayBatch(rows("a")))
             } else {
@@ -453,7 +453,7 @@ struct KeyedListTests {
 
     @Test func aBatchSentWhileTheHeldListIsAppliedIsAppliedAfterIt() {
         // Storing the held [a, b] runs a member, and the port answers with a batch for the same list.
-        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.onRun = { [unowned port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
         port.replayRows(rows("a"))
         let opened = connection.openTasks(4)
         port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
@@ -471,8 +471,8 @@ struct KeyedListTests {
     }
 
     @Test func aChangeRegisteredDuringAnotherStreamsChangeAppliesItsHeldListAtOnce() {
-        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
-        port.replay = { [port] stream in
+        port.onRun = { [unowned port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.replay = { [unowned port] stream in
             if stream == 4 { port.sendBatch(4, replayBatch(rows("a"))) } else { port.sendInt(stream, 0) }
         }
         let list = connection.openTasks(4)
@@ -495,7 +495,7 @@ struct KeyedListTests {
 
     @Test(arguments: [false, true])
     func aHeldListWhoseApplyEndsItsStreamStopsTheChanges(_ closes: Bool) {
-        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.onRun = { [unowned port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
         port.replayRows(rows("a"))
         let opened = connection.openTasks(4)
         port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
@@ -515,7 +515,7 @@ struct KeyedListTests {
         port.replayRows(rows("a"))
         let model = ListModel(connection.openTasks(4))
         port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
-        port.onUnsubscribe = { [port] stream in port.sendBatch(stream, [.clear]) }
+        port.onUnsubscribe = { [unowned port] stream in port.sendBatch(stream, [.clear]) }
         if closes { connection.close() } else { connection.unsubscribe(4) }
         #expect(model.seen == [rows("a", "b")])
         #expect(log.faults.isEmpty)
@@ -749,10 +749,10 @@ func randomBatch(_ rows: [TaskRow], tag: String = "", using random: inout Seeded
 private func endDuringReplay(_ end: @escaping @MainActor (OahuConnection) -> Void) {
     let port = ConnectionPort(ConnectionLog())
     port.replayRows([TaskRow("a")])
-    port.onFault = { StderrPort.write("reported: \(port.log.faults.last?.dropFirst("fault ".count) ?? "")\n") }
+    port.onFault = { [unowned port] in StderrPort.write("reported: \(port.log.faults.last?.dropFirst("fault ".count) ?? "")\n") }
     let connection = OahuConnection(port: port, stop: { _ in })
     var ended = false
-    _ = connection.openList(4) { reader throws(OahuFormatError) in
+    _ = connection.openList(4) { [unowned connection] reader throws(OahuFormatError) in
         let row = try TaskRow.read(&reader)
         if !ended {
             ended = true
