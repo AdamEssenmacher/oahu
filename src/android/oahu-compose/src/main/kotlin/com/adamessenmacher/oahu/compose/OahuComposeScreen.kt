@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.savedstate.SavedStateRegistry
@@ -27,6 +28,7 @@ public class OahuComposeScreen(
     private var container: ComposeView? = null
     private var owner: ContainerLifecycle? = null
     private var mountId: Long? = null
+    private var pendingClaim: SavedStateSlot? = null
     private var savedStateSlot: SavedStateSlot? = null
 
     override val view: View
@@ -36,21 +38,24 @@ public class OahuComposeScreen(
             check(mountId == null) { "This screen already has a mount." }
             container?.let { return it }
             val view = ComposeView(checkNotNull(viewContext))
-            // Set the content on first attach, after checking the slot, and before the lifecycle follows the host.
-            view.addOnAttachStateChangeListener(
-                object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {
-                        view.removeOnAttachStateChangeListener(this)
-                        if (draw != null) compose(view)
-                    }
-
-                    override fun onViewDetachedFromWindow(v: View) = Unit
-                },
-            )
             val lifecycle = ContainerLifecycle(view)
             try {
                 view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(lifecycle))
+                // Compose composes when the view's children attach, after this view's attach listeners run.
+                view.addOnAttachStateChangeListener(slotClaims)
+                // A host can retain the view after close. Read the content through its clearable owner.
+                view.setContent {
+                    val registry = LocalSavedStateRegistryOwner.current.savedStateRegistry
+                    // Runs once for each composition, after Compose registered or skipped its provider.
+                    remember {
+                        val claim = pendingClaim
+                        pendingClaim = null
+                        savedStateSlot = claim?.takeIf { it.registry === registry }?.recorded()
+                    }
+                    draw?.invoke()
+                }
             } catch (failure: Throwable) {
+                view.removeOnAttachStateChangeListener(slotClaims)
                 lifecycle.close()
                 throw failure
             }
@@ -60,20 +65,19 @@ public class OahuComposeScreen(
             return view
         }
 
-    private fun compose(view: ComposeView) {
-        // Compose skips registering when the slot is taken, so only a slot free before composition is this one's.
-        var claim = view.findViewTreeSavedStateRegistryOwner()?.savedStateRegistry?.let { SavedStateSlot.claim(it, view.id) }
-        // A host can retain the view after close. Read the content through its clearable owner.
-        view.setContent {
-            // Only the first composition follows Compose's registration. Use the claim up then, whatever it finds.
-            val pending = claim
-            claim = null
-            if (pending != null && pending.registry === LocalSavedStateRegistryOwner.current.savedStateRegistry) {
-                savedStateSlot = pending.recorded()
+    /**
+     * On each attach, before a new composition can register, claim the slot under the view ID if no provider holds it.
+     * A composition that starts on this attach records the provider as its own. Overwrite any claim from an earlier
+     * attach, under another owner or for a composition that never started.
+     */
+    private val slotClaims =
+        object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                pendingClaim = v.findViewTreeSavedStateRegistryOwner()?.savedStateRegistry?.let { SavedStateSlot.claim(it, v.id) }
             }
-            draw?.invoke()
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
         }
-    }
 
     internal fun claimMount(id: Long): @Composable () -> Unit {
         checkScreenThread()
@@ -97,7 +101,9 @@ public class OahuComposeScreen(
         val slot = savedStateSlot
         container = null
         owner = null
+        pendingClaim = null
         savedStateSlot = null
+        view?.removeOnAttachStateChangeListener(slotClaims)
         var failure: Throwable? = null
         fun attempt(action: () -> Unit): Boolean =
             try {
@@ -117,17 +123,17 @@ public class OahuComposeScreen(
 }
 
 /**
- * The saved-state provider Compose registered for a container. Compose registers it before the content runs, and its
- * own disposal unregisters it unless an effect throws first. The key copies a Compose internal: in ui 1.11.3,
- * `DisposableSaveableStateRegistry` uses "SaveableStateRegistry:" and then the view's
- * `R.id.compose_view_saveable_id_tag` string, or its ID when no tag is set. If that changes, the tests that replace a
- * container after a throwing disposal fail. If the host set the tag, Compose uses another key, nothing is recorded
- * under this one, and release does nothing.
+ * The saved-state provider one composition of a container registered. Compose registers it before the content runs,
+ * and its own disposal unregisters it unless an effect throws first. Nothing is recorded, and release does nothing,
+ * when another provider held the slot as the view attached, when the composition's registry is not the view tree's,
+ * or when the host set `R.id.compose_view_saveable_id_tag`. The key copies a Compose internal: in ui 1.11.3,
+ * `DisposableSaveableStateRegistry` uses "SaveableStateRegistry:" and then that tag's string, or the view's ID when
+ * no tag is set. If that changes, the tests that replace a container after a throwing disposal fail.
  */
 private class SavedStateSlot private constructor(val registry: SavedStateRegistry, private val key: String) {
     private var provider: SavedStateRegistry.SavedStateProvider? = null
 
-    /** Record the provider now in the slot that was free before this container composed. */
+    /** Record the provider now in the slot that was free before this composition started. */
     fun recorded(): SavedStateSlot? {
         provider = registry.getSavedStateProvider(key) ?: return null
         return this
@@ -135,7 +141,7 @@ private class SavedStateSlot private constructor(val registry: SavedStateRegistr
 
     /** Free the slot for a replacement with the same ID, unless a different provider holds it now. */
     fun release() {
-        // Defensive: the provider holds the slot until its own disposal, which threw, unless the host edits the registry.
+        // A cleanly disposed earlier composition's provider is gone. The live one holds the slot until its disposal throws.
         if (registry.getSavedStateProvider(key) === provider) registry.unregisterSavedStateProvider(key)
     }
 
