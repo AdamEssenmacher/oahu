@@ -89,7 +89,17 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>link; any; planned, or a planned folder</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>link; any; not planned</term><description>left, and named in a warning / Unexpected</description></item>
 /// <item><term>the marker, the Git attributes or their staged names</term><description>the tool's by name: the Git attributes only when their first line is the tool's, else refused, PathTaken</description></item>
+/// <item><term>regular file; pending or stale, and cannot tell; any</term><description>left, its entries kept, and nothing written over it: <see cref="NativeRules.FileSystemFailure"/> / the same error</description></item>
+/// <item><term>regular file that cannot be read; file; planned</term><description>written over, by a rename, which needs no read, as the marker says the tool wrote it / FileSystemFailure, and not current</description></item>
+/// <item><term>regular file that cannot be read; file; not planned</term><description>deleted, as the marker says the tool wrote it, its file entry kept in the first marker for want of a hash / Stale</description></item>
+/// <item><term>folder that cannot be listed; any; any</term><description>nothing in it deleted or written, every entry in it kept: FileSystemFailure / the same error</description></item>
+/// <item><term>the Git attributes, cannot be read</term><description>left, and no planned file written: FileSystemFailure / the same error</description></item>
+/// <item><term>the marker, cannot be read</term><description>nothing touched: FileSystemFailure / the same error</description></item>
 /// </list>
+/// Reading a file to hash it, or a folder to list it, gives one of three: it matches, it does not, or the tool cannot
+/// tell, as the file or folder cannot be read. Cannot tell never deletes, never drops an entry from the marker, never
+/// takes a file as the tool's and never writes over it or in it; it is always a FileSystemFailure naming the path, and
+/// the run goes on with the rest, as it does when a delete fails.
 /// A planned path is looked for in any letter case, as it is one path on a file system that ignores case: a file or
 /// folder there in other letter case is taken unless it is going away, on every file system. The only cells that delete
 /// or write over are those the marker on disk justifies, and a write puts nothing at a path through a link.
@@ -249,9 +259,10 @@ internal static class OwnedFolder
             return Refused(diagnostics, rail);
 
         List<Entry> entries;
+        var unlisted = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
-            entries = Directory.Exists(full) ? Scan(full, cancellationToken) : [];
+            entries = Directory.Exists(full) ? Scan(full, unlisted, cancellationToken) : [];
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -259,29 +270,49 @@ internal static class OwnedFolder
             return Result(diagnostics, []);
         }
 
-        var (refusal, listing) = Ownership(full, language, entries);
+        var (refusal, listing, refusalId) = Ownership(full, language, entries);
         if (refusal is not null)
-            return Refused(diagnostics, refusal);
+        {
+            diagnostics.Add(Error(refusalId ?? NativeRules.FolderRefused, refusal));
+            return Result(diagnostics, []);
+        }
 
-        var state = new FolderState(full, language, planned, listing!, entries);
+        var state = new FolderState(full, language, planned, listing!, entries, unlisted);
         if (state.Taken.Count > 0)
         {
             diagnostics.AddRange(state.Taken);
             return Result(diagnostics, []);
         }
 
+        // Each path the tool cannot tell of is an error, and the run goes on with the rest.
+        diagnostics.AddRange(state.Unreadable.OrderBy(each => each.Path, StringComparer.Ordinal).Select(each => Error(NativeRules.FileSystemFailure, each.Message)));
+
+        // A planned file the tool cannot tell of is not compared or written; one that is the tool's and cannot be read
+        // is written over, by a rename, which needs no read, and a check cannot tell whether it is current.
         var finalMarker = MarkerBytes(language, planned.Select(file => new MarkerEntry(file.Path, MarkerKind.File, null)));
         var markerChange = Difference(full, Marker, finalMarker, state.ByPath, anyLineBreaks: true);
-        var attributesChange = Difference(full, GitAttributes, GitAttributesBytes, state.ByPath);
-        var fileChanges = planned.Select(file => (File: file, Change: Difference(full, file.Path, file.Bytes, state.ByPath))).ToList();
+        var attributesChange = state.Unknown.ContainsKey(GitAttributes) ? null : Difference(full, GitAttributes, GitAttributesBytes, state.ByPath);
+        var known = planned.Where(file => !state.IsUnknown(file.Path)).ToList();
+        var fileChanges = new List<(Planned File, FolderChangeKind? Change)>();
+        foreach (var file in known)
+        {
+            var (change, failure) = Compare(full, file.Path, file.Bytes, state.ByPath, anyLineBreaks: false);
+            fileChanges.Add((file, change));
+            if (failure is not null && !write)
+            {
+                diagnostics.Add(Error(NativeRules.FileSystemFailure,
+                    $"The {language} output {file.Path} in {full} cannot be read, so the check cannot tell whether it is current: {failure}"));
+            }
+        }
 
-        // The first marker, as the remarks say.
+        // The first marker, as the remarks say; what the tool cannot tell of keeps every entry it had.
         var first = new List<MarkerEntry>();
         first.AddRange(state.Ours.Select(path => state.StaleHashes.TryGetValue(path, out var hash)
             ? new MarkerEntry(path, MarkerKind.Stale, hash)
             : new MarkerEntry(path, MarkerKind.File, null)));
         foreach (var (path, hashes) in listing!.Pending.Where(each => !state.Ours.Contains(each.Key)))
             first.AddRange(hashes.Select(hash => new MarkerEntry(path, MarkerKind.Pending, hash)));
+        first.AddRange(listing.Entries().Where(entry => state.IsUnknown(entry.Path)));
         first.AddRange(state.Emptied.Select(path => new MarkerEntry(path, MarkerKind.Folder, null)));
         foreach (var (file, change) in fileChanges)
             first.Add(change is null ? new MarkerEntry(file.Path, MarkerKind.File, null) : new MarkerEntry(file.Path, MarkerKind.Pending, file.Hash));
@@ -357,7 +388,10 @@ internal static class OwnedFolder
         }
 
         // 4. Without its Git attributes a folder's files can be checked out with other line breaks than they were
-        // written with, and no later check finds them current: no planned file is written without them.
+        // written with, and no later check finds them current: no planned file is written without them, nor when the
+        // tool cannot tell whether those there are its own.
+        if (state.Unknown.ContainsKey(GitAttributes))
+            return Result(diagnostics, changes);
         if (attributesChange is { } written)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -397,9 +431,9 @@ internal static class OwnedFolder
         // 6. The last marker: a file entry for each planned file written or current; and, for what failed, the first
         // marker's entries that still say what is the tool's.
         var plannedPaths = new HashSet<string>(planned.Select(file => file.Path), StringComparer.Ordinal);
-        var last = planned.Where(file => !notWritten.Contains(file.Path)).Select(file => new MarkerEntry(file.Path, MarkerKind.File, null))
+        var last = known.Where(file => !notWritten.Contains(file.Path)).Select(file => new MarkerEntry(file.Path, MarkerKind.File, null))
             .Concat(first.Where(entry => notWritten.Contains(entry.Path) || (!plannedPaths.Contains(entry.Path) && failed.Contains(entry.Path)) ||
-                (entry.Kind == MarkerKind.Pending && failed.Contains(entry.Path + Staged))))
+                (entry.Kind == MarkerKind.Pending && failed.Contains(entry.Path + Staged)) || state.IsUnknown(entry.Path)))
             .ToList();
         var lastBytes = MarkerBytes(language, last);
         var markerIsLast = true;
@@ -526,12 +560,12 @@ internal static class OwnedFolder
 
     // The reason the tool refuses the folder for what it holds, or null and what its marker lists: nothing when it takes
     // the folder.
-    private static (string? Refusal, MarkerListing? Listing) Ownership(string full, string language, List<Entry> entries)
+    private static (string? Refusal, MarkerListing? Listing, string? Id) Ownership(string full, string language, List<Entry> entries)
     {
         if (entries.FirstOrDefault(entry => entry.Path != Marker && entry.Path.EndsWith("/" + Marker, StringComparison.Ordinal)) is { } nested)
         {
             return ($"The output folder {full} holds {nested.Path}, which marks a folder in it as generated output that a run " +
-                "owns: each run would take the other's files for its own. Give the output a folder of its own.", null);
+                "owns: each run would take the other's files for its own. Give the output a folder of its own.", null, null);
         }
 
         // A folder that holds only the marker's staged file, a file at its top, is one a run stopped in before its marker
@@ -540,32 +574,42 @@ internal static class OwnedFolder
         if (marker is null)
         {
             return entries.All(entry => entry.Path == Marker + Staged && entry.Kind == EntryKind.File)
-                ? (null, MarkerListing.Empty)
+                ? (null, MarkerListing.Empty, null)
                 : ($"The output folder {full} holds files, and no {Marker} file that says this tool owns it. The tool writes only " +
-                    "to a folder it owns: give the output a new or empty folder, or empty this one.", null);
+                    "to a folder it owns: give the output a new or empty folder, or empty this one.", null, null);
         }
 
-        var read = marker.Kind == EntryKind.File ? ReadMarker(Path.Combine(full, Marker)) : null;
+        (string Format, string? Language, MarkerListing? Listing)? read;
+        try
+        {
+            read = marker.Kind == EntryKind.File ? ReadMarker(Path.Combine(full, Marker)) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return ($"The output folder {full} has a {Marker} that cannot be read, so the tool cannot tell what in the folder is its " +
+                $"own: {exception.Message} Nothing in it is touched.", null, NativeRules.FileSystemFailure);
+        }
+
         if (read is { Format: "1" })
         {
             return ($"The output folder {full} has a {Marker} of format 1, which an earlier build of this tool wrote, and which " +
                 "does not list every file the tool wrote, so the tool cannot tell its files from others. Empty the folder, and " +
-                "the tool takes it.", null);
+                "the tool takes it.", null, null);
         }
 
         if (read is not { Format: var format, Language: { } owner, Listing: { } listing } || format != Format.ToString(CultureInfo.InvariantCulture))
         {
             return ($"The output folder {full} has a {Marker} that this tool did not write, or wrote in a format other than " +
-                $"{Format.ToString(CultureInfo.InvariantCulture)}. Give the output a new or empty folder, or empty this one.", null);
+                $"{Format.ToString(CultureInfo.InvariantCulture)}. Give the output a new or empty folder, or empty this one.", null, null);
         }
 
         if (owner != language)
         {
             return ($"The output folder {full} holds the {owner} output, as its {Marker} file says, and not the {language} output. " +
-                $"Give the {language} output a folder of its own.", null);
+                $"Give the {language} output a folder of its own.", null, null);
         }
 
-        return (null, listing);
+        return (null, listing, null);
     }
 
     // The marker's format, its language and its entries, or null for a file that is not a marker. A line may end in a
@@ -618,7 +662,7 @@ internal static class OwnedFolder
 
             return (format, language, listing);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (DecoderFallbackException)
         {
             return null;
         }
@@ -688,26 +732,78 @@ internal static class OwnedFolder
     // What the folder holds, sorted by what the tool may do with it, as the table of the remarks says.
     private sealed class FolderState
     {
-        internal FolderState(string full, string language, List<Planned> planned, MarkerListing listing, List<Entry> entries)
+        internal FolderState(
+            string full, string language, List<Planned> planned, MarkerListing listing, List<Entry> entries, Dictionary<string, string> unlisted)
         {
             ByPath = entries.ToDictionary(entry => entry.Path, StringComparer.Ordinal);
             var plannedPaths = new HashSet<string>(planned.Select(file => file.Path), StringComparer.Ordinal);
 
+            // Cannot tell: a folder that cannot be listed, and what is in it; a file whose bytes a hash must be read from
+            // and cannot be. Each is named, and nothing at or in it is deleted, written, or taken as the tool's.
+            Unknown = new Dictionary<string, string>(unlisted, StringComparer.Ordinal);
+            foreach (var (path, message) in unlisted)
+            {
+                Unreadable.Add((path, $"The {language} output folder {path} in {full} cannot be listed, so the tool cannot tell what in it " +
+                    $"is its own: {message} Nothing in it is deleted, and nothing is written in it."));
+            }
+
             // The tool's: a regular file at a path with a file entry, or with a pending or stale entry its bytes match.
-            Ours = [.. entries.Where(entry => entry.Kind == EntryKind.File && (listing.Files.Contains(entry.Path) ||
-                Matches(Native(full, entry.Path), listing.Pending.GetValueOrDefault(entry.Path), listing.Stale.GetValueOrDefault(entry.Path))))
-                .Select(entry => entry.Path)];
+            Ours = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in entries.Where(entry => entry.Kind == EntryKind.File))
+            {
+                if (listing.Files.Contains(entry.Path))
+                {
+                    Ours.Add(entry.Path);
+                    continue;
+                }
+
+                var (matches, failure) = Matches(Native(full, entry.Path), listing.Pending.GetValueOrDefault(entry.Path), listing.Stale.GetValueOrDefault(entry.Path));
+                if (matches)
+                {
+                    Ours.Add(entry.Path);
+                }
+                else if (failure is not null)
+                {
+                    Unknown[entry.Path] = failure;
+                    Unreadable.Add((entry.Path, $"The {language} output {entry.Path} in {full} cannot be read, so the tool cannot tell whether " +
+                        $"it wrote it: {failure} It is left, its entry in the {Marker} is kept, and nothing is written over it."));
+                }
+            }
+
+            // The Git attributes: the tool's by their first line, or cannot tell.
+            if (ByPath.TryGetValue(GitAttributes, out var attributes) && attributes.Kind == EntryKind.File)
+            {
+                var (own, failure) = IsOwnGitAttributes(Native(full, GitAttributes));
+                OwnGitAttributes = own;
+                if (failure is not null)
+                {
+                    Unknown[GitAttributes] = failure;
+                    Unreadable.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be read, so the tool cannot tell " +
+                        $"whether it wrote it: {failure} It is left, and no planned file is written without it."));
+                }
+            }
 
             // Stale: the tool's that the plan does not have; a regular file at a pending path's staged name; the marker's
             // and the Git attributes' staged files.
             var staged = new HashSet<string>(listing.Pending.Keys.Select(path => path + Staged).Append(Marker + Staged).Append(GitAttributes + Staged), StringComparer.Ordinal);
-            Stale = [.. entries.Where(entry => entry.Kind == EntryKind.File &&
+            Stale = [.. entries.Where(entry => entry.Kind == EntryKind.File && !IsUnknown(entry.Path) &&
                 ((Ours.Contains(entry.Path) && !plannedPaths.Contains(entry.Path)) || staged.Contains(entry.Path)))];
             var stale = new HashSet<string>(Stale.Select(entry => entry.Path), StringComparer.Ordinal);
 
             // The SHA-256 of each file of the tool's to delete, for the stale entry that keeps it the tool's only by its bytes.
-            StaleHashes = Ours.Where(path => !plannedPaths.Contains(path))
-                .ToDictionary(path => path, path => Hash(ReadBytes(Native(full, path))), StringComparer.Ordinal);
+            // One that cannot be read keeps its file entry, and its delete, which needs no read, is tried as any other.
+            StaleHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var path in Ours.Where(path => !plannedPaths.Contains(path)))
+            {
+                try
+                {
+                    StaleHashes.Add(path, Hash(ReadBytes(Native(full, path))));
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    // Kept as a file entry.
+                }
+            }
 
             // The tool's to remove: a folder no planned path is in, that the marker lists or lists a path in, all it holds,
             // if anything, the tool's to delete or remove; deepest first.
@@ -718,7 +814,7 @@ internal static class OwnedFolder
             var emptied = new HashSet<string>(StringComparer.Ordinal);
             foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
             {
-                if (!keptFolders.Contains(folder.Path) && listedFolders.Contains(folder.Path) &&
+                if (!keptFolders.Contains(folder.Path) && listedFolders.Contains(folder.Path) && !IsUnknown(folder.Path) &&
                     children[folder.Path].All(child => stale.Contains(child.Path) || emptied.Contains(child.Path)))
                 {
                     emptied.Add(folder.Path);
@@ -740,7 +836,7 @@ internal static class OwnedFolder
                 _ => "a file the tool did not write",
             };
 
-            foreach (var file in planned)
+            foreach (var file in planned.Where(file => !IsUnknown(file.Path)))
             {
                 var blocked = Folders(file.Path).SelectMany(folder => byFold[folder].Select(entry => (Entry: entry, Name: folder)))
                     .FirstOrDefault(each => !Gone(each.Entry) && (each.Entry.Kind != EntryKind.Folder || each.Entry.Path != each.Name));
@@ -761,8 +857,8 @@ internal static class OwnedFolder
 
             foreach (var name in new[] { GitAttributes, GitAttributes + Staged })
             {
-                if (byFold[name].FirstOrDefault(entry => !Gone(entry) &&
-                    !(entry.Path == GitAttributes && entry.Kind == EntryKind.File && IsOwnGitAttributes(Native(full, GitAttributes)))) is { } blocked)
+                if (byFold[name].FirstOrDefault(entry => !Gone(entry) && !IsUnknown(entry.Path) &&
+                    !(entry.Path == GitAttributes && entry.Kind == EntryKind.File && OwnGitAttributes)) is { } blocked)
                 {
                     taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: {blocked.Path} is {What(blocked, name)}, " +
                         $"and not the {GitAttributes} this tool writes. Move it out of the folder."));
@@ -774,12 +870,20 @@ internal static class OwnedFolder
 
             // Unexpected: a file or link that is not the tool's, by the marker or by its name, and where no planned file
             // goes; one where a planned file goes is taken.
-            Unexpected = [.. entries.Where(entry => entry.Kind != EntryKind.Folder && !stale.Contains(entry.Path) &&
+            Unexpected = [.. entries.Where(entry => entry.Kind != EntryKind.Folder && !stale.Contains(entry.Path) && !IsUnknown(entry.Path) &&
                 !(entry.Kind == EntryKind.File && (Ours.Contains(entry.Path) || entry.Path is Marker or GitAttributes)) &&
                 !plannedPaths.Contains(entry.Path))];
         }
 
         internal Dictionary<string, Entry> ByPath { get; }
+
+        // Each path the tool cannot tell of, a file or a folder, with why.
+        internal Dictionary<string, string> Unknown { get; }
+
+        // An error for each path the tool cannot tell of, by its path.
+        internal List<(string Path, string Message)> Unreadable { get; } = [];
+
+        internal bool OwnGitAttributes { get; }
 
         // Each path where a regular file is the tool's.
         internal HashSet<string> Ours { get; }
@@ -794,62 +898,74 @@ internal static class OwnedFolder
 
         internal List<Entry> Unexpected { get; }
 
-        // Whether the file's SHA-256 is one of the hashes; the file is read only when there are some.
-        private static bool Matches(string path, HashSet<string>? pending, HashSet<string>? stale)
+        // Whether the path, or a folder it is in, is one the tool cannot tell of.
+        internal bool IsUnknown(string path) => Unknown.ContainsKey(path) || Folders(path).Any(Unknown.ContainsKey);
+
+        // Whether the file's SHA-256 is one of the hashes, or, when it cannot be read, why: it matches, it does not, or
+        // the tool cannot tell. The file is read only when there are hashes.
+        private static (bool Matches, string? Failure) Matches(string path, HashSet<string>? pending, HashSet<string>? stale)
         {
             if (pending is null && stale is null)
-                return false;
+                return (false, null);
             try
             {
                 var hash = Hash(ReadBytes(path));
-                return (pending?.Contains(hash) ?? false) || (stale?.Contains(hash) ?? false);
+                return ((pending?.Contains(hash) ?? false) || (stale?.Contains(hash) ?? false), null);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                return false;
+                return (false, exception.Message);
             }
         }
     }
 
-    // Whether the file is the Git attributes this tool writes, by its first line.
-    private static bool IsOwnGitAttributes(string path)
+    // Whether the file is the Git attributes this tool writes, by its first line, or, when it cannot be read, why.
+    private static (bool Own, string? Failure) IsOwnGitAttributes(string path)
     {
         try
         {
             if (new FileInfo(path).Length == 0)
-                return false;
+                return (false, null);
             using var reader = new StreamReader(path, Utf8);
-            return reader.ReadLine() == GitAttributesFirstLine;
+            return (reader.ReadLine() == GitAttributesFirstLine, null);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (DecoderFallbackException)
         {
-            return false;
+            return (false, null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return (false, exception.Message);
         }
     }
 
     // What the planned bytes at the path are to what is there: null for the same bytes in a file, or, with any line
     // breaks, for bytes that are the same once each carriage return before a line feed is taken out.
-    private static FolderChangeKind? Difference(string full, string path, byte[] bytes, Dictionary<string, Entry> byPath, bool anyLineBreaks = false)
+    private static FolderChangeKind? Difference(string full, string path, byte[] bytes, Dictionary<string, Entry> byPath, bool anyLineBreaks = false) =>
+        Compare(full, path, bytes, byPath, anyLineBreaks).Change;
+
+    // As Difference, and why a file there cannot be read: then it is changed, to be written over.
+    private static (FolderChangeKind? Change, string? Failure) Compare(string full, string path, byte[] bytes, Dictionary<string, Entry> byPath, bool anyLineBreaks)
     {
         if (!byPath.TryGetValue(path, out var entry))
-            return FolderChangeKind.Missing;
+            return (FolderChangeKind.Missing, null);
         if (entry.Kind != EntryKind.File)
-            return FolderChangeKind.Changed;
+            return (FolderChangeKind.Changed, null);
 
         try
         {
             var native = Native(full, path);
             if (!anyLineBreaks && new FileInfo(native).Length != bytes.Length)
-                return FolderChangeKind.Changed;
+                return (FolderChangeKind.Changed, null);
             var there = ReadBytes(native);
             if (anyLineBreaks)
                 there = [.. there.Where((value, index) => value != (byte)'\r' || index + 1 >= there.Length || there[index + 1] != (byte)'\n')];
-            return there.AsSpan().SequenceEqual(bytes) ? null : FolderChangeKind.Changed;
+            return (there.AsSpan().SequenceEqual(bytes) ? null : FolderChangeKind.Changed, null);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             // What cannot be read is written again, and a write that fails is reported.
-            return FolderChangeKind.Changed;
+            return (FolderChangeKind.Changed, exception.Message);
         }
     }
 
@@ -918,6 +1034,13 @@ internal static class OwnedFolder
     private sealed record MarkerListing(
         HashSet<string> Files, HashSet<string> Folders, Dictionary<string, HashSet<string>> Pending, Dictionary<string, HashSet<string>> Stale)
     {
+        // Every entry, as a marker writes it.
+        internal IEnumerable<MarkerEntry> Entries() =>
+            Files.Select(path => new MarkerEntry(path, MarkerKind.File, null))
+                .Concat(Folders.Select(path => new MarkerEntry(path, MarkerKind.Folder, null)))
+                .Concat(Pending.SelectMany(each => each.Value.Select(hash => new MarkerEntry(each.Key, MarkerKind.Pending, hash))))
+                .Concat(Stale.SelectMany(each => each.Value.Select(hash => new MarkerEntry(each.Key, MarkerKind.Stale, hash))));
+
         internal static MarkerListing Empty => new(
             new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal),
             new Dictionary<string, HashSet<string>>(StringComparer.Ordinal), new Dictionary<string, HashSet<string>>(StringComparer.Ordinal));
@@ -935,9 +1058,9 @@ internal static class OwnedFolder
         Stale,
     }
 
-    // Every entry of the folder, at any depth, by its path relative to it, in ordinal order. A link is an entry, and is
-    // not looked into.
-    private static List<Entry> Scan(string full, CancellationToken cancellationToken)
+    // Every entry of the folder, at any depth, by its path relative to it, in ordinal order, and each folder in it that
+    // cannot be listed, with why. A link is an entry, and is not looked into.
+    private static List<Entry> Scan(string full, Dictionary<string, string> unlisted, CancellationToken cancellationToken)
     {
         var entries = new List<Entry>();
         var folders = new Stack<(DirectoryInfo Folder, string Path)>();
@@ -946,7 +1069,21 @@ internal static class OwnedFolder
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (folder, relative) = folders.Pop();
-            foreach (var info in folder.EnumerateFileSystemInfos())
+
+            // A folder in the folder that cannot be listed, whole, is one the tool cannot tell of; the folder's own
+            // listing failing is the run's.
+            List<FileSystemInfo> infos;
+            try
+            {
+                infos = [.. folder.EnumerateFileSystemInfos()];
+            }
+            catch (Exception exception) when (relative.Length > 0 && exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                unlisted.Add(relative, exception.Message);
+                continue;
+            }
+
+            foreach (var info in infos)
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
                 var kind = (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null
