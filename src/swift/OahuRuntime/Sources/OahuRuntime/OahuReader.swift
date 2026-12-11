@@ -289,12 +289,24 @@ public struct OahuReader {
         items.reserveCapacity(count)
         var left = count
         while left > 0 {
-            let before = offset
+            // Progress is counted in bytes left, which a closure that puts in place a reader over the unread rest
+            // of the message also keeps.
+            let before = bytesLeft()
             items.append(try read(&self))
-            precondition(offset > before, "A list item must consume at least one byte.")
+            checkItemRead(before: before)
             left -= 1
         }
         return items
+    }
+
+    // Calls of their own, and mutating, which keeps a copy of the reader and other temporaries out of readList's
+    // frame in an unoptimized build.
+    private mutating func bytesLeft() -> Int {
+        input.count - offset
+    }
+
+    private mutating func checkItemRead(before: Int) {
+        precondition(bytesLeft() < before, "A list item must consume at least one byte.")
     }
 
     /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one
@@ -307,7 +319,8 @@ public struct OahuReader {
         // The scope of the reader that made the cursor, shared by its copies. The cursor holds it, so no other
         // reader can have it while the cursor exists.
         fileprivate let owner: ReaderScope
-        fileprivate var itemStart = 0
+        // The bytes left when the item handed out last began.
+        fileprivate var leftAtItem = 0
     }
 
     /// Reads a list's count, checked as `readList` checks it, for a codec that reads the items in its own loop
@@ -327,14 +340,14 @@ public struct OahuReader {
         let scope = scope
         precondition(list.owner === scope, "A list cursor was used with a reader other than the one that made it.")
         guard Int(list.started) <= list.count else { return false }
-        precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
+        precondition(list.started == 0 || remaining < list.leftAtItem, "A list item must consume at least one byte.")
         guard Int(list.started) < list.count else {
             list.started += 1
             listsAtOffset = listsAtOffset > 0 ? listsAtOffset - 1 : listEndedOutsideAList
             return false
         }
         list.started += 1
-        list.itemStart = offset
+        list.leftAtItem = remaining
         return true
     }
 
@@ -388,8 +401,9 @@ public struct OahuReader {
     /// Checks that the codec consumed the entire message before its value is applied, and that every list from
     /// `readListCount()` was read until `nextItem(_:)` reported its end.
     public func ensureEnd() throws(OahuFormatError) {
-        // The shared count holds every list opened, whatever was restored since; the reader's own holds the lists
-        // its offset is in. Both must be closed.
+        // This reader's count of the lists its offset is inside, which a restored copy brings back with its offset.
+        // It is zero when every list opened on the way to this offset has ended, and below zero for good once a
+        // list ended where its count had been taken back.
         guard listsAtOffset == 0 else {
             throw OahuFormatError(reason: .unfinishedList, offset: offset)
         }

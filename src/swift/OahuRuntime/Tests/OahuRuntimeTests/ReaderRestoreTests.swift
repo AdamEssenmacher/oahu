@@ -102,6 +102,19 @@ struct ReaderRestoreTests {
         try reader.ensureEnd()
     }
 
+    @Test func aListItemClosureCanPutAReaderOverTheUnreadRestInPlace() throws {
+        // A list of one int, then a boolean. The closure reads the int and puts in place a reader over [1] alone.
+        var reader = OahuReader([1, 2, 1])
+        let items = try reader.readList { reader throws(OahuFormatError) in
+            let item = try reader.readInt()
+            reader = OahuReader([1])
+            return item
+        }
+        #expect(items == [1])
+        #expect(try reader.readBool())
+        try reader.ensureEnd()
+    }
+
     @Test func aListItemClosureCanPutAnotherReaderAtTheSameOffsetInPlace() throws {
         let bytes: [UInt8] = [1, 2]
         var reader = OahuReader(bytes)
