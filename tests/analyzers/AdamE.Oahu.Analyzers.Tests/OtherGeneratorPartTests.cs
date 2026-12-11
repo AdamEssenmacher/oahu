@@ -1027,16 +1027,51 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(error.Location, documentError.Location);
     }
 
-    // Where nothing is marked, as where the analyzer runs without the package's props, the analyzer cannot tell the
-    // files the generator read from the other generators' output, so it cannot tell that the generator's inputs as they
-    // are now write the exporter again, and the general comparison reports nothing.
+    // Without the package's props on either phase, the generator records every input file, the analyzer rebuilds the
+    // generator's inputs from them, and the error is the project's, with no location. When the exporter was generated
+    // with the markers and the analyzer runs without them, the generator recorded none of the project's files, so the
+    // analyzer cannot rebuild its inputs, and nothing is reported.
     [Fact]
-    public async Task Without_the_package_source_metadata_nothing_is_reported()
+    public async Task Without_the_props_on_both_phases_the_error_is_the_project_s_and_without_them_only_in_analysis_nothing_is_reported()
     {
-        var run = await Run([Contract(), Declared], new Writes(Fields));
-        Assert.Single(run.Analyzer);
-        var bare = run.Output.WithAnalyzers([new ContractAnalyzer()]);
+        var unmarked = await Run([Contract(), Declared], markInputs: false, new Writes(Fields));
+        var error = Assert.Single(unmarked.Analyzer);
+        Assert.Equal(General("type Shape = record {}", "type Shape = record {Count: int}"), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(Location.None, error.Location);
+
+        var marked = await Run([Contract(), Declared], new Writes(Fields));
+        Assert.Single(marked.Analyzer);
+        var bare = marked.Output.WithAnalyzers([new ContractAnalyzer()]);
         Assert.Empty(await bare.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+    }
+
+    // Without the package's props on either phase, each cause another generator's ordinary output can have is the
+    // general error, the project's, with the types a rebound name has where it has two.
+    [Theory]
+    [InlineData("part")]
+    [InlineData("base")]
+    [InlineData("alias")]
+    [InlineData("row")]
+    public async Task Without_the_props_on_both_phases_each_cause_is_the_general_error_of_the_project(string cause)
+    {
+        var (sources, other, exporter, built, rebound) = cause switch
+        {
+            "part" => (new[] { Contract(), Declared }, new Writes(Fields), "type Shape = record {}", "type Shape = record {Count: int}", ""),
+            "base" => ([Contract("IOahuState<Outer.Shape> Value { get; }"), InheritedDetail], new Writes(OuterBase),
+                "type Detail = record {X: int}", "type Detail = record {X: int, Y: int}", Rebound("Detail", "App.Detail", "App.Parent.Detail")),
+            "alias" => ([Contract(), "using System; namespace App; public sealed partial record Shape(Double Count);"], new Writes(CountAlias),
+                "type Shape = record {Count: double}", "type Shape = record {Count: int}", ""),
+            _ => ([Contract(), "namespace App; public sealed record Shape(string Key) : IGeneratedRow;"],
+                new Writes("namespace App; public interface IGeneratedRow : AdamE.Oahu.IOahuKeyed { }"),
+                "type Shape = record {Key: string}", "type Shape = keyed record {Key: string}", ""),
+        };
+        var run = await Run(sources, markInputs: false, other);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(General(exporter, built, rebound), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(Location.None, error.Location);
     }
 
     // When another generator writes the contract as well as the record, there is no file of the project's to put the
