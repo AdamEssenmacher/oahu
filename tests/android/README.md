@@ -4,6 +4,10 @@ The smoke activity creates a managed exporter on the Android UI thread and passe
 
 The Android binding builds the Kotlin runtime with the Gradle wrapper. It generates managed bindings from the two interfaces in the ABI package and includes the full runtime JAR in the app. For each message the managed sink pins the bytes and passes a read-only direct buffer to Kotlin for the duration of the callback. Member calls read the remaining bytes of the supplied buffer and preserve its position. The port reports a native fault synchronously through the exporter's own loop, and reports a null sink or argument buffer there as well. The test supplies a recording fault sink to inspect the diagnostic.
 
+## Automated emulator check
+
+CI builds the ARM64 and x86-64 Debug APKs and runs the x86-64 one on an API 28 emulator. To use the same result check locally, use Perl and `adb` from your PATH, set `ANDROID_SERIAL` to a dedicated test emulator, and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch, retrying while the log is busy, and fails if the launch is rejected or the activity logs `FAIL`. It polls for a result for up to 60 seconds, however long the process takes to appear. It bounds each `adb` call so a stalled transport cannot hold the poll open past the deadline. If a process the script has seen exits without a result or the deadline expires, the script prints any available main and crash logs, allowing up to three seconds for each diagnostic read.
+
 ## Run on an ARM64 emulator
 
 Use the .NET 11 SDK with the Android workload, its Android SDK platform, JDK 21, and a running ARM64 emulator at API 28 or later. From the repository root, substitute your emulator serial for `emulator-5554`.
