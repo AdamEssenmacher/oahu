@@ -18,22 +18,42 @@ extension OahuConnection {
     public func openState<V>(
         _ stream: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> V
     ) -> OahuOpened<V> {
-        let target = StateTarget<V>(stream: stream, connection: self)
+        openCurrent(stream) { reader throws(StreamDecodeFailure) in
+            let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+            return { value }
+        }
+    }
+
+    /// Opens a stream that has a current value, a state or a keyed list. The first message to arrive is the replay,
+    /// fixed before `decode` runs, which may deliver another; each later one is a change.
+    ///
+    /// `decode` reads one message and returns how to get its value. The replay's must give it as soon as `decode`
+    /// returns, as it is the opener's initial value. A change's is called when the change is applied, after every
+    /// message that arrived before it has been decoded, so a value that depends on those, as a keyed list's rows do,
+    /// can be worked out once they are. `finish` runs when the stream ends, after the target lets go of what it holds.
+    func openCurrent<Value>(
+        _ stream: Int32, finish: @escaping @MainActor () -> Void = {},
+        decode: @escaping @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> @MainActor () -> Value
+    ) -> OahuOpened<Value> {
+        let target = StateTarget<Value>(stream: stream, connection: self)
         open(
             stream: stream, requiresReplay: true,
             handler: StreamHandler(
                 decode: { reader throws(StreamDecodeFailure) in
-                    // The replay is the first message to arrive, fixed before `read` runs, which may deliver another.
+                    // The replay is the first message to arrive, fixed before `decode` runs, which may deliver another.
                     let isReplay = target.reserveReplay()
-                    let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+                    let value = try decode(&reader)
                     // The replay is the value the opener returns. Applying it changes nothing.
                     guard !isReplay else {
-                        target.receiveInitial(value)
+                        target.receiveInitial(value())
                         return {}
                     }
-                    return { target.change(value) }
+                    return { target.change(value()) }
                 },
-                finish: { target.finish() }))
+                finish: {
+                    target.finish()
+                    finish()
+                }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
             fatalError(
@@ -43,7 +63,7 @@ extension OahuConnection {
     }
 }
 
-/// A state's value when it was opened, and the way to hear of each later value.
+/// A state's or keyed list's value when it was opened, and the way to hear of each later value.
 public struct OahuOpened<Value> {
     /// The value the port replayed when the stream was opened.
     public let initial: Value
@@ -69,7 +89,8 @@ public struct OahuOpened<Value> {
     }
 }
 
-/// Where one state stream's values go: held until the model registers, then passed on.
+/// Where the values of one stream with a current value, a state or a keyed list, go: held until the model registers,
+/// then passed on.
 @MainActor
 final class StateTarget<Value> {
     let stream: Int32
