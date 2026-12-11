@@ -14,8 +14,19 @@
         <AndroidLibrary Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones.
+         MSBuild skips Gradle while the jar is newer than all of them. -->
+    <ItemGroup>
+        <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/main/**;../../../src/android/oahu-runtime/src/test/**" />
+        <KotlinProbeInput Include="../../../src/android/oahu-runtime/*.gradle.kts;../../../src/android/oahu-runtime/*.properties" />
+        <KotlinProbeInput Include="../../../src/android/*.gradle.kts;../../../src/android/*.properties;../../../src/android/gradle/*.toml;../../../src/android/gradle/wrapper/*.properties" />
+        <KotlinProbeOutput Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
+    </ItemGroup>
+
+    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinProbeInput)" Outputs="@(KotlinProbeOutput)">
         <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input. -->
+        <Touch Files="@(KotlinProbeOutput)" />
     </Target>
 </Project>

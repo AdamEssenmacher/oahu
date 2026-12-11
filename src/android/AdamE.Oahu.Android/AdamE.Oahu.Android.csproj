@@ -20,8 +20,18 @@
         <AndroidLibrary Include="../oahu-runtime/build/libs/oahu-runtime.jar" Bind="false" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- Every file that can change the runtime jars. MSBuild skips Gradle while the jars are newer than all of them. -->
+    <ItemGroup>
+        <KotlinRuntimeInput Include="../oahu-runtime/src/main/**" />
+        <KotlinRuntimeInput Include="../oahu-runtime/*.gradle.kts;../oahu-runtime/*.properties" />
+        <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradle/*.toml;../gradle/wrapper/*.properties" />
+        <KotlinRuntimeOutput Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
+    </ItemGroup>
+
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinRuntimeInput)" Outputs="@(KotlinRuntimeOutput)">
         <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input. -->
+        <Touch Files="@(KotlinRuntimeOutput)" />
     </Target>
 </Project>

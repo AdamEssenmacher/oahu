@@ -89,7 +89,15 @@ jobs:
 
       - name: Build the x86-64 smoke APK
         id: smoke-apk
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64 -flp:"verbosity=normal;logfile=$RUNNER_TEMP/smoke-x64.log"
+
+      # The ARM64 build left the Kotlin jars current, so the x86-64 build must not start Gradle again.
+      - name: Verify the second smoke build skipped Gradle
+        run: |
+          log="$RUNNER_TEMP/smoke-x64.log"
+          grep -F 'Skipping target "BuildKotlinRuntime" because all output files are up-to-date' "$log"
+          grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$log"
+          if grep -F 'gradlew' "$log"; then echo 'The x86-64 smoke build started Gradle.'; exit 1; fi
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
