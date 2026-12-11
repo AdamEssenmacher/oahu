@@ -11,8 +11,9 @@ public enum OahuMountState
     Open,
 
     /// <summary>
-    /// A close was requested inside a native call and waits for a later dispatcher pass. Until that pass runs it, the
-    /// screen works as before. If the loop has ended and no pass is left to run it, call <see cref="OahuMount.Dispose"/>
+    /// A close was requested inside a native call and waits for a later dispatcher pass. The mount was removed at the
+    /// request, so its ID no longer resolves; until that pass runs the close, the screen otherwise works as before.
+    /// If the loop has ended and no pass is left to run it, call <see cref="OahuMount.Dispose"/>
     /// again on the UI thread after native calls return.
     /// </summary>
     Closing,
