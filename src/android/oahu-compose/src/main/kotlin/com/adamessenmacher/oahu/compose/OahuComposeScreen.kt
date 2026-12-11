@@ -16,8 +16,8 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import java.lang.ref.WeakReference
 import java.util.UUID
-import com.adamessenmacher.oahu.abi.OahuMounts
-import com.adamessenmacher.oahu.abi.OahuScreenHandle
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuScreenHandle
 
 /**
  * A provider builds one handle around its connected model and supplies the model's close action.
