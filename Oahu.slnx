@@ -22,6 +22,7 @@
     <Project Path="tests/build/AdamE.Oahu.Build.Tests/AdamE.Oahu.Build.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/core/">
+    <Project Path="tests/core/AdamE.Oahu.AdapterSeam.Tests/AdamE.Oahu.AdapterSeam.Tests.csproj" />
     <Project Path="tests/core/AdamE.Oahu.EndProcessProbe/AdamE.Oahu.EndProcessProbe.csproj" />
     <Project Path="tests/core/AdamE.Oahu.Tests/AdamE.Oahu.Tests.csproj" />
   </Folder>
