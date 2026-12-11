@@ -375,6 +375,36 @@ public sealed class MountTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // A removal at the request that raises a fault and throws it does not also report it as a failure when the close
+    // runs, and the rest of the close still runs.
+    [Fact]
+    public void A_fault_a_removal_at_the_request_throws_is_not_reported_again_as_a_failure()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var fault = new InvalidOperationException("A fault.");
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        var mount = screen.RegisterMount(_ => 5, id =>
+        {
+            log.Add($"unregister {id}");
+            host.Loop.RaiseFault(fault);
+            throw fault;
+        });
+        exporter.Action = mount.Dispose;
+
+        exporter.Run(0, []);
+        Assert.Equal(["unregister 5"], log);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["unregister 5", "native", "owned"], log);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Single(host.Sink.Faults);
+        Assert.DoesNotContain(host.Failures.Failures, failure =>
+            ReferenceEquals(failure, fault)
+            || failure is AggregateException aggregate && aggregate.InnerExceptions.Contains(fault));
+    }
+
     // Outside any native call the close runs in the request, as it always has: the removal sees the screen Closed,
     // and its failure reaches the sink before Dispose returns.
     [Theory]

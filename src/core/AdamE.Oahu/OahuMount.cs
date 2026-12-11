@@ -29,8 +29,9 @@ public sealed class OahuMount : IDisposable
     /// The registry issues a positive ID and never issues it again within the process, so a stale ID never names
     /// another screen. The core refuses an ID that is not positive; that it is not repeated is the registry's duty.
     /// The ID is a plain value: it can be copied anywhere, including into a contract value as a <see langword="long"/>,
-    /// and it carries no authority. Only the mount, the screen's owner or its exporter closes the screen. The ID
-    /// resolves from registration until close is requested.
+    /// and it carries no authority. Only the mount, the screen's owner or its exporter closes the screen. The ID stops
+    /// resolving when its screen's close is requested, or, if the close was requested before <c>register</c>
+    /// returned, when the close runs.
     /// </remarks>
     public long Id { get; }
 
@@ -65,7 +66,8 @@ public sealed class OahuMount : IDisposable
     /// for a later UI pass, and <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then. If shutdown
     /// leaves no dispatcher pass to run it, call Dispose again on the UI thread after the loop ends and native calls
     /// return. Work that must follow teardown belongs in the resource given to
-    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. Cleanup failures reach the loop's failure sink; a broken seam rule follows the loop's fault path.
+    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. Cleanup failures reach
+    /// the loop's failure sink; a broken seam rule follows the loop's fault path.
     /// </remarks>
     public void Dispose()
     {
