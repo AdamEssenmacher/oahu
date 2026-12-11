@@ -73,11 +73,11 @@ internal sealed partial class ContractModelBuilder
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
                 // An error that says a name could not be found comes only of a referenced project that does not
-                // compile, and the compiler's hint is about the contract's project. Where other projects' builds give the same words, they are named as saying
-                // them, which is all the words show: not that the call reads a type of theirs. CS7068 names no assembly:
-                // its "this assembly" is the one the type was built in, and the assembly whose reference claims it can be
-                // the record's or that of any type the call reads, as an argument's or its base's. The advice says what
-                // is known and names none.
+                // compile, and the compiler's hint is about the contract's project. Where other projects' builds give
+                // the same words, they are named as saying them, which is all the words show: not that the call reads a
+                // type of theirs. CS7068 names no assembly: its "this assembly" is the one the type was built in, and
+                // the assembly whose reference claims it can be the record's or that of any type the call reads, as an
+                // argument's or its base's. The advice says what is known and names none.
                 var own = values.Compiles(where);
                 var advice = call.Id switch
                 {

@@ -78,9 +78,9 @@ internal sealed partial class ContractModelBuilder
 
             // A project's compilation can lend the call its own symbols, and the call then shows no error for a
             // signature that failed to bind in the project. So the signature is read in the declaring project, in
-            // either representation, and is the project's cause, ahead of the call's errors: one among them that
-            // says a name could not be found has the project's key, and is then not reported again. Any other error is the call's own cause, in the
-            // compiler's words: no rule here says which declaration the compiler needed.
+            // either representation, and is the project's cause, ahead of the call's errors: one among them that says a
+            // name could not be found has the project's key, and is then not reported again. Any other error is the
+            // call's own cause, in the compiler's words: no rule here says which declaration the compiler needed.
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
