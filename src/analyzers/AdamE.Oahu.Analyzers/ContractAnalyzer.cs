@@ -248,11 +248,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 return;
 
             var core = values.List.ContainingAssembly;
-            if (core.GetTypeByMetadataName(ExporterEmitter.BaseClass) is { } exporter &&
+            if (core.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuContractLookupAttribute") is { } marker &&
                 core.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute`1") is { } registration)
             {
-                var lookups = ExporterLookup.Methods(start.Compilation, exporter);
-                start.RegisterSyntaxNodeAction(context => ExporterLookup.Check(context, lookups, registration), SyntaxKind.IdentifierName);
+                var lookups = new ExporterLookup.Lookups(marker, registration);
+                start.RegisterOperationAction(lookups.CheckInvocation, OperationKind.Invocation);
+                start.RegisterOperationAction(lookups.CheckReference, OperationKind.MethodReference);
             }
 
             var compilation = start.Compilation;

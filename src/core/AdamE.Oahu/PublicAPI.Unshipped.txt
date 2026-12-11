@@ -281,6 +281,8 @@ static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Fun
 static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
 static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
 static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
+AdamE.Oahu.Hosting.OahuContractLookupAttribute
+AdamE.Oahu.Hosting.OahuContractLookupAttribute.OahuContractLookupAttribute() -> void
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
 abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
