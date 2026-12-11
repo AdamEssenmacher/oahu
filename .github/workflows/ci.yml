@@ -99,6 +99,20 @@ jobs:
           grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$log"
           if grep -F 'gradlew' "$log"; then echo 'The x86-64 smoke build started Gradle.'; exit 1; fi
 
+      # Change a runtime source's content and run only the two jar targets: each must start Gradle again. The source is
+      # restored afterwards; the APKs are already built.
+      - name: Verify a changed Kotlin source starts Gradle
+        run: |
+          set -o pipefail
+          source=src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuColor.kt
+          trap 'git checkout -- "$source"' EXIT
+          echo '// changed by CI' >> "$source"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-changed.log"
+          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-changed.log"
+          grep -F './gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar' "$RUNNER_TEMP/runtime-changed.log"
+          grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
+
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
       - name: Publish the x86-64 registration probe with full trimming
