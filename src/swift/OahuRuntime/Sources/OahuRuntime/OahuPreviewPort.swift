@@ -21,8 +21,10 @@ import Foundation
 /// A fault the connection detects is reported here: the port keeps the first report in ``reportedFault`` and
 /// returns, and the connection then stops with `fatalError`, so the preview shows the message rather than going
 /// on without a value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that
-/// breaks a batch rule or a value the wire format refuses, is reported and stops the same way. After a fault the
-/// port does nothing more.
+/// breaks a batch rule or a value the wire format refuses, goes through the connection's fault path once the port
+/// is connected, so the connection is stopped too, and is reported and stops the same way. A preview writer, row key
+/// or member reader that calls the port is a fault, and nothing it wrote is used. After a fault the port does
+/// nothing more.
 ///
 /// Use it on the main actor. A port belongs to one screen.
 @MainActor
@@ -132,8 +134,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
             try writer.writeBatch(operations, key: { $0.key }, target.writeRow)
         }
         let next: OahuKeyedList<Row>
+        // The check reads each row's key, which is preview code too.
+        running = "stream \(stream)'s row keys"
+        let checked = Result { () throws(BatchRejection) in try applyBatch(operations, to: current) }
+        running = nil
+        guard !isFaulted else { return }
         do throws(BatchRejection) {
-            next = try applyBatch(operations, to: current)
+            next = try checked.get()
         } catch {
             // Delivered, the batch is refused by the connection, as in an app. A batch the writer refuses too, as
             // for a negative index, cannot be delivered; the port reports it in the connection's words.
@@ -190,10 +197,8 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         case .state(let message):
             deliver(stream, message)
         case .rows(let rows):
-            switch rows.replay() {
-            case .success(let message): deliver(stream, message)
-            case .failure(let error): fail("Stream \(stream) has rows the wire format refuses: \(error).")
-            }
+            guard let message = encode(stream, rows.writeReplay, refused: "rows") else { return }
+            deliver(stream, message)
         case nil:
             // An events stream; or a state or keyed list the preview gave nothing for, which the connection reports
             // when the subscribe returns without a replay.
@@ -224,6 +229,8 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
             return fail("Member \(member) has an argument that does not decode: \(error.reason) at byte \(error.offset).")
         }
         running = nil
+        // A reader that called the port has faulted it; the member then does nothing.
+        guard !isFaulted else { return }
         perform(self)
     }
 
@@ -245,9 +252,11 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         return true
     }
 
-    /// Encodes one message with preview code, or returns nil, having reported the refusal if `reportingRefusal`.
+    /// Encodes one message with preview code, or returns nil, having reported the refusal if `reportingRefusal`. A
+    /// writer that calls the port is a fault, and then nothing it wrote is used.
     private func encode(
-        _ stream: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void, reportingRefusal: Bool = true
+        _ stream: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void, refused: String = "a value",
+        reportingRefusal: Bool = true
     ) -> [UInt8]? {
         running = "stream \(stream)'s writer"
         let result = Result { () throws(OahuWriteError) in try OahuWriter.encode(write) }
@@ -257,7 +266,7 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
             // A writer that called the port has already been reported.
             return isFaulted ? nil : message
         case .failure(let error):
-            if reportingRefusal { fail("Stream \(stream) has a value the wire format refuses: \(error).") }
+            if reportingRefusal { fail("Stream \(stream) has \(refused) the wire format refuses: \(error).") }
             return nil
         }
     }
@@ -268,9 +277,19 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         message.withUnsafeBytes { sink.receive(stream, bytes: $0.baseAddress, length: $0.count) }
     }
 
+    /// Raises a fault the port found. With a connection, it goes through the connection's fault path, so the
+    /// connection is latched, its queue dropped and this port told through ``reportFault(_:)``, and its stop runs
+    /// once. Before a connection, or once it is gone, the port records it and stops itself.
     private func fail(_ message: String) {
+        if let connection = sink as? OahuConnection { return connection.raisePreviewFault(message) }
         guard fault.record(message) else { return }
         stop(message)
+    }
+
+    /// The bytes of a state's current value, for tests.
+    func stateBytes(of stream: Int32) -> [UInt8]? {
+        if case .state(let message) = values[stream] { return message }
+        return nil
     }
 
     /// The rows the port holds for a keyed list, for tests.
@@ -317,8 +336,8 @@ private enum PreviewValue {
 
 @MainActor
 private protocol PreviewRowsBox: AnyObject {
-    /// The rows as a replay: a clear, then an insert of each row at the end.
-    func replay() -> Result<[UInt8], OahuWriteError>
+    /// Writes the rows as a replay: a clear, then an insert of each row at the end.
+    func writeReplay(_ writer: inout OahuWriter) throws(OahuWriteError)
 }
 
 /// A keyed list's rows, with the codec that writes them.
@@ -331,13 +350,8 @@ private final class PreviewRows<Row: OahuKeyedRow>: PreviewRowsBox {
         self.writeRow = writeRow
     }
 
-    func replay() -> Result<[UInt8], OahuWriteError> {
-        let operations = replayOperations(Array(list))
-        return Result { () throws(OahuWriteError) in
-            try OahuWriter.encode { writer throws(OahuWriteError) in
-                try writer.writeBatch(operations, key: { $0.key }, writeRow)
-            }
-        }
+    func writeReplay(_ writer: inout OahuWriter) throws(OahuWriteError) {
+        try writer.writeBatch(replayOperations(Array(list)), key: { $0.key }, writeRow)
     }
 }
 

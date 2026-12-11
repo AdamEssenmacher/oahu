@@ -267,6 +267,12 @@ public final class OahuConnection: NSObject, OahuSink {
         order.removeAll { $0 == registration.stream }
     }
 
+    /// Raises a fault its preview port found, as the connection raises its own: latched, reported to the port, then
+    /// stopped, once.
+    func raisePreviewFault(_ message: String) {
+        fault(message)
+    }
+
     private func fault(_ message: String) {
         faultLine.raise(message)
         // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or

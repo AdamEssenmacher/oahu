@@ -318,6 +318,146 @@ struct PreviewPortTests {
         #expect(secondPreview.addCalls.isEmpty)
     }
 
+    // MARK: The port's own faults
+
+    @Test func aSecondConnectionIsAFault() {
+        let port = previewPort(log)
+        let first = OahuConnection(previewPort: port)
+        let second = OahuConnection(previewPort: port)
+        let report = "A preview port belongs to one screen, and it is already connected."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(first.isClosed)
+        withExtendedLifetime(second) {}
+    }
+
+    @Test(arguments: [
+        ("state on rows", "Stream 2 is a keyed list, so it has rows, not a state value."),
+        ("rows on state", "Stream 0 is a state, so it has a value, not rows."),
+        ("update a state", "Stream 0 is a state, so it has a value, not rows."),
+        ("emit on state", "Stream 0 has a current value, so it is not an events stream."),
+        ("update no rows", "Stream 5 has no rows to update: give its rows first."),
+        ("other row type", "Stream 2 holds rows of another type than OtherRow."),
+    ])
+    func aStreamUsedAsTheWrongKindIsAFault(_ misuse: String, _ report: String) {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        port.setRows(2, rows("a"), writeRow: TaskRow.write)
+        switch misuse {
+        case "state on rows": port.setState(2) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        case "rows on state": port.setRows(0, rows("a"), writeRow: TaskRow.write)
+        case "update a state": port.updateRows(0, [.clear], writeRow: TaskRow.write)
+        case "emit on state": port.emit(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        case "update no rows": port.updateRows(5, [.clear], writeRow: TaskRow.write)
+        default: port.updateRows(2, [.insert(index: 1, item: OtherRow(key: "b"))], writeRow: OtherRow.write)
+        }
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(port.stateBytes(of: 0) == [2])
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a"))
+    }
+
+    @Test func aRunWithNullBytesIsAFault() {
+        let port = previewPort(log)
+        port.run(3, bytes: nil, length: 2)
+        let report = "Member 3 ran with null bytes or a negative length, 2."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(port.calls.isEmpty)
+    }
+
+    @Test func rowsTheWireFormatRefusesAtReplayAreOneFaultAndOneStop() {
+        let port = previewPort(log)
+        var writes = 0
+        port.setRows(2, rows("a"), writeRow: { (writer: inout OahuWriter, row: TaskRow) throws(OahuWriteError) in
+            writes += 1
+            if writes > 1 { try writer.writeCount(-1) }
+            try TaskRow.write(&writer, row)
+        })
+        let connection = OahuConnection(previewPort: port)
+        connection.open(stream: 2, requiresReplay: true, handler: StreamHandler(decode: { _ in {} }))
+        let report = "Stream 2 has rows the wire format refuses: negativeCount."
+        #expect(port.reportedFault == report)
+        // The port's fault went through the connection, which is stopped once and raises no fault of its own.
+        #expect(log.all == ["stop \(report)"])
+        #expect(connection.isClosed)
+    }
+
+    @Test func aRowWriterThatCallsThePortDuringAReplayIsAFault() {
+        let port = previewPort(log)
+        var writes = 0
+        port.setRows(2, rows("a"), writeRow: { [port] (writer: inout OahuWriter, row: TaskRow) throws(OahuWriteError) in
+            writes += 1
+            if writes == 2 { port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) } }
+            try TaskRow.write(&writer, row)
+        })
+        let connection = OahuConnection(previewPort: port)
+        var decoded = 0
+        connection.open(stream: 2, requiresReplay: true, handler: StreamHandler(decode: { _ in
+            decoded += 1
+            return {}
+        }))
+        let report = "The preview called the port, setting stream 0, from inside stream 2's writer."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(decoded == 0)
+        #expect(port.stateBytes(of: 0) == nil)
+    }
+
+    @Test func aMemberReaderThatCallsThePortIsAFaultAndTheMemberDoesNotRun() {
+        let port = previewPort(log)
+        let (model, _) = TasksModel.preview(on: port)
+        var ran = false
+        port.on(0, read: { [port] reader throws(OahuFormatError) in
+            port.setState(0) { writer throws(OahuWriteError) in try writer.writeString("Changed") }
+            return try reader.readString()
+        }, perform: { _, _ in ran = true })
+        model.add(title: "x")
+        let report = "The preview called the port, setting stream 0, from inside member 0's reader."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(!ran)
+        #expect(model.title == "Inbox")
+    }
+
+    @Test func aWriterThatCallsThePortChangesNoValueAndDeliversNothing() {
+        let port = previewPort(log)
+        let (model, _) = TasksModel.preview(on: port)
+        let before = port.stateBytes(of: 0)
+        port.setState(0) { [port] writer throws(OahuWriteError) in
+            port.emit(1) { writer throws(OahuWriteError) in try writer.writeString("x") }
+            try writer.writeString("Changed")
+        }
+        #expect(port.reportedFault == "The preview called the port, emitting on stream 1, from inside stream 0's writer.")
+        #expect(port.stateBytes(of: 0) == before)
+        #expect(model.title == "Inbox")
+    }
+
+    @Test func aSubscribeAfterAFaultDeliversNothing() {
+        let port = previewPort(log)
+        let sink = RecordingSink()
+        port.connect(sink)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        port.emit(0) { writer throws(OahuWriteError) in writer.writeInt(2) }
+        #expect(port.reportedFault == "Stream 0 has a current value, so it is not an events stream.")
+        port.subscribe(0)
+        #expect(sink.received.isEmpty)
+    }
+
+    @Test func closeReleasesThePortWhileTheModelLives() {
+        weak var weakPort: OahuPreviewPort?
+        var model: TasksModel?
+        autoreleasepool {
+            let port = OahuPreviewPort()
+            model = TasksModel.preview(on: port).0
+            weakPort = port
+        }
+        #expect(weakPort != nil)
+        autoreleasepool { model?.close() }
+        #expect(weakPort == nil)
+        #expect(model != nil)
+    }
+
     // MARK: The shipped stop
 
     #if compiler(>=6.2)
@@ -336,3 +476,18 @@ struct PreviewPortTests {
     #endif
 }
 
+
+/// A row of another type than `TaskRow`.
+struct OtherRow: OahuKeyedRow {
+    let key: String
+
+    static func write(_ writer: inout OahuWriter, _ row: OtherRow) throws(OahuWriteError) {
+        try writer.writeString(row.key)
+    }
+}
+
+/// A sink that keeps the stream of each message it receives.
+final class RecordingSink: NSObject, OahuSink, @unchecked Sendable {
+    var received: [Int32] = []
+    func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) { received.append(stream) }
+}
