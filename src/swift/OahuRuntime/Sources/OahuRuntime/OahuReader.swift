@@ -62,9 +62,8 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-// openLists once a cursor was used where it was not the innermost open list, a list item's callback left the lists
-// other than it found them, or a value was left on a reader other than the one that entered it: far enough below
-// zero that no list opened after it brings the count back to zero.
+// openLists once a list was misused: far enough below zero that no scope opened or left after it brings the count
+// back to zero or above.
 private let misusedList = Int.min / 2
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
@@ -75,10 +74,30 @@ private let misusedList = Int.min / 2
 public struct OahuReader: ~Copyable {
     private let input: [UInt8]
     private var offset = 0
-    // The record and union values entered and not yet left. Only `nested` changes it.
+    // The checks on a codec's lists and values rest on two counts.
+    //
+    // `depth` is the record and union values entered and not yet left. Only `nested` changes it: up by one on entry,
+    // and back to the value it found however the value ends, so a reader in its own slot is at depth 0 outside every
+    // value. A value left at another depth was left on another reader: `.unfinishedList`.
+    //
+    // `openLists` is the open list levels: each cursor list from `readListCount` until `nextItem` reports its end,
+    // each `readList` while it runs, and each batch row and nullable value read through a closure while its
+    // callback runs. Below zero it is the misuse mark, which stays below zero for good and makes `ensureEnd` throw
+    // `.unfinishedList`.
+    //
+    // A cursor records `openLists + depth` when it is opened, its scope, and goes on only while that is still the
+    // innermost scope: not inside a list item, batch row, nullable value or record begun after it, and not while a
+    // list opened after it is open. Otherwise `nextItem` sets the mark and ends the cursor's list.
+    //
+    // A callback scope (list item, batch row, nullable value) runs one level deeper than it began, at `level + 1`:
+    // - on return, it must find `openLists == level + 1`, or it sets the mark: a cursor opened inside it and left
+    //   open, or an outer cursor gone on with. A list item or batch row must also have read a byte, or the process
+    //   stops, but only when the mark is not set: a misuse is reported, not stopped on.
+    // - on a throw, the same check runs as the error unwinds, so a codec that catches the error and goes on finds
+    //   the level as it was, unless the callback left a list open or misused one, which keeps the mark.
+    // A nullable value or record may read nothing. A codec that puts another reader in place of its own is outside
+    // these checks.
     private var depth = 0
-    // The open list levels: the lists opened by readListCount whose end nextItem has not yet reported, and the list
-    // items and batch rows whose callback is running. Below zero for good after a misused list.
     private var openLists = 0
     private var stack = StackFloor()
 
@@ -244,10 +263,33 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a presence byte, then the value with `read` when one is present.
+    /// The value is a list level while `read` runs, as a list item is, so a list's cursor cannot go on inside it.
+    // Inlinable, as the one-line form before the level was, so that a codec's own module specializes it and a
+    // recursive codec takes no frame of it for each nullable value.
+    @inlinable
     public mutating func readNullable<Value>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Value
     ) throws(OahuFormatError) -> Value? {
-        try readPresence() ? try read(&self) : nil
+        guard try readPresence() else { return nil }
+        let level = beginScope()
+        // On every way out, after the value is read into the result, so no temporary of the value takes stack.
+        defer { endScope(level: level) }
+        return try read(&self)
+    }
+
+    /// Opens a callback scope, one list level deeper, and returns the level it began at.
+    @usableFromInline
+    mutating func beginScope() -> Int {
+        let level = openLists
+        openLists += 1
+        return level
+    }
+
+    /// Closes a callback scope on any way out: back to `level` if the callback left the lists as it found them, and
+    /// otherwise the misuse mark.
+    @usableFromInline
+    mutating func endScope(level: Int) {
+        openLists = openLists == level + 1 ? level : misusedList
     }
 
     // Every item and operation takes at least one byte, so check the count before allocating.
@@ -269,12 +311,11 @@ public struct OahuReader: ~Copyable {
     private mutating func readItem<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> Item {
-        let level = openLists
-        openLists += 1
+        let level = beginScope()
+        defer { endScope(level: level) }
         let before = bytesLeft()
         let item = try read(&self)
-        endItem(before: before, level: level)
-        endList(level: level)
+        checkItem(before: before, level: level)
         return item
     }
 
@@ -283,41 +324,40 @@ public struct OahuReader: ~Copyable {
     public mutating func readList<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> [Item] {
-        // A counted loop and no cursor: the list cannot be left early. Each item is a list level of its own while
-        // `read` runs, as a cursor's list is, so an outer cursor cannot go on inside it.
+        // A counted loop and no cursor: the list cannot be left early. The list is one callback scope while it runs,
+        // checked after each item and closed on every way out.
         let count = try readSequenceCount(isBatch: false)
-        let level = openLists
-        openLists += 1
+        let level = beginScope()
+        defer { endScope(level: level) }
         var items: [Item] = []
         items.reserveCapacity(count)
         var left = count
         while left > 0 {
             let before = bytesLeft()
             items.append(try read(&self))
-            endItem(before: before, level: level)
+            checkItem(before: before, level: level)
             left -= 1
         }
-        endList(level: level)
         return items
     }
 
-    // Calls of their own, and mutating, which keeps their temporaries out of readList's frame in an unoptimized
-    // build, and out of line, which keeps them out of it in an optimized one. The list is one level deeper than `level` until it ends, and each item's callback must leave the lists
-    // as it found them: a cursor opened inside it and left open, or an outer one gone on with, leaves the count
-    // below zero for good.
+    // Calls of their own, mutating and out of line, which keeps their temporaries out of readList's frame in either
+    // build.
     @inline(never)
     private mutating func bytesLeft() -> Int {
         input.count - offset
     }
 
+    /// After a list item or batch row returns: sets the misuse mark if the callback left the lists other than it
+    /// found them, and otherwise stops the process if the item read nothing. The mark comes first, so a callback that
+    /// gave up after misusing an outer cursor is reported by `ensureEnd`, not stopped on.
     @inline(never)
-    private mutating func endItem(before: Int, level: Int) {
+    private mutating func checkItem(before: Int, level: Int) {
+        guard openLists >= 0, openLists == level + 1 else {
+            openLists = misusedList
+            return
+        }
         precondition(input.count - offset < before, "A list item must consume at least one byte.")
-        if openLists != level + 1 { openLists = misusedList }
-    }
-
-    private mutating func endList(level: Int) {
-        if openLists == level + 1 { openLists = level }
     }
 
     /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one
@@ -327,7 +367,9 @@ public struct OahuReader: ~Copyable {
         public let count: Int
         // The items begun, or one more than `count` once `nextItem` has reported the end. A count fits in 31 bits.
         fileprivate var started: UInt32 = 0
-        // The lists that were open outside this one when it was opened. It may go on only while it is the innermost.
+        // The scopes open outside this list when it was opened: the reader's open list levels and its depth. It may
+        // go on only while it is the innermost scope, so not inside a list item, batch row, nullable value or record
+        // or union value begun after it.
         fileprivate let level: UInt32
         // The bytes left when the item handed out last began.
         fileprivate var leftAtItem = 0
@@ -339,18 +381,19 @@ public struct OahuReader: ~Copyable {
     /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
         let count = try readSequenceCount(isBatch: false)
-        let level = UInt32(truncatingIfNeeded: openLists)
+        let level = UInt32(truncatingIfNeeded: openLists + depth)
         openLists += 1
         return ListCursor(count: count, level: level)
     }
 
     /// Checks that the item before read at least one byte, then returns whether another item follows.
     /// An item that read no bytes is a codec fault and stops the process, as in `readList`.
-    /// A list goes on only while it is the innermost open list. An outer list's cursor used while an inner list was
-    /// left early ends its list there, and `ensureEnd()` then rejects the message with `.unfinishedList`.
+    /// A list goes on only while it is the innermost open scope. An outer list's cursor used while an inner list was
+    /// left early, or inside a list item, batch row, nullable value or record or union value begun after it, ends
+    /// its list there, and `ensureEnd()` then rejects the message with `.unfinishedList`.
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
         guard Int(list.started) <= list.count else { return false }
-        guard openLists >= 0, list.level == openLists - 1 else {
+        guard openLists >= 0, Int(list.level) == openLists - 1 + depth else {
             list.started = UInt32(list.count) + 1
             openLists = misusedList
             return false

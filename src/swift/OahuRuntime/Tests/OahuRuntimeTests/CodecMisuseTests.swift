@@ -127,6 +127,252 @@ struct CodecMisuseTests {
         }
     }
 
+    // A record or union value, and a nullable value read or written through a closure, are scopes too: an outer
+    // cursor that goes on inside one would read or write the next outer item inside the value.
+    @Test func anOuterCursorThatGoesOnInsideARecordIsRejected() throws {
+        // An outer list of two ints, the first a record's field, the second read ahead inside the record.
+        var reader = OahuReader([2, 2, 4])
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            try reader.nested { reader throws(OahuFormatError) in
+                _ = try reader.readInt()
+                if reader.nextItem(&outer) { _ = try reader.readInt() }
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideARecordIsRefused() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1), 2])
+                while let value = writer.nextItem(&outer) {
+                    try writer.nested { writer throws(OahuWriteError) in
+                        if let next = writer.nextItem(&outer) { writer.writeInt(next) }
+                        writer.writeInt(value)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideANullableValueIsRejected() throws {
+        // An outer list of two: a present int, then an int read ahead inside it.
+        var reader = OahuReader([2, 1, 2, 4])
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            _ = try reader.readNullable { reader throws(OahuFormatError) in
+                let value = try reader.readInt()
+                if reader.nextItem(&outer) { _ = try reader.readInt() }
+                return value
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideANullableValueIsRefused() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1), 2])
+                while let value = writer.nextItem(&outer) {
+                    try writer.writeNullable(value) { writer, value throws(OahuWriteError) in
+                        if let next = writer.nextItem(&outer) { writer.writeInt(next) }
+                        writer.writeInt(value)
+                    }
+                }
+            }
+        }
+    }
+
+    // Inside an outer cursor's item: a record holding a list read or written with a cursor to its end, and a
+    // nullable value holding a closure list.
+    @Test func scopesFinishedInsideAnOuterCursorsItemAreLegal() throws {
+        let values: [Int32] = [1, 2]
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            var outer = try writer.writeListCount(values)
+            while let value = writer.nextItem(&outer) {
+                try writer.nested { writer throws(OahuWriteError) in
+                    var inner = try writer.writeListCount([value])
+                    while let item = writer.nextItem(&inner) { writer.writeInt(item) }
+                }
+                try writer.writeNullable([value]) { writer, items throws(OahuWriteError) in
+                    try writer.writeList(items) { writer, item throws(OahuWriteError) in writer.writeInt(item) }
+                }
+            }
+        }
+        #expect(bytes == [2, 1, 2, 1, 1, 2, 1, 4, 1, 1, 4])
+        var reader = OahuReader(bytes)
+        var read: [Int32] = []
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            try reader.nested { reader throws(OahuFormatError) in
+                var inner = try reader.readListCount()
+                while reader.nextItem(&inner) { read.append(try reader.readInt()) }
+            }
+            let nullable = try reader.readNullable { reader throws(OahuFormatError) in
+                try reader.readList { reader throws(OahuFormatError) in try reader.readInt() }
+            }
+            read += nullable ?? []
+        }
+        try reader.ensureEnd()
+        #expect(read == [1, 1, 2, 2])
+    }
+
+    // An error thrown inside a list item, batch row, nullable value and record, one inside the next, is reported
+    // and leaves nothing to be dropped inside a value.
+    @Test func anErrorThrownThroughEveryScopeIsReportedAndDroppedQuietly() {
+        // A list of one: a batch inserting one row, a present value, a record holding the boolean 2.
+        let failure = rejection([1, 1, 0, 0, 1, 2]) { reader throws(OahuFormatError) in
+            _ = try reader.readList { reader throws(OahuFormatError) in
+                try reader.readBatch { reader throws(OahuFormatError) in
+                    try reader.readNullable { reader throws(OahuFormatError) in
+                        try reader.nested { reader throws(OahuFormatError) in try reader.readBool() }
+                    }
+                }
+            }
+        }
+        #expect(failure?.error.reason == .invalidBool)
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeList([Int32(1)]) { writer, item throws(OahuWriteError) in
+                    try writer.writeBatch([ListOp.insert(index: 0, item: item)], key: { _ in "" }) {
+                        writer, row throws(OahuWriteError) in
+                        try writer.writeNullable(row) { writer, _ throws(OahuWriteError) in
+                            try writer.nested { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // An error thrown out of a callback and caught by the codec outside it: the reader goes on at the level it had,
+    // so a codec that reads the same bytes another way is read as before.
+    @Test func aReadCaughtOutsideEachScopeLeavesTheLevelAsItWas() throws {
+        // A list of one item, read as a boolean, caught, then as an int.
+        var reader = OahuReader([1, 2])
+        #expect(throws: OahuFormatError.self) {
+            try reader.readList { reader throws(OahuFormatError) in try reader.readBool() }
+        }
+        #expect(try reader.readInt() == 1)
+        try reader.ensureEnd()
+        // A batch inserting one row.
+        reader = OahuReader([1, 0, 0, 2])
+        #expect(throws: OahuFormatError.self) {
+            try reader.readBatch { reader throws(OahuFormatError) in try reader.readBool() }
+        }
+        #expect(try reader.readInt() == 1)
+        try reader.ensureEnd()
+        // A present value.
+        reader = OahuReader([1, 2])
+        #expect(throws: OahuFormatError.self) {
+            try reader.readNullable { reader throws(OahuFormatError) in try reader.readBool() }
+        }
+        #expect(try reader.readInt() == 1)
+        try reader.ensureEnd()
+        // A record.
+        reader = OahuReader([2])
+        #expect(throws: OahuFormatError.self) {
+            try reader.nested { reader throws(OahuFormatError) in try reader.readBool() }
+        }
+        #expect(try reader.readInt() == 1)
+        try reader.ensureEnd()
+    }
+
+    @Test func aCursorLeftOpenByACaughtErrorIsRejected() throws {
+        // A closure list of one item: a cursor list of one, whose item is read as a boolean and fails.
+        var reader = OahuReader([1, 1, 2])
+        #expect(throws: OahuFormatError.self) {
+            try reader.readList { reader throws(OahuFormatError) in
+                var inner = try reader.readListCount()
+                _ = reader.nextItem(&inner)
+                return try reader.readBool()
+            }
+        }
+        _ = try reader.readInt()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func aRefusalCaughtOutsideEachScopeIsStillTheMessages() {
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeList([Int32(1)]) { writer, _ throws(OahuWriteError) in try writer.writeCount(-1) }
+                writer.writeBool(true)
+            }
+        }
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeBatch([ListOp.insert(index: 0, item: Int32(1))], key: { _ in "" }) {
+                    writer, _ throws(OahuWriteError) in try writer.writeCount(-1)
+                }
+                writer.writeBool(true)
+            }
+        }
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeNullable(Int32(1)) { writer, _ throws(OahuWriteError) in try writer.writeCount(-1) }
+                writer.writeBool(true)
+            }
+        }
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.nested { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+                writer.writeBool(true)
+            }
+        }
+    }
+
+    // A callback that misuses an outer cursor and returns at once, having read or written nothing: the misuse is
+    // reported, not stopped on.
+    @Test func anItemThatGivesUpAfterMisusingAnOuterCursorIsRejectedNotStopped() throws {
+        // An outer list of two: a closure list of one, whose item gives up, then 11 and 22.
+        var reader = OahuReader([2, 1, 22, 44])
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            _ = try reader.readList { reader throws(OahuFormatError) -> Int32 in
+                if !reader.nextItem(&outer) { return 0 }
+                return try reader.readInt()
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+        // The same in a batch row.
+        reader = OahuReader([1, 1, 0, 0, 2])
+        outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            _ = try reader.readBatch { reader throws(OahuFormatError) -> Int32 in
+                if !reader.nextItem(&outer) { return 0 }
+                return try reader.readInt()
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func anItemThatGivesUpAfterMisusingAnOuterCursorIsRefusedNotStopped() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1), 2])
+                while let value = writer.nextItem(&outer) {
+                    try writer.writeList([value]) { writer, item throws(OahuWriteError) in
+                        guard writer.nextItem(&outer) != nil else { return }
+                        writer.writeInt(item)
+                    }
+                }
+            }
+        }
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1)])
+                while let value = writer.nextItem(&outer) {
+                    try writer.writeBatch([ListOp.insert(index: 0, item: value)], key: { _ in "" }) {
+                        writer, row throws(OahuWriteError) in
+                        guard writer.nextItem(&outer) != nil else { return }
+                        writer.writeInt(row)
+                    }
+                }
+            }
+        }
+    }
+
     @Test func aCursorLeftOpenWhenAClosureListsItemReturnsIsRejected() throws {
         // A closure list of one item: a cursor list of two ints, left after the first.
         var reader = OahuReader([1, 2, 2, 4])
