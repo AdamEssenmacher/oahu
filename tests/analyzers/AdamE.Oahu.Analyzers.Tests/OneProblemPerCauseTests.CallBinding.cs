@@ -268,10 +268,97 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
         Assert.Equal(
             "Holder, in Values: The generated call that constructs Holder does not compile here: CS7068: Reference to type " +
-            "'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules. A project " +
-            "the contract's project references no longer declares the type: reference a version that declares it.",
+            "'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
             await Message(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // The fix the message gives for CS7068. The compiler's "this assembly" is the one the type was built in, which it
+    // does not name, so the advice names the assembly that refers to the type and claims nothing of where it went.
+    private const string Undeclared = " What Values was built against declared the type, and what the contract's project has " +
+        "in its place does not. Use a version of that which declares the type, or a version of Values that does not need it.";
+
+    // The compiler's words for CS7068 name the type by its short name and no assembly. Two records of two assemblies,
+    // each built against a project that has lost a type of that name, give the same words, and each is its own
+    // cause: fixing one project leaves the other.
+    [Fact]
+    public async Task A_type_two_projects_have_lost_is_a_cause_for_each_record_s_assembly()
+    {
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = Library("ValuesA", "public sealed record Holder(int N) { public Holder(int n, N.IDetail? d = null) : this(n) { } }", builtA);
+        var b = Library("ValuesB", "public sealed record Keeper(int N) { public Keeper(int n, N.IDetail? d = null) : this(n) { } }", builtB);
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var lostA = Project("DetailA", "public interface IOther { }");
+        var lostB = Project("DetailB", "public interface IOther { }");
+        var complete = Generated.Run(Compile(Head + contract, a, b, builtA, builtB));
+        var both = Compile(Head + contract, a, b, lostA, lostB);
+        var one = Compile(Head + contract, a, b, builtA, lostB);
+
+        Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(one));
+        Assert.Empty(Generated.Run(both).Files);
+    }
+
+    // An error whose words name the assembly to reference is one cause for records of two assemblies: referencing it
+    // fixes both calls.
+    [Fact]
+    public async Task An_assembly_two_assemblies_records_need_is_one_cause()
+    {
+        var detail = Library("Detail", DetailTypes);
+        var a = Library("ValuesA", "public sealed record Holder(int N) { public Holder(int n, Detail? d = null) : this(n) { } }", detail);
+        var b = Library("ValuesB", "public sealed record Keeper(int N) { public Keeper(int n, Detail? d = null) : this(n) { } }", detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }", a, b);
+
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // The assembly that lost the type can be the contract's own, where a record was built against an assembly of the
+    // contract's assembly's name. The advice then still holds: it says nothing of a referenced project.
+    [Fact]
+    public async Task A_type_the_contract_s_own_assembly_is_said_to_declare_is_not_a_referenced_project_s()
+    {
+        var built = Library("Contracts", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Holder(int N) { public Holder(int n, IDetail? d = null) : this(n) { } }", built);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.EndsWith("CS7068: Reference to type 'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
+            await Message(compilation), StringComparison.Ordinal);
+        Assert.DoesNotContain("project the contract's project references", await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // The fix the message gives for a call's CS0246, which only a referenced project that does not compile gives.
+    private const string ProjectErrors = " A referenced project does not compile, and the call reads a type it could not find. " +
+        "Fix the errors that project's own build reports, each where it reports it.";
+
+    // A call's CS0246 is an error of a referenced project that does not compile, whatever declaration of it the call
+    // read. With another cause of the record's project it is that one cause, once. Alone, it is the call's, with the
+    // project's errors to fix: the compiler's own hint, of a using directive, is about the contract's project.
+    [Fact]
+    public async Task A_call_s_error_of_a_broken_project_is_that_project_s_one_cause()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var withBase = Compile(Head + contract, Project("Values", "public sealed record Entry(int N) : IMissing; " +
+            "public sealed record Holder(Entry N) { public Holder(System.IDisposable a) : this(new Entry(0)) { } }" + marker, true, detail));
+        var alone = Compile(Head + contract, Project("Values", "public interface IOut<out T> { } public sealed class Item : IMissing { } " +
+            "public sealed record Entry(int N) : IOut<Item>; " +
+            "public sealed record Holder(Entry E) { public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker, true, detail));
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(withBase));
+        Assert.EndsWith("and Values does not compile." + OwnErrors, await Message(withBase), StringComparison.Ordinal);
+        Assert.Equal(["OAHU045 value"], await Diagnostics(alone));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name " +
+            "'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors,
+            await Message(alone));
+        Assert.Empty(Generated.Run(withBase).Files);
+        Assert.Empty(Generated.Run(alone).Files);
     }
 
     // A type the version referenced forwards to an assembly the compilation does not reference: through an argument's

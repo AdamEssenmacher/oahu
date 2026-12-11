@@ -50,16 +50,13 @@ internal sealed partial class ContractModelBuilder
 
             // A project's compilation can lend the call its own symbols, and the call then shows no error for a
             // signature that failed to bind in the project. So the signature is read in the declaring project, in
-            // either representation, and is the project's cause. CS0246 comes only from such a project, whose cause
-            // then stands for it. Any other error is the call's own cause, in the compiler's words: no rule here says
-            // which declaration the compiler needed.
-            var broken = _values.FromProject(site.Record)
-                ? SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol).ToArray()
-                : [];
-            _unfound.AddRange(broken);
+            // either representation, and is the project's cause, ahead of the call's errors: a CS0246 among them
+            // has the project's key, and is then not reported again. Any other error is the call's own cause, in the
+            // compiler's words: no rule here says which declaration the compiler needed.
+            if (_values.FromProject(site.Record))
+                _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
-                if (broken.Length == 0 || error.Id != "CS0246")
-                    _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
+                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)
