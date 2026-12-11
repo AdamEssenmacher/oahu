@@ -189,6 +189,19 @@ public final class OahuConnection: NSObject, OahuSink {
         applyPending()
     }
 
+    /// Runs `apply` as the connection runs a message's apply, for a value a typed opener holds until the model
+    /// registers. A message that arrives while it runs is decoded at once and applied after it returns, in arrival
+    /// order. Called during another apply, it runs at once, inside that one, ahead of the messages queued behind it,
+    /// which arrived later. After a fault it does nothing.
+    func runAsApply(_ apply: StreamApply) {
+        guard !faultLine.isFaulted else { return }
+        guard !applying else { return apply() }
+        applying = true
+        apply()
+        applying = false
+        applyPending()
+    }
+
     /// Applies from the front of the queue until it is empty or its front is still being decoded further down the
     /// stack; the delivery decoding that message applies the queue when its decode returns.
     private func applyPending() {

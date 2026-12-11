@@ -18,7 +18,7 @@ extension OahuConnection {
     public func openState<V>(
         _ stream: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> V
     ) -> OahuOpened<V> {
-        let target = StateTarget<V>(stream: stream)
+        let target = StateTarget<V>(stream: stream, connection: self)
         open(
             stream: stream, requiresReplay: true,
             handler: StreamHandler(
@@ -56,7 +56,9 @@ public struct OahuOpened<Value> {
     /// Registers the function that receives each value after ``initial``, in arrival order, on the main actor.
     ///
     /// Register it once, as soon as the model can store a value. A value applied before then is not lost: the newest
-    /// one is passed to `apply` within this call. After the stream is unsubscribed or the screen closes, `apply` is not
+    /// one is passed to `apply` within this call, applied as the connection applies a message. A message that arrives
+    /// while it is applied, as when `apply` runs a member, is applied after it returns. Registered during another
+    /// stream's change, the held value is applied at once, ahead of the messages that arrived after that change. After the stream is unsubscribed or the screen closes, `apply` is not
     /// called again. The connection keeps `apply` until then, so it should capture its model weakly. Registering a
     /// second function for the same stream is a programming error and traps.
     @MainActor
@@ -80,8 +82,12 @@ final class StateTarget<Value> {
     private var held: Value?
     private var ended = false
 
-    init(stream: Int32) {
+    // Weak: the connection owns this target through the stream's handler.
+    private weak var connection: OahuConnection?
+
+    init(stream: Int32, connection: OahuConnection) {
         self.stream = stream
+        self.connection = connection
     }
 
     /// Whether the message whose decode is starting is the replay: true for the first call only.
@@ -116,8 +122,13 @@ final class StateTarget<Value> {
         guard !ended else { return }
         self.apply = apply
         // In place before the held value goes out, so a value that arrives while it is applied is not held again.
-        if let value = held {
-            held = nil
+        guard let value = held else { return }
+        held = nil
+        // Under the connection's apply ordering, so a value delivered while this one is applied, as by a member it
+        // runs, is applied after it instead of being overwritten by it.
+        if let connection {
+            connection.runAsApply { apply(value) }
+        } else {
             apply(value)
         }
     }

@@ -125,6 +125,59 @@ struct StateTests {
         #expect(log.faults.isEmpty)
     }
 
+    @Test func aValueSentWhileTheHeldValueIsAppliedIsAppliedAfterIt() {
+        // The review's probe: storing the held 1 runs a member, and the port answers with 2 on the same stream.
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendInt(1, 2) } }
+        let opened = connection.openIntState(1)
+        port.sendInt(1, 1)
+        var writes: [Int32] = []
+        var model = opened.initial
+        opened.onChange { [connection] value in
+            if value == 1 { connection.run(5) { _ in } }
+            writes.append(value)
+            model = value
+        }
+        #expect(writes == [1, 2])
+        #expect(model == 2)
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aChangeRegisteredDuringAnotherStreamsChangeAppliesItsHeldValueAtOnce() {
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendInt(1, 2) } }
+        let first = connection.openIntState(1)
+        let second = connection.openIntState(2)
+        port.sendInt(1, 1)
+        var writes: [String] = []
+        second.onChange { [connection] value in
+            writes.append("2: \(value)")
+            first.onChange { value in
+                if value == 1 { connection.run(5) { _ in } }
+                writes.append("1: \(value)")
+            }
+            // The held value went out inside the registration; the value its member caused waits for this apply.
+            writes.append("registered")
+        }
+        port.sendInt(2, 8)
+        #expect(writes == ["2: 8", "1: 1", "registered", "1: 2"])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aHeldValueWhoseApplyEndsItsStreamStopsTheChanges(_ closes: Bool) {
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendInt(1, 2) } }
+        let opened = connection.openIntState(1)
+        port.sendInt(1, 1)
+        var writes: [Int32] = []
+        opened.onChange { [connection] value in
+            writes.append(value)
+            connection.run(5) { _ in }
+            if closes { connection.close() } else { connection.unsubscribe(1) }
+        }
+        // The 2 the member sent was waiting behind the held value, and is dropped with its stream.
+        #expect(writes == [1])
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func aChangeIsNotHeldOnceTheStreamEnds() {
         let opened = connection.openIntState(1)
         port.sendInt(1, 8)
