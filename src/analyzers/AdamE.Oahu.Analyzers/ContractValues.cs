@@ -235,6 +235,11 @@ internal sealed class ContractValues
         }
     }
 
+    internal Compilation Compilation => _compilation;
+
+    internal bool FromProject(ISymbol symbol) =>
+        _compilation.GetMetadataReference(symbol.ContainingAssembly) is CompilationReference;
+
     // The compilation with the files the generated ones add to it: two that declare every extern alias of its
     // references, one at file scope and one in a namespace, as a generated file does, and one that declares every
     // exporter. A name is bound in them as it would be in the generated file.

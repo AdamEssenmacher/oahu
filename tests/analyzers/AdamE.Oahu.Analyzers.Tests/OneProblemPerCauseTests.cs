@@ -1400,8 +1400,11 @@ public sealed partial class OneProblemPerCauseTests
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
         // A linked module's record shows its fields only as its constructors' parameters, which are where it uses the type.
-        var which = user.EndsWith(".netmodule", StringComparison.Ordinal) ? $"{user} uses here" : $"({user} uses here|the constructor .+ in {user} takes)";
-        Assert.Matches($", which {which}, cannot be read: the compiler looked for it in the assembly Detail\\.", message);
+        // A referenced record's constructor that the exporter's call reads is named in the compiler's own words.
+        Assert.Matches(
+            $"(, which {user} uses here, cannot be read: the compiler looked for it in the assembly Detail\\.|: The generated call that constructs " +
+            $"Holder does not compile here: CS0012: The type 'Detail' is defined in an assembly that is not referenced\\.)",
+            message);
         if (user.EndsWith(".netmodule", StringComparison.Ordinal))
             Assert.EndsWith("Reference that assembly from the contract's project, in a version that declares the type.", message, StringComparison.Ordinal);
     }

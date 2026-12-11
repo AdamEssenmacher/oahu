@@ -118,7 +118,9 @@ internal sealed partial class ContractModelBuilder
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
 
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Arity)> _referencedRecords = [];
+    // The referenced records the exporter may build whose call can read more than their fields, each with the union of
+    // a case, or itself, and the bound positional parameters the call passes.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, ImmutableArray<IParameterSymbol> Fields)> _referencedRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
@@ -385,9 +387,10 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
-        MeetDecodedConstructors();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
+        var model = new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes, ClassesWithoutBase());
+        MeetDecodedConstructors(model);
+        return model;
     }
 
     // A base added to a partial class can change the lookup of a name inside a record or its containing types.
@@ -1198,46 +1201,6 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
-    private void MeetDecodedConstructors()
-    {
-        if (_referencedRecords.Count == 0)
-            return;
-
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
-        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
-            value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
-            symbol => _types[symbol]!, SymbolEqualityComparer.Default, CheckConstructors, _cancellationToken);
-
-        void CheckConstructors(INamedTypeSymbol owner, ValueTypeModel root)
-        {
-            if (!_bindings.TryGetValue(root, out var binding))
-                return;
-
-            foreach (var (_, record, arity) in records[owner])
-            {
-                foreach (var constructor in record.InstanceConstructors)
-                {
-                    if (!NeedsSignature(constructor, arity) || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
-                        continue;
-
-                    foreach (var input in constructor.Parameters)
-                    {
-                        _cancellationToken.ThrowIfCancellationRequested();
-                        foreach (var (unfound, path) in UnfoundParts(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input, path, Reader: binding));
-                    }
-                }
-            }
-        }
-    }
-
-    // Roslyn collects use-site diagnostics from overloads of matching normal-form arity, including ref
-    // parameters. Optional trailing parameters may be omitted. The required __arglist slot is absent from
-    // IMethodSymbol.Parameters. Tests compile the generated positional call with the reference removed.
-    private static bool NeedsSignature(IMethodSymbol constructor, int arguments) =>
-        constructor.IsVararg ? arguments == constructor.Parameters.Length + 1 :
-            arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
-
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
     // unknown as a whole: no rule reads its fields, its key or its name.
     private static IEnumerable<INamedTypeSymbol> ReadCases(INamedTypeSymbol union) =>
@@ -1247,21 +1210,25 @@ internal sealed partial class ContractModelBuilder
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
+    private static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol type)
+    {
+        for (var at = type; at is not null; at = at.BaseType)
+            yield return at;
+    }
+
     // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
     // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it. The
     // first type a declaration's base list names is its base when it cannot be found, though it may be an interface, so
     // a base that cannot be found is noted too.
     private void MeetInterfaces(ITypeSymbol type)
     {
-        var writers = new List<ITypeSymbol>();
-        for (var at = type; at is not null; at = at.BaseType)
+        foreach (var at in BaseTypesAndSelf(type))
         {
-            writers.Add(at);
             if (at.BaseType is { } next)
                 MeetDeclaration(next, type, at, baseUse: BaseUse.KeyedRow);
         }
 
-        foreach (var writer in writers.Concat(type.AllInterfaces))
+        foreach (var writer in BaseTypesAndSelf(type).Concat(type.AllInterfaces))
         {
             for (var i = 0; i < writer.Interfaces.Length; i++)
                 MeetDeclaration(writer.Interfaces[i], type, writer, i);

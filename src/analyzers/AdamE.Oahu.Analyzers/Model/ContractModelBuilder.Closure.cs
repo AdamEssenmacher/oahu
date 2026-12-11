@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
@@ -17,10 +19,12 @@ internal sealed partial class ContractModelBuilder
     /// <summary>
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
-    /// type inherits, as a base's base or an interface an interface extends.
+    /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
+    /// exporter's call that builds the record Where, which is then Type and Writer too.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
-        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None);
+        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
+        Diagnostic? Call = null);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -41,8 +45,9 @@ internal sealed partial class ContractModelBuilder
         // declarations read for that use. The stable ordering keeps field causes first on a tie.
         var inUseOrder = _unfound.Select((cause, index) => (Cause: cause, Order: cause.Reader?.UnfoundCount ?? index + 1))
             .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
-        foreach (var (type, where, writer, path, interfaceIndex, reader, baseUse) in inUseOrder)
+        foreach (var entry in inUseOrder)
         {
+            var (type, where, writer, _, _, reader, baseUse, call) = entry;
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
             if (values.Compiles(writer))
@@ -56,22 +61,27 @@ internal sealed partial class ContractModelBuilder
             // The message gives what the compiler gives, and no guess at the cause. What uses the type is named as the
             // compiler names it: the assembly, or a linked module, which the compilation's assembly would not name.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
-            var original = values.TypeInDeclaringProject(writer, type, interfaceIndex, _cancellationToken);
-            if (path is not null)
-            {
-                foreach (var index in path)
-                {
-                    if (original is null)
-                        break;
-                    original = TypeParts(original).ElementAtOrDefault(index);
-                }
-            }
-
-            var cause = original is IErrorTypeSymbol
-                ? (writer.ContainingAssembly?.Identity.ToString(), writer.ContainingModule.Name, null)
-                : Definition(type);
-            if (!given.Add(cause))
+            var original = type is IErrorTypeSymbol ? OriginalType(entry) : null;
+            if (!given.Add(CauseKey(entry, original)))
                 continue;
+
+            if (call is not null)
+            {
+                var said = call.GetMessage(CultureInfo.InvariantCulture);
+                var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
+                // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
+                // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in.
+                var advice = call.Id switch
+                {
+                    "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
+                    "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
+                    "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
+                    _ => "",
+                };
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                    $"The generated call that constructs {where.ToDisplayString()} does not compile here: {call.Id}: {said}{stop}{advice}", [reader!.Use]));
+                continue;
+            }
 
             if (original is IErrorTypeSymbol error)
             {
@@ -121,14 +131,37 @@ internal sealed partial class ContractModelBuilder
 
     private static string Why(ISymbol writer, ISymbol where, BaseUse baseUse, ContractValues values) => writer switch
     {
-        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var record } } when !values.Declares(writer) =>
-            $" The compiler needs the type when binding the generated call that constructs {record.Name}.",
         INamedTypeSymbol when baseUse == BaseUse.KeyedRow =>
             $" The base may provide {where.Name}'s implementation of IOahuKeyed, which the keyed list requires.",
         INamedTypeSymbol type when baseUse == BaseUse.Record =>
             $" A record derives from no record, except a union's case from its union, and {type.Name} may hold the base's state.",
         _ => "",
     };
+
+    // Follow the same path through the declaring project's original symbol, before consumer retargeting.
+    private ITypeSymbol? OriginalType(Unfound cause)
+    {
+        var original = _values.TypeInDeclaringProject(cause.Writer, cause.Type, cause.InterfaceIndex, _cancellationToken);
+        if (cause.Path is not null)
+            foreach (var index in cause.Path)
+            {
+                if (original is null)
+                    break;
+                original = TypeParts(original).ElementAtOrDefault(index);
+            }
+        return original;
+    }
+
+    // A type that failed to bind in its declaring project is that project's cause, and so is a call's CS0246, which
+    // only such a project gives: one cause for a project, whatever the contract meets of it. Any other error of a call
+    // is a cause by the compiler's words, which name the assembly to fix, except CS7068's, which name none: there the
+    // record's assembly tells two apart.
+    private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original) =>
+        original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
+            ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
+            : entry.Call is { } call
+                ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), call.Id == "CS7068" ? entry.Writer.ContainingAssembly?.Identity.ToString() : null)
+                : Definition(entry.Type);
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>
