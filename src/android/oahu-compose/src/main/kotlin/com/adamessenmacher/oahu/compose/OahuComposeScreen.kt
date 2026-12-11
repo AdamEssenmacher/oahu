@@ -4,12 +4,16 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.ui.R
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
-import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import java.util.UUID
 import com.adamessenmacher.oahu.abi.OahuMounts
 import com.adamessenmacher.oahu.abi.OahuScreenHandle
 
@@ -28,8 +32,12 @@ public class OahuComposeScreen(
     private var container: ComposeView? = null
     private var owner: ContainerLifecycle? = null
     private var mountId: Long? = null
-    private var pendingClaim: SavedStateSlot? = null
-    private var savedStateSlot: SavedStateSlot? = null
+
+    /** Saved with each of this container's compositions, so close can tell its own saved-state providers apart. */
+    private val marker = UUID.randomUUID().toString()
+
+    /** The host registries and keys this container's compositions were registered under. */
+    private val slots = LinkedHashSet<Pair<SavedStateRegistry, String>>()
 
     override val view: View
         get() {
@@ -41,22 +49,16 @@ public class OahuComposeScreen(
             val lifecycle = ContainerLifecycle(view)
             try {
                 view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(lifecycle))
-                // Compose composes when the view's children attach, after this view's attach listeners run.
-                view.addOnAttachStateChangeListener(slotClaims)
                 // A host can retain the view after close. Read the content through its clearable owner.
                 view.setContent {
-                    val registry = LocalSavedStateRegistryOwner.current.savedStateRegistry
-                    // Runs once for each composition, after Compose registered or skipped its provider. It yields
-                    // the slot it recorded because lint rejects a remember that returns Unit.
-                    remember {
-                        val claim = pendingClaim
-                        pendingClaim = null
-                        claim?.takeIf { it.registry === registry }?.recorded().also { savedStateSlot = it }
-                    }
+                    val saveable = LocalSaveableStateRegistry.current
+                    val host = LocalSavedStateRegistryOwner.current.savedStateRegistry
+                    // Remembered before the screen's content, so it is forgotten after it, and a throwing effect
+                    // in the content leaves the marker in this composition's saved state.
+                    remember(saveable, host) { saveable?.let { ContainerMarker(it, host, slotKey(view)) } }
                     draw?.invoke()
                 }
             } catch (failure: Throwable) {
-                view.removeOnAttachStateChangeListener(slotClaims)
                 lifecycle.close()
                 throw failure
             }
@@ -64,20 +66,6 @@ public class OahuComposeScreen(
             owner = lifecycle
             viewContext = null
             return view
-        }
-
-    /**
-     * On each attach, before a new composition can register, claim the slot under the view ID if no provider holds it.
-     * A composition that starts on this attach records the provider as its own. Overwrite any claim from an earlier
-     * attach, under another owner or for a composition that never started.
-     */
-    private val slotClaims =
-        object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                pendingClaim = v.findViewTreeSavedStateRegistryOwner()?.savedStateRegistry?.let { SavedStateSlot.claim(it, v.id) }
-            }
-
-            override fun onViewDetachedFromWindow(v: View) = Unit
         }
 
     internal fun claimMount(id: Long): @Composable () -> Unit {
@@ -99,59 +87,78 @@ public class OahuComposeScreen(
         mountId = null
         val view = container
         val lifecycle = owner
-        val slot = savedStateSlot
         container = null
         owner = null
-        pendingClaim = null
-        savedStateSlot = null
-        view?.removeOnAttachStateChangeListener(slotClaims)
         var failure: Throwable? = null
-        fun attempt(action: () -> Unit): Boolean =
+        fun attempt(action: () -> Unit) {
             try {
                 action()
-                true
             } catch (error: Throwable) {
                 val first = failure
                 if (first == null) failure = error else if (first !== error) first.addSuppressed(error)
-                false
             }
+        }
         if (id != null) attempt { OahuMounts.unregister(id) }
-        if (view != null && !attempt(view::disposeComposition) && slot != null) attempt(slot::release)
+        if (view != null) attempt(view::disposeComposition)
+        attempt(::releaseOwnSlots)
         if (lifecycle != null) attempt(lifecycle::close)
         attempt(finish)
         failure?.let { throw it }
     }
-}
 
-/**
- * The saved-state provider one composition of a container registered. Compose registers it before the content runs,
- * and its own disposal unregisters it unless an effect throws first. Nothing is recorded, and release does nothing,
- * when another provider held the slot as the view attached, when the composition's registry is not the view tree's,
- * or when the host set `R.id.compose_view_saveable_id_tag`. The key copies a Compose internal: in ui 1.11.3,
- * `DisposableSaveableStateRegistry` uses "SaveableStateRegistry:" and then that tag's string, or the view's ID when
- * no tag is set. If that changes, the tests that replace a container after a throwing disposal fail.
- */
-private class SavedStateSlot private constructor(val registry: SavedStateRegistry, private val key: String) {
-    private var provider: SavedStateRegistry.SavedStateProvider? = null
-
-    /** Record the provider now in the slot that was free before this composition started. */
-    fun recorded(): SavedStateSlot? {
-        provider = registry.getSavedStateProvider(key) ?: return null
-        return this
-    }
-
-    /** Free the slot for a replacement with the same ID, unless a different provider holds it now. */
-    fun release() {
-        // A cleanly disposed earlier composition's provider is gone. The live one holds the slot until its disposal throws.
-        if (registry.getSavedStateProvider(key) === provider) registry.unregisterSavedStateProvider(key)
-    }
-
-    companion object {
-        /** A claim on the slot under [viewId], or null when another provider already holds it. */
-        fun claim(registry: SavedStateRegistry, viewId: Int): SavedStateSlot? {
-            val key = "SaveableStateRegistry:$viewId"
-            return if (registry.getSavedStateProvider(key) == null) SavedStateSlot(registry, key) else null
+    /**
+     * A disposal that throws, during close or an earlier detach, stops before Compose unregisters that composition's
+     * provider. Unregister each provider still in a slot this container used whose saved state carries its marker.
+     * A provider of another view, or one whose save throws, stays.
+     */
+    private fun releaseOwnSlots() {
+        val used = slots.toList()
+        slots.clear()
+        for ((registry, key) in used) {
+            val provider = registry.getSavedStateProvider(key) ?: continue
+            val saved = try {
+                provider.saveState()
+            } catch (_: Throwable) {
+                continue
+            }
+            if (saved.getStringArrayList(MARKER_KEY)?.contains(marker) == true) registry.unregisterSavedStateProvider(key)
         }
+    }
+
+    /** Registers the marker in one composition's saveable registry while that composition holds it. */
+    private inner class ContainerMarker(
+        private val saveable: SaveableStateRegistry,
+        private val host: SavedStateRegistry,
+        private val key: String,
+    ) : RememberObserver {
+        private var entry: SaveableStateRegistry.Entry? = null
+
+        override fun onRemembered() {
+            // A marker restored from an earlier container in this slot is not this one's. Consume it.
+            saveable.consumeRestored(MARKER_KEY)
+            entry = saveable.registerProvider(MARKER_KEY) { marker }
+            slots += host to key
+        }
+
+        override fun onForgotten() {
+            entry?.unregister()
+            entry = null
+        }
+
+        override fun onAbandoned() = Unit
+    }
+
+    private companion object {
+        const val MARKER_KEY = "com.adamessenmacher.oahu.compose.container"
+
+        /**
+         * The key Compose registers a container's composition under. This copies a Compose internal: in ui 1.11.3,
+         * `DisposableSaveableStateRegistry` uses "SaveableStateRegistry:" and then the view's
+         * `compose_view_saveable_id_tag` string, or its ID when no tag is set. If that changes, the tests that replace
+         * a container after a throwing disposal fail.
+         */
+        fun slotKey(view: View) =
+            "SaveableStateRegistry:" + ((view.getTag(R.id.compose_view_saveable_id_tag) as? String) ?: view.id.toString())
     }
 }
 

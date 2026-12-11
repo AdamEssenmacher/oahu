@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.compose
 
+import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -13,12 +14,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle.Event
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -214,8 +219,8 @@ class ContainerSavedStateTest {
         ui.runOnIdle {
             assertSame(failure, assertThrows(IllegalStateException::class.java) { tagged.close() })
             host.removeView(taggedView)
-            // The throwing disposal left Compose's provider under the tag's key. Drop it so the save runs.
-            ui.activity.savedStateRegistry.unregisterSavedStateProvider("SaveableStateRegistry:tagged")
+            // Close found this container's provider under the tag's key and released it.
+            assertNull(ui.activity.savedStateRegistry.getSavedStateProvider("SaveableStateRegistry:tagged"))
         }
         ui.activityRule.scenario.recreate()
         val restored = ui.runOnIdle {
@@ -239,6 +244,98 @@ class ContainerSavedStateTest {
 
         override val lifecycle: Lifecycle get() = registry
         override val savedStateRegistry get() = controller.savedStateRegistry
+    }
+
+    @Test
+    fun aThrowingCloseReleasesItsSlotWhenALiveContainerWithTheSameIdAttachedSecond() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        val first = ui.runOnIdle { throwingScreen(id) { throw failure } }
+        val firstView = ui.runOnIdle { first.view.also { host.addView(it) } }
+        // Compose skips registering the second container, since the first holds the slot.
+        val second = ui.runOnIdle { counter("second", 10, id).also { host.addView(it.view) } }
+        val secondView = ui.runOnIdle { second.view }
+        ui.onNodeWithText("duplicate 1").assertExists()
+        ui.onNodeWithText("second 10").assertExists()
+        ui.runOnIdle {
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { first.close() })
+            host.removeView(firstView)
+            assertNull(ui.activity.savedStateRegistry.getSavedStateProvider("SaveableStateRegistry:$id"))
+            second.close()
+            host.removeView(secondView)
+        }
+        restoresAReplacement(host, id)
+    }
+
+    @Test
+    fun aThrowingCloseLeavesTheSlotOfASameIdContainerAttachedFromItsAttachListener() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        val nested = ui.runOnIdle {
+            val outer = throwingScreen(id) { throw failure }
+            val inner = counter("inner", 10, id)
+            val outerView = outer.view
+            // The host attaches the inner container while the outer one attaches, before the outer one composes.
+            outerView.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        outerView.removeOnAttachStateChangeListener(this)
+                        host.addView(inner.view)
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                },
+            )
+            host.addView(outerView)
+            Triple(outer, outerView, inner)
+        }
+        val (outer, outerView, inner) = nested
+        ui.onNodeWithText("inner 10").performClick()
+        ui.onNodeWithText("inner 11").assertExists()
+        ui.runOnIdle {
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { outer.close() })
+            host.removeView(outerView)
+        }
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            inner.close()
+            counter("inner", -1, id).also { ui.activity.setContentView(it.view) }
+        }
+        ui.onNodeWithText("inner 11").assertExists()
+        ui.runOnIdle { restored.close() }
+    }
+
+    @Test
+    fun aScreenClosedWhileItAttachesLeavesTheSlotFree() {
+        val id = android.R.id.text1
+        val host = ui.runOnIdle { host() }
+        var closes = 0
+        ui.runOnIdle {
+            val screen = throwingScreen(id, onClose = { closes++ }) {}
+            val view = screen.view
+            view.findViewTreeLifecycleOwner()!!.lifecycle.addObserver(
+                LifecycleEventObserver { _, event -> if (event == Event.ON_START) screen.close() },
+            )
+            host.addView(view)
+            host.removeView(view)
+        }
+        ui.runOnIdle { assertEquals(1, closes) }
+        restoresAReplacement(host, id)
+    }
+
+    private fun restoresAReplacement(host: FrameLayout, id: Int) {
+        val next = ui.runOnIdle { counter("next", 10, id).also { host.addView(it.view) } }
+        ui.onNodeWithText("next 10").performClick()
+        ui.onNodeWithText("next 11").assertExists()
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            next.close()
+            counter("next", -1, id).also { ui.activity.setContentView(it.view) }
+        }
+        ui.onNodeWithText("next 11").assertExists()
+        ui.runOnIdle { restored.close() }
     }
 
     private enum class Placement { Attached, Detached, NeverAttached }

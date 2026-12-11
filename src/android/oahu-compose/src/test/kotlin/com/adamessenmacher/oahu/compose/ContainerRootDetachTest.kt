@@ -152,6 +152,41 @@ class ContainerRootDetachTest {
         }
     }
 
+    @Test
+    fun aCleanCloseReleasesTheProviderOfAnEarlierCompositionWhoseDisposalThrew() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val failure = IllegalStateException("dispose")
+            var compositions = 0
+            val handle = OahuComposeScreen(activity, {}) {
+                val composition = remember { ++compositions }
+                DisposableEffect(Unit) { onDispose { if (composition == 1) throw failure } }
+            }
+            val view = handle.view
+            view.id = id
+            activity.setContentView(view)
+            idle()
+            val first = activity.savedStateRegistry.getSavedStateProvider(key)
+            assertNotNull(first)
+            val parent = view.parent as ViewGroup
+            parent.removeView(view)
+            idle()
+            // The first composition ends when the root reattaches, and its disposal throws to the host.
+            val thrown = runCatching { parent.addView(view) }.exceptionOrNull()
+            if (view.parent == null) parent.addView(view)
+            idle()
+            assertSame(failure, thrown)
+            assertSame(first, activity.savedStateRegistry.getSavedStateProvider(key))
+            handle.close()
+            // A replacement can register now. The tests that replace after a throwing close show that it restores.
+            assertNull(activity.savedStateRegistry.getSavedStateProvider(key))
+        } finally {
+            // The throw left the Compose view half attached, so detaching it fails inside Compose.
+            runCatching { controller.pause().stop().destroy() }
+        }
+    }
+
     private class Counter(val handle: OahuComposeScreen, val value: MutableIntState)
 
     private fun counter(activity: ComponentActivity, initial: Int): Counter {
