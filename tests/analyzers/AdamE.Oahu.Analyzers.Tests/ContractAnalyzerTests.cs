@@ -375,6 +375,134 @@ public sealed class ContractAnalyzerTests
             await LookupMessages(compilation));
     }
 
+    // A method that implements a marked interface method only for a type derived from the one that declares it, as
+    // B's Mount does for D : B, IHost, is read through the type of the receiver it is called on: a receiver typed as D or
+    // a class derived from it, the implicit this inside D, and a method group on such a receiver. A receiver typed as B
+    // is not read, as B implements nothing marked. A receiver of a type parameter constrained to IHost calls IHost's
+    // marked method itself. A call on a class that overrides a virtual method and declares IHost binds to the override.
+    [Fact]
+    public async Task A_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class B { public T Mount<T>(T viewModel) where T : class => viewModel; }
+            public class D : B, IHost
+            {
+                public void Inside(Screen screen)
+                {
+                    _ = Mount(screen);
+                    _ = this.Mount(screen);
+                }
+            }
+            public sealed class E : D { }
+            public class VirtualBase { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Overriding : VirtualBase, IHost { public override T Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test<T>(D d, B b, E e, T t, Overriding overriding, Screen screen, IScreen contract) where T : IHost
+                {
+                    _ = d.Mount(screen);
+                    _ = d.Mount(contract);
+                    _ = d.Mount<Screen>(screen);
+                    _ = b.Mount(screen);
+                    B viaBase = new D();
+                    _ = viaBase.Mount(screen);
+                    _ = e.Mount(screen);
+                    _ = t.Mount(screen);
+                    Func<Screen, Screen> group = d.Mount;
+                    Func<Screen, Screen> baseGroup = b.Mount;
+                    _ = overriding.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = this.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = d.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = e.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = t.Mount(screen); IHost.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> group = d.Mount; B.Mount infers the class 'Screen'",
+                "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // Of the calls C# makes for the code, a collection initializer's Add, a query clause's method and an interpolated
+    // string handler's AppendFormatted are read, and reported where C# makes them. The calls of a collection expression,
+    // foreach, await and a deconstruction are not.
+    [Fact]
+    public async Task Calls_csharp_makes_for_an_initializer_a_query_or_a_handler_are_read()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using System.Threading.Tasks;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class HostScreens : IEnumerable
+            {
+                public void Add<[OahuContractLookup] T>(T viewModel) where T : class { }
+                public IEnumerator GetEnumerator() => throw new NotImplementedException();
+            }
+            public sealed class Source
+            {
+                public Source Select<[OahuContractLookup] T>(Func<int, T> selector) where T : class => this;
+            }
+            public static class Patterns
+            {
+                public static IEnumerator<int> GetEnumerator<[OahuContractLookup] T>(this T viewModel) where T : class => throw new NotImplementedException();
+                public static Awaiter GetAwaiter<[OahuContractLookup] T>(this T viewModel) where T : class => default;
+                public static void Deconstruct<[OahuContractLookup] T>(this T viewModel, out int first, out int second) where T : class { first = 0; second = 0; }
+            }
+            public struct Awaiter : INotifyCompletion
+            {
+                public bool IsCompleted => true;
+                public void GetResult() { }
+                public void OnCompleted(Action continuation) { }
+            }
+            [InterpolatedStringHandler]
+            public ref struct Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendLiteral(string literal) { }
+                public void AppendFormatted<[OahuContractLookup] T>(T value) { }
+            }
+            public static class Host
+            {
+                public static void Log(Handler handler) { }
+                public static async Task Test(Screen screen, IScreen contract, Source source)
+                {
+                    _ = new HostScreens { screen, contract, Make() };
+                    _ = from i in source select new Screen();
+                    _ = from i in source select contract;
+                    HostScreens expression = [screen];
+                    foreach (var item in screen) { }
+                    await screen;
+                    var (first, second) = screen;
+                    Log($"{screen}");
+                    Log($"{contract}");
+                }
+                private static Screen Make() => new();
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
+                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
+                "_ = from i in source select new Screen(); Source.Select infers the class 'Screen'",
+                "Log($\"{screen}\"); Handler.AppendFormatted infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
     [Fact]
     public async Task Exporter_method_groups_warn_at_the_inferred_factory_reference()
     {

@@ -23,56 +23,73 @@ internal static class ExporterLookup
     // A same-named attribute declared elsewhere is not the marker, and one on a type's type parameter is not read.
     // Each call and each method-group conversion is read from its operation, which holds the method with its type
     // arguments, inferred or written. A method that is not generic is left at that. Which type parameters of a generic
-    // method are marked is read once for its definition in the compilation.
+    // method are marked is read once for its definition in the compilation, and, where the receiver's type is another
+    // class or struct than the one that declares the method, once for that type and the definition.
     internal sealed class Lookups(INamedTypeSymbol marker, INamedTypeSymbol registration)
     {
         private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<int>> _marked = new(SymbolEqualityComparer.Default);
 
+        private readonly ConcurrentDictionary<(INamedTypeSymbol Receiver, IMethodSymbol Method), ImmutableArray<int>> _markedThrough =
+            new(new ReceiverComparer());
+
         // A call or method group of an extension method on a receiver holds the method as declared, with every type
-        // argument, the one inferred from the receiver included.
+        // argument, the one inferred from the receiver included. A call that C# makes for the code, such as a collection
+        // initializer's Add or a query clause's Select, has no type argument written, and is reported where it is made.
         internal void CheckInvocation(OperationAnalysisContext context)
         {
             var invocation = (IInvocationOperation)context.Operation;
-            if (invocation.TargetMethod.IsGenericMethod && invocation.Syntax is InvocationExpressionSyntax syntax)
-                Check(context, invocation.TargetMethod, syntax.Expression);
+            if (!invocation.TargetMethod.IsGenericMethod)
+                return;
+
+            if (invocation.IsImplicit)
+                Check(context, invocation.TargetMethod, invocation.Instance?.Type, invocation.Syntax.GetLocation());
+            else if (invocation.Syntax is InvocationExpressionSyntax syntax && Inferred(syntax.Expression) is { } name)
+                Check(context, invocation.TargetMethod, invocation.Instance?.Type, name.GetLocation());
         }
 
         internal void CheckReference(OperationAnalysisContext context)
         {
             var reference = (IMethodReferenceOperation)context.Operation;
-            if (reference.Method.IsGenericMethod)
-                Check(context, reference.Method, reference.Syntax);
+            if (reference.Method.IsGenericMethod && Inferred(reference.Syntax) is { } name)
+                Check(context, reference.Method, reference.Instance?.Type, name.GetLocation());
         }
 
-        private void Check(OperationAnalysisContext context, IMethodSymbol method, SyntaxNode expression)
+        // An inferred type argument is written as a plain name, Create or OahuExporter.Create; one that is written is a
+        // GenericName, as in Create<TContract>.
+        private static IdentifierNameSyntax? Inferred(SyntaxNode expression) => expression switch
         {
-            // An inferred type argument is written as a plain name, Create or OahuExporter.Create; one that is written
-            // is a GenericName, as in Create<TContract>.
-            if (Name(expression) is not IdentifierNameSyntax name)
-                return;
+            IdentifierNameSyntax name => name,
+            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => name,
+            MemberBindingExpressionSyntax { Name: IdentifierNameSyntax name } => name,
+            _ => null,
+        };
 
-            foreach (var ordinal in Marked(method.OriginalDefinition))
+        private void Check(OperationAnalysisContext context, IMethodSymbol method, ITypeSymbol? receiver, Location location)
+        {
+            var definition = method.OriginalDefinition;
+            var marked = Marked(definition);
+            for (var ordinal = 0; ordinal < method.Arity; ordinal++)
             {
-                if (method.TypeArguments[ordinal] is INamedTypeSymbol { TypeKind: TypeKind.Class } inferred &&
-                    !IsOpen(inferred) &&
-                    !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
+                if (method.TypeArguments[ordinal] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inferred)
+                    continue;
+                // The receiver's type is read only for a class it infers that the method's own declarations leave
+                // unmarked, and only when that type is another class or struct than the one that declares the method.
+                if (!marked.Contains(ordinal) &&
+                    !(receiver is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } type &&
+                      !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition.ContainingType) &&
+                      MarkedThrough(type.OriginalDefinition, definition).Contains(ordinal)))
+                    continue;
+
+                if (!IsOpen(inferred) && !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
                 {
                     // The method is named by the type that declares it and its own name: for an extension method, its
                     // static class; for a local function, the type it is in; for a member of a generic or nested type,
                     // that type's own name, without type arguments or the types that contain it.
-                    context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(),
+                    context.ReportDiagnostic(Diagnostic.Create(Rule, location,
                         method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
                 }
             }
         }
-
-        private static SimpleNameSyntax? Name(SyntaxNode expression) => expression switch
-        {
-            SimpleNameSyntax name => name,
-            MemberAccessExpressionSyntax access => access.Name,
-            MemberBindingExpressionSyntax binding => binding.Name,
-            _ => null,
-        };
 
         // A type parameter is marked on the method itself, or on the same ordinal of a method it overrides or an
         // interface method it implements, since C# does not carry the attributes of a type parameter to an override or
@@ -80,10 +97,18 @@ internal static class ExporterLookup
         // method. The compiler merges the attributes of a partial method's two parts.
         private ImmutableArray<int> Marked(IMethodSymbol definition) => _marked.GetOrAdd(definition, ReadMarked);
 
-        private ImmutableArray<int> ReadMarked(IMethodSymbol method)
+        // A method also implements an interface that only a type derived from the one declaring it declares, as with
+        // class D : B, IHost, where B's Mount implements IHost's for D. That is read through the receiver's type, once
+        // for each receiver type and method definition.
+        private ImmutableArray<int> MarkedThrough(INamedTypeSymbol receiver, IMethodSymbol definition) =>
+            _markedThrough.GetOrAdd((receiver, definition), key => ReadMarked(key.Method, Implemented(key.Receiver, key.Method)));
+
+        private ImmutableArray<int> ReadMarked(IMethodSymbol method) => ReadMarked(method, Declarations(method));
+
+        private ImmutableArray<int> ReadMarked(IMethodSymbol method, IEnumerable<IMethodSymbol> declarations)
         {
             var marked = new bool[method.Arity];
-            foreach (var source in Declarations(method))
+            foreach (var source in declarations)
             {
                 foreach (var parameter in source.OriginalDefinition.TypeParameters)
                 {
@@ -99,18 +124,34 @@ internal static class ExporterLookup
             for (var current = method; current is not null; current = current.OverriddenMethod)
             {
                 yield return current;
-                foreach (var contract in current.ContainingType.AllInterfaces)
+                foreach (var implemented in Implemented(current.ContainingType, current))
+                    yield return implemented;
+            }
+        }
+
+        // The interface methods for which the type's implementation is the method. A call binds to the most derived
+        // override that the receiver's type sees, which is the implementation that type finds.
+        private static IEnumerable<IMethodSymbol> Implemented(INamedTypeSymbol type, IMethodSymbol method)
+        {
+            foreach (var contract in type.AllInterfaces)
+            {
+                foreach (var member in contract.GetMembers(method.Name))
                 {
-                    foreach (var member in contract.GetMembers(current.Name))
-                    {
-                        if (member is IMethodSymbol candidate && candidate.Arity == current.Arity &&
-                            SymbolEqualityComparer.Default.Equals(
-                                current.ContainingType.FindImplementationForInterfaceMember(candidate)?.OriginalDefinition,
-                                current.OriginalDefinition))
-                            yield return candidate;
-                    }
+                    if (member is IMethodSymbol candidate && candidate.Arity == method.Arity &&
+                        SymbolEqualityComparer.Default.Equals(
+                            type.FindImplementationForInterfaceMember(candidate)?.OriginalDefinition, method.OriginalDefinition))
+                        yield return candidate;
                 }
             }
+        }
+
+        private sealed class ReceiverComparer : IEqualityComparer<(INamedTypeSymbol Receiver, IMethodSymbol Method)>
+        {
+            public bool Equals((INamedTypeSymbol Receiver, IMethodSymbol Method) x, (INamedTypeSymbol Receiver, IMethodSymbol Method) y) =>
+                SymbolEqualityComparer.Default.Equals(x.Receiver, y.Receiver) && SymbolEqualityComparer.Default.Equals(x.Method, y.Method);
+
+            public int GetHashCode((INamedTypeSymbol Receiver, IMethodSymbol Method) key) =>
+                (SymbolEqualityComparer.Default.GetHashCode(key.Receiver) * 31) + SymbolEqualityComparer.Default.GetHashCode(key.Method);
         }
     }
 
