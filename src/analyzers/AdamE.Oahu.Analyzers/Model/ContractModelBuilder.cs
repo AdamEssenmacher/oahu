@@ -21,7 +21,12 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// of the contract itself. Each use is found when it is asked for, so a problem costs the same however deep in the
 /// contract's types it is.
 /// </param>
-internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
+/// <param name="Also">
+/// Other places in the compilation that the problem is about, which a diagnostic shows beside its own: none for most
+/// problems.
+/// </param>
+internal sealed record ModelProblem(
+    string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses, ImmutableArray<Location> Also = default)
 {
     /// <summary>
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
@@ -483,6 +488,61 @@ internal sealed partial class ContractModelBuilder
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
         }
+
+        var takers = ExporterNameTakers(contract, _cancellationToken);
+        if (!takers.IsEmpty)
+        {
+            var (taker, at) = takers[0];
+            var exporter = Exporter(contract);
+            _problems.Add(new ModelProblem(ContractRules.ExporterName, contract,
+                $"Contract {contract.ToDisplayString()}'s exporter is {exporter}, and the project declares the " +
+                $"{NoExporter.Kind(taker)} {exporter} as well, at {NoExporter.Place(at)}. The app constructs the exporter " +
+                $"by that name, so the generator does not choose another: rename the {NoExporter.Kind(taker)} or the interface.",
+                [], [.. takers.Select(each => each.At)]));
+        }
+    }
+
+    /// <summary>
+    /// The exporter's full name: the contract's namespace, then its native name and <c>Exporter</c>, as
+    /// <c>App.ScreenExporter</c>.
+    /// </summary>
+    internal static string Exporter(INamedTypeSymbol contract) =>
+        Namespace(contract) is { Length: > 0 } space
+            ? $"{space}.{NoExporter.Exporter(NativeName(contract.Name))}"
+            : NoExporter.Exporter(NativeName(contract.Name));
+
+    /// <summary>
+    /// What takes the contract's exporter's full name in the contract's assembly, each with a place it is declared, in
+    /// the order of those places: a namespace of that name, or a type of it that the exporter's file sees, one with no
+    /// type parameters that is not file-local, other than the exporter as the generator writes it. The exporter is a
+    /// class that is not partial, so any of these is the compiler's error, CS0101 or CS0260, beside it, whatever
+    /// another generator adds, and the generator writes no exporter there. A type or namespace of a referenced assembly
+    /// is not a member of the contract's namespace: the exporter hides it, which is no error. The generator does not
+    /// see a declaration that another generator writes in its ordinary output. The analyzer does, beside the exporter
+    /// the generator wrote: the compiler makes one class of the two, with two declarations, and the place given is the
+    /// one that is not in the exporter's file.
+    /// </summary>
+    internal static ImmutableArray<(ISymbol Taker, Location At)> ExporterNameTakers(INamedTypeSymbol contract, CancellationToken cancellationToken)
+    {
+        var name = NoExporter.Exporter(NativeName(contract.Name));
+        var own = "/" + typeof(ExporterGenerator).FullName + "/" + name + ".g.cs";
+        var takers = new List<(ISymbol Taker, Location At)>();
+        foreach (var member in contract.ContainingNamespace.GetMembers(name))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (member is not (INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ||
+                member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
+            {
+                continue;
+            }
+
+            // The contract's namespace is its assembly's, so each of its members is declared in source.
+            var places = member.Locations;
+            takers.Add((member, places.FirstOrDefault(location =>
+                !location.SourceTree!.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal)) ?? places[0]));
+        }
+
+        return [.. takers.OrderBy(taker => taker.At.SourceTree!.FilePath, StringComparer.Ordinal).ThenBy(taker => taker.At.SourceSpan.Start)];
     }
 
     // Whether the type and every type it is nested in are public or internal, and not file-local.

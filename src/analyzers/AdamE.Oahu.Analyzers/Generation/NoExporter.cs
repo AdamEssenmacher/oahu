@@ -65,6 +65,11 @@ internal static class NoExporter
             quoted.Add(Quote(problem, contract, compilation));
         }
 
+        // Where a type or a namespace takes the exporter's name, code that names the exporter names that instead.
+        var taken = problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
+            ContractModelBuilder.ExporterNameTakers(contract, cancellation) is { IsEmpty: false } takers
+                ? $"{Kind(takers[0].Taker)} {ContractModelBuilder.Exporter(contract)}"
+                : null;
         return Of(
             contract,
             quoted.ToImmutable(),
@@ -72,7 +77,8 @@ internal static class NoExporter
             problems.IsEmpty && !unknown
                 ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator."
                 : null,
-            unfound);
+            unfound,
+            taken);
     }
 
     /// <summary>What a reading keeps of a contract whose reading failed: its names, and the failure.</summary>
@@ -80,8 +86,9 @@ internal static class NoExporter
         Of(contract, default, 0, Defect("read the contract", failure), default);
 
     private static Refused Of(
-        INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure, EquatableArray<string> unfound) =>
-        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure, unfound);
+        INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure, EquatableArray<string> unfound,
+        string? taken = null) =>
+        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure, unfound, taken);
 
     /// <summary>
     /// The error for a contract whose exporter the emitter failed to write. The output that writes files has no
@@ -118,7 +125,8 @@ internal static class NoExporter
             reading.Refused?.Problems ?? default,
             (reading.Refused?.Count ?? 0) + clashes,
             reading.Refused?.Failure,
-            reading.Refused?.Unfound ?? default);
+            reading.Refused?.Unfound ?? default,
+            reading.Refused?.Taken);
     }
 
     /// <summary>
@@ -174,7 +182,8 @@ internal static class NoExporter
                     quoted.Take(Quoted).ToArray(),
                     refusal.Count,
                     refusal.Unfound,
-                    refusal.Failure is null ? failures : refusal.Failure + " " + failures));
+                    refusal.Failure is null ? failures : refusal.Failure + " " + failures,
+                    refusal.Taken));
         }
     }
 
@@ -201,23 +210,33 @@ internal static class NoExporter
         return Diagnostic.Create(
             Rule,
             location ?? Location.None,
-            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Unfound, refusal.Failure));
+            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Unfound, refusal.Failure, refusal.Taken));
     }
 
     /// <summary>
     /// The error's text. It is one line: a build log ends a message at a line's end. The types the contract uses that
     /// could not be found are named after its problems, and a failure of the generator's own, when there is one, is
     /// said last. It does not say that fixing the problems gives the contract its exporter: a rule reads nothing of what
-    /// another refuses, so whether a fix is enough shows only on the next build.
+    /// another refuses, so whether a fix is enough shows only on the next build. Where a type or a namespace of the
+    /// project takes the exporter's name, the name exists, and the error says what code that names the exporter names.
     /// </summary>
     internal static string Message(
         string contract, string exporter, IReadOnlyList<string> quoted, int count, IReadOnlyList<string> unfound,
-        string? failure = null)
+        string? failure = null, string? taken = null)
     {
         var text = new StringBuilder();
-        text.Append("No exporter is generated for contract ").Append(contract)
-            .Append(", so the type ").Append(exporter)
-            .Append(" does not exist, and that is the cause of each compiler error that names it, such as CS0246.");
+        text.Append("No exporter is generated for contract ").Append(contract);
+        if (taken is null)
+        {
+            text.Append(", so the type ").Append(exporter)
+                .Append(" does not exist, and that is the cause of each compiler error that names it, such as CS0246.");
+        }
+        else
+        {
+            text.Append(", and its name, ").Append(exporter).Append(", is the project's ").Append(taken)
+                .Append(": code that names the exporter names that instead, and that is the cause of each compiler error there.");
+        }
+
         if (count > 0)
         {
             var all = count.ToString(CultureInfo.InvariantCulture);
@@ -321,7 +340,7 @@ internal static class NoExporter
     }
 
     // A place as the compiler writes the place of its own errors: the path, then the line and the column in brackets.
-    private static string Place(Location location)
+    internal static string Place(Location location)
     {
         var line = location.GetMappedLineSpan();
         return $"{line.Path}({(line.StartLinePosition.Line + 1).ToString(CultureInfo.InvariantCulture)}," +
@@ -348,7 +367,8 @@ internal static class NoExporter
         _ => symbol.ToDisplayString(),
     };
 
-    private static string Kind(INamedTypeSymbol type) => type.TypeKind switch
+    // What a type or a namespace is, in a word.
+    internal static string Kind(ISymbol symbol) => symbol is not INamedTypeSymbol type ? "namespace" : type.TypeKind switch
     {
         TypeKind.Interface => "interface",
         TypeKind.Enum => "enum",
@@ -379,13 +399,18 @@ internal static class NoExporter
 /// <param name="Count">How many problems the contract has.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
+/// <param name="Taken">
+/// What takes the exporter's name, in a word and its full name, as <c>class App.ScreenExporter</c>, or null when nothing
+/// does.
+/// </param>
 internal sealed record Refused(
     string Contract,
     string NativeName,
     EquatableArray<string> Problems,
     int Count,
     string? Failure,
-    EquatableArray<string> Unfound = default);
+    EquatableArray<string> Unfound = default,
+    string? Taken = null);
 
 /// <summary>
 /// The error for one contract with no exporter: what its text is made of, and how to find the contract in the
@@ -400,6 +425,7 @@ internal sealed record Refused(
 /// <param name="Count">How many problems the contract has, its clashes among them.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
+/// <param name="Taken">What takes the exporter's name, as <see cref="Refused"/> has it, or null when nothing does.</param>
 internal sealed record Refusal(
     string Contract,
     string Exporter,
@@ -408,4 +434,5 @@ internal sealed record Refusal(
     EquatableArray<string> Problems,
     int Count,
     string? Failure,
-    EquatableArray<string> Unfound = default);
+    EquatableArray<string> Unfound = default,
+    string? Taken = null);

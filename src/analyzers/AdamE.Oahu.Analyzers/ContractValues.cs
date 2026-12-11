@@ -279,8 +279,8 @@ internal sealed class ContractValues
             // whether a contract has one depends on the names read here, and this way the analyzer and the generator
             // read them alike. Where the project already declares the full name, there is none here: the analyzer's
             // compilation has the generated exporter, and the name binds to it as to a class here; and a type or
-            // namespace of the project's own is the compiler's error in the generated file, which a class here, of
-            // another kind than a struct, a record or a namespace, would turn into two symbols of one name.
+            // namespace of the project's own takes the exporter's name, OAHU053, so no exporter is written beside it,
+            // and the name binds to the project's own, as it does without a class here.
             var exporters = string.Concat(contracts.Where(contract => !Declared(contract)).Select(contract =>
                 ContractModelBuilder.Namespace(contract) is { Length: > 0 } space
                     ? $"namespace {space} {{ class {Exporter(contract)} {{ }} }}\n"

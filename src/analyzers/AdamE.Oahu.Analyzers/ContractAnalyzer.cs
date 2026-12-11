@@ -173,6 +173,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ExporterNameRule = new(
+        ContractRules.ExporterName, "No other type or namespace has a contract's exporter's full name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -227,6 +230,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         MinimumWireDepthRule,
         UnseenContractRule,
         ConvertedFieldRule,
+        ExporterNameRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -341,7 +345,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message));
         }
     }
 
@@ -377,10 +381,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
-            !type.IsFileLocal &&
-            type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-            type.GetAttributes().Any(GeneratedByOahu));
+        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(ExporterEmitter.IsExporter);
         if (exporter is null)
             yield break;
 
@@ -748,18 +749,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
     // that argument through Values and throws if asked for its scalar Value.
-    private static bool GeneratedByOahu(AttributeData attribute)
-    {
-        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
-            return false;
-
-        var arguments = attribute.ConstructorArguments;
-        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
-            arguments = arguments[0].Values;
-
-        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
-    }
-
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
     private static INamedTypeSymbol Owner(ISymbol symbol, INamedTypeSymbol contract)
     {
