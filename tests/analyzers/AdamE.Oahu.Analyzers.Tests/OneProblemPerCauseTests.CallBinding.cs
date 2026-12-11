@@ -232,6 +232,36 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A record the contract's source declares with a compiler error in its own declaration, here a constructor declared
+    // twice (CS0111), makes the generated call ambiguous (CS0121). The compiler already reports the cause, so the call's
+    // error is not reported beside it, and the build fails on the compiler's errors as it does without Oahu: the
+    // exporter written beside them has the same error, as on main.
+    [Fact]
+    public async Task A_declared_record_with_its_own_compiler_error_leaves_the_call_s_error_to_the_compiler()
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(int N) : this(0) { } public Holder(string s) : this(0) { } }";
+        var compilation = Compile(Head + types + "\n[OahuContract] public interface IScreen { void Save(Holder value); }");
+
+        Assert.Equal(["CS0111", "CS0121"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        Assert.Equal(["CS0111", "CS0121"], Errors(Generated.Run(compilation).Output));
+    }
+
+    // The same record in a referenced project whose build fails on it: the contract's project has no error of its own,
+    // so the call's error is the contract's cause, in the compiler's words, and there is no exporter.
+    [Fact]
+    public async Task A_project_record_with_its_own_compiler_error_is_the_call_s_cause()
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(int N) : this(0) { } public Holder(string s) : this(0) { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", Project("Values", types, true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0121: The call is ambiguous " +
+            "between the following methods or properties: 'Holder.Holder(int)' and 'Holder.Holder(int)'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A constructor above the one that takes the fields by [OverloadResolutionPriority] is refused, and the generated call
     // that would take it reads a type it takes that the contract's project does not reference: the refusal alone is
     // reported, and removing the attribute removes the read.

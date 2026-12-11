@@ -62,14 +62,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var site in sites)
         {
-            // Every rule of the record's declaration has run. One that refused the record or any of its members,
-            // constructors or parameters has a problem here, and every problem refuses the contract's exporter
-            // (BuildWithTypes gives no model beside one). The call's errors and a project's signature it reads, a lost
-            // type included, are then that problem seen again, and none is reported: the record is refused either way,
-            // and an error the call still gives once that problem is fixed is reported then.
-            var refused = _problems.Any(problem =>
-                Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, site.Record));
-            if (refused)
+            if (AlreadyReported(site.Record))
                 continue;
 
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
@@ -126,6 +119,18 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    // A call's error is reported unless something already reports the record's cause, and then neither the call's
+    // errors nor a project's signature it reads, a lost type included, are: they are that cause seen again, and an error
+    // the call still gives once it is fixed is reported then. A rule of the builder reports it with a problem on the
+    // record or any of its members, constructors or parameters: every rule of the declaration has run when calls are
+    // bound, and every problem refuses the exporter (BuildWithTypes gives no model beside one). The compiler reports it
+    // with an error in the declaration of a record the contract's source declares, which fails the build as it is.
+    private bool AlreadyReported(INamedTypeSymbol record) =>
+        _problems.Any(problem => Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, record)) ||
+        _values.Compiles(record) && record.DeclaringSyntaxReferences.Any(declaration =>
+            _values.Compilation.GetSemanticModel(declaration.SyntaxTree)
+                .GetDiagnostics(declaration.Span, _cancellationToken).Any(error => error.Severity == DiagnosticSeverity.Error));
 
     // An error on the type name of the generated call means the exporter written with it does not compile, so each is
     // the call's cause, whatever its code, unless the user already has a diagnostic for it at its cause. That is the
