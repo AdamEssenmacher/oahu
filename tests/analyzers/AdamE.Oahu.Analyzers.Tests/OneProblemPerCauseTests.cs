@@ -863,6 +863,12 @@ public sealed partial class OneProblemPerCauseTests
         "Shape.A, which derives from B, and Shape.B, which derives from A, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape { public partial record End : System.IDisposable { public void Dispose() { } public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146", "OAHU030",
         "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public partial record End : Other.Shap { } public partial record End : Shap; }\npublic class Other { public interface Shap { } }", "CS0246", "OAHU030",
+        "Shape.End, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public record End : Shape.End.Inner, IMissing { public record Inner; } }", "CS0146,CS0246", "OAHU030",
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public partial record End : IMissing { public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146,CS0246", "OAHU030",
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
         "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
@@ -944,6 +950,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias; }", "RootAlias")]
     [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias.Inner; }", "RootAlias.Inner")]
     [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias::Inner; }", "RootAlias::Inner")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed partial record End : IDisposable { public void Dispose() { } } public sealed partial record End : RootAlias; }", "RootAlias")]
     public async Task A_nested_type_whose_base_uses_an_unbound_alias_is_the_compiler_s_error_at_the_alias(string source, string baseName)
     {
         var compilation = Compile(source);
