@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import com.adamessenmacher.oahu.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -165,6 +166,39 @@ class MountSavedStateTest {
     @Test
     fun mountKeepsEditsWhenTheParentRefusesThePopulatedStateMap() {
         checkMountUnder({ it !is Map<*, *> || it.isEmpty() }, destinationKey = "detail", expectSavedContent = false)
+    }
+
+    @Test
+    fun populatedMountKeepsItsEditsWhenTheParentRegistryChanges() {
+        val first = SaveableStateRegistry(null) { true }
+        val rejectsPopulatedMaps = SaveableStateRegistry(null) { it !is Map<*, *> || it.isEmpty() }
+        val last = SaveableStateRegistry(null) { true }
+        var parent by mutableStateOf(first)
+        val screen = counter("screen")
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        ui.setContent {
+            CompositionLocalProvider(LocalSaveableStateRegistry provides parent) { OahuMount(id, "detail") }
+        }
+
+        ui.onNodeWithText("screen 0").performClick()
+        ui.onNodeWithText("screen 1").assertExists()
+        ui.runOnIdle {
+            assertTrue(first.performSave().isNotEmpty())
+            parent = rejectsPopulatedMaps
+        }
+        ui.onNodeWithText("screen 1").performClick()
+        ui.onNodeWithText("screen 2").assertExists()
+        ui.runOnIdle {
+            assertTrue(first.performSave().isEmpty())
+            assertTrue(rejectsPopulatedMaps.performSave().isEmpty())
+            parent = last
+        }
+        ui.onNodeWithText("screen 2").assertExists()
+        ui.runOnIdle {
+            assertTrue(rejectsPopulatedMaps.performSave().isEmpty())
+            assertTrue(last.performSave().isNotEmpty())
+            screen.close()
+        }
     }
 
     @Test
