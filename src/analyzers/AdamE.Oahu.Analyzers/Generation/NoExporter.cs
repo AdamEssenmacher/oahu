@@ -59,11 +59,9 @@ internal static class NoExporter
     {
         // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
         var quoted = ImmutableArray.CreateBuilder<string>();
-        foreach (var problem in problems.Take(Quoted))
-        {
-            cancellation.ThrowIfCancellationRequested();
-            quoted.Add(Quote(problem, contract, compilation));
-        }
+        // Only the problems quoted are placed.
+        foreach (var (problem, shown) in problems.Zip(ModelProblem.ShownAll(problems, contract, compilation, cancellation), (problem, shown) => (problem, shown)).Take(Quoted))
+            quoted.Add(Quote(problem, shown));
 
         // Where a type or a namespace takes the exporter's name, code that names the exporter names that instead.
         var taken = problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
@@ -333,9 +331,13 @@ internal static class NoExporter
     // One problem as the error quotes it: the analyzer's diagnostic of it, which is its rule, what it is on, where, and
     // its message, word for word. A problem of something outside the compilation is on the nearest use of it, and its
     // message names what it is of.
-    private static string Quote(ModelProblem problem, INamedTypeSymbol contract, Compilation compilation)
+    private static string Quote(ModelProblem problem, INamedTypeSymbol contract, Compilation compilation) =>
+        Quote(problem, problem.Shown(contract, compilation));
+
+    // One problem as the error quotes it, as it is shown.
+    private static string Quote(ModelProblem problem, (ISymbol On, Location Location, string Message) shown)
     {
-        var (on, location, message) = problem.Shown(contract, compilation);
+        var (on, location, message) = shown;
         return $"{problem.Rule} on {Describe(on)} at {Place(location)}: {message}";
     }
 

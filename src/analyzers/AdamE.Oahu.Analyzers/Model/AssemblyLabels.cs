@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 
@@ -20,6 +21,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed class AssemblyLabels
 {
+    // The names that two or more assemblies of each compilation have, as the use prefix reads them.
+    private static readonly ConditionalWeakTable<Compilation, Dictionary<string, IAssemblySymbol[]>> SharedNames = new();
+
     private readonly Dictionary<INamedTypeSymbol, string> _labels = new(SymbolEqualityComparer.Default);
 
     /// <summary>
@@ -51,20 +55,6 @@ internal sealed class AssemblyLabels
         }
     }
 
-    /// <summary>
-    /// The names a message shows for the contracts and types it names, in the order given: each by its full display
-    /// name, and each of two or more that have one display name followed by its assembly, as this class says. Every
-    /// contract and type the message shows is given, the contract whose problem it is included, so that no two of them
-    /// read alike for want of one left out.
-    /// </summary>
-    /// <param name="own">The compilation's own assembly.</param>
-    /// <param name="symbols">Every contract and type the message shows.</param>
-    internal static ShownName[] Show(IAssemblySymbol own, params INamedTypeSymbol[] symbols)
-    {
-        var labels = new AssemblyLabels(symbols, symbol => symbol.ToDisplayString(), own);
-        return [.. symbols.Select(symbol => new ShownName(labels.Named(symbol.ToDisplayString(), symbol), labels.Has(symbol)))];
-    }
-
     /// <summary>Whether the message names any type with its assembly.</summary>
     internal bool Any => _labels.Count > 0;
 
@@ -77,6 +67,33 @@ internal sealed class AssemblyLabels
     /// </summary>
     internal string Named(string text, INamedTypeSymbol type) =>
         _labels.TryGetValue(type, out var assembly) ? In(text, assembly) : text;
+
+    /// <summary>
+    /// The label of an assembly that a problem placed on a use names, in the compilation the problem is shown in: its
+    /// whole identity where another assembly of the compilation, its own or one it references, has the same name, as two
+    /// versions of one signed assembly do, and its name otherwise. Where another also has the same identity, the
+    /// project's is named as this project's assembly and the other as the referenced assembly. It reads the compilation
+    /// alone, so every contract of it, and the generator's error, label the assembly alike. The shared names are found
+    /// once for each compilation.
+    /// </summary>
+    internal static string Of(IAssemblySymbol assembly, Compilation compilation)
+    {
+        var shared = SharedNames.GetValue(compilation, static compilation => compilation.SourceModule.ReferencedAssemblySymbols
+            .Prepend(compilation.Assembly)
+            .Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
+            .GroupBy(each => each.Name, StringComparer.Ordinal)
+            .Where(alike => alike.Count() > 1)
+            .ToDictionary(alike => alike.Key, alike => alike.ToArray(), StringComparer.Ordinal));
+        if (!shared.TryGetValue(assembly.Name, out var alike))
+            return Quoted(assembly.Name);
+
+        var identity = Identity(assembly.Identity);
+        return !alike.Any(other => !SymbolEqualityComparer.Default.Equals(other, assembly) && other.Identity.Equals(assembly.Identity))
+            ? identity
+            : SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly)
+                ? $"this project's assembly {identity}"
+                : $"the referenced assembly {identity}";
+    }
 
     /// <summary>A text that names something, followed by the label of its assembly, as in <c>R.Next, in Library</c>.</summary>
     internal static string In(string text, string assembly) => $"{text}, in {assembly}";
@@ -142,4 +159,31 @@ internal readonly record struct ShownName(string Name, bool WithAssembly)
     /// assembly, so that the assembly is set off by commas, as in <c>Lib.R, in Contracts, and Lib.R, in Other</c>.
     /// </summary>
     internal string Closed => WithAssembly ? $"{Name}," : Name;
+}
+
+/// <summary>
+/// The messages of one rule's diagnostics that name contracts and types, written together, so that a contract or type
+/// is named alike in every one of them: in full, and followed by its assembly where another of the same display name is
+/// shown by any of them, as <see cref="AssemblyLabels"/> says. A message is added with every contract and type it shows,
+/// the contract whose problem it is included, and written once all are added.
+/// </summary>
+/// <typeparam name="T">What each message is for, such as the symbol its problem is on.</typeparam>
+internal sealed class ShownMessages<T>
+{
+    private readonly List<(T For, INamedTypeSymbol[] Shown, Func<ShownName[], string> Write)> _messages = [];
+
+    /// <summary>Adds a message, written from the names of <paramref name="shown"/>, in that order.</summary>
+    internal void Add(T @for, INamedTypeSymbol[] shown, Func<ShownName[], string> write) => _messages.Add((@for, shown, write));
+
+    /// <summary>Each message added, in order, with the names of every contract and type the messages show.</summary>
+    /// <param name="own">The compilation's own assembly.</param>
+    internal IEnumerable<(T For, string Message)> Written(IAssemblySymbol own)
+    {
+        var labels = new AssemblyLabels(_messages.SelectMany(message => message.Shown), symbol => symbol.ToDisplayString(), own);
+        foreach (var (@for, shown, write) in _messages)
+        {
+            yield return (@for, write([.. shown.Select(symbol =>
+                new ShownName(labels.Named(symbol.ToDisplayString(), symbol), labels.Has(symbol)))]));
+        }
+    }
 }
