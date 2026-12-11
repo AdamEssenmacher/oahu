@@ -23,6 +23,10 @@ internal sealed class Child : IChild, IUnregistered
     public const int TakesToken = 0;
     public const int Fails = 1;
     public const int ReadsThroughCallback = 2;
+    public const int CallsBack = 3;
+
+    /// <summary>What the method of <see cref="CallsBack"/> calls.</summary>
+    public Action? Calling { get; set; }
 
     /// <summary>What the argument reader of <see cref="ReadsThroughCallback"/> calls, as value code.</summary>
     public Action? Reading { get; set; }
@@ -80,6 +84,9 @@ internal sealed class ChildExporter(Child child) : OahuExporter(ContractNativeNa
                     child.Reading?.Invoke();
                     return 0;
                 }, _ => child.ReadMethodRan = true);
+                break;
+            case Child.CallsBack:
+                Call(argument, () => child.Calling?.Invoke());
                 break;
             default:
                 break;
