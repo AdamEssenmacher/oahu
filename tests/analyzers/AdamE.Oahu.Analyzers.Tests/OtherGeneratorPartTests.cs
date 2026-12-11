@@ -210,6 +210,45 @@ public sealed class OtherGeneratorPartTests
             StringComparison.Ordinal);
     }
 
+    // A field of a record the contract only writes is still compared with the exporter when the record it holds has an
+    // input that disallows null on a nullable field: that input matters only where a record is decoded, and the field's
+    // codec is read for its wire definition alone.
+    [Fact]
+    public async Task A_rebound_field_of_a_written_record_whose_type_disallows_null_on_an_input_is_still_reported()
+    {
+        const string source = """
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using Old;
+            namespace Old
+            {
+                public sealed record Detail(Price Price);
+                public sealed record Price(double Amount, [DisallowNull] string? Note);
+            }
+            namespace New
+            {
+                public sealed record Price(int Amount, [DisallowNull] string? Note);
+                public sealed record Detail(Price Price)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new(new Old.Price(value.Price.Amount, value.Price.Note ?? ""));
+                }
+            }
+            namespace App { public sealed record Shape(Detail Value); }
+            """;
+        const string alias = "global using Detail = New.Detail;";
+        var withAlias = await Run([Contract(), source, alias]);
+        Assert.Empty(withAlias.Compiler);
+        Assert.Empty(withAlias.Analyzer);
+        var run = await Run([Contract(), source], new Writes(alias));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains("for App.Shape.Value, but the built contract uses type Price = record {Amount: int, Note: string?}",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("new(0)", 0x00)]
     [InlineData("new(value.Amount)", 0x0E)]

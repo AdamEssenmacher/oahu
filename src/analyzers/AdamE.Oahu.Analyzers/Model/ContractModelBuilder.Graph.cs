@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
+using System.Text;
 using Microsoft.CodeAnalysis;
 
 namespace AdamE.Oahu.Analyzers.Model;
@@ -373,28 +376,100 @@ internal sealed partial class ContractModelBuilder
     // its last, with the number of the steps between them. A record is named by its name alone, as long as no other
     // record the message names has that name: those that share one are each named in full, with their namespaces and
     // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
-    // not named, and so changes no name. Records of one full name, of two assemblies, keep the name alone when no
-    // record of another full name shares it: the full name does not tell them apart either.
+    // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
+    // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
+    // identity, with its version, culture and key, when another of them is of an assembly of that name too. An
+    // assembly's name or culture with any mark but a dot, underscore or hyphen is quoted, as in R, in "Other; R.Missing",
+    // so that a name never reads as another's identity. The field of a step is named before its record's assembly, as
+    // in R.Next, in Library, and then the steps are set apart by semicolons.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
         var last = path[path.Count - 1];
         var whole = path.Count <= 2 * Shown;
         var first = whole ? path : path.Take(Shown).ToList();
+        var records = first.Append(last).SelectMany(step => new[] { step.Part.Owner, step.Holding.Type! })
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToArray();
         var shared = new HashSet<string>(
-            first.Append(last).SelectMany(step => new[] { step.Part.Owner, step.Holding.Type! })
-                .GroupBy(named => named.Name, StringComparer.Ordinal)
+            records.GroupBy(named => named.Name, StringComparer.Ordinal)
                 .Where(named => named.Select(record => record.ToDisplayString()).Distinct(StringComparer.Ordinal).Count() > 1)
                 .Select(named => named.Key),
             StringComparer.Ordinal);
         string Name(INamedTypeSymbol record) => shared.Contains(record.Name) ? record.ToDisplayString() : record.Name;
-        string Step((Part Part, Holding Holding) step) =>
-            $"{Name(step.Part.Owner)}.{step.Holding.Field.Name} holds {Name(step.Holding.Type!)}";
+        var assemblies = new Dictionary<INamedTypeSymbol, string>(SymbolEqualityComparer.Default);
+        foreach (var alike in records.GroupBy(Name, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
+        {
+            // No two match: unquoted names have no comma, identities always do, and quoted names start with a quote.
+            foreach (var record in alike)
+            {
+                assemblies.Add(record, alike.Count(other => other.ContainingAssembly.Name == record.ContainingAssembly.Name) > 1
+                    ? Identity(record.ContainingAssembly.Identity)
+                    : Quoted(record.ContainingAssembly.Name));
+            }
+        }
 
-        // The way's last step holds the record the way is from.
-        var way = string.Join(", ", first.Select(Step));
-        return $"Record {Name(last.Holding.Type!)} holds itself through record fields alone: " +
-            (whole ? way : $"{way}, then {path.Count - Shown - 1} fields more, then {Step(last)}");
+        // A record's assembly is set off by commas, and the comma or full stop after a step closes it.
+        string In(INamedTypeSymbol record) => assemblies.TryGetValue(record, out var assembly) ? $", in {assembly}" : "";
+        string Closed(INamedTypeSymbol record) => assemblies.ContainsKey(record) ? "," : "";
+        string Step((Part Part, Holding Holding) step) =>
+            $"{Name(step.Part.Owner)}.{step.Holding.Field.Name}{In(step.Part.Owner)}{Closed(step.Part.Owner)} holds " +
+            $"{Name(step.Holding.Type!)}{In(step.Holding.Type!)}";
+
+        // The way's last step holds the record the way is from. Its steps are set apart by commas, or by semicolons
+        // when a record of it is named with its assembly, whose commas would otherwise read as the end of a step.
+        var start = last.Holding.Type!;
+        var apart = assemblies.Count > 0 ? "; " : ", ";
+        var way = string.Join(apart, first.Select(Step));
+        return $"Record {Name(start)}{In(start)}{Closed(start)} holds itself through record fields alone: " +
+            (whole ? way : $"{way}{apart}then {path.Count - Shown - 1} fields more{apart}then {Step(last)}");
+
+        // An assembly's identity as the compiler writes it, as in Lib, Version=1.0.0.0, Culture=neutral,
+        // PublicKeyToken=null, with its name and culture each quoted where it needs to be. It is written from the
+        // identity's parts, so that nothing in them is checked again.
+        static string Identity(AssemblyIdentity identity)
+        {
+            // The compiler reads the culture neutral, in any case, as the empty one, from source and metadata alike.
+            var culture = identity.CultureName.Length == 0 ? "neutral" : Quoted(identity.CultureName);
+            var token = identity.PublicKeyToken.IsDefaultOrEmpty
+                ? "null"
+                : string.Concat(identity.PublicKeyToken.Select(part => part.ToString("x2", CultureInfo.InvariantCulture)));
+            return $"{Quoted(identity.Name)}, Version={identity.Version}, Culture={culture}, PublicKeyToken={token}" +
+                (identity.IsRetargetable ? ", Retargetable=Yes" : "") +
+                (identity.ContentType == AssemblyContentType.WindowsRuntime ? ", ContentType=WindowsRuntime" : "");
+        }
+
+        // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, so that no
+        // comma, semicolon or other mark in it reads as the message's own. In the quotes, a quote or backslash is after
+        // a backslash; a line feed, carriage return or tab is \n, \r or \t; and a control (Cc), format (Cf), line or
+        // paragraph separator (Zl, Zp) or lone surrogate (Cs) is \uXXXX, or \UXXXXXXXX past U+FFFF, so that the message
+        // stays one line, in its order, with its own marks. Every other character is written as it is: names that differ
+        // only in characters that look alike or show nothing print alike.
+        static string Quoted(string name)
+        {
+            if (name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'))
+                return name;
+
+            var quoted = new StringBuilder("\"");
+            for (var at = 0; at < name.Length; at++)
+            {
+                var character = name[at];
+                var pair = char.IsSurrogatePair(name, at);
+                var point = pair ? char.ConvertToUtf32(name, at) : character;
+                if (character is '"' or '\\')
+                    quoted.Append('\\').Append(character);
+                else if (character is '\n' or '\r' or '\t')
+                    quoted.Append(character switch { '\n' => "\\n", '\r' => "\\r", _ => "\\t" });
+                else if (CharUnicodeInfo.GetUnicodeCategory(name, at) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Surrogate)
+                    quoted.Append(pair ? "\\U" : "\\u").Append(point.ToString(pair ? "X8" : "X4", CultureInfo.InvariantCulture));
+                else
+                    quoted.Append(name, at, pair ? 2 : 1);
+                if (pair)
+                    at++;
+            }
+
+            return quoted.Append('"').ToString();
+        }
     }
 
     // A record's fields, or one case's.

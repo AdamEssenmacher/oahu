@@ -925,6 +925,115 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.FailFasts);
     }
 
+    // The runtime makes the exception for a task cancelled without one, with a message from its own text, which reads
+    // the UI culture.
+    [Fact]
+    public void A_task_cancelled_without_an_exception_reports_the_runtimes_cancellation_under_a_readable_culture()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var cancelled = Task.FromCanceled(source.Token);
+        screen.ViewModel.RefreshTask = _ => cancelled;
+
+        screen.Exporter.Run(Refresh, NoValue);
+
+        var failure = Assert.IsType<TaskCanceledException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(cancelled, failure.Task);
+        Assert.Equal(source.Token, failure.CancellationToken);
+        Assert.Null(failure.InnerException);
+    }
+
+    [Theory]
+    [InlineData(nameof(FormatException))]
+    [InlineData(nameof(InvalidOperationException))]
+    public void A_task_cancelled_without_an_exception_reports_a_cancellation_under_a_UI_culture_whose_name_throws(
+        string kind)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var reads = new List<Exception>();
+        screen.ViewModel.RefreshTask = _ => Task.FromCanceled(new CancellationToken(canceled: true));
+
+        // Ended when the method returns, so it is observed inside the call, under that culture.
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue), () =>
+        {
+            Exception read = kind == nameof(FormatException)
+                ? new FormatException("The culture's name was read.")
+                : new InvalidOperationException("The culture's name was read.");
+            reads.Add(read);
+            return read;
+        }));
+
+        var failure = Assert.IsType<TaskCanceledException>(Assert.Single(host.Failures.Failures));
+        Assert.Equal("A task was canceled.", failure.Message);
+        Assert.Same(Assert.Single(reads), failure.InnerException);
+
+        // Documented: it carries neither the task nor its token.
+        Assert.Null(failure.Task);
+        Assert.Equal(CancellationToken.None, failure.CancellationToken);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.FailFasts);
+    }
+
+    // The documented limit: a cancellation the culture throws cannot be told from the task's own, and is reported as
+    // it is.
+    [Fact]
+    public void A_cancellation_the_UI_culture_throws_for_a_task_cancelled_without_an_exception_is_reported_as_it_is()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var reads = new List<Exception>();
+        screen.ViewModel.RefreshTask = _ => Task.FromCanceled(new CancellationToken(canceled: true));
+
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue), () =>
+        {
+            var read = new OperationCanceledException("The culture's name was read.");
+            reads.Add(read);
+            return read;
+        }));
+
+        Assert.Same(Assert.Single(reads), Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_task_cancelled_by_its_own_exception_reports_that_exception_under_a_UI_culture_whose_name_throws()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var cancellation = new OperationCanceledException("Refresh was cancelled.");
+        screen.ViewModel.RefreshTask = _ => CancelledBy(cancellation);
+
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue)));
+
+        Assert.Same(cancellation, Assert.Single(host.Failures.Failures));
+
+        static async Task CancelledBy(OperationCanceledException cancellation)
+        {
+            await Task.CompletedTask;
+            throw cancellation;
+        }
+    }
+
+    // After the close the task is not awaited, so the culture is not read and nothing is reported.
+    [Fact]
+    public void A_task_cancelled_without_an_exception_after_the_close_reports_nothing_under_a_UI_culture_whose_name_throws()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            screen.Exporter.Dispose();
+            return Task.FromCanceled(new CancellationToken(canceled: true));
+        };
+
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue),
+            () => new FormatException("The culture's name was read.")));
+
+        AssertNothingWentWrong(host);
+    }
+
     // A task's exceptions when the first is passed over: the search past it builds Task.Exception, which reads the UI
     // culture.
     [Theory]

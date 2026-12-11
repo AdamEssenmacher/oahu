@@ -682,6 +682,22 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A project's constructor that takes __arglist after as many parameters as the record has fields is one the call
+    // could take with one more argument, so its signature is read in the project: a type the project itself cannot
+    // find there is the project's cause, before the constructor is refused for its __arglist. With another count of
+    // parameters the call cannot reach it, the signature is not read, and the constructor is refused.
+    [Theory]
+    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU045 first")]
+    [InlineData("public sealed record Holder(int N) { public Holder(Absent d, __arglist) : this(0) { } }", "OAHU028 first")]
+    public async Task A_broken_project_s_vararg_constructor_is_read_only_where_the_call_could_reach_it(string types, string expected)
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }", Project("Values", types, true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([expected], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     private static readonly Dictionary<string, string> ConversionPaths = new(StringComparer.Ordinal)
     {
         ["a contravariant type argument"] = "public interface IIn<in T> { } public sealed record Item(int N) : IDetail; " +
@@ -772,6 +788,350 @@ public sealed partial class OneProblemPerCauseTests
         var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
         const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
         await TheCallDecides(Compile(Head + alone, values), detail, reads: true, "first");
+    }
+
+    // A record the project declares is built by the same call, and its argument can come of a reference: the call reads
+    // the argument's interfaces as it does a referenced record's. The named argument in the project's own constructor
+    // initializer takes the primary constructor, so the project compiles; the generated call passes its argument by
+    // position. With no other constructor, the call reads only the field, and the exporter is as it is.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_record_the_project_declares_is_called_as_a_referenced_one_is(bool compiled, bool overload)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string entry = "public sealed record Entry(int N) : IDetail;";
+        var values = compiled ? Library("Values", entry, detail) : Project("Values", entry, detail);
+        var holder = overload
+            ? "public sealed record Holder(Entry E)\n{\n    public Holder(System.IDisposable x) : this(E: new Entry(0)) { }\n}\n"
+            : "public sealed record Holder(Entry E);\n";
+        var compilation = Compile(Head + holder + "[OahuContract]\npublic interface IScreen\n{\n    void Save(Holder value);\n}", values);
+
+        await TheCallDecides(compilation, detail, reads: overload, "value");
+        if (overload)
+        {
+            Assert.Equal("The generated call that constructs Holder does not compile here: CS0012: The type 'IDetail' is defined in an " +
+                "assembly that is not referenced. You must add a reference to assembly 'Detail, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null'.",
+                await Message(compilation));
+        }
+    }
+
+    // A record built against an assembly of the contract's assembly's name reads a type the project's source can declare.
+    // Where it does, the call binds to it, and the exporter compiles: the call is bound with the project's source then.
+    [Fact]
+    public async Task A_type_the_contract_s_own_assembly_declares_is_read_from_its_source()
+    {
+        var built = Library("Contracts", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Holder(int N) { public Holder(int n, IDetail? d = null) : this(n) { } }", built);
+        var compilation = Compile(Head + "public interface IDetail { }\n[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Single(run.Files);
+        Assert.Empty(Errors(run.Output));
+    }
+
+    // A constructor internal to a referenced assembly is one the call can take where the assembly lets the contract's
+    // assembly see it, by its public key too. The key is the project's whether its options or its source give it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_constructor_visible_to_the_contract_s_signed_assembly_is_read(bool keyInSource)
+    {
+        var key = typeof(Assert).Assembly.GetName().GetPublicKey()!;
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values",
+            $"[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts, PublicKey={Convert.ToHexString(key)}\")]\n" +
+            "public sealed record Entry(int N) : IDetail; " +
+            "public sealed record Holder(Entry N) { internal Holder(System.IDisposable value) : this(new Entry(0)) { } }", detail);
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)
+            .WithStrongNameProvider(new DesktopStrongNameProvider());
+        var source = Head;
+        if (keyInSource)
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"oahu-{Guid.NewGuid():N}.snk");
+            await File.WriteAllBytesAsync(file, key, TestContext.Current.CancellationToken);
+            source = Head + $"[assembly: System.Reflection.AssemblyKeyFile(@\"{file}\")]\n[assembly: System.Reflection.AssemblyDelaySign(true)]\n";
+        }
+        else
+        {
+            options = options.WithPublicSign(true).WithCryptoPublicKey([.. key]);
+        }
+
+        var compilation = CSharpCompilation.Create("Contracts",
+            [CSharpSyntaxTree.ParseText(source + "[OahuContract] public interface IScreen { void Save(Holder value); }", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            [.. ValueDeclarationTests.References, values], options);
+
+        try
+        {
+            Assert.Equal(key, compilation.Assembly.Identity.PublicKey);
+            await TheCallDecides(compilation, detail, reads: true, "value");
+        }
+        finally
+        {
+            if (keyInSource)
+                File.Delete(source.Split('"')[1]);
+        }
+    }
+
+    // CS7068 for a record the project declares is of an argument's type: what that type's assembly was built against
+    // declared the type. The record's own assembly is the contract's, which was built against nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_project_without_an_argument_s_interface_is_named_for_a_record_the_project_declares(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = compiled ? Library("Values", "public sealed record Entry(int N) : IDetail;", built)
+            : Project("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "The generated call that constructs Holder does not compile here: CS7068: Reference to type 'IDetail' claims it is " +
+            "defined in this assembly, but it is not defined in source or any added modules. What a referenced assembly was " +
+            "built against declared the type, and what the contract's project has in its place does not. Use a version of " +
+            "that which declares the type, or a version of the referenced assembly that does not need it.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record the project declares was built against nothing, and the compiler's words for CS7068 do not say which type
+    // its call could not find: each record whose call cannot bind is a cause. Two records whose calls lost types of two
+    // dependencies are two, and fixing one dependency leaves the other.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_two_projects_have_lost_is_a_cause_for_each_declared_record(bool compiled)
+    {
+        const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = Declared(compiled, "ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
+        var b = Declared(compiled, "ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
+        var complete = Generated.Run(Compile(Head + contract, a, b, builtA, builtB));
+        var both = Compile(Head + contract, a, b, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"));
+        var one = Compile(Head + contract, a, b, builtA, Project("DetailB", "public interface IOther { }"));
+
+        Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(one));
+        Assert.Empty(Generated.Run(both).Files);
+    }
+
+    // Two declared records whose calls fail for one lost type are a cause each: each names a call that fails, and one
+    // version of the dependency fixes both. Whatever the records reach the lost type through, and whatever else their
+    // calls pass, the record is the cause.
+    [Theory]
+    [InlineData("one assembly's two types", true)]
+    [InlineData("one assembly's two types", false)]
+    [InlineData("one base of the project's two types", true)]
+    [InlineData("one base of the project's two types", false)]
+    [InlineData("one interface of a third assembly", true)]
+    [InlineData("one interface of a third assembly", false)]
+    [InlineData("one type, and a healthy enum of another assembly", true)]
+    [InlineData("one type, and a healthy enum of another assembly", false)]
+    [InlineData("one type, and a type of a lost interface passed as itself", true)]
+    [InlineData("one type, and a type of a lost interface passed as itself", false)]
+    public async Task A_type_one_dependency_lost_is_a_cause_for_each_declared_record(string what, bool compiled)
+    {
+        var built = Library("Detail", "public interface IDetail { } public interface IExtra { }");
+        var lost = Project("Detail", "public interface IOther { }");
+        var (contract, references) = what switch
+        {
+            "one assembly's two types" => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public enum Note { A }\n" +
+                "public sealed record Keeper(Other E, int N, Note M) { public Keeper(System.IDisposable x, int n, Note m) : this(E: new Other(0), N: n, M: m) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail; public sealed record Other(int N) : IDetail;", built) }),
+            "one base of the project's two types" => (
+                "public sealed record InnerA(int N) : BaseS(N); public sealed record InnerB(int N) : BaseS(N);\n" +
+                "public sealed record Holder(InnerA E) { public Holder(System.IDisposable x) : this(E: new InnerA(0)) { } }\n" +
+                "public sealed record Keeper(InnerB E) { public Keeper(System.IDisposable x) : this(E: new InnerB(0)) { } }",
+                new[] { Declared(compiled, "Shared", "public record BaseS(int N) : IDetail;", built) }),
+            "one interface of a third assembly" => ThroughSharedInterface(compiled, built),
+            "one type, and a healthy enum of another assembly" => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public sealed record Keeper(Entry E, Flag F) { public Keeper(System.IDisposable x, Flag f) : this(E: new Entry(0), F: f) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail;", built), Library("Flags", "public enum Flag { A }") }),
+            _ => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public sealed record Keeper(Entry E, ExtraEntry X) { public Keeper(System.IDisposable x, ExtraEntry e) : this(E: new Entry(0), X: e) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail; public sealed record ExtraEntry(int N) : IExtra;", built) }),
+        };
+        var compilation = Compile(Head + contract + "\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            [.. references, lost]);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+    }
+
+    private static (string, MetadataReference[]) ThroughSharedInterface(bool compiled, MetadataReference built)
+    {
+        var shared = Declared(compiled, "Shared", "public interface IShared : IDetail { }", built);
+        return (
+            "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }",
+            [Declared(compiled, "ValuesA", "public sealed record EntryA(int N) : IShared;", shared, built),
+                Declared(compiled, "ValuesB", "public sealed record EntryB(int N) : IShared;", shared, built), shared]);
+    }
+
+    // Two declared records on bases of two dependencies' types, both lost: a cause each, and restoring one dependency
+    // leaves the other's. A record that derives from another is refused once its types can be read, but not before.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_lost_through_a_declared_type_s_base_is_a_cause_for_each_record(bool compiled)
+    {
+        const string contract = "public sealed record InnerA(int N) : BaseA(N); public sealed record InnerB(int N) : BaseB(N);\n" +
+            "public sealed record Holder(InnerA E) { public Holder(System.IDisposable x) : this(E: new InnerA(0)) { } }\n" +
+            "public sealed record Keeper(InnerB E) { public Keeper(System.IDisposable x) : this(E: new InnerB(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = Declared(compiled, "ValuesA", "public record BaseA(int N) : N.IDetail;", builtA);
+        var b = Declared(compiled, "ValuesB", "public record BaseB(int N) : N.IDetail;", builtB);
+        var lostB = Project("DetailB", "public interface IOther { }");
+        var both = Compile(Head + contract, a, b, Project("DetailA", "public interface IOther { }"), lostB);
+
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(Compile(Head + contract, a, b, builtA, lostB)));
+    }
+
+    // A record whose call reaches a lost type of one dependency, and another record whose call reaches that one and a
+    // lost type of another: a cause each, one per record, and restoring the second dependency leaves both.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_reaching_another_record_s_lost_type_and_more_is_its_own_cause(bool compiled)
+    {
+        const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryA E, EntryB F) { public Keeper(System.IDisposable x, EntryB f) : this(E: new EntryA(0), F: f) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace B { public interface IDetail { } }");
+        var values = Declared(compiled, "Values",
+            "public sealed record EntryA(int N) : A.IDetail; public sealed record EntryB(int N) : B.IDetail;", builtA, builtB);
+        var lostA = Project("DetailA", "public interface IOther { }");
+
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(Compile(Head + contract, values, lostA, Project("DetailB", "public interface IOther { }"))));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(Compile(Head + contract, values, lostA, builtB)));
+    }
+
+    // One assembly's two types, each with an interface of another dependency, both lost: two records, two causes.
+    // Restoring one dependency leaves the other's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Two_types_one_assembly_lost_from_two_dependencies_are_two_causes(bool compiled)
+    {
+        const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace B { public interface IDetail { } }");
+        var values = Declared(compiled, "Values",
+            "public sealed record EntryA(int N) : A.IDetail; public sealed record EntryB(int N) : B.IDetail;", builtA, builtB);
+        var lostA = Project("DetailA", "public interface IOther { }");
+        var lostB = Project("DetailB", "public interface IOther { }");
+        var both = Compile(Head + contract, values, lostA, lostB);
+
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(Compile(Head + contract, values, builtA, lostB)));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(Compile(Head + contract, values, lostA, builtB)));
+    }
+
+    // One record whose call reaches two lost types is one cause, though the compiler gives the call an error in other
+    // words for each: the message has the first of them, by place in the generated file and then by the compiler's
+    // words, and restoring that type shows the next. Of two dependencies, or of one.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_record_reaching_two_lost_types_is_one_cause(bool compiled, bool twoDependencies)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }" + (twoDependencies ? "" : " namespace B { public interface IExtra { } }"));
+        var builtB = Library("DetailB", "namespace B { public interface IExtra { } }");
+        var values = twoDependencies
+            ? Declared(compiled, "Values", "public sealed record Entry(int N) : B.IExtra, A.IDetail;", builtA, builtB)
+            : Declared(compiled, "Values", "public sealed record Entry(int N) : B.IExtra, A.IDetail;", builtA);
+        var both = twoDependencies
+            ? Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"))
+            : Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"));
+        var complete = twoDependencies ? Generated.Run(Compile(Head + contract, values, builtA, builtB)) : Generated.Run(Compile(Head + contract, values, builtA));
+        var said = both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees)).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(error => error.Id == "CS7068").Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Distinct().Count();
+
+        Assert.Equal(2, said);
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(both));
+        Assert.Contains("CS7068: Reference to type 'IDetail' claims", await Message(both), StringComparison.Ordinal);
+        var next = twoDependencies
+            ? Compile(Head + contract, values, builtA, Project("DetailB", "public interface IOther { }"))
+            : Compile(Head + contract, values, Project("DetailA", "namespace A { public interface IDetail { } }"));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(next));
+        Assert.Contains("CS7068: Reference to type 'IExtra' claims", await Message(next), StringComparison.Ordinal);
+    }
+
+    // A type with an interface that expands without end, each base a new constructed type, beside a lost interface:
+    // the cause is the record's, read from no walk of the types, and the analysis completes.
+    [Theory(Timeout = 30_000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_expanding_generic_interface_beside_a_lost_one_is_one_cause(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Declared(compiled, "Values", "public interface IBridge<T> { } public interface IGrow<T> : IBridge<IGrow<IGrow<T>>> { }\n" +
+            "public sealed record Entry(int N) : IDetail, IGrow<int>;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+    }
+
+    private static MetadataReference Declared(bool compiled, string name, string types, params MetadataReference[] more) =>
+        compiled ? Library(name, types, more) : Project(name, types, more);
+
+    // A global using alias of an extern alias's name: the generated file declares the extern alias in the contract's
+    // namespace, where the global alias is not, and the call is bound as the file has it.
+    [Theory]
+    [InlineData("the issue's shape", true)]
+    [InlineData("an object parameter", false)]
+    public async Task A_global_alias_of_an_extern_alias_s_name_leaves_the_call_as_it_is(string what, bool reads)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", ThroughInterfaces.Single(row => row.What == what).Types, detail).WithAliases(["Models"]);
+        var compilation = CSharpCompilation.Create("Contracts",
+            [
+                CSharpSyntaxTree.ParseText("global using Models = System.Text;", ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken),
+                CSharpSyntaxTree.ParseText(Head + "namespace App { extern alias Models; [OahuContract] public interface IScreen { void Save(Models::Holder value); } }",
+                    ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken),
+            ],
+            [.. ValueDeclarationTests.References, values],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        await TheCallDecides(compilation, detail, reads, "value");
     }
 
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;

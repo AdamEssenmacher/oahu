@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -67,13 +68,22 @@ internal static class ExporterEmitter
     public static string HintName(ContractModel model) => ClassName(model) + ".g.cs";
 
     /// <summary>The generated file.</summary>
-    public static string Emit(ContractModel model) => Emit(model, Provenance.Of(model));
+    public static string Emit(ContractModel model) => Emit(model, Provenance.Of(model), CodecUsage.Components);
 
     /// <summary>
     /// The generated file, with the constants that record the generator's view of the compilation given apart from the
     /// model: the analyzer writes the exporter of a contract as built with what the exporter in the build recorded.
     /// </summary>
-    internal static string Emit(ContractModel model, Provenance provenance)
+    internal static string Emit(ContractModel model, Provenance provenance) => Emit(model, provenance, CodecUsage.Components);
+
+    internal static string Emit(ContractModel model, Func<IEnumerable<NamedTypeModel>, Dictionary<string, int>> findComponents) =>
+        Emit(model, Provenance.Of(model), findComponents);
+
+    // The components of the graph of the types the exporter reads are found when the first reader keeps fields aside,
+    // once, so an exporter with no such reader, such as one that only sends, does not walk the graph for them, and
+    // one that reads does not walk the types it only sends.
+    private static string Emit(
+        ContractModel model, Provenance provenance, Func<IEnumerable<NamedTypeModel>, Dictionary<string, int>> findComponents)
     {
         var values = new ValueCode(model.Types);
         var code = new Code();
@@ -165,7 +175,7 @@ internal static class ExporterEmitter
         OpenStream(code, values, model);
         code.Line();
         CallMember(code, values, model);
-        Codecs(code, values, model);
+        Codecs(code, values, findComponents, model);
 
         code.Close();
         if (inNamespace)
@@ -190,8 +200,8 @@ internal static class ExporterEmitter
     // Bind the same reader that goes into the exporter. Its direct field codecs need only their read signatures:
     // each nested record is checked separately at its own first use. In particular, both the reader expressions
     // and the storage used for wide or inline values come from the normal emission path.
-    internal static string ConstructorReader(ContractModel model, string helper, NamedTypeModel owner,
-        IReadOnlyCollection<NamedTypeModel> fieldTypes)
+    internal static string ConstructorReader(ContractModel model, Lazy<Dictionary<string, int>> components, string helper,
+        NamedTypeModel owner, IReadOnlyCollection<NamedTypeModel> fieldTypes)
     {
         var code = new Code();
         code.Line(WarningsOff);
@@ -217,9 +227,9 @@ internal static class ExporterEmitter
 
         var values = new ValueCode(fieldTypes);
         if (owner.Kind == NamedKind.Union)
-            UnionReader(code, values, owner);
+            UnionReader(code, values, components, owner);
         else
-            RecordReader(code, values, owner);
+            RecordReader(code, values, components, owner);
         code.Close();
         if (model.Namespace.Length > 0)
             code.Close();
@@ -325,10 +335,15 @@ internal static class ExporterEmitter
     // reaches, in the model's order. A type the contract only sends has no reader, and one it only receives no writer.
     // They are in a class of their own inside the exporter, so their names, which are the contract's, are apart from
     // the exporter's own.
-    private static void Codecs(Code code, ValueCode values, ContractModel model)
+    private static void Codecs(Code code, ValueCode values,
+        Func<IEnumerable<NamedTypeModel>, Dictionary<string, int>> findComponents, ContractModel model)
     {
         var written = CodecUsage.Reached(CodecUsage.Roots(model, reading: false), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
         var read = CodecUsage.Reached(CodecUsage.Roots(model, reading: true), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        // Only a type that is read has a reader, and every type a read type holds is read too, so each read type's
+        // component among the read types is its component in the contract's graph. A type only sent is not walked.
+        var components = new Lazy<Dictionary<string, int>>(
+            () => findComponents(model.Types.Where(type => read.Contains(type.Name))), System.Threading.LazyThreadSafetyMode.None);
 
         if (written.Count == 0 && read.Count == 0)
             return;
@@ -367,10 +382,10 @@ internal static class ExporterEmitter
                 switch (type.Kind)
                 {
                     case NamedKind.Record:
-                        RecordReader(code, values, type);
+                        RecordReader(code, values, components, type);
                         break;
                     case NamedKind.Union:
-                        UnionReader(code, values, type);
+                        UnionReader(code, values, components, type);
                         break;
                     default:
                         EnumReader(code, type);
@@ -399,10 +414,10 @@ internal static class ExporterEmitter
         code.Close();
     }
 
-    private static void RecordReader(Code code, ValueCode values, NamedTypeModel record)
+    private static void RecordReader(Code code, ValueCode values, Lazy<Dictionary<string, int>> components, NamedTypeModel record)
     {
         var type = record.QualifiedName;
-        var storage = FieldStorage(code, values, record.Name, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
+        var storage = FieldStorage(code, values, components, record.Name, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
         var method = ValueCode.ReaderName(record.Name);
         code.Line($"public static {type} {method}(ref {ValueCode.Reader} reader)");
         code.Open();
@@ -488,13 +503,13 @@ internal static class ExporterEmitter
         code.Close();
     }
 
-    private static void UnionReader(Code code, ValueCode values, NamedTypeModel union)
+    private static void UnionReader(Code code, ValueCode values, Lazy<Dictionary<string, int>> components, NamedTypeModel union)
     {
         var storage = new string?[union.Cases.Length];
         for (var index = 0; index < union.Cases.Length; index++)
         {
             var @case = union.Cases[index];
-            storage[index] = FieldStorage(code, values, union.Name, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
+            storage[index] = FieldStorage(code, values, components, union.Name, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
         }
 
         code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union.Name)}(ref {ValueCode.Reader} reader)");
@@ -594,8 +609,8 @@ internal static class ExporterEmitter
     // is the record, or the union of a case: the type whose reader the input can enter again while it reads these
     // fields.
     private static string? FieldStorage(
-        Code code, ValueCode values, string owner, string name, string type, EquatableArray<FieldModel> fields,
-        bool inlineResult = false)
+        Code code, ValueCode values, Lazy<Dictionary<string, int>> components, string owner, string name, string type,
+        EquatableArray<FieldModel> fields, bool inlineResult = false)
     {
         bool InlineRecord(ValueTypeModel field) =>
             field.Kind == ValueKind.Named && values.Named(field) is { Kind: NamedKind.Record, IsValueType: true };
@@ -613,9 +628,11 @@ internal static class ExporterEmitter
         // level the input nests. Its fields wait in a call-local box, which keeps that stack use bounded and the codec
         // stateless. Any other owner's fields wait in this method's own frame, which is on the stack once at most
         // and is gone before the caller reads its next field. That frame is never inlined into a caller's, which
-        // may be one the input repeats.
-        var reentered = CodecUsage.Reached(
-            fields.Select(field => field.Type), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal).Contains(owner);
+        // may be one the input repeats. A field reaches the owner exactly when it names a type of the owner's
+        // component of the contract's graph.
+        var component = components.Value[owner];
+        var reentered = fields.Any(field =>
+            CodecUsage.NamedItem(field.Type) is { } held && components.Value.TryGetValue(held, out var heldComponent) && heldComponent == component);
 
         // Name the tuple slots by position, so a field's name cannot conflict with another slot or a member of
         // ValueTuple. The one-field case needs no tuple.

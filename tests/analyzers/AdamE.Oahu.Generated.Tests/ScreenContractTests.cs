@@ -89,17 +89,70 @@ public sealed class ScreenContractTests
         Assert.Equal(1, presentations);
         Assert.Same(current.Sink, controller.Content);
         Assert.Equal(new byte[] { 1, (byte)'B' }, controller.Content.Messages[1].Bytes);
-
-        screen.Dispose();
         model.Source.Set(new Item("C"));
         loop.RunPosted();
+        Assert.Equal(3, controller.Content.Messages.Count);
+        Assert.Equal(new byte[] { 1, (byte)'C' }, controller.Content.Messages[2].Bytes);
+
+        screen.Dispose();
+        model.Source.Set(new Item("D"));
+        loop.RunPosted();
         Assert.Same(controller.Content, Assert.Single(closed));
-        Assert.Equal(2, controller.Content.Messages.Count);
+        Assert.Equal(3, controller.Content.Messages.Count);
         loop.Finish();
     }
 
     [Fact]
-    public void Unmounting_a_second_registered_screen_removes_its_ID_before_close_and_keeps_the_container_live()
+    public void A_registered_exporter_a_stale_provider_rejects_and_its_resource_stay_with_the_caller()
+    {
+        using var loop = new OahuTestLoop();
+        var log = new List<string>();
+        var exporter = OahuExporter.Create<IItemViewModel>(new LoggedViewModel(() => log.Add("exporter")));
+        var owned = new Cleanup(() => log.Add("owned"));
+        var stale = new Provider(ProviderHash ^ (1UL << 63));
+
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, _ => log.Add("close"), owned));
+        Assert.Equal(0, stale.Creations);
+        Assert.Empty(log);
+
+        // The rejected exporter never subscribed, so the empty log shows only that nothing was closed and `owned` was not
+        // disposed. The ObjectDisposedException after it is what shows the caller's own disposal took effect.
+        exporter.Dispose();
+        Assert.Empty(log);
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned));
+        Assert.Empty(log);
+        loop.Finish();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_matching_retry_passes_a_registered_exporter_and_its_resource_to_the_owner_for_one_ordered_close(bool throughOwner)
+    {
+        using var loop = new OahuTestLoop();
+        var log = new List<string>();
+        var exporter = OahuExporter.Create<IItemViewModel>(new LoggedViewModel(() => log.Add("exporter")));
+        var owned = new Cleanup(() => log.Add("owned"));
+        Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateOwnedScreen(new Provider(ProviderHash ^ (1UL << 63)), _ => log.Add("stale"), owned));
+
+        var screen = exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned);
+        Assert.Empty(log);
+
+        if (throughOwner)
+            screen.Dispose();
+        else
+            exporter.Dispose();
+        Assert.Equal(["close", "exporter", "owned"], log);
+
+        screen.Dispose();
+        exporter.Dispose();
+        Assert.Equal(["close", "exporter", "owned"], log);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void Disposing_a_second_screens_mount_removes_its_ID_before_close_and_keeps_the_container_live()
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
@@ -108,22 +161,24 @@ public sealed class ScreenContractTests
         var controller = containerScreen.CreateContainer(handle => new Controller(handle), _ => { });
 
         var second = OahuExporter.Create<IItemViewModel>(model);
-        var registry = new Dictionary<Guid, RecordingSink>();
+        var registry = new Dictionary<long, RecordingSink>();
         var provider = new Provider(ProviderHash);
         var closed = new List<RecordingSink>();
-        var removed = new List<Guid>();
+        var removed = new List<long>();
         void Close(RecordingSink handle)
         {
             Assert.Empty(registry);
             closed.Add(handle);
         }
-        Guid Register(RecordingSink handle)
+        // The registry never issues an ID again, even after a removal.
+        var lastId = 0L;
+        long Register(RecordingSink handle)
         {
-            var key = Guid.NewGuid();
+            var key = ++lastId;
             registry.Add(key, handle);
             return key;
         }
-        void Unregister(Guid key)
+        void Unregister(long key)
         {
             removed.Add(key);
             Assert.True(registry.Remove(key));
@@ -136,17 +191,22 @@ public sealed class ScreenContractTests
         Assert.Empty(closed);
 
         var screen = second.CreateOwnedScreen(provider, Close);
-        var id = screen.RegisterMount(Register, Unregister);
-        var view = registry[id];
+        var mount = screen.RegisterMount(Register, Unregister);
+        Assert.Equal(OahuMountState.Open, mount.State);
+        var view = registry[mount.Id];
         Assert.Same(provider.Sink, view);
         Assert.NotSame(controller.Content, view);
         model.Source.Set(new Item("B"));
         loop.RunPosted();
         Assert.Equal(new byte[] { 1, (byte)'B' }, view.Messages[1].Bytes);
 
+        // The mount closes the screen as its owner does, and either can be disposed again.
+        mount.Dispose();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        mount.Dispose();
         screen.Dispose();
-        screen.Dispose();
-        Assert.Equal(id, Assert.Single(removed));
+        second.Dispose();
+        Assert.Equal(mount.Id, Assert.Single(removed));
         Assert.Same(view, Assert.Single(closed));
         model.Source.Set(new Item("C"));
         loop.RunPosted();
@@ -274,6 +334,33 @@ public sealed class ScreenContractTests
     private sealed class BrokenlyRegistered : App.Broken.IThrowingRegistrationViewModel, App.Broken.INullRegistrationViewModel;
 
     private sealed record Controller(RecordingSink Content);
+
+    private sealed class Cleanup(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    private sealed class LoggedViewModel(Action stopped) : IItemViewModel
+    {
+        public IOahuState<Item> Item { get; } = new LoggedState(new StateSource<Item>(new Item("A")), stopped);
+        public IOahuState<ItemRow> Row { get; } = new StateSource<ItemRow>(new ItemRow("B"));
+    }
+
+    // A state whose subscription says when it ends, which is when the exporter is disposed.
+    private sealed class LoggedState(IOahuState<Item> source, Action stopped) : IOahuState<Item>
+    {
+        public Item Current => source.Current;
+
+        public IDisposable Subscribe(IObserver<Item> observer)
+        {
+            var subscription = source.Subscribe(observer);
+            return new Cleanup(() =>
+            {
+                stopped();
+                subscription.Dispose();
+            });
+        }
+    }
 
     private sealed class ViewModel : IItemViewModel, App.Outer.IEmptyViewModel
     {

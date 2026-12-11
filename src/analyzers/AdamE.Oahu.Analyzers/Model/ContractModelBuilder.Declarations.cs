@@ -399,6 +399,15 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        // An input that disallows null on a field whose wire type has ?, where generated code builds the record. A row's
+        // Key with ? is OAHU037 alone. [DisallowNull] on the property is on its setter, which generated code never calls.
+        foreach (var input in taken.Where(input => input.RefKind == RefKind.None && NullableWire(input.Type) &&
+            HasDisallowNull(input.GetAttributes()) && !(input.Name == "Key" && HoldsRowKey(record))))
+        {
+            DisallowedNull(input, input.Type, $"Parameter {record.Name}.{input.Name}",
+                $"generated code would build {record.Name} with a null {input.Name}", union ?? record);
+        }
+
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
             Problem(ContractRules.OnePrimaryConstructor, input,
@@ -407,35 +416,50 @@ internal sealed partial class ContractModelBuilder
                 "generated code passes it as it is.");
         }
 
-        // A linked module can expose fields only as constructor parameters. Other referenced signatures
-        // matter only if the exporter constructs this record or this case of its union.
-        if (!record.IsAbstract && !_values.Compiles(record))
+        // A linked module can expose fields only as constructor parameters, and its signatures are read here. Any other
+        // record's call binds the constructors that could take it, and reading another can need a type the contract's
+        // project cannot read: an argument's interface, say, of a field type from a reference. That holds for a record
+        // the project declares as well as a referenced one. With no constructor but the one that takes the fields, and
+        // the parameterless one a struct has, the call reads only the fields, which the rules read.
+        if (!record.IsAbstract && _values.Declares(record) && !_values.Compiles(record))
         {
-            if (_values.Declares(record))
+            foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
             {
-                foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
+                foreach (var input in constructor.Parameters)
                 {
-                    foreach (var input in constructor.Parameters)
-                    {
-                        foreach (var unfound in UnfoundIn(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input));
-                    }
+                    foreach (var unfound in UnfoundIn(input.Type))
+                        _unfound.Add(new Unfound(unfound, input, input));
                 }
             }
-            // The call that builds a referenced record binds the constructors that could take it, and reading another
-            // can need a type the contract's project cannot read. With none but the one that takes the fields, and the
-            // parameterless one a struct has, the call reads only the fields, which the rules read.
-            else if (record.InstanceConstructors.Any(constructor =>
-                !MatchesFieldParameters(constructor, positional) &&
-                !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
-                _values.IsAccessibleToGeneratedCode(constructor, _contract)))
-            {
-                _referencedRecords.Add((union ?? record, record, positional));
-            }
+        }
+        else if (!record.IsAbstract && record.InstanceConstructors.Any(constructor => !MatchesFieldParameters(constructor, positional) &&
+            !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
+            _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+        {
+            _calledRecords.Add((union ?? record, record, positional));
+        }
+
+        // No constructor of a record, a union or a case takes a variable argument list, whether or not anything calls it.
+        // Generated code builds a value through its constructors, a case's can pass __arglist on to its union's from its
+        // parameter list or from a constructor of its own, and not every .NET runtime can make that call. Of a record the
+        // compilation does not declare, the ones a compiled assembly shows. One so refused is unknown to the checks
+        // below: its priority is not read, and a record with no parameter list is not also said to have no constructor
+        // without parameters where every constructor it declares is refused, as the compiler writes that one for a
+        // record that declares none.
+        var refused = record.InstanceConstructors.Where(constructor =>
+            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))).ToArray();
+        foreach (var constructor in refused)
+        {
+            Problem(ContractRules.OnePrimaryConstructor, constructor,
+                $"{record.Name} has the constructor {constructor.ToDisplayString()}, which takes a variable argument list. " +
+                "No constructor of a contract record takes __arglist: generated code builds the record through its " +
+                "constructors, and not every .NET runtime can call one that does.");
         }
 
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)) &&
+            !(positional.IsEmpty && refused.Length > 0 && _values.Declares(record) && record.InstanceConstructors.All(constructor =>
+                constructor.IsImplicitlyDeclared || refused.Contains(constructor, SymbolEqualityComparer.Default))))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -444,7 +468,7 @@ internal sealed partial class ContractModelBuilder
                     $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
         }
 
-        CheckPriorities(record, union, constructor => MatchesFieldParameters(constructor, positional));
+        CheckPriorities(record, union, constructor => !constructor.IsVararg && MatchesFieldParameters(constructor, positional));
 
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
@@ -530,7 +554,7 @@ internal sealed partial class ContractModelBuilder
 
         var intended = takers.OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None)).First();
         var top = ContractValues.Priority(intended);
-        foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
+        foreach (var other in callable.Where(constructor => !constructor.IsVararg && ContractValues.Priority(constructor) > top &&
             !SymbolEqualityComparer.Default.Equals(constructor, intended)))
         {
             var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other).ToString(CultureInfo.InvariantCulture)})]";
@@ -677,6 +701,12 @@ internal sealed partial class ContractModelBuilder
 
             var arguments = declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault()?
                 .ArgumentList.Arguments;
+            // A call that passes __arglist binds to a constructor of the union that takes one, which is refused on that
+            // constructor: what the call passes it is not read.
+            if (arguments?.Any(argument => argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
+                literal.IsKind(SyntaxKind.ArgListExpression)) == true)
+                continue;
+
             // Each argument goes to the parameter its name says, or else to the one at its position, which is how C# binds
             // it: a positional argument after a named one out of its place does not compile. Each is the case's own
             // parameter of that name, so the order the case writes them in does not matter. The names are checked against
