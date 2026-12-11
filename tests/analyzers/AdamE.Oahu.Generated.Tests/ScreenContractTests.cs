@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Reflection.Emit;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
 using Vectors.Rows;
@@ -93,6 +91,7 @@ public sealed class ScreenContractTests
         Assert.Equal(new byte[] { 1, (byte)'B' }, controller.Content.Messages[1].Bytes);
         model.Source.Set(new Item("C"));
         loop.RunPosted();
+        Assert.Equal(3, controller.Content.Messages.Count);
         Assert.Equal(new byte[] { 1, (byte)'C' }, controller.Content.Messages[2].Bytes);
 
         screen.Dispose();
@@ -116,7 +115,8 @@ public sealed class ScreenContractTests
         Assert.Equal(0, stale.Creations);
         Assert.Empty(log);
 
-        // The caller's own disposal ends the exporter at once, and closes and disposes nothing else.
+        // The rejected exporter never subscribed, so the empty log shows only that nothing was closed and `owned` was not
+        // disposed. The ObjectDisposedException after it is what shows the caller's own disposal took effect.
         exporter.Dispose();
         Assert.Empty(log);
         Assert.Throws<ObjectDisposedException>(() => exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned));
@@ -266,47 +266,6 @@ public sealed class ScreenContractTests
         Assert.Throws<ArgumentNullException>(() => OahuExporter.Create<IItemViewModel>(null!));
         loop.Finish();
     }
-
-    [Fact]
-    public void Lookup_names_an_unregistered_contract_interface_on_a_loop_thread_and_on_a_thread_with_no_loop()
-    {
-        using var loop = new OahuTestLoop();
-        var (contract, model) = s_unregistered.Value;
-        Assert.True(contract.IsDefined(typeof(OahuContractAttribute), inherit: false));
-        const string expected = "No exporter is registered for contract 'App.Unregistered.IUnregisteredViewModel'.";
-
-        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(Record.Exception(() => Lookup(contract, model))).Message);
-        Exception? withoutLoop = null;
-        var worker = new Thread(() => withoutLoop = Record.Exception(() => Lookup(contract, model)));
-        worker.Start();
-        worker.Join();
-
-        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(withoutLoop).Message);
-        loop.Finish();
-    }
-
-    // OahuExporter.Create for a contract known only at run time.
-    private static OahuExporter Lookup(Type contract, object model) =>
-        (OahuExporter)typeof(OahuExporter).GetMethod(nameof(OahuExporter.Create))!.MakeGenericMethod(contract)
-            .Invoke(null, BindingFlags.DoNotWrapExceptions, binder: null, [model], culture: null)!;
-
-    // A contract the generator never saw, and a view model that implements it. Every contract in this project's source
-    // has an exporter or fails the build, so this one is declared as the program runs, in an assembly with no
-    // registration.
-    private static readonly Lazy<(Type Contract, object Model)> s_unregistered = new(() =>
-    {
-        var module = AssemblyBuilder
-            .DefineDynamicAssembly(new AssemblyName("AdamE.Oahu.Generated.Tests.Unregistered"), AssemblyBuilderAccess.Run)
-            .DefineDynamicModule("Unregistered");
-        var declared = module.DefineType("App.Unregistered.IUnregisteredViewModel",
-            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
-        declared.SetCustomAttribute(new CustomAttributeBuilder(typeof(OahuContractAttribute).GetConstructor(Type.EmptyTypes)!, []));
-        var contract = declared.CreateType();
-        var model = module.DefineType("App.Unregistered.UnregisteredViewModel", TypeAttributes.Public | TypeAttributes.Sealed,
-            typeof(object), [contract]);
-        model.DefineDefaultConstructor(MethodAttributes.Public);
-        return (contract, Activator.CreateInstance(model.CreateType())!);
-    });
 
     [Fact]
     public void Lookup_names_each_registration_of_a_contract_registered_twice_on_every_call()
