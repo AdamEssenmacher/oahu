@@ -965,7 +965,7 @@ public sealed class ValueDeclarationTests
 
     // The issue's scenario as written: a record taken only by a method keeps its exporter, with the message of the
     // record's own declaration left to the compiler. A stream that then writes the record makes it a problem, and the
-    // message names that stream.
+    // message says that a stream that writes the record would fault.
     [Fact]
     public async Task A_record_only_a_method_takes_keeps_its_exporter_with_an_input_that_accepts_null()
     {
