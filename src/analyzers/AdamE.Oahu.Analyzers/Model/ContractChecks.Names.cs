@@ -96,4 +96,123 @@ internal static partial class ContractChecks
 
         return findings.ToImmutable();
     }
+
+    /// <summary>A contract, as the cross-contract check reads it.</summary>
+    /// <param name="Key">
+    /// What orders the contracts, ordinal: the C# builder's is the contract's full name, and the contract set's its
+    /// assembly's name and full name. Contracts of one key are taken in the order given.
+    /// </param>
+    /// <param name="NativeName">The contract's native name.</param>
+    /// <param name="Types">The types the contract uses, each an index in the types given beside it, in the order reached.</param>
+    internal sealed record AcrossContract(string Key, string NativeName, ImmutableArray<int> Types);
+
+    /// <summary>A type a contract uses, as the cross-contract check reads it.</summary>
+    /// <param name="Name">The type's name alone.</param>
+    /// <param name="Key">What orders the types of one name, ordinal: the type's name in full.</param>
+    internal sealed record AcrossType(string Name, string Key);
+
+    /// <summary>What a <see cref="AcrossFinding"/> says is wrong.</summary>
+    internal enum AcrossProblem
+    {
+        /// <summary>The contract's native name is another contract's.</summary>
+        SameNativeName,
+
+        /// <summary>A type the contract uses has another contract's native name.</summary>
+        OthersNativeName,
+
+        /// <summary>A type the contract uses has the name of another type another contract uses.</summary>
+        OthersTypeName,
+    }
+
+    /// <summary>A rule of OAHU043 a contract breaks with the others.</summary>
+    /// <param name="Problem">What is wrong.</param>
+    /// <param name="Contract">The contract, as its index in the contracts given.</param>
+    /// <param name="Use">For a type, its index in the contract's <see cref="AcrossContract.Types"/>.</param>
+    /// <param name="OtherContract">The other contract named: the first of the rest, in order.</param>
+    /// <param name="OtherType">For a type's name, the other type named, as its index in the types given.</param>
+    /// <param name="Count">
+    /// How many others there are: the contracts of the native name, the contract itself left out; the contracts of a
+    /// type's native name; or the types of the name the contract does not use.
+    /// </param>
+    internal sealed record AcrossFinding(
+        AcrossProblem Problem, int Contract, int Use = Nothing, int OtherContract = Nothing, int OtherType = Nothing, int Count = 0);
+
+    /// <summary>
+    /// OAHU043: no two contracts have one native name, no type a contract uses has another contract's native name, and
+    /// no two types that two contracts use have one name unless they are one type, compared ignoring letter case and
+    /// underscores. A type with its own contract's native name is OAHU022 there, and that use is compared with nothing
+    /// here, on either side. The findings are by contract, in order of their keys: its native name first, then each type
+    /// in its order, another contract's native name before another type's name. Each names the first other contract,
+    /// or type, in order, and counts the rest: the types of a name are ordered by their keys, then by the key of the
+    /// first contract that uses them.
+    /// </summary>
+    /// <param name="contracts">The contracts, in any order: the findings do not depend on it when no two keys are equal.</param>
+    /// <param name="types">The types the contracts use, each once.</param>
+    internal static ImmutableArray<AcrossFinding> NativeNames(IReadOnlyList<AcrossContract> contracts, IReadOnlyList<AcrossType> types)
+    {
+        var findings = ImmutableArray.CreateBuilder<AcrossFinding>();
+        var ordered = Enumerable.Range(0, contracts.Count).OrderBy(contract => contracts[contract].Key, StringComparer.Ordinal).ToArray();
+        var natives = ContractNames.Group(ordered, contract => contracts[contract].NativeName)
+            .SelectMany(group => group.Select(contract => (group.Key, Contract: contract)))
+            .ToLookup(each => each.Key, each => each.Contract, StringComparer.Ordinal);
+
+        // The types of each name, each once with the first contract that uses it, in order of the types' keys and then of
+        // that contract's. Grouped and ordered once here, so that each use only skips the types of its own contract. A
+        // type with its own contract's native name is not compared through that contract, but is through any other.
+        bool OwnNative(int contract, int type) => ContractNames.SameKey(types[type].Name, contracts[contract].NativeName);
+        var used = ordered
+            .SelectMany(contract => contracts[contract].Types.Where(type => !OwnNative(contract, type)).Select(type => (Type: type, User: contract)))
+            .GroupBy(use => use.Type)
+            .Select(uses => (Type: uses.Key, uses.First().User));
+        var named = ContractNames.Group(used, use => types[use.Type].Name)
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderBy(use => types[use.Type].Key, StringComparer.Ordinal)
+                    .ThenBy(use => contracts[use.User].Key, StringComparer.Ordinal).ToArray(),
+                StringComparer.Ordinal);
+
+        foreach (var contract in ordered)
+        {
+            var ownKey = ContractNames.Key(contracts[contract].NativeName);
+            var sameNative = ownKey is null ? [] : natives[ownKey];
+            var sameCount = sameNative.Count() - 1;
+            if (sameCount > 0)
+            {
+                findings.Add(new AcrossFinding(AcrossProblem.SameNativeName, contract,
+                    OtherContract: sameNative.First(other => other != contract), Count: sameCount));
+            }
+
+            var uses = contracts[contract].Types;
+            var mine = new HashSet<int>(uses);
+            var mineOfName = ContractNames.Group(mine, type => types[type].Name)
+                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+            for (var use = 0; use < uses.Length; use++)
+            {
+                // A type with the contract's own native name is OAHU022, of the contract alone. Every clash it has with
+                // another contract's native name or types follows from that one and the contracts' own clash.
+                var type = uses[use];
+                if (ContractNames.Key(types[type].Name) is not { } key || key == ownKey)
+                    continue;
+
+                var ofNative = natives[key];
+                var namedAsCount = ofNative.Count();
+                if (namedAsCount > 0)
+                {
+                    findings.Add(new AcrossFinding(AcrossProblem.OthersNativeName, contract, use,
+                        OtherContract: ofNative.First(other => other != contract), Count: namedAsCount));
+                }
+
+                var ofName = named[key];
+                var othersCount = ofName.Length - mineOfName[key];
+                if (othersCount > 0)
+                {
+                    var first = ofName.First(other => !mine.Contains(other.Type));
+                    findings.Add(new AcrossFinding(AcrossProblem.OthersTypeName, contract, use,
+                        OtherContract: first.User, OtherType: first.Type, Count: othersCount));
+                }
+            }
+        }
+
+        return findings.ToImmutable();
+    }
 }
