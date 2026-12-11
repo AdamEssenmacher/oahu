@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * One connection per screen, constructed on the UI thread. The host owns the port for the
  * screen's lifetime. The weak edge back to it breaks the reference cycle across the runtimes.
  */
-internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
+@OahuGeneratedApi
+public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val owner = Thread.currentThread()
     private val port = WeakReference(host)
     // A native preview has no managed host to keep the exporter alive.
@@ -25,14 +26,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private var applying = false
     @Volatile private var closed = false
 
-    val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
+    internal val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
 
     init {
         host.connect(this)
     }
 
     /** One callback per occurrence, including consecutive equal events. */
-    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
+    public fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
         openSubscription(stream, read, { it }, requiresReplay = false) { value, _ -> apply(value) }
     }
 
@@ -43,7 +44,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * A stream with [requiresReplay] must receive a message during the port's subscribe, or the
      * connection faults.
      */
-    fun <T, A> openSubscription(
+    public fun <T, A> openSubscription(
         stream: Int,
         read: (OahuReader) -> T,
         accept: (T) -> A,
@@ -100,7 +101,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         throw failure
     }
 
-    fun unsubscribe(stream: Int) {
+    internal fun unsubscribe(stream: Int) {
         checkOwner()
         if (isClosed) {
             // A faulted screen stops calling the port, but its collectors still end here.
@@ -131,7 +132,8 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
     }
 
-    fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
+    /** Each proposal is a member call. Proposals are ignored once this subscription of [stream] ends. */
+    public fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
         val subscription = checkNotNull(subscriptions[stream]) {
             if (stream in subscriptions) pendingDetach(stream) else "Stream $stream has no subscription to bind an edit to."
@@ -140,7 +142,8 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
     }
 
-    fun call(member: Int, write: (OahuWriter) -> Unit = {}) =
+    /** Runs [member] with the argument bytes [write] produces. Ignored once the screen closes. */
+    public fun call(member: Int, write: (OahuWriter) -> Unit = {}): Unit =
         callWhile(member, { !isClosed }, write)
 
     private fun callWhile(member: Int, isActive: () -> Boolean, write: (OahuWriter) -> Unit) {

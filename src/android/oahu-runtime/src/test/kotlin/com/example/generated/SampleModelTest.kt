@@ -1,0 +1,56 @@
+@file:OptIn(OahuGeneratedApi::class)
+
+package com.example.generated
+
+import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuPreviewPort
+import com.adamessenmacher.oahu.runtime.OahuReader
+import com.adamessenmacher.oahu.runtime.OahuWriter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Drives a model from another package over the preview port, as a generated typed preview does. */
+class SampleModelTest {
+    @Test
+    fun aModelOutsideTheRuntimeUsesStateEditableEventsKeyedListAndMethods() {
+        val port = OahuPreviewPort()
+        var count = 1
+        port.setState(0) { it.writeInt(count) }
+        port.setState(1) { it.writeString("Draft") }
+        port.onEdit(0, 1, OahuReader::readString, OahuWriter::writeString) { it.trim() }
+        port.setList(3, listOf(Task("a", "First")), { it.key }, TaskCodec::read, TaskCodec::write)
+        port.onMethod(1) { reader ->
+            val prefix = reader.readString()
+            return@onMethod {
+                count++
+                port.setState(0) { it.writeInt(count) }
+                port.setState(1) { it.writeString(prefix + "Draft") }
+                port.publish(2) { it.writeString("Renamed") }
+            }
+        }
+
+        val model = SampleModel(port)
+        assertEquals(1, model.count)
+        assertEquals("Draft", model.title)
+        assertEquals(listOf("a"), model.tasks.map { it.key })
+
+        model.title = "  Revised  "
+        assertEquals("Revised", model.title)
+
+        model.rename("New ")
+        assertEquals(2, model.count)
+        assertEquals("New Draft", model.title)
+        assertEquals("Renamed", runBlocking { model.saved.first() })
+
+        port.setList(3, listOf(Task("a", "First"), Task("b", "Second")), { it.key }, TaskCodec::read, TaskCodec::write)
+        assertEquals(listOf("First", "Second"), model.tasks.map { it.title })
+
+        model._close()
+        assertEquals(0, port.liveSubscriptions)
+        assertNull(port.reportedFault)
+        assertEquals(listOf(0, 1), port.calls.map { it.member })
+    }
+}

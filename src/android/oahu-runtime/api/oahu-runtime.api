@@ -1,0 +1,219 @@
+public abstract interface class com/adamessenmacher/oahu/abi/OahuPort {
+	public abstract fun connect (Lcom/adamessenmacher/oahu/abi/OahuSink;)V
+	public abstract fun reportFault (Ljava/lang/String;)V
+	public abstract fun run (ILjava/nio/ByteBuffer;)V
+	public abstract fun subscribe (I)V
+	public abstract fun unsubscribe (I)V
+}
+
+public abstract interface class com/adamessenmacher/oahu/abi/OahuSink {
+	public abstract fun receive (ILjava/nio/ByteBuffer;)V
+}
+
+public abstract interface class com/adamessenmacher/oahu/runtime/ListOp {
+}
+
+public final class com/adamessenmacher/oahu/runtime/ListOp$Clear : com/adamessenmacher/oahu/runtime/ListOp {
+	public static final field INSTANCE Lcom/adamessenmacher/oahu/runtime/ListOp$Clear;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/ListOp$Insert : com/adamessenmacher/oahu/runtime/ListOp {
+	public fun <init> (ILjava/lang/Object;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun copy (ILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Insert;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/ListOp$Insert;ILjava/lang/Object;ILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Insert;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIndex ()I
+	public final fun getItem ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/ListOp$Move : com/adamessenmacher/oahu/runtime/ListOp {
+	public fun <init> (II)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun copy (II)Lcom/adamessenmacher/oahu/runtime/ListOp$Move;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/ListOp$Move;IIILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Move;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrom ()I
+	public final fun getTo ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/ListOp$Remove : com/adamessenmacher/oahu/runtime/ListOp {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/adamessenmacher/oahu/runtime/ListOp$Remove;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/ListOp$Remove;IILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Remove;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIndex ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/ListOp$Replace : com/adamessenmacher/oahu/runtime/ListOp {
+	public fun <init> (ILjava/lang/Object;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun copy (ILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Replace;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/ListOp$Replace;ILjava/lang/Object;ILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/ListOp$Replace;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIndex ()I
+	public final fun getItem ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuCodecMisuse : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuColor {
+	public fun <init> (IIII)V
+	public synthetic fun <init> (IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (IIII)Lcom/adamessenmacher/oahu/runtime/OahuColor;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/OahuColor;IIIIILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/OahuColor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlpha ()I
+	public final fun getBlue ()I
+	public final fun getGreen ()I
+	public final fun getRed ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuConnection : com/adamessenmacher/oahu/abi/OahuSink, java/lang/AutoCloseable {
+	public fun <init> (Lcom/adamessenmacher/oahu/abi/OahuPort;)V
+	public final fun bindEdit (IILkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function1;
+	public final fun call (ILkotlin/jvm/functions/Function1;)V
+	public static synthetic fun call$default (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public fun close ()V
+	public final fun openSubscription (ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun openSubscription$default (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public fun receive (ILjava/nio/ByteBuffer;)V
+	public final fun subscribe (ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuEncodingException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuEventsKt {
+	public static final fun subscribeEvents (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;)Lkotlinx/coroutines/flow/Flow;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuFormatException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun getOffset ()I
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public abstract interface annotation class com/adamessenmacher/oahu/runtime/OahuGeneratedApi : java/lang/annotation/Annotation {
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuKeyedListKt {
+	public static final fun subscribeKeyedList (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/flow/StateFlow;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort : com/adamessenmacher/oahu/abi/OahuPort {
+	public fun <init> ()V
+	public fun connect (Lcom/adamessenmacher/oahu/abi/OahuSink;)V
+	public final fun getCalls ()Ljava/util/List;
+	public final fun getLiveSubscriptions ()I
+	public final fun getReportedFailures ()Ljava/util/List;
+	public final fun getReportedFault ()Ljava/lang/String;
+	public final fun onEdit (IILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun onEdit$default (Lcom/adamessenmacher/oahu/runtime/OahuPreviewPort;IILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun onMethod (ILkotlin/jvm/functions/Function1;)V
+	public final fun publish (ILkotlin/jvm/functions/Function1;)V
+	public fun reportFault (Ljava/lang/String;)V
+	public fun run (ILjava/nio/ByteBuffer;)V
+	public final fun setList (ILjava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
+	public final fun setState (ILkotlin/jvm/functions/Function1;)V
+	public fun subscribe (I)V
+	public fun unsubscribe (I)V
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort$Call {
+	public fun <init> (ILjava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (ILjava/util/List;)Lcom/adamessenmacher/oahu/runtime/OahuPreviewPort$Call;
+	public static synthetic fun copy$default (Lcom/adamessenmacher/oahu/runtime/OahuPreviewPort$Call;ILjava/util/List;ILjava/lang/Object;)Lcom/adamessenmacher/oahu/runtime/OahuPreviewPort$Call;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArguments ()Ljava/util/List;
+	public final fun getMember ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuReader {
+	public final fun getDepth ()I
+	public final fun getInput ()Ljava/nio/ByteBuffer;
+	public final fun getOpenCallbacks ()I
+	public final fun getRemaining ()I
+	public final fun nested (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public final fun readBool ()Z
+	public final fun readBounded-4PLdz1A (JLjava/lang/String;)I
+	public final fun readCallback (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public final fun readColor ()Lcom/adamessenmacher/oahu/runtime/OahuColor;
+	public final fun readDouble ()D
+	public final fun readDurationTicks ()J
+	public final fun readFlag (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun readIndex (I)I
+	public final fun readInstant ()Ljava/time/Instant;
+	public final fun readInt ()I
+	public final fun readItem (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public final fun readList (Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+	public final fun readLong ()J
+	public final fun readNullable (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public final fun readSequenceCount (Z)I
+	public final fun readString ()Ljava/lang/String;
+	public final fun setDepth (I)V
+	public final fun setOpenCallbacks (I)V
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuReaderKt {
+	public static final field MAX_NESTING_DEPTH I
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuWriter {
+	public final fun composite (Lkotlin/jvm/functions/Function0;)V
+	public final fun getDepth ()I
+	public final fun getFailure ()Ljava/lang/Throwable;
+	public final fun getOpenComposites ()I
+	public final fun getOutput ()Ljava/io/ByteArrayOutputStream;
+	public final fun getReadingAccessor ()Z
+	public final fun nested (Lkotlin/jvm/functions/Function0;)V
+	public final fun readAccessor (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public final fun setDepth (I)V
+	public final fun setFailure (Ljava/lang/Throwable;)V
+	public final fun setOpenComposites (I)V
+	public final fun setReadingAccessor (Z)V
+	public final fun writeBool (Z)V
+	public final fun writeColor (Lcom/adamessenmacher/oahu/runtime/OahuColor;)V
+	public final fun writeCount (I)V
+	public final fun writeDouble (D)V
+	public final fun writeDurationTicks (J)V
+	public final fun writeIndex (II)V
+	public final fun writeInstant (Ljava/time/Instant;)V
+	public final fun writeInt (I)V
+	public final fun writeItem (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)V
+	public final fun writeList (Ljava/util/List;Lkotlin/jvm/functions/Function2;)V
+	public final fun writeLong (J)V
+	public final fun writeNullable (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)V
+	public final fun writeString (Ljava/lang/String;)V
+	public final fun writing (Lkotlin/jvm/functions/Function0;)V
+}
+
