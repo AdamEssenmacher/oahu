@@ -36,16 +36,20 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
             return null;
 
         var suffix = "/" + typeof(ExporterGenerator).FullName + "/" + Hint;
-        // A project that compiles the generator's output folder again has the previous run's inventory too, with its Compile
-        // item's options, which this run's shares. The compiler adds generated files after the project's: of several
-        // inventories, the last is this run's. One inventory that is a Compile item is a saved one with none from this run,
-        // as where the analyzer runs without the generator: discovery did not run. Paths are compared with either
-        // separator, as a host may give each tree its own.
-        var inventories = compilation.SyntaxTrees.Where(tree => tree.FilePath.Replace('\\', '/').EndsWith(suffix, StringComparison.Ordinal)).ToList();
-        if (inventories.Count == 1 && GeneratorInputs.IsCompileItem(inventories[0], options))
-            return null;
+        // A project that compiles a generator output folder again has a previous run's inventory as a Compile item. This
+        // run's inventory is not one, unless a saved copy shares its path and so its options; the compiler adds
+        // generated files after the project's, so it is then the last at that path. A Compile item alone at its path is a
+        // saved copy with none from this run beside it, as where the analyzer runs without the generator. Paths are
+        // compared with either separator, as the analyzer config compares them.
+        var inventories = compilation.SyntaxTrees.Where(tree => PathOf(tree).EndsWith(suffix, StringComparison.Ordinal)).ToList();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tree in Enumerable.Reverse(inventories))
         {
+            var path = PathOf(tree);
+            var last = seen.Add(path);
+            if (GeneratorInputs.IsCompileItem(tree, options) && !(last && inventories.Count(other => PathOf(other) == path) > 1))
+                continue;
+
             var lines = tree.GetText(cancellation).Lines;
             if (lines.Count < 2 || lines[0].ToString() != Header || !lines[1].ToString().StartsWith("// ", StringComparison.Ordinal))
                 continue;
@@ -67,6 +71,8 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         var (before, values) = exporterSignature.InputsFor(inputSnapshot);
         return before.Assembly.GetTypeByMetadataName(name) is not { } prior || values is null || !values.IsContract(prior);
     }
+
+    private static string PathOf(SyntaxTree tree) => tree.FilePath.Replace('\\', '/');
 
     private static bool Enabled(AnalyzerConfigOptionsProvider options) =>
         options.GlobalOptions.TryGetValue(Option, out var value) && bool.TryParse(value, out var enabled) && enabled;

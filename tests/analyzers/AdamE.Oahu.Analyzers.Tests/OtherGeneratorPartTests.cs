@@ -4553,6 +4553,55 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // A project that targets two frameworks, each with its own generated-files folder, and compiles both folders again has
+    // two saved inventories at different paths, each a Compile item alone at its path. Without Oahu's generator neither
+    // is this run's, so nothing is read.
+    [Fact]
+    public async Task Saved_inventories_at_two_paths_without_one_from_this_run_are_not_read()
+    {
+        var (compilation, _) = await WithSavedInventories(["namespace App;"]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
+    // The same two saved inventories, which list the contract, with Oahu's generator run: this run's inventory, at its own
+    // path or at one of theirs, is the one read, and it does not list the contract another generator writes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Of_saved_inventories_at_two_paths_this_runs_is_read(bool atSavedPath)
+    {
+        var (compilation, saved) = await WithSavedInventories([Contract("IOahuState<int> Value { get; }")]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(fresh, saved);
+        if (atSavedPath)
+            output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(saved[1].FilePath));
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
+    // A compilation with the inventory of a build of these sources saved under two framework folders, as Compile items.
+    private static async Task<(Compilation Compilation, SyntaxTree[] Saved)> WithSavedInventories(string[] sources)
+    {
+        var before = await RunWithDiscovery(sources, null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        SyntaxTree[] saved = [.. new[] { "net8.0", "net9.0" }.Select(framework => CSharpSyntaxTree.ParseText(
+            inventory.GetText(TestContext.Current.CancellationToken), (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
+            $"Generated/{framework}/" + inventory.FilePath.Replace('\\', '/'), TestContext.Current.CancellationToken))];
+        return (compilation.AddSyntaxTrees(saved), saved);
+    }
+
     // An analyzer run without Oahu's generator, as a host that runs analyzers alone, over a project that compiles the
     // generator's output folder again: the only inventory is the previous build's, a Compile item. Discovery did not
     // run, so nothing is compared, as with no inventory at all.
