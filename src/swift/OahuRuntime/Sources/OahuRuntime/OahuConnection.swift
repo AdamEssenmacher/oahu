@@ -189,12 +189,17 @@ public final class OahuConnection: NSObject, OahuSink {
         applyPending()
     }
 
-    /// Runs `apply` as the connection runs a message's apply, for a value a typed opener holds until the model
-    /// registers. A message that arrives while it runs is decoded at once and applied after it returns, in arrival
-    /// order. Called during another apply, it runs at once, inside that one, ahead of the messages queued behind it,
-    /// which arrived later. After a fault it does nothing.
-    func runAsApply(_ apply: StreamApply) {
-        guard !faultLine.isFaulted else { return }
+    /// Runs `apply` for `stream` as the connection runs a message's apply, for a value a typed opener holds until the
+    /// model registers. A message that arrives while it runs is decoded at once and applied after it returns, in
+    /// arrival order. Called during another apply, it runs at once, inside that one, ahead of the messages queued
+    /// behind it, which arrived later.
+    ///
+    /// It does nothing once the stream has begun to end, as an apply waiting in the queue is then skipped: during its
+    /// unsubscribe, after it, and once the screen has closed or the connection has faulted. The stream's handler may
+    /// not have been finished yet, as while the port detaches it. A stream number names one opening here, because a
+    /// stream cannot be opened again until its handler has been finished.
+    func runAsApply(_ stream: Int32, _ apply: StreamApply) {
+        guard !isClosed, registrations[stream]?.isLive == true else { return }
         guard !applying else { return apply() }
         applying = true
         apply()

@@ -178,6 +178,22 @@ struct StateTests {
         #expect(log.faults.isEmpty)
     }
 
+    /// The port registers the change while it detaches the stream, before the stream's finishing step has run, and,
+    /// when `closes`, after closing the screen from inside that unsubscribe.
+    @Test(arguments: [false, true])
+    func aChangeRegisteredWhileTheStreamIsDetachedGetsNoHeldValue(_ closes: Bool) {
+        let opened = connection.openIntState(1)
+        port.sendInt(1, 1)
+        var writes: [Int32] = []
+        port.onUnsubscribe = { [connection] _ in
+            if closes { connection.close() }
+            opened.onChange { writes.append($0) }
+        }
+        connection.unsubscribe(1)
+        #expect(writes.isEmpty)
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func aChangeIsNotHeldOnceTheStreamEnds() {
         let opened = connection.openIntState(1)
         port.sendInt(1, 8)
