@@ -71,8 +71,9 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
     /// partial registration if this throws.
     /// </param>
     /// <param name="unregister">
-    /// Removes the returned ID on the UI thread before the native screen closes. It can run inside the native call
-    /// that requests the close.
+    /// Removes the returned ID from the registry on the UI thread before the native screen closes. It can run inside
+    /// the native call that requests the close. It is called once: remove the entry even if this then throws, or the ID
+    /// keeps resolving.
     /// </param>
     /// <returns>The mount, whose <see cref="OahuMount.Id"/> the app's native view hierarchy uses to find this screen.</returns>
     /// <remarks>
@@ -80,12 +81,13 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
     /// unmount and dispose it then: disposing either, or the exporter, requests the same close. After registration
     /// returns a valid ID, teardown attempts removal once, even if close or shutdown prevents handoff to the caller.
     /// A registration error requests close and reaches the caller. An ID that is not positive is refused the same
-    /// way, and is not removed. Removal errors join the other teardown failures. Once registration has returned, the
-    /// ID resolves until close is requested: a close requested inside a native call removes it at once, on the UI
-    /// thread inside the request, and the rest of teardown waits for a later UI pass. A removal error there does not
-    /// reach the caller; it is reported first with the other teardown failures when the close runs. A close requested
-    /// during registration removes the ID when the close runs. Deferred close follows the rules of
-    /// <see cref="Dispose"/>.
+    /// way, and is not removed. Removal errors join the other teardown failures. Once registration has returned,
+    /// <paramref name="unregister"/> is called when close is requested: inside a native call it runs at once, on the UI
+    /// thread inside the request, and the rest of teardown waits for a later UI pass. A close requested during
+    /// registration calls it when the close runs. The ID stops resolving once it has removed the registry entry. If it
+    /// throws, the error does not reach the caller: it is reported first with the other teardown failures when the
+    /// close runs, and <paramref name="unregister"/> is not called again, so an entry it left in place still
+    /// resolves. Deferred close follows the rules of <see cref="Dispose"/>.
     /// </remarks>
     /// <exception cref="ArgumentNullException">Either callback is null.</exception>
     /// <exception cref="ObjectDisposedException">The screen is closing or closed, even if the loop has also ended.</exception>
@@ -160,7 +162,7 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
     /// When teardown begins, the exporter stops sending messages to this screen. It unsubscribes streams
     /// and cancels the token after the native close callback returns.
     /// Call on the UI thread. Inside a native call the request waits for a later UI pass, except that a mount's
-    /// registration is removed at once, as <see cref="RegisterMount"/> describes. A close already posted
+    /// unregister callback runs at once, as <see cref="RegisterMount"/> describes. A close already posted
     /// can finish after the loop ends. If shutdown leaves no dispatcher pass to run it, the host must call Dispose
     /// again on the UI thread after the loop ends and native calls return. Cleanup failures are reported together to the
     /// loop's failure sink after all steps have been attempted. A broken seam rule follows the loop's fault path.
@@ -200,12 +202,13 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
             Close();
     }
 
-    // A mount's ID stops resolving when its close is requested, so no native view newly finds a screen that is closing.
-    // This runs inside the native call that requested the close and counts as part of it: a close the removal requests
+    // A mount's unregister callback runs when its close is requested, so that once it has removed the registry entry no
+    // native view newly finds a screen that is closing. It runs once: if it throws, its failure waits for the close's
+    // report and the callback is not called again, so an entry it left in place still resolves. This runs inside the native call that requested the close and counts as part of it: a close the removal requests
     // waits, as any requested in that call does, and so does work the dispatcher reaches. The close is marked requested
     // and the removal taken first, so a removal that disposes the mount, requests the close again or reads the state
-    // finds Closing and starts nothing. Registration still in progress has no removal yet: the close removes the ID
-    // once the registry has issued it.
+    // finds Closing and starts nothing. Registration still in progress has no removal yet: the close calls it once the
+    // registry has issued the ID.
     private void ReleaseAtRequest()
     {
         if (!_releaseAtRequest || _releasePresentation is not { } release)

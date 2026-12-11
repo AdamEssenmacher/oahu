@@ -528,9 +528,9 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// <para>
     /// After <see cref="CreateOwnedScreen{TScreen}"/> succeeds, this requests the same ordered teardown as
-    /// disposing the returned owner. A request inside a native call waits for a later UI pass, except that a mount is
-    /// removed at once. The usual rules for native calls still apply until exporter teardown begins, after native
-    /// close returns. Cleanup failures reach the failure sink together after teardown. The owner also handles a
+    /// disposing the returned owner. A request inside a native call waits for a later UI pass, except that a mount's
+    /// unregister callback runs at once. The usual rules for native calls still apply until exporter teardown begins,
+    /// after native close returns. Cleanup failures reach the failure sink together after teardown. The owner also handles a
     /// repeated request after shutdown if a deferred close still needs to run.
     /// </para>
     /// <para>
