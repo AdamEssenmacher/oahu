@@ -44,8 +44,9 @@ report_logs() {
     run_adb 3 logcat -b crash -d >&2 || true
 }
 
-deadline=$((SECONDS + 60))
-startup_deadline=$((SECONDS + 5))
+# The runner's own tests shorten the wait.
+timeout=${SMOKE_TIMEOUT_SECONDS:-60}
+deadline=$((SECONDS + timeout))
 
 poll_adb() {
     local remaining=$((deadline - SECONDS))
@@ -58,7 +59,6 @@ saw_process=
 while (( SECONDS < deadline )); do
     # Check the process before reading the log, so a result logged just before it exits still counts.
     # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
-    process_check_started=$SECONDS
     process=$(poll_adb shell "pidof $package || echo gone") || process=
     if [[ -n $process && $process != gone ]]; then
         saw_process=1
@@ -78,16 +78,17 @@ while (( SECONDS < deadline )); do
         echo 'Oahu JNI smoke passed.'
         exit 0
     fi
-    # A process check started during the grace period can miss an activity that starts during the log read.
-    if [[ $process == gone ]] && { [[ -n $saw_process ]] || (( process_check_started >= startup_deadline )); }; then
+    # Android 9 starts the app process asynchronously, so "gone" before the process is first seen
+    # can mean a slow start. Only a process that was seen and then disappears ends the run early.
+    if [[ $process == gone && -n $saw_process ]]; then
         # A fatal bridge error can end the process before either entry appears.
-        echo 'The smoke process is missing and did not log PASS or FAIL.' >&2
+        echo 'The smoke process exited without logging PASS or FAIL.' >&2
         report_logs
         exit 1
     fi
     sleep 1
 done
 
-echo 'The smoke activity did not log PASS within 60 seconds.' >&2
+echo "The smoke activity did not log PASS within $timeout seconds." >&2
 report_logs
 exit 1
