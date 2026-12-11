@@ -24,7 +24,9 @@ internal sealed partial class ContractModelBuilder
     /// contracts have one native name, no type a contract uses has another contract's native name, and no two types
     /// that two contracts use have one name unless they are one type. The model reads one contract, so no contract's
     /// own problems have these: what reads the contracts of a compilation asks here, with each contract and the types
-    /// <see cref="BuildWithTypes"/> gave for it. Each problem is given with the contract whose it is.
+    /// <see cref="BuildWithTypes"/> gave for it. Each problem is given with the contract whose it is. Two types a problem
+    /// names that read alike, of one full name in two assemblies, are each named with its assembly, as
+    /// <see cref="AssemblyLabels"/> says.
     /// </summary>
     internal static IEnumerable<(INamedTypeSymbol Contract, ModelProblem Problem)> NativeNameClashes(
         IEnumerable<(INamedTypeSymbol Contract, ImmutableArray<TypeUse> Types)> contracts)
@@ -91,14 +93,17 @@ internal sealed partial class ContractModelBuilder
                 var namedAsCount = ofNative.Count();
                 if (namedAsCount > 0)
                 {
+                    // A type of a referenced assembly can have a contract's full name: each is then named with its assembly.
                     var first = ofNative.First(other => !Is(other.Contract, contract));
+                    var labels = new AssemblyLabels([type, first.Contract], each => each.ToDisplayString());
+                    var shown = labels.Named(first.Name, first.Contract);
                     yield return (contract, new ModelProblem(
                         ContractRules.NativeNames,
                         use,
-                        $"Contract {name} uses the type {type.ToDisplayString()}, whose name is the native name of " +
+                        $"Contract {name} uses the type {labels.Named(type.ToDisplayString(), type)}, whose name is the native name of " +
                         (namedAsCount == 1
-                            ? $"contract {first.Name}"
-                            : $"contract {first.Name} and {Count(namedAsCount - 1, "other contract")}") +
+                            ? $"contract {shown}"
+                            : $"contract {shown}{(labels.Has(first.Contract) ? "," : "")} and {Count(namedAsCount - 1, "other contract")}") +
                         ", compared ignoring letter case and underscores. Every contract's native model and the types the " +
                         "contracts use are in one generated module: rename the type or the interface.",
                         []));
@@ -112,11 +117,12 @@ internal sealed partial class ContractModelBuilder
                 if (othersCount > 0)
                 {
                     var first = ofName.First(other => !mine.Contains(other.Type));
+                    var labels = new AssemblyLabels([type, first.Type], each => each.ToDisplayString());
                     yield return (contract, new ModelProblem(
                         ContractRules.NativeNames,
                         use,
-                        $"Contract {name} uses the type {type.ToDisplayString()}, and contract {first.Contract} uses the " +
-                        $"type {first.Display}" +
+                        $"Contract {name} uses the type {labels.Named(type.ToDisplayString(), type)}, and contract " +
+                        $"{first.Contract} uses the type {labels.Named(first.Display, first.Type)}" +
                         (othersCount == 1 ? "" : $", and contracts use {Count(othersCount - 1, "other type")} of that name") +
                         ", whose names are equal compared ignoring letter case and underscores. Native code names a type by " +
                         "its name alone, and every contract's types are in one generated module: rename one.",
