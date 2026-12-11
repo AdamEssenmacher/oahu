@@ -615,12 +615,12 @@ public sealed class ScreenOwnershipTests
         var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("close"));
         void CheckClaim()
         {
-            Assert.Throws<InvalidOperationException>(() => screen.RegisterMount(_ => 0, _ => { }));
+            Assert.Throws<InvalidOperationException>(() => screen.RegisterMount(_ => 1, _ => { }));
             Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object(), _ => { }));
         }
 
         if (mountFirst)
-            Assert.Equal(71, screen.RegisterMount(_ => { CheckClaim(); return 71; }, id => log.Add($"remove {id}")));
+            Assert.Equal(71, screen.RegisterMount(_ => { CheckClaim(); return 71; }, id => log.Add($"remove {id}")).Id);
         else
             screen.CreateContainer(_ => { CheckClaim(); return new object(); }, _ => log.Add("release"));
         CheckClaim();
@@ -637,7 +637,8 @@ public sealed class ScreenOwnershipTests
     [InlineData("close during registration")]
     [InlineData("shutdown during registration")]
     [InlineData("registration throws")]
-    [InlineData("null ID")]
+    [InlineData("zero ID")]
+    [InlineData("negative ID")]
     public void Mount_cleanup_preserves_registration_errors_and_attempts_every_step_in_order(string scenario)
     {
         using var host = new LoopHarness();
@@ -655,19 +656,20 @@ public sealed class ScreenOwnershipTests
 
         var error = Record.Exception(() =>
         {
-            var id = screen.RegisterMount(_ =>
+            var mount = screen.RegisterMount(_ =>
             {
                 if (scenario == "registration throws") throw registration;
-                if (scenario == "null ID") return null!;
+                if (scenario == "zero ID") return 0;
+                if (scenario == "negative ID") return long.MinValue;
                 if (scenario == "close during registration") screen.Dispose();
                 if (scenario == "shutdown during registration") host.Loop.Dispose();
-                return "detail";
+                return 9;
             }, key =>
             {
-                log.Add(key);
+                log.Add($"remove {key}");
                 throw removal;
             });
-            Assert.Equal("detail", id);
+            Assert.Equal(9, mount.Id);
         });
 
         if (scenario == "close during registration")
@@ -678,13 +680,13 @@ public sealed class ScreenOwnershipTests
         }
         else if (scenario == "registration throws") Assert.Same(registration, error);
         else if (scenario == "registered") Assert.Null(error);
-        else if (scenario == "null ID")
-            Assert.Equal("The native registry returned a null mount ID.", Assert.IsType<InvalidOperationException>(error).Message);
+        else if (scenario.EndsWith(" ID", StringComparison.Ordinal))
+            Assert.Equal("The native registry returned a mount ID that is not positive.", Assert.IsType<InvalidOperationException>(error).Message);
         else Assert.IsType<InvalidOperationException>(error);
         screen.Dispose();
         screen.Dispose();
-        bool receivedId = scenario is not ("registration throws" or "null ID");
-        string[] steps = receivedId ? ["detail", "native", "unsubscribe", "owned"] : ["native", "unsubscribe", "owned"];
+        bool receivedId = scenario is not ("registration throws" or "zero ID" or "negative ID");
+        string[] steps = receivedId ? ["remove 9", "native", "unsubscribe", "owned"] : ["native", "unsubscribe", "owned"];
         Exception[] failures = receivedId ? [removal, native] : [native];
         Assert.Equal(steps, log);
         Assert.Equal(failures, Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures)).InnerExceptions);
@@ -697,7 +699,11 @@ public sealed class ScreenOwnershipTests
         using var host = new LoopHarness();
         using var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
         var registered = false;
-        var error = OtherThread.Catch(() => screen.RegisterMount(_ => registered = true, _ => { }));
+        var error = OtherThread.Catch(() => screen.RegisterMount(_ =>
+        {
+            registered = true;
+            return 1;
+        }, _ => { }));
         Assert.False(registered);
         Assert.IsType<OahuFaultException>(error);
         Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));

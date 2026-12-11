@@ -152,7 +152,7 @@ public sealed class ScreenContractTests
     }
 
     [Fact]
-    public void Unmounting_a_second_registered_screen_removes_its_ID_before_close_and_keeps_the_container_live()
+    public void Disposing_a_second_screens_mount_removes_its_ID_before_close_and_keeps_the_container_live()
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
@@ -161,22 +161,22 @@ public sealed class ScreenContractTests
         var controller = containerScreen.CreateContainer(handle => new Controller(handle), _ => { });
 
         var second = OahuExporter.Create<IItemViewModel>(model);
-        var registry = new Dictionary<Guid, RecordingSink>();
+        var registry = new Dictionary<long, RecordingSink>();
         var provider = new Provider(ProviderHash);
         var closed = new List<RecordingSink>();
-        var removed = new List<Guid>();
+        var removed = new List<long>();
         void Close(RecordingSink handle)
         {
             Assert.Empty(registry);
             closed.Add(handle);
         }
-        Guid Register(RecordingSink handle)
+        long Register(RecordingSink handle)
         {
-            var key = Guid.NewGuid();
+            var key = registry.Count + 1L;
             registry.Add(key, handle);
             return key;
         }
-        void Unregister(Guid key)
+        void Unregister(long key)
         {
             removed.Add(key);
             Assert.True(registry.Remove(key));
@@ -189,17 +189,22 @@ public sealed class ScreenContractTests
         Assert.Empty(closed);
 
         var screen = second.CreateOwnedScreen(provider, Close);
-        var id = screen.RegisterMount(Register, Unregister);
-        var view = registry[id];
+        var mount = screen.RegisterMount(Register, Unregister);
+        Assert.Equal(OahuMountState.Open, mount.State);
+        var view = registry[mount.Id];
         Assert.Same(provider.Sink, view);
         Assert.NotSame(controller.Content, view);
         model.Source.Set(new Item("B"));
         loop.RunPosted();
         Assert.Equal(new byte[] { 1, (byte)'B' }, view.Messages[1].Bytes);
 
+        // The mount closes the screen as its owner does, and either can be disposed again.
+        mount.Dispose();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        mount.Dispose();
         screen.Dispose();
-        screen.Dispose();
-        Assert.Equal(id, Assert.Single(removed));
+        second.Dispose();
+        Assert.Equal(mount.Id, Assert.Single(removed));
         Assert.Same(view, Assert.Single(closed));
         model.Source.Set(new Item("C"));
         loop.RunPosted();

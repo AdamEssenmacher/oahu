@@ -2,7 +2,7 @@ namespace AdamE.Oahu.Hosting;
 
 /// <summary>Owns a native screen, its exporter and the optional resource supplied by the host.</summary>
 /// <typeparam name="TScreen">The native screen handle.</typeparam>
-public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
+public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : class
 {
     private readonly OahuLoop _loop;
     private OahuExporter? _exporter;
@@ -58,37 +58,43 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         ArgumentNullException.ThrowIfNull(createController);
         ArgumentNullException.ThrowIfNull(releaseUnreturnedController);
         return Present(createController, releaseUnreturnedController, releaseOnClose: false,
-            "The platform returned a null container.");
+            static controller => controller is not null, "The platform returned a null container.");
     }
 
-    /// <summary>Registers the checked native screen on the UI thread and returns the native registry's ID.</summary>
-    /// <typeparam name="TId">The platform registry's non-null ID type.</typeparam>
-    /// <param name="register">Registers the handle and returns its ID. Roll back partial registration if this throws.</param>
+    /// <summary>Registers the checked native screen on the UI thread and returns its mount.</summary>
+    /// <param name="register">
+    /// Registers the handle and returns its ID: positive, and never issued before within the process. Roll back
+    /// partial registration if this throws.
+    /// </param>
     /// <param name="unregister">Removes the returned ID on the UI thread before the native screen closes.</param>
-    /// <returns>The ID the app's native view hierarchy uses to find this screen.</returns>
+    /// <returns>The mount, whose <see cref="OahuMount.Id"/> the app's native view hierarchy uses to find this screen.</returns>
     /// <remarks>
-    /// Call once on an owned screen, as an alternative to creating a container. Keep the owner until unmount
-    /// and dispose it then. After registration returns a valid ID, teardown attempts removal once, even if close
-    /// or shutdown prevents handoff to the caller. A registration error requests close and reaches the caller.
-    /// Removal errors join the other teardown failures. Deferred close follows the rules of <see cref="Dispose"/>.
+    /// Call once on an owned screen, as an alternative to creating a container. Keep the mount, or this owner, until
+    /// unmount and dispose it then: disposing either, or the exporter, requests the same close. After registration
+    /// returns a valid ID, teardown attempts removal once, even if close or shutdown prevents handoff to the caller.
+    /// A registration error requests close and reaches the caller. An ID that is not positive is refused the same
+    /// way, and is not removed. Removal errors join the other teardown failures. Deferred close follows the rules of
+    /// <see cref="Dispose"/>.
     /// </remarks>
     /// <exception cref="ArgumentNullException">Either callback is null.</exception>
     /// <exception cref="ObjectDisposedException">The screen is closing or closed, even if the loop has also ended.</exception>
     /// <exception cref="InvalidOperationException">
     /// The loop has ended and the screen is not closing, a container or mount has already started, or the registry
-    /// returned a null ID.
+    /// returned an ID that is not positive.
     /// </exception>
     /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
-    public TId RegisterMount<TId>(Func<TScreen, TId> register, Action<TId> unregister) where TId : notnull
+    public OahuMount RegisterMount(Func<TScreen, long> register, Action<long> unregister)
     {
         _loop.CheckExporterCall("A mount must be registered on its screen's UI thread.");
         ArgumentNullException.ThrowIfNull(register);
         ArgumentNullException.ThrowIfNull(unregister);
-        return Present(register, unregister, releaseOnClose: true, "The native registry returned a null mount ID.");
+        var id = Present(register, unregister, releaseOnClose: true, static id => id > 0,
+            "The native registry returned a mount ID that is not positive.");
+        return new OahuMount(id, this);
     }
 
     private TResult Present<TResult>(Func<TScreen, TResult> create, Action<TResult> release, bool releaseOnClose,
-        string nullResultMessage) where TResult : notnull
+        Func<TResult, bool> accept, string refusedMessage)
     {
         var handle = CheckPresentationLifetime();
         if (_presentationRequested)
@@ -101,8 +107,10 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
             var outermost = _loop.EnterNativeCall();
             try
             {
-                result = create(handle)
-                    ?? throw new InvalidOperationException(nullResultMessage);
+                result = create(handle);
+                // A refused result is not released: the platform did not hand over a valid one.
+                if (!accept(result))
+                    throw new InvalidOperationException(refusedMessage);
                 _releasePresentation = () => release(result);
             }
             finally
@@ -130,6 +138,10 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
             throw new InvalidOperationException("A screen cannot be presented after its loop has ended.");
         return _handle;
     }
+
+    OahuMountState IOahuMountedScreen.MountState => _handle is null
+        ? OahuMountState.Closed
+        : _closeRequested ? OahuMountState.Closing : OahuMountState.Open;
 
     /// <summary>Closes the native screen, disposes its exporter, then disposes the host-owned resource, once.</summary>
     /// <remarks>
