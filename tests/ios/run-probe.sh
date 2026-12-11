@@ -25,7 +25,7 @@ bounded() {
         my $limit = shift;
         my $pid = fork // die "Could not fork: $!\n";
         if (!$pid) { exec @ARGV or die "Could not run $ARGV[0]: $!\n" }
-        $SIG{ALRM} = sub { kill "KILL", $pid; waitpid $pid, 0; print STDERR "$ARGV[0] did not finish within $limit seconds.\n"; exit 124 };
+        $SIG{ALRM} = sub { kill "KILL", $pid; waitpid $pid, 0; print STDERR "@ARGV[0..2] did not finish within $limit seconds.\n"; exit 124 };
         alarm $limit;
         waitpid $pid, 0;
         exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
@@ -71,11 +71,12 @@ if ! bounded 300 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; t
     echo "The simulator did not boot." >&2
     exit 1
 fi
-bounded 120 xcrun simctl install "$device" "$app"
+# The first install on a simulator just created is slow on a hosted runner: more than two minutes there.
+bounded 600 xcrun simctl install "$device" "$app"
 
 # The console carries the app's own stdout and stderr for this launch only, and simctl returns when the app
 # exits. Output after the launch limit is not read.
-timeout=${PROBE_TIMEOUT_SECONDS:-120}
+timeout=${PROBE_TIMEOUT_SECONDS:-300}
 status=0
 bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" > "$work/console.txt" 2>&1 || status=$?
 # The pseudo-terminal ends each line with a carriage return. .NET for iOS writes the console through NSLog,
