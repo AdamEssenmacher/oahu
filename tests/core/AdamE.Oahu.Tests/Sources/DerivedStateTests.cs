@@ -2563,31 +2563,73 @@ public sealed class DerivedStateTests
     [InlineData(true, 1024)]
     public void A_graph_too_deep_for_its_values_throws_where_it_would_overflow_the_stack(bool handWritten, int stackKb)
     {
-        // 256 levels that each hold a 4 KiB value, the largest allowed, need more than either stack, however a platform
-        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first
-        // thing checked.
+        // 256 levels that each hold a 4 KiB value, the largest allowed. Whether a read of them fits on a thread is not
+        // fixed: optimised code can take much less stack for a level than the value's size, and a thread can be given
+        // more stack than it asked for. What is promised is that a read never overflows the stack: it returns the
+        // value, or throws where it would overflow and keeps nothing. A stack overflow here would end the test run, so
+        // reaching the assertions is the first thing checked.
         OnThread(stackKb, () =>
         {
             using var host = new LoopHarness();
-            var source = new StateSource<Huge>(default);
-            var written = new HandWrittenState<Huge>(default);
+            var source = new StateSource<Huge>(Huge.Of(1));
+            var written = new HandWrittenState<Huge>(Huge.Of(1));
             IOahuState<Huge> last = handWritten ? written : source;
             for (var level = 0; level < 256; level++)
                 last = OahuState.Derive(last, static value => value);
 
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            ReadsOrRunsOutOfStack(1.0);
 
-            // It keeps nothing from the read that failed, and fails the same way again.
-            source.Set(Huge.Of(1));
-            written.Value = Huge.Of(1);
-            var thrown = Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            // Where the runtime's check already fails, the read is refused before it goes a level deeper, however
+            // little stack a level takes, and so is a subscribe, which computes the value to replay. Each keeps
+            // nothing, and leaves nothing subscribed or watched.
+            source.Set(Huge.Of(2));
+            written.Value = Huge.Of(2);
+            var thrown = Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => _ = last.Current));
             Assert.Contains("ran out of stack", thrown.Message, StringComparison.Ordinal);
+            Assert.IsType<InsufficientExecutionStackException>(
+                WhereStackRunsLow(() => last.Subscribe(new RecordingObserver<Huge>())));
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Equal(0, written.Observers);
 
-            // A subscribe computes the value to replay, fails the same way, and leaves nothing subscribed or watched.
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Subscribe(new RecordingObserver<Huge>()));
+            // So a read with the thread's stack gives the new value or runs out again, and a subscribe that runs out
+            // leaves nothing subscribed or watched either.
+            ReadsOrRunsOutOfStack(2.0);
+            var observer = new RecordingObserver<Huge>();
+            var failure = Record.Exception(() => last.Subscribe(observer).Dispose());
+            if (failure is null)
+                Assert.Equal(2.0, Assert.Single(observer.Values)[0]);
+            else
+                Assert.IsType<InsufficientExecutionStackException>(failure);
             Assert.Equal(0, source.WatcherCount);
             Assert.Equal(0, written.Observers);
             Assert.Empty(host.Sink.Faults);
+
+            void ReadsOrRunsOutOfStack(double expected)
+            {
+                var value = default(Huge);
+                var failed = Record.Exception(() => value = last.Current);
+                if (failed is null)
+                    Assert.Equal(expected, value[0]);
+                else
+                    Assert.Contains(
+                        "ran out of stack",
+                        Assert.IsType<InsufficientExecutionStackException>(failed).Message,
+                        StringComparison.Ordinal);
+            }
+
+            // Runs the action from the first frame at which the runtime's check fails, and returns what it threw.
+            static Exception? WhereStackRunsLow(Action action)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[0] = 1;
+                Exception? thrown = null;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    thrown = WhereStackRunsLow(action);
+                else
+                    thrown = Record.Exception(action);
+                GC.KeepAlive(padding[0]);
+                return thrown;
+            }
         });
     }
 
