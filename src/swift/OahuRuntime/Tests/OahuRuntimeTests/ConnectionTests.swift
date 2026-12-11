@@ -822,3 +822,132 @@ final class StderrPort: NSObject, OahuPort, @unchecked Sendable {
         Self.write("reported on \(Thread.isMainThread ? "the main thread" : "a secondary thread"): \(message)\n")
     }
 }
+
+/// The reader's and writer's codec checks, through the connection: what a decoder or a member's codec gets wrong is
+/// reported as a fault, and an error inside values never leaves a reader or writer to be dropped inside one.
+@MainActor
+struct ConnectionCodecCheckTests {
+    let log = ConnectionLog()
+    let port: ConnectionPort
+    let connection: OahuConnection
+
+    init() {
+        port = ConnectionPort(log)
+        connection = connect(port)
+    }
+
+    /// Opens a stream whose decoder is `read`, and logs an apply.
+    private func open(_ stream: Int32, _ read: @escaping @MainActor (inout OahuReader) throws(OahuFormatError) -> Void) {
+        connection.open(
+            stream: stream, requiresReplay: false,
+            handler: StreamHandler(decode: { [log] reader throws(StreamDecodeFailure) in
+                try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+                return { log.add("apply \(stream)") }
+            }))
+    }
+
+    @Test func aMessageThatFailsThreeRecordsDeepIsAFaultAndNothingStops() {
+        // Three records, each a boolean before the next; the third's is 2.
+        open(4) { reader throws(OahuFormatError) in
+            try reader.nested { reader throws(OahuFormatError) in
+                _ = try reader.readBool()
+                try reader.nested { reader throws(OahuFormatError) in
+                    _ = try reader.readBool()
+                    try reader.nested { reader throws(OahuFormatError) in _ = try reader.readBool() }
+                }
+            }
+        }
+        port.send(4) { writer in
+            writer.writeBool(true)
+            writer.writeBool(true)
+            writer.writeVarUInt(2)
+        }
+        #expect(log.faults == ["fault Stream 4 received a message that does not decode: invalidBool at byte 2."])
+        #expect(!log.all.contains("apply 4"))
+    }
+
+    @Test func anArgumentRefusedThreeRecordsDeepIsAFaultAndNothingStops() {
+        connection.run(4) { writer throws(OahuWriteError) in
+            try writer.nested { writer throws(OahuWriteError) in
+                try writer.nested { writer throws(OahuWriteError) in
+                    try writer.nested { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+                }
+            }
+        }
+        #expect(log.faults == ["fault Member 4 has an argument the wire format refuses: negativeCount."])
+        // Caught inside the values, on a connection of its own since the fault closed this one: the refusal is
+        // still the argument's.
+        let otherLog = ConnectionLog()
+        // The connection does not keep its port alive.
+        let otherPort = ConnectionPort(otherLog)
+        let other = connect(otherPort)
+        other.run(5) { writer throws(OahuWriteError) in
+            try writer.nested { writer throws(OahuWriteError) in
+                try? writer.nested { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+                writer.writeBool(true)
+            }
+        }
+        #expect(otherLog.faults == ["fault Member 5 has an argument the wire format refuses: negativeCount."])
+        #expect(!log.all.contains { $0.hasPrefix("run") })
+        #expect(!otherLog.all.contains { $0.hasPrefix("run") })
+        withExtendedLifetime(otherPort) {}
+    }
+
+    @Test func aDecoderThatGoesOnWithAnOuterListWhileAnInnerIsOpenIsAFault() {
+        // A of one item, B of two ints inside it.
+        open(4) { reader throws(OahuFormatError) in
+            var outer = try reader.readListCount()
+            _ = reader.nextItem(&outer)
+            var inner = try reader.readListCount()
+            _ = reader.nextItem(&inner)
+            _ = try reader.readInt()
+            _ = reader.nextItem(&outer)
+            _ = try reader.readInt()
+        }
+        port.send(4) { writer in
+            writer.writeVarUInt(1)
+            writer.writeVarUInt(2)
+            writer.writeInt(1)
+            writer.writeInt(2)
+        }
+        #expect(log.faults == ["fault Stream 4 received a message that does not decode: unfinishedList at byte 4."])
+    }
+
+    @Test func aDecoderThatLeavesAValueOnAnotherReaderIsAFault() {
+        open(4) { reader throws(OahuFormatError) in
+            try reader.nested { reader throws(OahuFormatError) in
+                try reader.nested { reader throws(OahuFormatError) in
+                    var other = OahuReader([1])
+                    try? other.nested { other throws(OahuFormatError) in swap(&reader, &other) }
+                }
+            }
+        }
+        port.send(4) { writer in writer.writeBool(true) }
+        // The offset is the other reader's, which read nothing.
+        #expect(log.faults == ["fault Stream 4 received a message that does not decode: unfinishedList at byte 0."])
+    }
+
+    @Test func aMemberCodecThatGoesOnWithAnOuterListWhileAnInnerIsOpenIsAFault() {
+        connection.run(4) { writer throws(OahuWriteError) in
+            var outer = try writer.writeListCount([[Int32(1), 2]])
+            guard let item = writer.nextItem(&outer) else { return }
+            var inner = try writer.writeListCount(item)
+            if let first = writer.nextItem(&inner) { writer.writeInt(first) }
+            _ = writer.nextItem(&outer)
+        }
+        #expect(log.faults == ["fault Member 4 has an argument the wire format refuses: unfinishedList."])
+    }
+
+    @Test func aMemberCodecThatLeavesAValueOnAnotherWriterIsAFault() {
+        connection.run(4) { writer throws(OahuWriteError) in
+            try writer.nested { writer throws(OahuWriteError) in
+                try writer.nested { writer throws(OahuWriteError) in
+                    _ = try? OahuWriter.encode { other throws(OahuWriteError) in
+                        try other.nested { other throws(OahuWriteError) in swap(&writer, &other) }
+                    }
+                }
+            }
+        }
+        #expect(log.faults == ["fault Member 4 has an argument the wire format refuses: unfinishedList."])
+    }
+}
