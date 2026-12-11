@@ -19,7 +19,10 @@ internal static class HostLoopChecks
     {
         VerifyOwnLoopBlocksInitialize();
         VerifyFailureHandlerThrowIsFault();
+        VerifyDefaultHandlers();
+        await VerifyWorkerFaultAsync();
         await VerifyThrowingActionIsFaultAsync();
+        await VerifyThrowingFaultHandlerFailsFastAsync();
         await VerifyOffThreadInitializeThrowsAsync("before initialization");
     }
 
@@ -50,7 +53,7 @@ internal static class HostLoopChecks
     // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and works once it is gone.
     private static void VerifyOwnLoopBlocksInitialize()
     {
-        var own = new AndroidMainThreadHost(null, static _ => { });
+        var own = new AndroidMainThreadHost(null, static _ => { }, NoFailFast);
         using (new OahuLoop(own, own, own))
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
         if (OahuScreens.Host is not null)
@@ -69,7 +72,8 @@ internal static class HostLoopChecks
                 OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
-            endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)));
+            endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
+            NoFailFast);
         using (new OahuLoop(host, host, host))
             new HostProbeExporter().Run(HostProbeExporter.Throws, []);
 
@@ -90,12 +94,91 @@ internal static class HostLoopChecks
             {
                 steps.Add("end " + ReferenceEquals(fault, thrown));
                 ended.TrySetResult(string.Join('|', steps));
-            });
+            },
+            NoFailFast);
         if (!host.TryPost(() => throw thrown))
             throw new InvalidOperationException("The main looper refused a post.");
         if (await Within(ended.Task) != "fault True|end True")
             throw new InvalidOperationException("A throwing posted action did not fault in order: " + string.Join('|', steps));
     }
+
+    // The logcat defaults read nothing of the app's code from the exception, so a hostile exception cannot throw or
+    // fault inside them, and the fault default still ends the process once.
+    private static void VerifyDefaultHandlers()
+    {
+        var hostile = new HostileException();
+        var described = AndroidMainThreadHost.Describe(hostile);
+        if (!described.StartsWith(typeof(HostileException).FullName!, StringComparison.Ordinal) ||
+            !described.Contains("reading it threw", StringComparison.Ordinal) || hostile.Reads != 1)
+            throw new InvalidOperationException("The default handlers read the wrong parts of an exception: " + described);
+
+        var ends = 0;
+        var host = new AndroidMainThreadHost(null, _ => ends++, NoFailFast);
+        ((IOahuFailureSink)host).ReportFailure(hostile);
+        ((IOahuFaultSink)host).HandleFatalFault(hostile);
+        if (ends != 1)
+            throw new InvalidOperationException("The default fault handler did not end the process once.");
+    }
+
+    // A fault raised on a worker runs OnFault on that worker and ends the process there, once, with nothing posted.
+    private static async Task VerifyWorkerFaultAsync()
+    {
+        var calls = new List<string>();
+        Exception? thrown = null;
+        var host = new AndroidMainThreadHost(
+            new OahuHostOptions { OnFault = _ => { lock (calls) calls.Add("fault " + System.Environment.CurrentManagedThreadId); } },
+            endProcess: _ => { lock (calls) calls.Add("end " + System.Environment.CurrentManagedThreadId); },
+            NoFailFast);
+        using (new OahuLoop(host, host, host))
+        {
+            var source = new StateSource<int>(0);
+            source.Set(1); // Binds the source to this loop.
+            var posts = host.Posts;
+            var worker = await Task.Run(() =>
+            {
+                try
+                {
+                    source.Set(2);
+                }
+                catch (OahuFaultException fault)
+                {
+                    // The source throws the fault to its caller as well.
+                    thrown = fault;
+                }
+
+                return System.Environment.CurrentManagedThreadId;
+            });
+            var expected = "fault " + worker + "|end " + worker;
+            if (string.Join('|', calls) != expected || host.Posts != posts || worker == System.Environment.CurrentManagedThreadId)
+                throw new InvalidOperationException("A worker's fault did not end on the worker: " + string.Join('|', calls));
+
+            // The default handlers keep the message of Oahu's own fault, which Oahu wrote.
+            var described = thrown is null ? "" : AndroidMainThreadHost.Describe(thrown);
+            if (!described.StartsWith(typeof(OahuFaultException).FullName + ": ", StringComparison.Ordinal) ||
+                described.Length <= typeof(OahuFaultException).FullName!.Length + 2)
+                throw new InvalidOperationException("The default handlers dropped the message of Oahu's own fault: " + described);
+        }
+    }
+
+    // When the fault handler throws in the backstop, the process ends with a fail-fast that names both types, as the
+    // loop does.
+    private static async Task VerifyThrowingFaultHandlerFailsFastAsync()
+    {
+        var failedFast = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = false;
+        var host = new AndroidMainThreadHost(
+            new OahuHostOptions { OnFault = static _ => throw new NotSupportedException("The fault handler threw.") },
+            endProcess: _ => ended = true,
+            failFast: message => failedFast.TrySetResult(message));
+        host.TryPost(static () => throw new ArithmeticException("A posted action threw."));
+        var message = await Within(failedFast.Task);
+        if (ended || !message.Contains(typeof(ArithmeticException).FullName!, StringComparison.Ordinal) ||
+            !message.Contains(typeof(NotSupportedException).FullName!, StringComparison.Ordinal))
+            throw new InvalidOperationException("A throwing fault handler did not fail fast naming both types: " + message);
+    }
+
+    private static void NoFailFast(string message) =>
+        throw new InvalidOperationException("Unexpected fail-fast: " + message);
 
     private static async Task VerifyOffThreadInitializeThrowsAsync(string when)
     {
@@ -192,6 +275,25 @@ internal static class HostLoopChecks
         if (await Task.WhenAny(task, Task.Delay(Timeout)) != task)
             throw new TimeoutException("A posted action did not run within " + Timeout + ".");
         await task;
+    }
+
+    // An exception whose own members throw: the app's code that the default handlers must not run.
+    private sealed class HostileException() : Exception("unused")
+    {
+        internal int Reads { get; private set; }
+
+        public override string Message => throw new InvalidOperationException("Message was read.");
+
+        public override string? StackTrace
+        {
+            get
+            {
+                Reads++;
+                throw new InvalidOperationException("StackTrace threw.");
+            }
+        }
+
+        public override string ToString() => throw new InvalidOperationException("ToString was called.");
     }
 
     private sealed class HostProbeExporter() : OahuExporter("HostProbe", 2)

@@ -20,15 +20,22 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
     private readonly Action<Exception> _onFailure;
     private readonly Action<Exception> _onFault;
     private readonly Action<Exception> _endProcess;
+    private readonly Action<string> _failFast;
+
+    // How many actions TryPost has taken. For tests.
+    private int _posts;
 
     internal AndroidMainThreadHost(OahuHostOptions? options)
-        : this(options, OahuLoop.EndProcess)
+        : this(options, OahuLoop.EndProcess, System.Environment.FailFast)
     {
     }
 
-    /// <summary>Creates the host on the main thread, with the call that ends the process after a fault.</summary>
-    /// <remarks>Only a test passes an <paramref name="endProcess"/> that returns.</remarks>
-    internal AndroidMainThreadHost(OahuHostOptions? options, Action<Exception> endProcess)
+    /// <summary>
+    /// Creates the host on the main thread, with the call that ends the process after a fault, and the fail-fast that
+    /// ends it when a fault handler throws.
+    /// </summary>
+    /// <remarks>Only a test passes calls that return.</remarks>
+    internal AndroidMainThreadHost(OahuHostOptions? options, Action<Exception> endProcess, Action<string> failFast)
     {
         _threadId = System.Environment.CurrentManagedThreadId;
         _handler = new Handler(Looper.MainLooper!);
@@ -36,7 +43,11 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
         _onFailure = options?.OnFailure ?? LogFailure;
         _onFault = options?.OnFault ?? LogFault;
         _endProcess = endProcess;
+        _failFast = failFast;
     }
+
+    /// <summary>How many actions <see cref="TryPost"/> has taken. Any thread. For tests.</summary>
+    internal int Posts => Volatile.Read(ref _posts);
 
     public bool IsOnThread => System.Environment.CurrentManagedThreadId == _threadId;
 
@@ -49,6 +60,7 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
     /// </remarks>
     public bool TryPost(Action action)
     {
+        Interlocked.Increment(ref _posts);
         _runner.Enqueue(action);
         return _handler.Post(_runner);
     }
@@ -63,27 +75,64 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
         _endProcess(cause);
     }
 
-    private static void LogFailure(Exception exception) =>
-        Log.Error(LogTag, "An Oahu method failed: " + exception);
+    // The defaults read nothing of the exception that is the app's code: not its Message or ToString, which could
+    // throw, block or raise another fault inside the failure or fault path. They write its type and stack trace.
+    internal static void LogFailure(Exception exception) =>
+        Log.Error(LogTag, "An Oahu method failed: " + Describe(exception));
 
-    private static void LogFault(Exception cause) =>
-        Log.Error(LogTag, "An Oahu fault ends the app: " + cause);
+    internal static void LogFault(Exception cause) =>
+        Log.Error(LogTag, "An Oahu fault ends the app: " + Describe(cause));
 
-    // Ends the process after a posted action threw. The loop's actions throw nothing, so this is a broken rule of the
-    // seam: a fault, and nothing of it may reach the JVM. The handler runs first, as for any fault; what it throws is
-    // dropped, since the process ends next.
+    /// <summary>
+    /// The exception's type, the message of an exception of Oahu's own, which Oahu wrote, and the stack trace, each
+    /// read under a guard.
+    /// </summary>
+    internal static string Describe(Exception exception)
+    {
+        var text = TypeName(exception);
+        if (exception is OahuFaultException or Wire.OahuFormatException)
+            text += ": " + Guarded(() => exception.Message);
+
+        var stackTrace = Guarded(() => exception.StackTrace);
+        return string.IsNullOrEmpty(stackTrace) ? text : text + "\n" + stackTrace;
+    }
+
+    private static string TypeName(Exception exception)
+    {
+        var type = exception.GetType();
+        return type.FullName ?? type.Name;
+    }
+
+    private static string? Guarded(Func<string?> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception unexpected)
+        {
+            return "(reading it threw " + TypeName(unexpected) + ")";
+        }
+    }
+
+    // A backstop for a posted action that throws. The loop's actions catch what the code they run throws and raise it
+    // as a fault, so this is reached only through a defect of the core's. It is kept because on .NET Android an
+    // exception that leaves a Java callback goes on into the JVM as a Java exception, which the host must not let
+    // happen. It does what the loop does with a fault: the fault sink has it, and if the sink throws, the process
+    // ends with a fail-fast that names the fault's type and what the sink threw. In an app the sink ends the process,
+    // so a fault the loop has already handed over never gets here a second time.
     private void EndAfterThrow(Exception fault)
     {
         try
         {
-            _onFault(fault);
+            HandleFatalFault(fault);
         }
-        catch (Exception)
+        catch (Exception sinkFailure)
         {
-            // The process ends next either way.
+            _failFast(
+                "An Oahu fault ended the app: " + TypeName(fault) + ". The fault sink threw " + TypeName(sinkFailure) +
+                " as it handled it.");
         }
-
-        _endProcess(fault);
     }
 
     /// <summary>The one Java runnable the host posts, once for each queued action.</summary>
