@@ -394,13 +394,17 @@ public sealed partial class ContractModelTests
         Assert.Equal(read, codec is not null);
     }
 
-    // A record's input that disallows null on a nullable field matters where generated code builds the record, so a
-    // value read alone has no codec where it is decoded, a method's value or an editable's edit, and has one where it is
-    // only written.
+    // A record's input that disallows null on a nullable field matters where generated code builds the record. A value
+    // read alone that is itself a method's value or an editable's edit is decoded, so it has no codec. A record's field
+    // is read for its wire definition only, which the conflict does not change: it has a codec whether or not the
+    // contract decodes the record that holds it, as Build is what reports the conflict where it matters.
     [Theory]
     [InlineData("IOahuState<Item> Value { get; }", "Value", true)]
     [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
     [InlineData("void Submit(Item Value);", "Submit", false)]
+    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true)]
+    [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
+    [InlineData("IOahuEditable<Outer> Value { get; }", "Outer.Inner", true)]
     public void A_value_read_alone_has_no_codec_where_it_is_decoded_with_an_input_that_disallows_null(
         string member, string name, bool read)
     {
@@ -413,10 +417,14 @@ public sealed partial class ContractModelTests
             [OahuContract]
             public interface IScreen { {{member}} }
 
+            public sealed record Outer(Item Inner);
             public sealed record Item([System.Diagnostics.CodeAnalysis.DisallowNull] string? Name);
             """);
         var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
-        var use = contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
+        ISymbol use = name == "Outer.Inner"
+            ? compilation.GetTypeByMetadataName("Alone.Outer")!.InstanceConstructors.Single(constructor => constructor.Parameters.Length == 1 &&
+                constructor.Parameters[0].Name == "Inner").Parameters[0]
+            : contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
 
         var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
 

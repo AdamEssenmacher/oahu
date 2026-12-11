@@ -234,8 +234,16 @@ internal sealed partial class ContractModelBuilder
         if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type)
             return null;
 
-        // A method's value and an editable's edit are decoded, as Read lists them.
-        if (use is IParameterSymbol || builder.StreamKindOf(((INamedTypeSymbol)((IPropertySymbol)use).Type).OriginalDefinition) == StreamKind.Editable)
+        // A conflict that matters only where generated code builds a record depends on the whole contract: on whether
+        // any of its methods or editables reaches the record. Read gives it. Here, a use that is itself one of the
+        // contract's methods' values or an editable's edit is decoded, so such a conflict leaves it no codec, as any
+        // other conflict does. Any other use, a record's field, is read for its wire definition only: that conflict
+        // does not change the definition, and is not asked of it, whatever else of the contract decodes the record.
+        if ((use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } &&
+                SymbolEqualityComparer.Default.Equals(method.ContainingType, contract)) ||
+            (use is IPropertySymbol { Type: INamedTypeSymbol edited } property &&
+                SymbolEqualityComparer.Default.Equals(property.ContainingType, contract) &&
+                builder.StreamKindOf(edited.OriginalDefinition) == StreamKind.Editable))
             builder._decoded.Add(type);
         builder.ReportNullabilityConflicts();
         if (builder.CodecDefinitions() is not { } definitions)
@@ -729,23 +737,61 @@ internal sealed partial class ContractModelBuilder
     // Called once every value is read, by whatever then asks whether there is a problem.
     private void ReportNullabilityConflicts()
     {
-        HashSet<INamedTypeSymbol>? decoded = null;
+        Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)>? decoded = null;
         foreach (var (type, symbol, message, owner) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
         {
-            if (owner is null || (decoded ??= DecodedTypes()).Contains(owner))
+            if (owner is null)
                 Problem(ContractRules.NullableReferenceTypes, symbol, message);
+            else if ((decoded ??= DecodedWays()).ContainsKey(owner))
+                _problems.Add(new ModelProblem(ContractRules.NullableReferenceTypes, symbol, message, Way(decoded, owner)));
         }
 
         _nullabilityConflicts.Clear();
+
+        // A conflict of a record's input is placed on a way that decodes the record, not on the first use of the record,
+        // which may be one the exporter only writes.
+        static IEnumerable<ISymbol> Way(Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)> ways, INamedTypeSymbol? type)
+        {
+            while (type is not null)
+            {
+                (var use, type) = ways[type];
+                yield return use;
+            }
+        }
     }
 
-    // The records and unions the exporter builds from native code: those a decoded value reaches.
-    private HashSet<INamedTypeSymbol> DecodedTypes() =>
-        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
-            value => _bindings.TryGetValue(value, out var binding) && _types.TryGetValue(binding.Type, out var read) && read is not null
-                ? binding.Type
-                : null,
-            symbol => _types[symbol]!, SymbolEqualityComparer.Default, cancellationToken: _cancellationToken);
+    // The records and unions the exporter builds from native code, each with the use it is first decoded through and
+    // the type that holds that use, or null for a method's value or an editable's edit. The values are taken in the
+    // order they are read, and each one's types breadth first, so the way to a type is the same in every run.
+    private Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)> DecodedWays()
+    {
+        var ways = new Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)>(SymbolEqualityComparer.Default);
+        var pending = new Queue<INamedTypeSymbol>();
+        foreach (var root in _decoded)
+        {
+            Visit(root, null);
+            while (pending.Count > 0)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                var from = pending.Dequeue();
+                var read = _types[from]!;
+                foreach (var field in read.Fields.Concat(read.Cases.SelectMany(@case => @case.Fields)))
+                    Visit(field.Type, from);
+            }
+        }
+
+        return ways;
+
+        void Visit(ValueTypeModel value, INamedTypeSymbol? from)
+        {
+            if (_bindings.TryGetValue(value, out var binding) && _types.TryGetValue(binding.Type, out var read) && read is not null &&
+                !ways.ContainsKey(binding.Type))
+            {
+                ways.Add(binding.Type, (binding.Use, from));
+                pending.Enqueue(binding.Type);
+            }
+        }
+    }
 
     // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
     private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>

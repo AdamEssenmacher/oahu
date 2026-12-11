@@ -821,6 +821,80 @@ public sealed class ValueDeclarationTests
             """, values));
     }
 
+    // The conflict is placed at a use that decodes the record: for a referenced record, the first use of the contract's
+    // methods and editables that reaches it, whichever member comes first, and never a stream that only writes it. A
+    // record the project declares that holds the referenced one is a use in source, on the way that decodes it.
+    [Theory]
+    [InlineData(Referenced.AsProject, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsProject, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Outer outer);", "Inner")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
+    public async Task A_referenced_record_input_that_disallows_null_is_placed_at_a_use_that_decodes_it(Referenced how, string members, string at)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public sealed record Item([DisallowNull] string? Name);
+            """, how);
+
+        var diagnostics = await Diagnostics($$"""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { {{members}} }
+            public sealed record Outer(Referenced.Item Inner);
+            """, values);
+
+        Assert.Equal($"OAHU038 {at}", Described(Assert.Single(diagnostics)));
+    }
+
+    // A file with nullable reference types disabled gives an oblivious type, which is no wire type with ?: that is the
+    // record's OAHU038 for its annotations alone.
+    [Fact]
+    public async Task Disallow_null_on_an_oblivious_type_is_the_missing_annotation_alone()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { void Submit(Item value); }
+            #nullable disable
+            public sealed record Item([System.Diagnostics.CodeAnalysis.DisallowNull] string Name);
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU038 Item", Described(diagnostic));
+        Assert.StartsWith("Nullable reference types are not enabled where Item is declared", diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // Each contract asks whether it decodes the record. One that only writes it keeps its exporter. The analyzer reports
+    // a problem of a declaration once however many contracts reach it, as for [AllowNull] on a required input.
+    [Theory]
+    [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ViewExporter.g.cs" })]
+    [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
+    [InlineData("[AllowNull] string Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
+    public async Task Each_contract_that_decodes_a_shared_record_loses_its_exporter(string field, string screen, string view, string[] files)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{screen}} }
+            [OahuContract] public interface IView { {{view}} }
+            public sealed record Item({{field}});
+            """;
+
+        Assert.Equal("OAHU038 Name", Described(Assert.Single(await Diagnostics(source))));
+        var run = Generated.Run(source);
+        Assert.Equal(files, run.Files.Select(file => file.HintName));
+        Assert.Equal(2 - files.Length, run.Diagnostics.Count(error => error.Id == "OAHU900"));
+    }
+
     // An input already refused, for its modifier or for its type, is unknown to the check, and so is a row's Key with ?,
     // which is OAHU037 alone.
     [Theory]
