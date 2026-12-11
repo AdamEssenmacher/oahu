@@ -43,10 +43,19 @@ case "$*" in
         ;;
     "logcat -b events -d -v raw -s am_proc_bound:I")
         case "$SMOKE_CASE:$polls:$started" in
+            # A failed read says nothing, and the IDs found earlier still count.
+            bound_read_fails:2:*|events_unavailable:*)
+                echo 'adb: device offline' >&2
+                exit 1
+                ;;
+            # A stalled read near the deadline must leave time to read the main log.
+            stalled_event_read:1:*) exec sleep 20 ;;
             # The process attached and died between two pidof samples.
-            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1) echo "[0,1234,$EXPECT_PACKAGE]" ;;
+            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1|liveness_fails:*|liveness_stalls:*|bound_exit_after_pass:*)
+                echo "[0,1234,$EXPECT_PACKAGE]"
+                ;;
             # Android 9 logs the entry before the process takes the package's name.
-            pre_initialized:*) echo "[0,4321,$EXPECT_PACKAGE]" ;;
+            pre_initialized:*|bound_read_fails:[1-9]:*) echo "[0,4321,$EXPECT_PACKAGE]" ;;
             # Another app's process, whose name only starts with this one's.
             other_process:*) echo "[0,1234,$EXPECT_PACKAGE.other]" ;;
             # Another process of the same app, which is not the one launched.
@@ -57,7 +66,16 @@ case "$*" in
     'shell for pid in 1234; do [ -d /proc/$pid ] || echo gone; done; echo checked')
         case "$SMOKE_CASE:$polls" in
             # The other processes have ended, which says nothing about the launched one.
-            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*) echo gone ;;
+            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*|bound_exit_after_pass:*) echo gone ;;
+            liveness_fails:1)
+                echo 'adb: device offline' >&2
+                exit 1
+                ;;
+            # Output cut off by the bound is not an answer.
+            liveness_stalls:0)
+                echo gone
+                exec sleep 20
+                ;;
         esac
         echo checked
         ;;
@@ -83,20 +101,23 @@ case "$*" in
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
-            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*) echo gone ;;
+            pidof_stalls:0) exec sleep 20 ;;
+            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*|bound_read_fails:*|events_unavailable:1|liveness_fails:*|liveness_stalls:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
             # An old PASS that the failed clear left in the log.
             uncleared_log:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
             no_result:*) echo PASSED ;;
             late_result:1) exit 1 ;;
-            stalled_poll:0) exec sleep 20 ;;
+            stalled_poll:0|final_read_pass:0) exec sleep 20 ;;
+            # PASS from the first poll on, or in the one read after the deadline.
+            stalled_event_read:[1-9]|final_read_pass:*) echo PASS ;;
             missing_activity:0) echo 'FAIL log polling started after a rejected launch' ;;
             failed_probe:0|registration_failed:0) echo 'FAIL example failure' ;;
             registration:1) echo 'PASS registered ItemViewModel' ;;
@@ -175,6 +196,20 @@ SMOKE_TIMEOUT_SECONDS=10 check early_crash 1 'The process of com.adamessenmacher
 check bound_slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The process has attached but pidof cannot name it yet. It is alive under the entry's ID and passes.
 check pre_initialized 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# An event read fails after the process's ID is known, while pidof still cannot name it.
+check bound_read_fails 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The second event read stalls, and the main log read still finds the PASS logged after the first poll.
+SMOKE_TIMEOUT_SECONDS=4 check stalled_event_read 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# Without the event log, pidof alone still reports a crash.
+check events_unavailable 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics'
+# A failed or stalled liveness check says nothing, and pidof, which cannot name the process, is not asked.
+check liveness_fails 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check liveness_stalls 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check pidof_stalls 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The process exits after logging PASS, which the read after the evidence finds.
+check bound_exit_after_pass 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The main log read stalls past the deadline; the one read after it finds PASS.
+SMOKE_TIMEOUT_SECONDS=3 check final_read_pass 0 'com.adamessenmacher.oahu.jnismoke passed.'
 SMOKE_TIMEOUT_SECONDS=3 check other_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 SMOKE_TIMEOUT_SECONDS=3 check remote_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
