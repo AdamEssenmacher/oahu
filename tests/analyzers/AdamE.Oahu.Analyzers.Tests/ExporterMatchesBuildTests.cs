@@ -451,6 +451,26 @@ public sealed class ExporterMatchesBuildTests
         Assert.Equal(before, ExporterSignature.Recorded(fixedRun.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature));
     }
 
+    // A record the generator never reached, as another generator's alias now reaches it, has a field whose type the
+    // generator's inputs bound to nothing and the build binds to one of Oahu's exporters. No type was bound that the
+    // exporter took, so the rule's own error is the cause. The exporter writes the record it reached, which the
+    // compiler refuses beside the one the alias gives.
+    [Fact]
+    public async Task A_field_the_generator_bound_to_nothing_with_an_exporters_type_is_reported_as_a_broken_rule()
+    {
+        const string Screen = "using Lib;\nnamespace Lib { public sealed record Other(int N); }\n" +
+            "namespace App { [OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
+            "[OahuContract] public interface IDetail { void Go(); }\npublic sealed record Holder(Other O);\n" +
+            "public static class Box { public sealed record Other(DetailExporter Item); } }";
+        var run = await Run([Usings + Screen], new Writes("global using Other = App.Box.Other;"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Equal(["CS1503"], run.Compiler);
+        Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.StartsWith("Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]
