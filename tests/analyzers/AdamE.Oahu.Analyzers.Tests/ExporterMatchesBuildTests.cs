@@ -271,6 +271,19 @@ public sealed class ExporterMatchesBuildTests
         "case's base in the build, and no generator sees that output. Name the union directly in the case's base list, or have that generator write what " +
         "it adds in its post-initialization output, which every generator sees.";
 
+    // A generic nested type of the same name ahead of the case is not the case: the error names the case's own base.
+    [Fact]
+    public async Task A_case_whose_base_a_generated_type_takes_is_named_beside_a_generic_namesake()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record Helper<T> { } public sealed record End(int N) : Shape; " +
+            "public sealed record Helper : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal("Value", Spanned(error));
+        Assert.Equal(HelperNotACase, error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public async Task A_union_whose_only_case_a_generated_type_takes_from_an_alias_is_reported_beside_its_rule()
     {

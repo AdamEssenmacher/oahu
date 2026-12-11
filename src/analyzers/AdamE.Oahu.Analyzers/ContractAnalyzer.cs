@@ -664,34 +664,35 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             // A union whose cases differ is reported on each member that reaches it, whatever else the member has: the
             // cases are the union's, not the member's. Where the cases are all that differs in the union, its line is
-            // not quoted again.
+            // not quoted again. The union, its cases and the members that reach it are read from one model: the
+            // generator's view as it is now, which is the exporter's when the exporter is current and what regeneration
+            // writes when an edit awaits it. Its union must be the built one by qualified name: another union with the
+            // wire name is a replaced type, which its own diagnostic names.
             var casesOnly = new HashSet<string>(System.StringComparer.Ordinal);
+            WireComparison? viewComparison = null;
+            var atFileScope = contract.ContainingNamespace.IsGlobalNamespace;
             foreach (var before in original.Types)
             {
                 var name = before.Name;
-                if (before.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union)
+                if (before.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union ||
+                    CaseDifference(before, after) is { Lost.Length: 0, Gained.Length: 0 })
                     continue;
-                var (lost, gained) = CaseDifference(before, after);
+                var isCurrent = current.Value;
+                if (exporterSignature.InputModel(contract, inputs, cancellationToken) is not { } view ||
+                    view.Types.FirstOrDefault(type => type.Name == name) is not { Kind: NamedKind.Union } now || now.QualifiedName != after.QualifiedName)
+                    continue;
+                var (lost, gained) = CaseDifference(now, after);
                 if (lost.Length == 0 && gained.Length == 0)
                     continue;
-                // An exporter the generator would not write now may be behind an unrelated edit: ask the generator's view
-                // as it is now, which regeneration writes, whether it still differs from the build.
-                if (!current.Value)
-                {
-                    if (exporterSignature.InputModel(contract, inputs, cancellationToken)?.Types.FirstOrDefault(type => type.Name == name) is not
-                        { Kind: NamedKind.Union } now)
-                        continue;
-                    (lost, gained) = CaseDifference(now, after);
-                    if (lost.Length == 0 && gained.Length == 0)
-                        continue;
-                }
-                if (ContractSignature.Line(before with { Cases = before.Cases.Except(lost).ToImmutableArray() }) ==
+                if (isCurrent && ContractSignature.Line(now with { Cases = now.Cases.Except(lost).ToImmutableArray() }) ==
                     ContractSignature.Line(after with { Cases = after.Cases.Except(gained).ToImmutableArray() }))
                 {
                     casesOnly.Add(ContractSignature.Line(before));
                 }
-                var union = types.FirstOrDefault(use => use.Type.Name == name).Type;
-                foreach (var member in comparison.OwnersOf(name).DefaultIfEmpty())
+                var owners = isCurrent ? comparison : viewComparison ??= new WireComparison(contract, view, model, cancellationToken);
+                var union = types.Select(use => use.Type).FirstOrDefault(type => type.Name == name &&
+                    values.QualifiedName(type, atFileScope, cancellationToken) == after.QualifiedName);
+                foreach (var member in owners.OwnersOf(name).DefaultIfEmpty())
                 {
                     explained = true;
                     var location = member?.Location ?? contract;
@@ -751,7 +752,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         // Cases the generator reads that the built union does not have: each nested record and what its base is now.
         string Lost(string union, INamedTypeSymbol? symbol, CaseModel[] cases) =>
             $"Oahu's generator reads {Cases(union, cases)} of union {union} and writes {(cases.Length == 1 ? "it" : "them")} in exporter " +
-            $"{ExporterEmitter.ClassName(model)}, but the built contract does not have {(cases.Length == 1 ? "it" : "them")}: " + string.Join(", ", cases.Select(@case => symbol?.GetTypeMembers(@case.Name).FirstOrDefault()?.BaseType is { } @base
+            $"{ExporterEmitter.ClassName(model)}, but the built contract does not have {(cases.Length == 1 ? "it" : "them")}: " + string.Join(", ", cases.Select(@case => symbol?.GetTypeMembers(@case.Name, 0).FirstOrDefault()?.BaseType is { } @base
                 ? $"{union}.{@case.Name} now derives from {@base.ToDisplayString()}"
                 : $"{union}.{@case.Name} is no longer a case")) +
             ". Another source generator's ordinary output changes the case's base in the build, and no generator sees that " +

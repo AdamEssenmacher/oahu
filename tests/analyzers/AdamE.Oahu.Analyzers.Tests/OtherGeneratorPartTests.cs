@@ -4677,6 +4677,50 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(MissingCase("Extra"), Assert.Single(regenerated.Analyzer).GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // A second stream of the union added while the exporter awaits regeneration: the generator's view as it is now still
+    // lacks the case, and it reaches the union from both streams, so both report, as after regeneration.
+    [Fact]
+    public async Task A_missing_case_is_reported_on_a_stream_added_while_the_exporter_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        Assert.Single(late.Analyzer);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<Shape> Value { get; } IOahuState<Shape> Other { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources);
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        foreach (var found in new[] { pending, regenerated.Analyzer })
+        {
+            Assert.Equal([("Value", MissingCase("Extra")), ("Other", MissingCase("Extra"))],
+                found.OrderBy(diagnostic => diagnostic.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+                .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+                    diagnostic.GetMessage(CultureInfo.InvariantCulture))));
+        }
+    }
+
+    // Another generator's union of the same name in the contract's namespace replaces the one in source, and their cases
+    // differ. Each case still derives from its own union: the replacement is what the generated-type diagnostic names,
+    // and no case is reported.
+    [Fact]
+    public async Task A_generated_union_that_replaces_one_with_other_cases_reports_no_case()
+    {
+        const string Screen = Usings + "namespace App.Screens;\n[OahuContract] public interface IScreen { IOahuState<Detail> Value { get; } }";
+        const string Detail = "namespace App; public abstract record Detail { public sealed record A : Detail; }";
+        var run = await Run([Screen, Detail], new Writes("namespace App.Screens; public abstract record Detail { public sealed record B : Detail; }"));
+        Assert.Empty(run.Generator);
+        Assert.Equal(["CS1503"], run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("The exporter of Screen uses App.Detail, but the built contract uses App.Screens.Detail. The wire definition at this " +
+            "use differs from the exporter's. Declare the type in source, or have its generator write it in post-initialization output so " +
+            "Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public async Task A_new_unmarked_union_alias_file_can_be_project_source_awaiting_regeneration()
     {
@@ -4853,7 +4897,8 @@ public sealed class OtherGeneratorPartTests
                     "after a source edit. If another generator supplies any of these global using aliases (Double, RootAlias), use " +
                     "project source or post-initialization output so Oahu sees the same aliases."),
             ],
-            run.Analyzer.Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+            run.Analyzer.OrderBy(diagnostic => diagnostic.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+                .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
                 diagnostic.GetMessage(CultureInfo.InvariantCulture))));
         Assert.All(run.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
     }
