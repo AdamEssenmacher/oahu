@@ -393,17 +393,19 @@ struct CompositeTests {
             _ = other.nextItem(&list)
         }
         await #expect(processExitsWith: .failure) {
-            var first = OahuWriter()
-            var other = OahuWriter()
-            var list = try first.writeListCount([Int32]())
-            _ = try other.writeListCount([Int32]())
-            _ = other.nextItem(&list)
+            _ = try? OahuWriter.encode { first throws(OahuWriteError) in
+                var list = try first.writeListCount([Int32]())
+                _ = try OahuWriter.encode { other throws(OahuWriteError) in
+                    _ = try other.writeListCount([Int32]())
+                    _ = other.nextItem(&list)
+                }
+            }
         }
         await #expect(processExitsWith: .failure) {
-            var first = OahuWriter()
-            var other = OahuWriter()
-            var list = try first.writeListCount([Int32]())
-            _ = other.nextItem(&list)
+            _ = try? OahuWriter.encode { first throws(OahuWriteError) in
+                var list = try first.writeListCount([Int32]())
+                _ = try OahuWriter.encode { other throws(OahuWriteError) in _ = other.nextItem(&list) }
+            }
         }
     }
 
@@ -425,12 +427,10 @@ struct CompositeTests {
 
     @Test func theWriterStopsAtAnUndeclaredIndex() async {
         await #expect(processExitsWith: .failure) {
-            var writer = OahuWriter()
-            writer.writeIndex(-1, count: 3)
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in writer.writeIndex(-1, count: 3) }
         }
         await #expect(processExitsWith: .failure) {
-            var writer = OahuWriter()
-            writer.writeIndex(3, count: 3)
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in writer.writeIndex(3, count: 3) }
         }
     }
 

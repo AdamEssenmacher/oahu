@@ -369,7 +369,7 @@ private struct VectorCodec: Sendable {
             case .record(let fields):
                 return .record(try values(of: fields, in: required(json.object)))
             case .union(let cases):
-                let only = try required(json.object?.first)
+                let only = try onlyEntry(of: required(json.object), "one case")
                 let index = try required(cases.firstIndex { $0.name == only.key })
                 return .union(index: index, fields: try values(of: cases[index].fields, in: required(only.value.object)))
             }
@@ -381,8 +381,14 @@ private struct VectorCodec: Sendable {
         return try fields.map { try value(required(object[$0.name]), as: $0.type) }
     }
 
+    /// A union value or a batch operation is an object with exactly one key.
+    private func onlyEntry(of object: [String: JSON], _ what: String) throws -> (key: String, value: JSON) {
+        try required(object.count == 1, what)
+        return try required(object.first, what)
+    }
+
     private func operation(_ json: [String: JSON], row: String) throws -> ListOp<Value> {
-        let only = try required(json.first)
+        let only = try onlyEntry(of: json, "one operation")
         let fields = try required(only.value.object)
         func index(_ name: String) throws -> Int { try required(fields[name].int) }
         func item() throws -> Value { try value(required(fields["item"]), as: .declared(row)) }
@@ -392,7 +398,7 @@ private struct VectorCodec: Sendable {
         case "move": return .move(from: try index("from"), to: try index("to"))
         case "replace": return .replace(index: try index("index"), item: try item())
         case "clear": return .clear
-        default: throw Unrepresentable()
+        default: throw MalformedFile(description: "Unknown batch operation \(only.key)")
         }
     }
 
@@ -656,6 +662,37 @@ extension Vector {
 
 private func hexString(_ bytes: [UInt8]) -> String {
     bytes.map { String($0, radix: 16).count == 1 ? "0" + String($0, radix: 16) : String($0, radix: 16) }.joined()
+}
+
+/// Checks that the harness reports a vector that breaks the README's layout instead of skipping it.
+struct WireVectorHarnessTests {
+    private static let types = """
+        [{"name": "Row", "record": [{"name": "Key", "type": "string"}]},
+         {"name": "Shape", "union": [{"name": "Dot", "fields": []}, {"name": "Box", "fields": []}]}]
+        """
+
+    private static func parse(type: String, value: String) throws -> Vector {
+        func json(_ text: String) throws -> JSON { try JSONDecoder().decode(JSON.self, from: Data(text.utf8)) }
+        let codec = try VectorCodec(required(json(types).objects))
+        let vector = try json(#"{"name": "v", "type": "\#(type)", "kind": "refuse", "value": \#(value)}"#)
+        return Vector(try required(vector.object), codec: codec)
+    }
+
+    @Test func aWellFormedUnionAndBatchParse() throws {
+        #expect(try Self.parse(type: "Shape", value: #"{"Box": {}}"#).problem == nil)
+        let batch = #"[{"insert": {"index": 0, "item": {"Key": "a"}}}]"#
+        #expect(try Self.parse(type: "batch<Row>", value: batch).problem == nil)
+    }
+
+    @Test(arguments: [
+        ("Shape", #"{"Dot": {}, "Box": {}}"#),
+        ("batch<Row>", #"[{"insert": {"index": 0, "item": {"Key": "a"}}, "remove": {"index": 0}}]"#),
+        ("batch<Row>", #"[{"swap": {"index": 0}}]"#),
+    ])
+    func aMalformedUnionOrOperationIsAProblem(type: String, value: String) throws {
+        let problem = try #require(try Self.parse(type: type, value: value).problem)
+        #expect(problem.contains("Expected one") || problem.contains("Unknown batch operation swap"))
+    }
 }
 
 struct WireVectorTests {

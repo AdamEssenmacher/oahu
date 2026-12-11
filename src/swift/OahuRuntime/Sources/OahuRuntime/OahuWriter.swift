@@ -25,20 +25,34 @@ public enum OahuWriteError: Error, Equatable {
     case listCountMismatch
 }
 
+/// The first refusal of one `encode` call. A codec can catch a refusal after part of a composite value has been
+/// written, and can save a copy of the writer and restore it after the refusal. Every copy shares this storage,
+/// so the refusal survives the restore.
+private final class Refusal {
+    var first: OahuWriteError?
+}
+
+// A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list because an item wrote
+// nothing after its codec caught a refusal.
+private let endedList: Int32 = -1
+private let endedOnRefusal: Int32 = -2
+
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
     private var depth = 0
+    private let refusal = Refusal()
     private var stack = StackFloor()
-    // A codec can catch a refusal after part of a composite value has been written.
-    private var failure: OahuWriteError?
-    // Lists from writeListCount whose nextItem has not yet reported the end.
+    // Lists from writeListCount whose nextItem has not yet reported the end. A saved copy of the writer that a codec
+    // restores brings back its own count, as it brings back its own bytes.
     private var openLists = 0
     // Marks this writer's cursors, so that one cannot close a list of another writer. Zero until the first list.
     private var listOwner: UInt32 = 0
 
-    /// Starts an empty message.
-    public init() {}
+    private var failure: OahuWriteError? { refusal.first }
+
+    /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
+    init() {}
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned. Without one, throws
@@ -47,18 +61,20 @@ public struct OahuWriter {
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
         var writer = OahuWriter()
+        // Read the refusal from this call's own storage, which a codec cannot replace.
+        let refusal = writer.refusal
         do throws(OahuWriteError) {
             try write(&writer)
         } catch {
-            throw writer.failure ?? error
+            throw refusal.first ?? error
         }
-        if let failure = writer.failure { throw failure }
+        if let failure = refusal.first { throw failure }
         guard writer.openLists == 0 else { throw OahuWriteError.unfinishedList }
         return writer.bytes
     }
 
-    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
-        if failure == nil { failure = error }
+    private func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if refusal.first == nil { refusal.first = error }
         return error
     }
 
@@ -175,7 +191,16 @@ public struct OahuWriter {
         } catch {
             throw refuse(error)
         }
-        precondition(bytes.count > before, "A list item must occupy at least one byte.")
+        try checkItemWrote(after: before)
+    }
+
+    /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
+    /// process. It runs after the item's codec returns, so it adds no frame to a recursive codec's stack.
+    private func checkItemWrote(after before: Int) throws(OahuWriteError) {
+        guard bytes.count > before else {
+            if let failure { throw failure }
+            preconditionFailure("A list item must occupy at least one byte.")
+        }
     }
 
     /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
@@ -183,7 +208,8 @@ public struct OahuWriter {
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         var list = try writeListCount(items)
-        while let item = nextItem(&list) {
+        // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
+        while let item = try nextListItem(&list) {
             do throws(OahuWriteError) {
                 try write(&self, item)
             } catch {
@@ -192,16 +218,26 @@ public struct OahuWriter {
         }
     }
 
+    // nextItem for writeList, which throws the refusal that ended the list when an item wrote nothing after its
+    // codec caught one, as checkItemWrote does for a batch row. Checking in the loop's condition, not after the
+    // loop, keeps writeList's frame small in an unoptimized build.
+    private mutating func nextListItem<Items>(_ list: inout ListCursor<Items>) throws(OahuWriteError) -> Items.Element? {
+        let item = nextItem(&list)
+        if item == nil, list.remaining == endedOnRefusal, let failure { throw failure }
+        return item
+    }
+
     /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
     /// list has one cursor, and it belongs to the writer that made it.
     public struct ListCursor<Items: Collection>: ~Copyable {
         fileprivate var iterator: Items.Iterator
         // Where the item handed out last began, or -1 before the first.
         fileprivate var itemStart = -1
-        // The items the count promised and not yet handed out, or -1 once `nextItem` has reported the end.
+        // The items the count promised and not yet handed out, or below zero once `nextItem` has reported the end.
         // A count fits in 31 bits, so the cursor is as large as it would be without its owner.
         fileprivate var remaining: Int32
         fileprivate let owner: UInt32
+
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -218,17 +254,23 @@ public struct OahuWriter {
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
-    /// An item that wrote no bytes, and a cursor from another writer, are codec faults and stop the process.
+    /// An item that wrote no bytes is a codec fault and stops the process, unless its codec caught a refusal: then
+    /// the list ends there and `encode` throws that refusal. A cursor from another writer stops the process too.
     /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
     /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
         precondition(list.owner == listOwner, "A list cursor was used with a writer other than the one that made it.")
         guard list.remaining >= 0 else { return nil }
-        precondition(list.itemStart < 0 || bytes.count > list.itemStart, "A list item must occupy at least one byte.")
+        guard list.itemStart < 0 || bytes.count > list.itemStart else {
+            guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
+            list.remaining = endedOnRefusal
+            openLists -= 1
+            return nil
+        }
         let item = list.iterator.next()
         guard let item, list.remaining > 0 else {
             if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
-            list.remaining = -1
+            list.remaining = endedList
             openLists -= 1
             return nil
         }

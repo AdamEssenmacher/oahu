@@ -301,12 +301,14 @@ struct RecursionTests {
         let deepest = Deepest()
         let (refusal, encoded, stack) = try onThread(stackSize: smallStack) { [unowned deepest] in
             let node = deepest.node
-            var writer = OahuWriter()
+            // What the codec itself throws, before encode turns the refusal into the message's.
             var refusal: OahuWriteError?
-            do throws(OahuWriteError) {
-                try codec.write(&writer, node)
-            } catch {
-                refusal = error
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                do throws(OahuWriteError) {
+                    try codec.write(&writer, node)
+                } catch {
+                    refusal = error
+                }
             }
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in try? codec.write(&writer, node) }
@@ -384,12 +386,14 @@ struct RecursionTests {
     private func refusesARecordAtDepth65(_ codec: Codec) throws {
         let (refusal, encoded) = try onGuaranteedStack {
             let deepest = chain(64)
-            var writer = OahuWriter()
+            // What nested itself throws, before encode turns the refusal into the message's.
             var refusal: OahuWriteError?
-            do throws(OahuWriteError) {
-                try writer.nested { writer throws(OahuWriteError) in try codec.write(&writer, deepest) }
-            } catch {
-                refusal = error
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                do throws(OahuWriteError) {
+                    try writer.nested { writer throws(OahuWriteError) in try codec.write(&writer, deepest) }
+                } catch {
+                    refusal = error
+                }
             }
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in
