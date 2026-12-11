@@ -133,4 +133,55 @@ public sealed class LoopDisposalTests
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
         Assert.False(next.Loop.IsFaulted);
     }
+
+    [Fact]
+    public void IsDisposed_is_false_on_a_new_loop_and_true_after_Dispose_and_a_second_Dispose()
+    {
+        var host = new LoopHarness();
+        Assert.False(host.Loop.IsDisposed);
+
+        host.Dispose();
+        Assert.True(host.Loop.IsDisposed);
+
+        host.Loop.Dispose();
+        Assert.True(host.Loop.IsDisposed);
+    }
+
+    [Fact]
+    public void A_stopped_loop_is_not_disposed()
+    {
+        using var host = new LoopHarness();
+
+        host.StopOnAWorker();
+
+        Assert.True(host.Loop.IsStopped);
+        Assert.False(host.Loop.IsDisposed);
+    }
+
+    [Fact]
+    public void A_faulted_loop_is_not_disposed_until_it_is_disposed()
+    {
+        var host = new LoopHarness();
+        host.Loop.RaiseFault(new InvalidOperationException("Broken."));
+        Assert.False(host.Loop.IsDisposed);
+
+        host.Dispose();
+
+        Assert.True(host.Loop.IsDisposed);
+    }
+
+    [Fact]
+    public void IsDisposed_reads_the_same_on_another_thread()
+    {
+        var host = new LoopHarness();
+        var before = false;
+        var after = false;
+
+        OtherThread.Run(() => before = host.Loop.IsDisposed);
+        host.Dispose();
+        OtherThread.Run(() => after = host.Loop.IsDisposed);
+
+        Assert.False(before);
+        Assert.True(after);
+    }
 }

@@ -383,7 +383,7 @@ internal sealed partial class ContractModelBuilder
         foreach (var property in generated.Where(property =>
             !taken.Any(input => input.Name == property.Name && input.RefKind != RefKind.None)))
         {
-            CheckFieldNullability(record, property);
+            CheckFieldNullability(record, property, union ?? record);
         }
 
         // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct. An input
@@ -503,7 +503,7 @@ internal sealed partial class ContractModelBuilder
                 .ThenBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
 
-    private void CheckFieldNullability(INamedTypeSymbol record, IPropertySymbol property)
+    private void CheckFieldNullability(INamedTypeSymbol record, IPropertySymbol property, INamedTypeSymbol owner)
     {
         var accepts = AcceptsNull(property);
         var returns = MayReturnNull(property);
@@ -514,8 +514,7 @@ internal sealed partial class ContractModelBuilder
         if (property.Name == "Key" && HoldsRowKey(record))
             return;
 
-        ConflictingNullability(property, property.Type, $"Field {record.Name}.{property.Name}",
-            accepts && returns ? "accepts and may return" : accepts ? "accepts" : "may return");
+        ConflictingNullability(property, record, accepts, returns, owner);
     }
 
     // Whether the record's positional Key is a row's key: the record is a row, or it is a union with a keyed case that
