@@ -25,18 +25,19 @@ apk=$1 package=$2 activity=$3 tag=$4 pass_line=$5
 run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
-# Clearing the log just after boot can fail while logd is busy, so retry it.
-# An uncleared log could hold an old PASS, so the run stops if every attempt fails.
+# Clearing the logs just after boot can fail while logd is busy, so retry it.
+# An uncleared main log could hold an old PASS, and an uncleared event log an old process's start,
+# so the run stops if every attempt fails.
 cleared=
 for _ in 1 2 3 4 5; do
-    if run_adb 10 logcat -b main -c; then
+    if run_adb 10 logcat -b main -b events -c; then
         cleared=1
         break
     fi
     sleep 1
 done
 if [[ -z $cleared ]]; then
-    echo 'Could not clear the main log before launch.' >&2
+    echo 'Could not clear the main and event logs before launch.' >&2
     exit 1
 fi
 
@@ -60,6 +61,9 @@ report_logs() {
 timeout=${SMOKE_TIMEOUT_SECONDS:-60}
 deadline=$((SECONDS + timeout))
 
+# Time kept back from the optional reads below for the main log read that ends each poll.
+main_read_reserve=2
+
 poll_adb() {
     local remaining=$((deadline - SECONDS))
     (( remaining > 0 )) || return 1
@@ -67,37 +71,74 @@ poll_adb() {
     run_adb "$((remaining < 5 ? remaining : 5))" "$@"
 }
 
-saw_process=
-while (( SECONDS < deadline )); do
-    # Check the process before reading the log, so a result logged just before it exits still counts.
-    # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
-    process=$(poll_adb shell "pidof $package || echo gone") || process=
-    if [[ -n $process && $process != gone ]]; then
-        saw_process=1
-    fi
-    # A failed poll is retried until the deadline instead of ending the script.
-    if ! messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
-        (( SECONDS < deadline )) || break
-        sleep 1
-        continue
-    fi
-    (( SECONDS < deadline )) || break
-    if grep -q '^FAIL' <<< "$messages"; then
-        echo "$messages" >&2
+# An optional read: it may not use the time the main log read needs, and is skipped once only that time is left.
+poll_optional() {
+    local remaining=$((deadline - SECONDS - main_read_reserve))
+    (( remaining > 0 )) || return 1
+    run_adb "$((remaining < 5 ? remaining : 5))" "$@"
+}
+
+report_result() {
+    if grep -q '^FAIL' <<< "$1"; then
+        echo "$1" >&2
         exit 1
     fi
-    if grep -qFx -e "$pass_line" <<< "$messages"; then
+    if grep -qFx -e "$pass_line" <<< "$1"; then
         echo "$package passed."
         exit 0
     fi
-    # Android 9 starts the app process asynchronously, so "gone" before the process is first seen
-    # can mean a slow start. Only a process that was seen and then disappears ends the run early.
-    if [[ $process == gone && -n $saw_process ]]; then
-        # A fatal bridge error can end the process before either entry appears.
-        echo "The process of $package exited without logging $pass_line or FAIL." >&2
-        report_logs
-        exit 1
+}
+
+# Each poll makes up to three adb calls, each of which answers, fails or stalls until its bound:
+#   1. The event log read (optional). Its am_proc_bound entries give the IDs of the package's process. On Android 9
+#      the entry comes before the process takes the package's name, so pidof cannot name it yet.
+#   2. The liveness check (optional): the /proc entry of each known ID, or, while no ID is known, pidof.
+#   3. The main log read, after the liveness check, so a result logged just before an exit is in it.
+# State kept between polls: the known IDs, which only grow; whether pidof has named the process; the deadline.
+# Rules:
+#   - A PASS or FAIL in the main log decides the run when a read that started before the deadline returns it.
+#     A line first logged after the deadline does not count.
+#   - Only a call that answered gives evidence. The process has exited when a known ID has no /proc entry, or,
+#     while no ID is known, when pidof answers "gone" after it has named the process. A failed or stalled call says
+#     nothing; a failed event read keeps the known IDs, so pidof is never consulted once an ID is known.
+#   - The optional calls leave main_read_reserve seconds for the main log read.
+#   - An exit is reported only after a main log read that followed the evidence answered without a result.
+pids=()
+saw_process=
+while (( SECONDS < deadline )); do
+    # Only an entry whose process name is exactly the package counts, not another process such as "$package:remote".
+    if bound=$(poll_optional logcat -b events -d -v raw -s am_proc_bound:I); then
+        for pid in $(awk -F '[][,]' -v name="$package" 'NF == 5 && $4 == name && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
+            [[ " ${pids[*]-} " == *" $pid "* ]] || pids+=("$pid")
+        done
     fi
+    exited=
+    if (( ${#pids[@]} )); then
+        # Any bound process that ended means the app died, even if it was started again. An ID the system reused
+        # for another process reads as alive, which can only delay a failure to the deadline.
+        if process=$(poll_optional shell "for pid in ${pids[*]}; do [ -d /proc/\$pid ] || echo gone; done; echo checked") &&
+            [[ $process == *checked* && $process == *gone* ]]; then
+            exited=1
+        fi
+    elif process=$(poll_optional shell "pidof $package || echo gone"); then
+        # Android 9 starts the app process asynchronously, so "gone" before pidof first names it can mean a slow start.
+        if [[ $process == gone ]]; then
+            [[ -z $saw_process ]] || exited=1
+        elif [[ -n $process ]]; then
+            saw_process=1
+        fi
+    fi
+    # A failed read is retried until the deadline instead of ending the script.
+    if messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
+        report_result "$messages"
+        if [[ -n $exited ]]; then
+            # A fatal bridge error can end the process before either entry appears.
+            echo "The process of $package exited without logging $pass_line or FAIL." >&2
+            report_logs
+            exit 1
+        fi
+    fi
+    (( SECONDS < deadline )) || break
     sleep 1
 done
 

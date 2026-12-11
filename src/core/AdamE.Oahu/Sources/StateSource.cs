@@ -255,6 +255,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     bool IOahuWatchedState.IsVersioned => true;
 
+    bool IOahuWatchedState.VersionedOnlyWhileWatched => false;
+
     long IOahuWatchedState.CurrentVersion() => _version;
 
     private void Write(T value)

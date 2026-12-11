@@ -10,14 +10,61 @@ public enum OahuWriteError: Error, Equatable {
     case intOverflow
     /// A date was nonfinite or outside UTC years 0001 through 9999.
     case instantOutOfRange
+    /// A batch had no operations.
+    case emptyBatch
+    /// An inserted or replacing row's key held U+0000.
+    case invalidRowKey
+    /// A record or union value would be at nesting depth 65.
+    case tooDeep
+    /// The codec put a writer from another `encode` call in place of its own, so its bytes are not this message's.
+    case foreignWriter
+}
+
+/// What the checks of one `encode` call rely on, apart from the bytes. A codec can save a copy of its writer and
+/// restore it, which brings back the copy's bytes. Every copy shares this object, so a restore keeps a caught
+/// refusal and cannot change the depth, and `encode` can tell its own writer from another call's by identity.
+private final class EncodeCall {
+    /// The first refusal, even one the codec caught.
+    var firstRefusal: OahuWriteError?
+    /// The number of record and union values entered and not yet left. Only `nested` changes it, by one each way
+    /// on the same object, so it is never below zero.
+    var depth = 0
 }
 
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
+    private let call = EncodeCall()
 
-    /// Starts an empty message.
-    public init() {}
+    private var failure: OahuWriteError? { call.firstRefusal }
+
+    /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
+    init() {}
+
+    /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
+    /// even one that `write` caught, so a partly written value is never returned.
+    public static func encode(
+        _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) -> [UInt8] {
+        var writer = OahuWriter()
+        // Keep this call's own object, which a codec cannot replace, to read the refusal from and to recognise
+        // the writer it gets back.
+        let call = writer.call
+        do throws(OahuWriteError) {
+            try write(&writer)
+        } catch {
+            throw call.firstRefusal ?? error
+        }
+        if let failure = call.firstRefusal { throw failure }
+        // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
+        guard writer.call === call else { throw .foreignWriter }
+        return writer.bytes
+    }
+
+    private func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if call.firstRefusal == nil { call.firstRefusal = error }
+        return error
+    }
 
     /// Writes the shortest unsigned LEB128 encoding of the value.
     public mutating func writeVarUInt(_ value: UInt64) {
@@ -29,11 +76,21 @@ public struct OahuWriter {
         } while rest != 0
     }
 
-    /// Writes a length or item count. An invalid count leaves the buffer unchanged.
+    /// Writes a length or item count. An invalid count is refused before any of its bytes.
     public mutating func writeCount(_ count: Int) throws(OahuWriteError) {
-        guard count >= 0 else { throw OahuWriteError.negativeCount }
-        guard count <= Int32.max else { throw OahuWriteError.countTooLarge }
+        try checkCount(count)
         writeVarUInt(UInt64(count))
+    }
+
+    private mutating func checkCount(_ count: Int) throws(OahuWriteError) {
+        guard count >= 0 else { throw refuse(.negativeCount) }
+        guard count <= Int32.max else { throw refuse(.countTooLarge) }
+    }
+
+    /// Writes the index of an enum's value or a union's case. An index outside `0..<count` is a codec fault and stops the process.
+    public mutating func writeIndex(_ index: Int, count: Int) {
+        precondition((0..<count).contains(index), "An index must be below the number of values or cases.")
+        writeVarUInt(UInt64(index))
     }
 
     /// Writes one byte, zero for false or one for true.
@@ -48,7 +105,7 @@ public struct OahuWriter {
 
     /// Writes a Swift Int as a contract int, throwing before writing if it cannot fit in 32 bits.
     public mutating func writeInt(exactly value: Int) throws(OahuWriteError) {
-        guard let number = Int32(exactly: value) else { throw OahuWriteError.intOverflow }
+        guard let number = Int32(exactly: value) else { throw refuse(.intOverflow) }
         writeInt(number)
     }
 
@@ -63,7 +120,7 @@ public struct OahuWriter {
         Swift.withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
-    /// Writes the UTF-8 byte count and payload. An oversized count leaves the buffer unchanged.
+    /// Writes the UTF-8 byte count and payload. An oversized count is refused before any of its bytes.
     public mutating func writeString(_ value: String) throws(OahuWriteError) {
         let utf8 = value.utf8
         try writeCount(utf8.count)
@@ -71,9 +128,13 @@ public struct OahuWriter {
     }
 
     /// Writes Unix milliseconds, rounding down between representable wire instants.
-    /// A nonfinite or out-of-range date leaves the buffer unchanged.
+    /// A nonfinite or out-of-range date is refused before any of its bytes.
     public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {
-        try writeLong(WireInstant.milliseconds(value))
+        do throws(OahuWriteError) {
+            try writeLong(WireInstant.milliseconds(value))
+        } catch {
+            throw refuse(error)
+        }
     }
 
     /// Writes a signed duration in 100-nanosecond ticks.
@@ -94,8 +155,114 @@ public struct OahuWriter {
         writeBool(present)
     }
 
-    /// Lends the written bytes to the caller for the duration of the closure.
-    public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
-        try bytes.withUnsafeBytes(body)
+    /// Writes a presence byte, then the value with `write` when one is present.
+    public mutating func writeNullable<Value>(
+        _ value: Value?, _ write: (inout OahuWriter, Value) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        writePresence(value != nil)
+        guard let value else { return }
+        // Record an error the codec throws, which may not have come from this writer. Calling `write`
+        // directly, not through another closure, keeps a recursive codec's frames few.
+        do throws(OahuWriteError) {
+            try write(&self, value)
+        } catch {
+            throw refuse(error)
+        }
+    }
+
+    private mutating func writeItem<Item>(
+        _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        let before = bytes.count
+        do throws(OahuWriteError) {
+            try write(&self, item)
+        } catch {
+            throw refuse(error)
+        }
+        try checkItemWrote(after: before)
+    }
+
+    /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
+    /// process. It runs after the item's codec returns, so it adds no frame to a recursive codec's stack.
+    private func checkItemWrote(after before: Int) throws(OahuWriteError) {
+        guard bytes.count > before else {
+            if let failure { throw failure }
+            preconditionFailure("A list item must occupy at least one byte.")
+        }
+    }
+
+    /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
+    public mutating func writeList<Items: Collection>(
+        _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        try writeCount(items.count)
+        // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
+        for item in items {
+            let before = bytes.count
+            do throws(OahuWriteError) {
+                try write(&self, item)
+            } catch {
+                throw refuse(error)
+            }
+            try checkItemWrote(after: before)
+        }
+    }
+
+    /// Writes a keyed list's batch, writing each inserted or replacing row with `writeRow`.
+    /// Each operation is checked before any of its bytes: an empty batch, a negative index and a key that
+    /// `key` returns with U+0000 are refused.
+    public mutating func writeBatch<Operations: Collection, Row>(
+        _ operations: Operations,
+        key: (Row) -> String,
+        _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) where Operations.Element == ListOp<Row> {
+        guard !operations.isEmpty else { throw refuse(.emptyBatch) }
+        try writeCount(operations.count)
+        for operation in operations {
+            switch operation {
+            case .insert(let index, let item):
+                try writeBatchRow(tag: 0, index: index, item: item, key: key, writeRow)
+            case .remove(let index):
+                try checkCount(index)
+                writeVarUInt(1)
+                writeVarUInt(UInt64(index))
+            case .move(let from, let to):
+                try checkCount(from)
+                try checkCount(to)
+                writeVarUInt(2)
+                writeVarUInt(UInt64(from))
+                writeVarUInt(UInt64(to))
+            case .replace(let index, let item):
+                try writeBatchRow(tag: 3, index: index, item: item, key: key, writeRow)
+            case .clear:
+                writeVarUInt(4)
+            }
+        }
+    }
+
+    private mutating func writeBatchRow<Row>(
+        tag: UInt64, index: Int, item: Row, key: (Row) -> String,
+        _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        guard key(item).isValidRowKey else { throw refuse(.invalidRowKey) }
+        try checkCount(index)
+        writeVarUInt(tag)
+        writeVarUInt(UInt64(index))
+        try writeItem(item, writeRow)
+    }
+
+    /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
+    /// A value at depth 65 is refused before any of its bytes.
+    public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
+        // Leave the object entered, even if the codec swaps in another call's writer.
+        let call = call
+        guard call.depth < maxNestingDepth else { throw refuse(.tooDeep) }
+        call.depth += 1
+        defer { call.depth -= 1 }
+        do throws(OahuWriteError) {
+            try write(&self)
+        } catch {
+            throw refuse(error)
+        }
     }
 }
