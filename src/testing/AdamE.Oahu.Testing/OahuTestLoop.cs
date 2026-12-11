@@ -275,6 +275,11 @@ public sealed class OahuTestLoop : IDisposable
     /// <see cref="TakeFailures"/>.
     /// </para>
     /// <para>
+    /// A call made from code the core is already calling, such as a member run through an exporter outside a run, is
+    /// nested in that call. Its run then runs nothing the call posts: the close it requested and the work it queued
+    /// wait for that outer call to end, and then for a later run, such as <see cref="RunPosted"/>.
+    /// </para>
+    /// <para>
     /// A native call is synchronous: of async code, only what runs before its first incomplete
     /// <see langword="await"/> would be inside the call. So an argument that converts to a
     /// <see cref="Func{TResult}"/> of <see cref="Task"/> does not compile: an async lambda, a lambda or method group
@@ -303,14 +308,15 @@ public sealed class OahuTestLoop : IDisposable
     /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread.</exception>
-    /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly and the thread has another test loop now.
+    /// </exception>
     public void RunAsNativeCall(Action action)
     {
         if (action is null)
             throw NullArgument(nameof(action));
         CheckThread("A native call");
-        if (IsOver)
-            throw Over();
+        CheckInForce();
 
         if (_running)
         {
@@ -371,10 +377,11 @@ public sealed class OahuTestLoop : IDisposable
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
-    /// The contract whose registered exporter the mount's screen uses. Inferred from the view model, it is the view
-    /// model's class. The testing package brings the core's analyzer, so in a project that references it OAHU100 warns
-    /// at build time of an inferred class that has no exporter registration, unless the class names a type parameter of
-    /// the calling code.
+    /// The contract whose registered exporter the mount's screen uses. Inferred, it is the compile-time type of
+    /// <paramref name="viewModel"/>: a concrete view-model class when the argument is typed as that class, and the
+    /// contract interface when it is typed as the interface. The testing package brings the core's analyzer, so in a
+    /// project that references it OAHU100 warns at build time of an inferred class that has no exporter registration,
+    /// unless the class names a type parameter of the calling code.
     /// </typeparam>
     /// <param name="viewModel">The child view model the mount's exporter exposes.</param>
     /// <param name="owned">An optional resource for the child, disposed last when the mount closes.</param>
@@ -390,14 +397,15 @@ public sealed class OahuTestLoop : IDisposable
     /// Called from code that reads or writes a value, where the core refuses every call into an exporter. The loop
     /// faults.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly and the thread has another test loop now.
+    /// </exception>
     public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
     {
         if (viewModel is null)
             throw NullArgument(nameof(viewModel));
         CheckThread(nameof(Mount));
-        if (IsOver)
-            throw Over();
+        CheckInForce();
 
         OahuExporter exporter;
         try
@@ -686,6 +694,22 @@ public sealed class OahuTestLoop : IDisposable
         if (!IsOnThread)
             throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
     }
+
+    // For Mount and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose Loop
+    // was disposed directly and whose thread then got another test loop, where the core would reach that one's loop.
+    // Nothing public in the core says whether Loop was disposed, so this reads the thread's record of its test loop.
+    private void CheckInForce()
+    {
+        if (IsOver)
+            throw Over();
+        if (!ReferenceEquals(CurrentOnThread, this))
+            throw Superseded();
+    }
+
+    // No object name, as for Over.
+    private static ObjectDisposedException Superseded() =>
+        new(null, "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
+            "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.");
 
     // Makes one native call into the core and calls the action inside it. Then throws what the action threw, as
     // itself, or the loop's first fault if the core refused the call and the action never ran.

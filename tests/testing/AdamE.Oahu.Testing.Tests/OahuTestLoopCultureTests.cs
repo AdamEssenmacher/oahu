@@ -202,6 +202,41 @@ public sealed class OahuTestLoopCultureTests
             test.Finish();
         });
 
+    [Theory]
+    [InlineData("RunAsNativeCall")]
+    [InlineData("Mount")]
+    public void A_superseded_test_loop_refuses_in_a_message_that_reads_under_an_unreadable_UI_culture(string call) =>
+        OnItsOwnThread(() =>
+        {
+            using var first = new OahuTestLoop();
+            first.Loop.Dispose();
+            using var second = new OahuTestLoop();
+
+            string? message = null;
+            var thrown = Under(UICulture, () =>
+            {
+                try
+                {
+                    if (call == "RunAsNativeCall")
+                        first.RunAsNativeCall(() => { });
+                    else
+                        first.Mount<IChild>(new Child());
+                }
+                catch (ObjectDisposedException superseded)
+                {
+                    message = superseded.Message;
+                    throw;
+                }
+            });
+
+            Assert.IsType<ObjectDisposedException>(thrown);
+            Assert.Equal(
+                "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
+                "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.",
+                message);
+            second.Finish();
+        });
+
     // The count of open mounts is written with no culture.
     [Theory]
     [InlineData(UICulture)]
