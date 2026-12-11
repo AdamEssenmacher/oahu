@@ -4526,24 +4526,28 @@ public sealed class OtherGeneratorPartTests
     {
         var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
         var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
-        Assert.DoesNotContain('\\', inventory.FilePath);
+        // Both spellings are made from the path the run gives, whichever separator the platform uses there.
+        var slashed = inventory.FilePath.Replace('\\', '/');
         var backslashed = inventory.FilePath.Replace('/', '\\');
+        Assert.NotEqual(slashed, backslashed);
+        Assert.DoesNotContain('\\', slashed);
+        Assert.DoesNotContain('/', backslashed);
+        var (savedPath, freshPath) = savedWithBackslashes ? (backslashed, slashed) : (slashed, backslashed);
 
         var compilation = GeneratorCompilations.Create("namespace App;");
         var stale = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
-            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, savedWithBackslashes ? backslashed : inventory.FilePath,
-            TestContext.Current.CancellationToken);
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, savedPath, TestContext.Current.CancellationToken);
         compilation = compilation.AddSyntaxTrees(stale);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
             optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
             parseOptions: (CSharpParseOptions)stale.Options);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
-        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath == inventory.FilePath);
-        if (!savedWithBackslashes)
-            output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(backslashed));
-        Assert.Single(output.SyntaxTrees, tree => tree.FilePath == inventory.FilePath);
-        Assert.Single(output.SyntaxTrees, tree => tree.FilePath == backslashed);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.NotSame(stale, fresh);
+        output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(freshPath));
+        Assert.Equal([savedPath, freshPath],
+            output.SyntaxTrees.Select(tree => tree.FilePath).Where(path => path.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal)));
 
         var found = await Analyze(output, compilation.SyntaxTrees, build: true);
         Assert.Equal("OAHU051", Assert.Single(found).Id);
