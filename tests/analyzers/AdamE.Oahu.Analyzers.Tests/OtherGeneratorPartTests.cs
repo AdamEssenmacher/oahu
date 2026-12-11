@@ -4655,6 +4655,28 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("case global::App.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
     }
 
+    // An unrelated stream added in the editor makes the exporter one the generator would not write now. The generator's
+    // view as it is now still lacks the case, so the error stays until the base is fixed, and regeneration keeps it.
+    [Fact]
+    public async Task A_missing_case_stays_reported_while_an_unrelated_stream_edit_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        Assert.Equal(MissingCase("Extra"), Assert.Single(late.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<Shape> Value { get; } IOahuState<int> Count { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = Assert.Single(await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources));
+        Assert.Equal("Value", pending.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(pending.Location.SourceSpan));
+        Assert.Equal(MissingCase("Extra"), pending.GetMessage(CultureInfo.InvariantCulture));
+
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        Assert.Equal(MissingCase("Extra"), Assert.Single(regenerated.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public async Task A_new_unmarked_union_alias_file_can_be_project_source_awaiting_regeneration()
     {
@@ -4838,8 +4860,8 @@ public sealed class OtherGeneratorPartTests
 
     // The error for a case of union Shape that the built contract has and the exporter does not write.
     private static string MissingCase(string @case) =>
-        $"Exporter ScreenExporter does not write case Shape.{@case} of union Shape, which the built contract has: its base did not bind " +
-        "to the union when Oahu's generator wrote the exporter. Regenerate the exporter after a source edit. If the case is still " +
+        $"Oahu's generator does not see case Shape.{@case} of union Shape, which the built contract has, and does not write it in " +
+        "exporter ScreenExporter: its base does not bind to the union in the sources the generator reads. Regenerate the exporter after a source edit. If the case is still " +
         "missing, name the union directly in the case's base list, or supply the alias or qualifying type in source or in the other " +
         "generator's post-initialization output so Oahu can include the case and its tag.";
 

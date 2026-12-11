@@ -266,9 +266,9 @@ public sealed class ExporterMatchesBuildTests
 
     // The error for Shape.Helper, which the exporter writes as a case and which derives from App.RootAlias as built.
     private const string HelperNotACase =
-        "Exporter ScreenExporter writes case Shape.Helper of union Shape, which the built contract does not have: Shape.Helper now " +
-        "derives from App.RootAlias. Another source generator's ordinary output changed the case's base after Oahu's generator read " +
-        "it, and no generator sees that output. Name the union directly in the case's base list, or have that generator write what " +
+        "Oahu's generator reads case Shape.Helper of union Shape and writes it in exporter ScreenExporter, but the built contract " +
+        "does not have it: Shape.Helper now derives from App.RootAlias. Another source generator's ordinary output changes the " +
+        "case's base in the build, and no generator sees that output. Name the union directly in the case's base list, or have that generator write what " +
         "it adds in its post-initialization output, which every generator sees.";
 
     [Fact]

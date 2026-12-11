@@ -23,6 +23,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _inputClashes = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Contract, string Inputs), ContractModel?> _inputModels = [];
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -408,14 +409,9 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     internal bool IsCurrentExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         string signature, string inputs, CancellationToken cancellationToken)
     {
-        var (previous, values) = InputsFor(inputs);
-        if (values is null || ExporterMatch.WrittenTree(exporter) is not { } tree ||
-            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
-            !values.IsContract(inputContract))
-            return false;
-
-        var input = ContractModelBuilder.BuildWithTypes(inputContract, values, cancellationToken);
-        if (input.Model is not { } model || model.Signature != signature)
+        var (previous, _) = InputsFor(inputs);
+        if (ExporterMatch.WrittenTree(exporter) is not { } tree || InputModel(contract, inputs, cancellationToken) is not { } model ||
+            model.Signature != signature)
             return false;
 
         if (!_inputMetadata.TryGetValue(inputs, out var metadata))
@@ -429,6 +425,22 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
         // The generator compares the contracts it reads, and writes none whose names clash with another's.
         return expected == tree.GetText(cancellationToken).ToString() && !ClashesInInputs(contract, inputs, cancellationToken);
+    }
+
+    // The contract's model as Oahu's generator reads it from its inputs as they are now: what it would write the exporter
+    // from. Read once for each contract and snapshot.
+    internal ContractModel? InputModel(INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken)
+    {
+        var key = (ExporterGenerator.MetadataName(contract), inputs);
+        if (!_inputModels.TryGetValue(key, out var model))
+        {
+            var (previous, values) = InputsFor(inputs);
+            model = values is not null && previous.Assembly.GetTypeByMetadataName(key.Item1) is { } inputContract && values.IsContract(inputContract)
+                ? ContractModelBuilder.BuildWithTypes(inputContract, values, cancellationToken).Model
+                : null;
+            _inputModels.Add(key, model);
+        }
+        return model;
     }
 
     // Whether the contract's names clash with another contract's in the compilation of the generator's inputs, so that

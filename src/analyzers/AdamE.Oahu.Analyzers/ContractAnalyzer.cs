@@ -671,12 +671,20 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 var name = before.Name;
                 if (before.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union)
                     continue;
-                var lost = before.Cases.Where(@case => !after.Cases.Any(other => other.Name == @case.Name)).ToArray();
-                var gained = after.Cases.Where(@case => !before.Cases.Any(other => other.Name == @case.Name)).ToArray();
+                var (lost, gained) = CaseDifference(before, after);
                 if (lost.Length == 0 && gained.Length == 0)
                     continue;
+                // An exporter the generator would not write now may be behind an unrelated edit: ask the generator's view
+                // as it is now, which regeneration writes, whether it still differs from the build.
                 if (!current.Value)
-                    yield break;
+                {
+                    if (exporterSignature.InputModel(contract, inputs, cancellationToken)?.Types.FirstOrDefault(type => type.Name == name) is not
+                        { Kind: NamedKind.Union } now)
+                        continue;
+                    (lost, gained) = CaseDifference(now, after);
+                    if (lost.Length == 0 && gained.Length == 0)
+                        continue;
+                }
                 if (ContractSignature.Line(before with { Cases = before.Cases.Except(lost).ToImmutableArray() }) ==
                     ContractSignature.Line(after with { Cases = after.Cases.Except(gained).ToImmutableArray() }))
                 {
@@ -726,22 +734,28 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 [location]);
         }
 
-        // Cases the built union has that the exporter does not write: their base bound to the union only in the build.
+        static (CaseModel[] Lost, CaseModel[] Gained) CaseDifference(NamedTypeModel read, NamedTypeModel built) => (
+            read.Cases.Where(@case => !built.Cases.Any(other => other.Name == @case.Name)).ToArray(),
+            built.Cases.Where(@case => !read.Cases.Any(other => other.Name == @case.Name)).ToArray());
+
+        // Cases the built union has that the generator does not read: their base binds to the union only in the build. Each
+        // message says what the generator does, so it is true of a current exporter and of one awaiting regeneration.
         string Gained(string union, CaseModel[] cases) =>
-            $"Exporter {ExporterEmitter.ClassName(model)} does not write {Cases(union, cases)} of union {union}, which the built contract " +
-            $"has: {(cases.Length == 1 ? "its base" : "their bases")} did not bind to the union when Oahu's generator wrote the exporter. " +
+            $"Oahu's generator does not see {Cases(union, cases)} of union {union}, which the built contract has, and does not write " +
+            $"{(cases.Length == 1 ? "it" : "them")} in exporter {ExporterEmitter.ClassName(model)}: " +
+            $"{(cases.Length == 1 ? "its base does" : "their bases do")} not bind to the union in the sources the generator reads. " +
             "Regenerate the exporter after a source edit. If the case is still missing, name the union directly in the case's base " +
             "list, or supply the alias or qualifying type in source or in the other generator's post-initialization output so Oahu " +
             "can include the case and its tag.";
 
-        // Cases the exporter writes that the built union does not have: each nested record and what its base is now.
+        // Cases the generator reads that the built union does not have: each nested record and what its base is now.
         string Lost(string union, INamedTypeSymbol? symbol, CaseModel[] cases) =>
-            $"Exporter {ExporterEmitter.ClassName(model)} writes {Cases(union, cases)} of union {union}, which the built contract does " +
-            "not have: " + string.Join(", ", cases.Select(@case => symbol?.GetTypeMembers(@case.Name).FirstOrDefault()?.BaseType is { } @base
+            $"Oahu's generator reads {Cases(union, cases)} of union {union} and writes {(cases.Length == 1 ? "it" : "them")} in exporter " +
+            $"{ExporterEmitter.ClassName(model)}, but the built contract does not have {(cases.Length == 1 ? "it" : "them")}: " + string.Join(", ", cases.Select(@case => symbol?.GetTypeMembers(@case.Name).FirstOrDefault()?.BaseType is { } @base
                 ? $"{union}.{@case.Name} now derives from {@base.ToDisplayString()}"
                 : $"{union}.{@case.Name} is no longer a case")) +
-            ". Another source generator's ordinary output changed the case's base after Oahu's generator read it, and no generator " +
-            "sees that output. Name the union directly in the case's base list, or have that generator write what it adds in its " +
+            ". Another source generator's ordinary output changes the case's base in the build, and no generator sees that " +
+            "output. Name the union directly in the case's base list, or have that generator write what it adds in its " +
             "post-initialization output, which every generator sees.";
 
         static string Cases(string union, CaseModel[] cases) =>
