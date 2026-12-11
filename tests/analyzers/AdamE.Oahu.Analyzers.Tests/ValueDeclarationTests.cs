@@ -833,6 +833,36 @@ public sealed class ValueDeclarationTests
         Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A referenced record with no parameter list whose constructor takes __arglist is two problems: the constructor, and
+    // no accessible constructor without parameters. A compiled assembly does not say which constructors the record
+    // declared, so it does not say that the compiler would write that one once the refused one is gone.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_referenced_record_with_no_parameter_list_and_a_vararg_constructor_is_two_problems(Referenced how)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Choice { protected Choice(__arglist) { } }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028 Value", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("which takes a variable argument list", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("no parameter list and no accessible constructor without parameters", StringComparison.Ordinal));
+    }
+
     // An internal constructor is shown only to a contract whose assembly the record's names a friend.
     [Theory]
     [InlineData(Referenced.AsProject, true)]
