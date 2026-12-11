@@ -131,6 +131,11 @@ internal static partial class ContractChecks
     /// is: a keyed union's own fields are taken to be those every case has (<see cref="FieldsEveryCaseHas"/>). A model
     /// has no type the C# builder refuses, as a type parameter, a meant case or a keyed case of a union that is not
     /// keyed, so the rules those break are the builder's alone.
+    /// <para>
+    /// The findings say whether a contract is refused, and where. Their count can differ from the builder's reports of
+    /// the same contract: a keyed union whose cases each have a field named Id, and which has none of its own, is one
+    /// finding here, at the fields every case has, and one report for each case in the builder.
+    /// </para>
     /// </remarks>
     internal static ImmutableArray<ModelShapeFinding> CheckShape(ContractModel model)
     {

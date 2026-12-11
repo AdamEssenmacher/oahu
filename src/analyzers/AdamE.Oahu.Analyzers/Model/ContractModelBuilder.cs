@@ -159,12 +159,17 @@ internal sealed partial class ContractModelBuilder
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
     private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
 
+    // For tests: what the builder has recorded of the values it read.
+    internal int RequiredValueCount => _requiredValues.Count;
+    internal int NullabilityConflictCount => _nullabilityConflicts.Count;
+    internal bool IsRefusedValue(ITypeSymbol type) => _refusedValues.Contains(type);
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
     private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
-    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
+    internal ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
     {
         _contract = contract;
         _lookup = values.TypeLookup(cancellationToken);

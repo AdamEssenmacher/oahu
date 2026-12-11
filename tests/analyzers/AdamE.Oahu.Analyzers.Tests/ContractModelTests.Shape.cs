@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Collections.Immutable;
-using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Xunit;
@@ -21,20 +19,16 @@ public sealed partial class ContractModelTests
         [OahuContract]
         public interface IScreen
         {
-            IOahuEvents<OahuUnit> Pinged { get; }
             IOahuEvents<OahuUnit?> Maybe { get; }
             IOahuEvents<OahuList<OahuUnit>> Many { get; }
             void Take(OahuList<OahuUnit> many);
             void Give(OahuUnit? maybe);
-            void Find(Query query);
         }
-
-        public sealed record Query(string Text);
         """;
 
     // A value that holds OahuUnit anywhere but as the whole of an events stream's value is refused, as a whole: it is
-    // a refused value, and no required value and no nullability conflict of it is recorded. The builder keeps these to
-    // itself, so they are read through reflection, on a builder that reads one value.
+    // a refused value, and no required value and no nullability conflict of it is recorded, on a builder that reads
+    // that one value. Its OAHU021 is the whole contract's to report, as ContractRulesTests says.
     [Theory]
     [InlineData("Maybe", true)]
     [InlineData("Many", true)]
@@ -44,29 +38,12 @@ public sealed partial class ContractModelTests
     {
         var (builder, use, type) = OneValue(name);
 
-        var value = MemberValue(builder, use, type, unitAllowed: isStream);
+        var value = builder.MemberValue(type, use, unitAllowed: isStream);
 
         Assert.Null(value);
-        var problem = Assert.Single(Field<List<ModelProblem>>(builder, "_problems"));
-        Assert.Equal((ContractRules.NoValueOutsideEvents, name), (problem.Rule, problem.Symbol.Name));
-        Assert.Empty(Field<IList>(builder, "_requiredValues"));
-        Assert.Empty(Field<IList>(builder, "_nullabilityConflicts"));
-        Assert.Contains(type, Field<HashSet<ITypeSymbol>>(builder, "_refusedValues"));
-    }
-
-    // What the theory above reads is what the builder records: an events stream of OahuUnit is a value, and a record
-    // a method takes is a required value.
-    [Fact]
-    public void A_value_the_builder_accepts_is_recorded_where_the_theory_above_looks()
-    {
-        var (builder, use, type) = OneValue("Pinged");
-        Assert.Equal(new ValueTypeModel(ValueKind.Unit, false), MemberValue(builder, use, type, unitAllowed: true));
-        Assert.Empty(Field<List<ModelProblem>>(builder, "_problems"));
-        Assert.Empty(Field<HashSet<ITypeSymbol>>(builder, "_refusedValues"));
-
-        (builder, use, type) = OneValue("query");
-        Assert.NotNull(MemberValue(builder, use, type, unitAllowed: false));
-        Assert.Single(Field<IList>(builder, "_requiredValues"));
+        Assert.Equal(0, builder.RequiredValueCount);
+        Assert.Equal(0, builder.NullabilityConflictCount);
+        Assert.True(builder.IsRefusedValue(type));
     }
 
     // Each member is compared with the members before it by number and then by name, and each is reported in its place:
@@ -169,22 +146,13 @@ public sealed partial class ContractModelTests
     }
 
     // A builder of the contract of UnitSource that has read nothing, the stream or parameter of that name, and its value's type.
-    private static (object Builder, ISymbol Use, ITypeSymbol Type) OneValue(string name)
+    private static (ContractModelBuilder Builder, ISymbol Use, ITypeSymbol Type) OneValue(string name)
     {
         var compilation = Compile(UnitSource);
         var contract = compilation.GetTypeByMetadataName("Units.IScreen")!;
         var use = contract.GetMembers().SelectMany(member => member is IMethodSymbol method ? [.. method.Parameters] : new[] { member })
             .Single(member => member.Name == name);
-        var type = ContractModelBuilder.ContractValueType(use)!;
-        var builder = typeof(ContractModelBuilder).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
-            [contract, ContractValues.Create(compilation)!, false, TestContext.Current.CancellationToken]);
-        return (builder, use, type);
+        var builder = new ContractModelBuilder(contract, ContractValues.Create(compilation)!, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        return (builder, use, ContractModelBuilder.ContractValueType(use)!);
     }
-
-    private static ValueTypeModel? MemberValue(object builder, ISymbol use, ITypeSymbol type, bool unitAllowed) =>
-        (ValueTypeModel?)typeof(ContractModelBuilder).GetMethod("MemberValue", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(builder, [type, use, unitAllowed]);
-
-    private static T Field<T>(object builder, string name) =>
-        (T)typeof(ContractModelBuilder).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(builder)!;
 }

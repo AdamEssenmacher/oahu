@@ -165,6 +165,9 @@ internal static partial class ContractChecks
             for (var field = 0; field < parts[part].Count; field++)
             {
                 var name = parts[part][field].Name;
+                // A case's copy of its union's field is told by ContractNames.Same, where the builder told it by ordinal
+                // equality: the two differ only for an empty name, and only a name whose key is "id" reaches the
+                // comparison, which is never empty.
                 if (ContractNames.Key(name) == "id" && (part == 0 || !own.Any(inherited => ContractNames.Same(inherited.Name, name))))
                     findings.Add(new ShapeFinding(ContractRules.Rows, ShapeProblem.IdField, Part: part, At: field));
             }
