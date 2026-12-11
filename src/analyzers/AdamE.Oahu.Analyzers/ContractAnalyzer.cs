@@ -312,8 +312,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
             // bind here, where every generator's output is, is left to the compiler's error at that base. Fixing the
             // base either gives the union its case, or brings this problem back without the nested type to rest on.
-            foreach (var problem in problems.Where(problem => problem.Unbound.IsEmpty))
-                Add(contract, problem);
+            // Each is shown as ShownAll says, as the generator's error quotes it.
+            var reportedProblems = problems.Where(problem => problem.Unbound.IsEmpty).ToArray();
+            var shownProblems = ModelProblem.ShownAll(reportedProblems, contract, compilation, cancellationToken).ToArray();
+            for (var i = 0; i < reportedProblems.Length; i++)
+                Add(contract, reportedProblems[i], shownProblems[i]);
             var copiedReported = false;
             if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
                 CopiedExporter(contract, options, cancellationToken) is { } copied)
@@ -384,11 +387,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         return owned;
 
-        void Add(INamedTypeSymbol contract, ModelProblem problem)
+        void Add(INamedTypeSymbol contract, ModelProblem problem, (ISymbol On, Location Location, string Message)? shown = null)
         {
-            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
+            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceExporterOmission(contract, problem, options)
-                : problem.Shown(contract, compilation);
+                : problem.Shown(contract, compilation));
             // A generated base is reported on the derived class, including when lookup reached a
             // constructed ancestor. Roslyn runs the symbol action on its declaration.
             var owner = problem.Rule == ContractRules.UnseenParts && on is INamedTypeSymbol named
