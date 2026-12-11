@@ -41,7 +41,7 @@ AdamE.Oahu.Hosting.OahuScreen<TScreen>
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.CreateContainer<TController>(System.Func<TScreen!, TController!>! createController, System.Action<TController!>! releaseUnreturnedController) -> TController!
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Handle.get -> TScreen!
-AdamE.Oahu.Hosting.OahuScreen<TScreen>.RegisterMount<TId>(System.Func<TScreen!, TId>! register, System.Action<TId>! unregister) -> TId
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.RegisterMount(System.Func<TScreen!, long>! register, System.Action<long>! unregister) -> AdamE.Oahu.OahuMount!
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void
 AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void
@@ -118,6 +118,14 @@ AdamE.Oahu.OahuList<T>.GetEnumerator() -> AdamE.Oahu.OahuList<T>.Enumerator
 AdamE.Oahu.OahuList<T>.IsEmpty.get -> bool
 AdamE.Oahu.OahuList<T>.OahuList() -> void
 AdamE.Oahu.OahuList<T>.this[int index].get -> T
+AdamE.Oahu.OahuMount
+AdamE.Oahu.OahuMount.Dispose() -> void
+AdamE.Oahu.OahuMount.Id.get -> long
+AdamE.Oahu.OahuMount.State.get -> AdamE.Oahu.OahuMountState
+AdamE.Oahu.OahuMountState
+AdamE.Oahu.OahuMountState.Closed = 2 -> AdamE.Oahu.OahuMountState
+AdamE.Oahu.OahuMountState.Closing = 1 -> AdamE.Oahu.OahuMountState
+AdamE.Oahu.OahuMountState.Open = 0 -> AdamE.Oahu.OahuMountState
 AdamE.Oahu.OahuUnit
 AdamE.Oahu.OahuUnit.Equals(AdamE.Oahu.OahuUnit other) -> bool
 AdamE.Oahu.OahuUnit.OahuUnit() -> void

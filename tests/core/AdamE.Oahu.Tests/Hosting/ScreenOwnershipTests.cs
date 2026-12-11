@@ -1,6 +1,7 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
@@ -614,12 +615,12 @@ public sealed class ScreenOwnershipTests
         var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("close"));
         void CheckClaim()
         {
-            Assert.Throws<InvalidOperationException>(() => screen.RegisterMount(_ => 0, _ => { }));
+            Assert.Throws<InvalidOperationException>(() => screen.RegisterMount(_ => 1, _ => { }));
             Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object(), _ => { }));
         }
 
         if (mountFirst)
-            Assert.Equal(71, screen.RegisterMount(_ => { CheckClaim(); return 71; }, id => log.Add($"remove {id}")));
+            Assert.Equal(71, screen.RegisterMount(_ => { CheckClaim(); return 71; }, id => log.Add($"remove {id}")).Id);
         else
             screen.CreateContainer(_ => { CheckClaim(); return new object(); }, _ => log.Add("release"));
         CheckClaim();
@@ -636,7 +637,8 @@ public sealed class ScreenOwnershipTests
     [InlineData("close during registration")]
     [InlineData("shutdown during registration")]
     [InlineData("registration throws")]
-    [InlineData("null ID")]
+    [InlineData("zero ID")]
+    [InlineData("negative ID")]
     public void Mount_cleanup_preserves_registration_errors_and_attempts_every_step_in_order(string scenario)
     {
         using var host = new LoopHarness();
@@ -654,19 +656,20 @@ public sealed class ScreenOwnershipTests
 
         var error = Record.Exception(() =>
         {
-            var id = screen.RegisterMount(_ =>
+            var mount = screen.RegisterMount(_ =>
             {
                 if (scenario == "registration throws") throw registration;
-                if (scenario == "null ID") return null!;
+                if (scenario == "zero ID") return 0;
+                if (scenario == "negative ID") return long.MinValue;
                 if (scenario == "close during registration") screen.Dispose();
                 if (scenario == "shutdown during registration") host.Loop.Dispose();
-                return "detail";
+                return 9;
             }, key =>
             {
-                log.Add(key);
+                log.Add($"remove {key}");
                 throw removal;
             });
-            Assert.Equal("detail", id);
+            Assert.Equal(9, mount.Id);
         });
 
         if (scenario == "close during registration")
@@ -677,13 +680,13 @@ public sealed class ScreenOwnershipTests
         }
         else if (scenario == "registration throws") Assert.Same(registration, error);
         else if (scenario == "registered") Assert.Null(error);
-        else if (scenario == "null ID")
-            Assert.Equal("The native registry returned a null mount ID.", Assert.IsType<InvalidOperationException>(error).Message);
+        else if (scenario.EndsWith(" ID", StringComparison.Ordinal))
+            Assert.Equal("The native registry returned a mount ID that is not positive.", Assert.IsType<InvalidOperationException>(error).Message);
         else Assert.IsType<InvalidOperationException>(error);
         screen.Dispose();
         screen.Dispose();
-        bool receivedId = scenario is not ("registration throws" or "null ID");
-        string[] steps = receivedId ? ["detail", "native", "unsubscribe", "owned"] : ["native", "unsubscribe", "owned"];
+        bool receivedId = scenario is not ("registration throws" or "zero ID" or "negative ID");
+        string[] steps = receivedId ? ["remove 9", "native", "unsubscribe", "owned"] : ["native", "unsubscribe", "owned"];
         Exception[] failures = receivedId ? [removal, native] : [native];
         Assert.Equal(steps, log);
         Assert.Equal(failures, Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures)).InnerExceptions);
@@ -696,7 +699,11 @@ public sealed class ScreenOwnershipTests
         using var host = new LoopHarness();
         using var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
         var registered = false;
-        var error = OtherThread.Catch(() => screen.RegisterMount(_ => registered = true, _ => { }));
+        var error = OtherThread.Catch(() => screen.RegisterMount(_ =>
+        {
+            registered = true;
+            return 1;
+        }, _ => { }));
         Assert.False(registered);
         Assert.IsType<OahuFaultException>(error);
         Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
@@ -846,6 +853,190 @@ public sealed class ScreenOwnershipTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The first screen's owned resource presents the next screen: a fresh exporter, its owned screen, a mount, and the
+    // stream the native screen subscribes to.
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("exporter")]
+    [InlineData("owner inside a member")]
+    [InlineData("exporter inside a member")]
+    [InlineData("owner inside a message")]
+    public void A_screen_presented_from_the_owned_resource_after_teardown_receives_its_state(string close)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var next = new NextScreen(log);
+        var exporter = new Exporter { UnsubscribeAction = () => log.Add("first unsubscribe") };
+        var provider = new Provider();
+        var screen = exporter.CreateOwnedScreen(provider, _ => log.Add("first native"), new Cleanup(() =>
+        {
+            log.Add("first owned");
+            next.Present();
+            log.Add("first owned returns");
+        }));
+        screen.RegisterMount(_ => 1, id => log.Add($"first unregister {id}"));
+        exporter.Subscribe(0);
+        exporter.Subscribe(1);
+        Action dispose = close.StartsWith("owner", StringComparison.Ordinal) ? screen.Dispose : exporter.Dispose;
+
+        if (close.EndsWith("member", StringComparison.Ordinal))
+        {
+            exporter.Action = dispose;
+            exporter.Run(0, []);
+        }
+        else if (close.EndsWith("message", StringComparison.Ordinal))
+        {
+            provider.OnReceive = dispose;
+            exporter.State.Set(1);
+            host.Dispatcher.RunNext();
+        }
+        else
+        {
+            dispose();
+        }
+
+        string[] teardown =
+        [
+            "first unregister 1", "first native", "first unsubscribe", "first owned", "next presented",
+            "first owned returns",
+        ];
+        if (close.Contains("inside", StringComparison.Ordinal))
+        {
+            // The close waits for a later dispatcher pass, where the owned resource runs outside any native call.
+            Assert.Empty(log);
+            host.Dispatcher.RunNext();
+        }
+        Assert.Equal(teardown, log);
+        // The replay reached the new sink during its Subscribe, and the change made during registration was drained
+        // before RegisterMount returned: both before the owned resource returned.
+        Assert.Equal([0, 1], next.ValuesWhenPresented);
+
+        next.Exporter!.State.Set(5);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 1, 5], next.Provider.Values);
+
+        screen.Dispose();
+        exporter.Dispose();
+        Assert.Equal(teardown, log);
+        next.Screen!.Dispose();
+        Assert.Equal([.. teardown, "next unregister 2", "next native"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_failure_after_the_owned_resource_presents_the_next_screen_reaches_the_sink_and_spares_that_screen()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var next = new NextScreen(log);
+        var failure = new FormatException();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("first native"), new Cleanup(() =>
+        {
+            next.Present();
+            throw failure;
+        }));
+
+        screen.Dispose();
+
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(failure, Assert.Single(report.InnerExceptions));
+        Assert.Equal([0, 1], next.ValuesWhenPresented);
+        next.Exporter!.State.Set(5);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 1, 5], next.Provider.Values);
+        next.Screen!.Dispose();
+        Assert.Equal(["first native", "next presented", "next unregister 2", "next native"], log);
+        Assert.Single(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The deferred close never ran on a pass while the loop took work, so creation inside the owned resource is
+    // refused. The refusal leaves the owned resource and reaches the failure sink, not the caller of Dispose.
+    [Theory]
+    [InlineData("loop disposed, host disposes")]
+    [InlineData("loop disposed, accepted pass runs")]
+    [InlineData("post refused, host disposes")]
+    public void A_screen_cannot_be_presented_from_the_owned_resource_once_the_loop_has_ended(string end)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var next = new NextScreen(log);
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("first native"), new Cleanup(() =>
+        {
+            log.Add("first owned");
+            next.Present();
+        }));
+        exporter.Action = screen.Dispose;
+        if (end.StartsWith("post refused", StringComparison.Ordinal))
+            host.Dispatcher.Mode = PostMode.Refuses;
+        exporter.Run(0, []);
+        Assert.Empty(log);
+        if (end.StartsWith("loop disposed", StringComparison.Ordinal))
+            host.Loop.Dispose();
+        Assert.False(host.Loop.TakesWork);
+
+        var thrown = Record.Exception(end.EndsWith("pass runs", StringComparison.Ordinal)
+            ? host.Dispatcher.RunPosted
+            : screen.Dispose);
+
+        Assert.Null(thrown);
+        Assert.Equal(["first native", "first owned"], log);
+        var error = Assert.IsType<InvalidOperationException>(next.Error);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(error, Assert.Single(report.InnerExceptions));
+        if (end.StartsWith("loop disposed", StringComparison.Ordinal))
+        {
+            // The disposed loop is no longer the thread's loop, so the next exporter cannot even be constructed.
+            Assert.Null(next.Exporter);
+            Assert.StartsWith("An exporter must be created on a thread that has an Oahu loop", error.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            // A stopped loop is still the thread's loop: the exporter is built and the screen creation refused.
+            Assert.NotNull(next.Exporter);
+            Assert.Null(next.Screen);
+            Assert.Equal("A screen cannot be created after the exporter's loop has ended.", error.Message);
+            next.Exporter.Dispose();
+        }
+        screen.Dispose();
+        Assert.Equal(["first native", "first owned"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private sealed class NextScreen(List<string> log)
+    {
+        public Provider Provider { get; } = new();
+        public Exporter? Exporter { get; private set; }
+        public OahuScreen<Provider>? Screen { get; private set; }
+        public int[] ValuesWhenPresented { get; private set; } = [];
+        public Exception? Error { get; private set; }
+
+        public void Present()
+        {
+            try
+            {
+                Exporter = new Exporter();
+                Screen = Exporter.CreateOwnedScreen(Provider, _ => log.Add("next native"));
+                Exporter.Subscribe(1);
+                // The view model changes as the mount registers. The outermost registration drains that change.
+                Screen.RegisterMount(_ =>
+                {
+                    Exporter.State.Set(1);
+                    return 2;
+                }, id => log.Add($"next unregister {id}"));
+                ValuesWhenPresented = [.. Provider.Values];
+                log.Add("next presented");
+            }
+            catch (Exception error)
+            {
+                Error = error;
+                throw;
+            }
+        }
+    }
+
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();
@@ -860,7 +1051,16 @@ public sealed class ScreenOwnershipTests
             return this;
         }
         public Action? OnReceive { get; set; }
-        public void Receive(int stream, ReadOnlySpan<byte> message) => OnReceive?.Invoke();
+        public List<int> Values { get; } = [];
+        public void Receive(int stream, ReadOnlySpan<byte> message)
+        {
+            if (stream == 1)
+            {
+                var reader = new OahuReader(message);
+                Values.Add(reader.ReadInt());
+            }
+            OnReceive?.Invoke();
+        }
     }
 
     private sealed class Exporter() : OahuExporter("Screen", 1)
