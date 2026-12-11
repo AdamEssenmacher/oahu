@@ -4,7 +4,7 @@
 /// followed by a combining acute accent are one `String` but two keys, as the contract compares keys by their code
 /// units. Use `OahuKey`, never `String` equality, wherever two keys are compared.
 public struct OahuKey: Hashable, Sendable {
-    /// The key as the view model wrote it.
+    /// The key's text as given to ``init(_:)``. Compare keys as `OahuKey`s, not by this string.
     public let string: String
 
     /// The key of the row whose key is `string`.

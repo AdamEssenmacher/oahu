@@ -44,9 +44,10 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
 extension OahuKeyedList: Sendable where Row: Sendable {}
 
 extension OahuKeyedList: Equatable where Row: Equatable {
-    /// Two lists are equal when their rows are, in order.
+    /// Two lists are equal when their rows are, in order, and so are their keys, byte for byte: a row type's `==`
+    /// may compare its key as a `String`, which would equate two keys that are two identities.
     public static func == (lhs: OahuKeyedList, rhs: OahuKeyedList) -> Bool {
-        lhs.rows == rhs.rows
+        lhs.rows == rhs.rows && lhs.rows.lazy.map(\.id).elementsEqual(rhs.rows.lazy.map(\.id))
     }
 }
 
@@ -83,8 +84,10 @@ extension OahuConnection {
                 throw .refused(error.message)
             }
             // Checked by now, or by the decode of an earlier batch still reading further down the stack, which
-            // finishes before this batch can be applied.
-            return { batch.list! }
+            // finishes before this batch can be applied. Unchecked only if the stream ended while a batch was read:
+            // then nothing of the stream is applied again, and a replay's empty list goes to `open`, which reports
+            // the stream that ended or the screen that closed during its replay.
+            return { batch.list ?? OahuKeyedList(rows: [], keys: []) }
         }
     }
 }
@@ -105,12 +108,13 @@ private final class ListProjection<Row: OahuKeyedRow> {
         var list: OahuKeyedList<Row>?
     }
 
-    // The rows after every batch checked so far. Nil until the replay is checked and once the stream ends, so it
-    // keeps no rows the model has let go.
+    // The rows after every batch checked so far, which the next batch is checked against. Nil until the replay is
+    // checked. Held until a newer batch is checked or the stream ends; every earlier list is the model's alone.
     private var list: OahuKeyedList<Row>?
     // Batches that have arrived and are not checked yet, in arrival order.
     private var waiting: [Batch] = []
     private var checking = false
+    private var ended = false
 
     func arrive() -> Batch {
         let batch = Batch()
@@ -121,11 +125,13 @@ private final class ListProjection<Row: OahuKeyedRow> {
     /// Checks, in arrival order, each waiting batch that has been read, up to the first still being read.
     func check() throws(BatchRejection) {
         // A row's key getter that delivers another batch leaves it to this loop.
-        guard !checking else { return }
+        guard !checking, !ended else { return }
         checking = true
         defer { checking = false }
         while let batch = waiting.first, let operations = batch.operations {
             let next = try applyBatch(operations, to: list)
+            // A row's key getter may have ended the stream, which let go of every batch.
+            guard !ended else { return }
             // Only an accepted batch moves the projection; a refused one stops the connection.
             list = next
             batch.list = next
@@ -135,6 +141,7 @@ private final class ListProjection<Row: OahuKeyedRow> {
     }
 
     func end() {
+        ended = true
         list = nil
         waiting = []
     }

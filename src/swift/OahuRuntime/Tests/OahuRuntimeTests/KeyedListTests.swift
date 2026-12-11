@@ -281,6 +281,43 @@ struct KeyedListTests {
     }
 
     #if compiler(>=6.2)
+    @Test func unsubscribingDuringTheReplaysReadIsReportedAsAStreamThatEnded() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run { endDuringReplay { connection in connection.unsubscribe(4) } }
+        }
+        let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(output.contains("reported: Stream 4 ended during its replay."))
+        #expect(output.contains("Stream 4 has no current value: the connection had stopped on a fault when it was opened."))
+        #expect(!output.contains("returned"))
+    }
+
+    @Test func closingDuringTheReplaysReadIsReportedAsAScreenThatClosed() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run { endDuringReplay { connection in connection.close() } }
+        }
+        let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(output.contains("reported: The screen closed during stream 4's replay."))
+        #expect(output.contains("Stream 4 has no current value: the connection had stopped on a fault when it was opened."))
+        #expect(!output.contains("returned"))
+    }
+
+    @Test func unsubscribingAndReopeningDuringTheReplaysReadIsReportedAsAStreamThatEnded() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                endDuringReplay { connection in
+                    connection.unsubscribe(4)
+                    let reopened = connection.openTasks(4)
+                    StderrPort.write("reopened with \(reopened.initial.count) rows\n")
+                }
+            }
+        }
+        let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(output.contains("reopened with 1 rows"))
+        #expect(output.contains("reported: Stream 4 ended during its replay."))
+        #expect(output.contains("Stream 4 has no current value: the connection had stopped on a fault when it was opened."))
+        #expect(!output.contains("returned"))
+    }
+
     /// The roadmap's atomic-rejection check: a valid first operation and an invalid second one. The screen sees no
     /// change, and the port receives one report, naming the second operation and the size after the first, before
     /// the shipped stop ends the process.
@@ -441,6 +478,7 @@ struct KeyedListTests {
 
     // MARK: Snapshots
 
+    /// The connection keeps the newest list, to check the next batch against; an earlier one is the model's alone.
     @Test func thePreviousListIsReleasedOnceTheModelStoresTheNewOne() {
         final class Payload {}
         struct Row: OahuKeyedRow {
@@ -492,6 +530,17 @@ struct KeyedListTests {
         #expect(list[key: OahuKey("é")]?.title == "precomposed")
         #expect(list[key: OahuKey("missing")] == nil)
         #expect(list.map(\.id) == [OahuKey("a"), OahuKey("é"), OahuKey("c")])
+    }
+
+    @Test func listsWithEqualRowsButKeysThatDifferInTheirBytesAreNotEqual() {
+        let precomposed = [TaskRow("\u{E9}", "x")]
+        let decomposed = [TaskRow("e\u{301}", "x")]
+        // The row type's synthesized == compares the key as a String.
+        #expect(precomposed == decomposed)
+        let left = OahuKeyedList(rows: precomposed, keys: Set(precomposed.map(\.id)))
+        let right = OahuKeyedList(rows: decomposed, keys: Set(decomposed.map(\.id)))
+        #expect(left != right)
+        #expect(left == OahuKeyedList(rows: precomposed, keys: Set(precomposed.map(\.id))))
     }
 
     // MARK: Keys
@@ -633,4 +682,24 @@ func randomBatch(_ rows: [TaskRow], tag: String = "", using random: inout Seeded
         if !valid { break }
     }
     return operations
+}
+
+/// Opens stream 4 on a connection whose stop returns, with a replay of one row whose codec runs `end` the first time
+/// it reads, while the replay is still being read. Each report goes to standard error.
+@MainActor
+private func endDuringReplay(_ end: @escaping @MainActor (OahuConnection) -> Void) {
+    let port = ConnectionPort(ConnectionLog())
+    port.replayRows([TaskRow("a")])
+    port.onFault = { StderrPort.write("reported: \(port.log.faults.last?.dropFirst("fault ".count) ?? "")\n") }
+    let connection = OahuConnection(port: port, stop: { _ in })
+    var ended = false
+    _ = connection.openList(4) { reader throws(OahuFormatError) in
+        let row = try TaskRow.read(&reader)
+        if !ended {
+            ended = true
+            end(connection)
+        }
+        return row
+    }
+    StderrPort.write("returned\n")
 }
