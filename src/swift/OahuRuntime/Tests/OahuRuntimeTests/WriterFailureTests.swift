@@ -93,6 +93,67 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func restoringACopyFromBeforeAListCannotHideTheUnfinishedList() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                var list = try writer.writeListCount([Int32(1), 2])
+                if let item = writer.nextItem(&list) { writer.writeInt(item) }
+                writer = saved
+                writer.writeBool(true)
+            }
+        }
+    }
+
+    @Test func anItemThatRestoredACopyAfterACaughtRefusalEndsItsListWithTheRefusal() {
+        var items = 0
+        let encoded = Result { () throws(OahuWriteError) in
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([Int.max, 1])
+                while let item = writer.nextItem(&list) {
+                    items += 1
+                    let saved = writer
+                    try? writer.writeInt(exactly: item)
+                    writer = saved
+                }
+            }
+        }
+        #expect(items == 1)
+        #expect(throws: OahuWriteError.intOverflow) { try encoded.get() }
+    }
+
+    @Test func anItemThatRestoredACopyFromInsideItselfIsWritten() throws {
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            var list = try writer.writeListCount([Int32(1), 2])
+            while let item = writer.nextItem(&list) {
+                writer.writeInt(item)
+                let saved = writer
+                writer.writeBool(true)
+                writer = saved
+            }
+        }
+        #expect(bytes == [2, 2, 4])
+    }
+
+    @Test func anotherCallsWriterInPlaceOfItsOwnWithAListOpenIsForeignNotUnfinished() {
+        #expect(throws: OahuWriteError.foreignWriter) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let list = try writer.writeListCount([Int32(1)])
+                _ = consume list
+                _ = try? OahuWriter.encode { inner throws(OahuWriteError) in swap(&writer, &inner) }
+            }
+        }
+        // A refusal of the message's own comes first.
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let list = try writer.writeListCount([Int32(1)])
+                _ = consume list
+                try? writer.writeCount(-1)
+                _ = try? OahuWriter.encode { inner throws(OahuWriteError) in swap(&writer, &inner) }
+            }
+        }
+    }
+
     @Test func restoringAShallowerCopyAtTheDepthLimitCannotGoDeeper() {
         let encoded = Result { () throws(OahuWriteError) in
             try OahuWriter.encode { writer throws(OahuWriteError) in

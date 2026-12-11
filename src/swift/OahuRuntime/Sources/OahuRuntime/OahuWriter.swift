@@ -29,13 +29,21 @@ public enum OahuWriteError: Error, Equatable {
 
 /// What the checks of one `encode` call rely on, apart from the bytes. A codec can save a copy of its writer and
 /// restore it, which brings back the copy's bytes. Every copy shares this object, so a restore keeps a caught
-/// refusal and cannot change the depth, and `encode` can tell its own writer from another call's by identity.
+/// refusal and cannot change the depth or the open lists, and `encode` can tell its own writer from another call's
+/// by identity.
 private final class EncodeCall {
     /// The first refusal, even one the codec caught.
     var firstRefusal: OahuWriteError?
     /// The number of record and union values entered and not yet left. Only `nested` changes it, by one each way
     /// on the same object, so it is never below zero.
     var depth = 0
+    /// The lists from `writeListCount` whose end `nextItem` has not yet reported. Only those two change it, through
+    /// a cursor of this call, so it is never below zero.
+    var openLists = 0
+    /// Marks this call's cursors, so that one cannot be used with another call's writer. Zero until the first list.
+    var listOwner: UInt32 = 0
+    /// The stack of the thread the outermost value was entered on.
+    var stack = StackFloor()
 }
 
 // A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list because an item wrote
@@ -47,12 +55,6 @@ private let endedOnRefusal: Int32 = -2
 public struct OahuWriter {
     private var bytes: [UInt8] = []
     private let call = EncodeCall()
-    private var stack = StackFloor()
-    // Lists from writeListCount whose nextItem has not yet reported the end. A saved copy of the writer that a codec
-    // restores brings back its own count, as it brings back its own bytes.
-    private var openLists = 0
-    // Marks this writer's cursors, so that one cannot close a list of another writer. Zero until the first list.
-    private var listOwner: UInt32 = 0
 
     private var failure: OahuWriteError? { call.firstRefusal }
 
@@ -61,7 +63,8 @@ public struct OahuWriter {
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned. Without one, throws
-    /// `.unfinishedList` if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
+    /// `.foreignWriter` if `write` left a writer of another call in place of its own, and then `.unfinishedList`
+    /// if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
     public static func encode(
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
@@ -77,7 +80,7 @@ public struct OahuWriter {
         if let failure = call.firstRefusal { throw failure }
         // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
         guard writer.call === call else { throw .foreignWriter }
-        guard writer.openLists == 0 else { throw OahuWriteError.unfinishedList }
+        guard call.openLists == 0 else { throw .unfinishedList }
         return writer.bytes
     }
 
@@ -245,7 +248,6 @@ public struct OahuWriter {
         // A count fits in 31 bits, so the cursor is as large as it would be without its owner.
         fileprivate var remaining: Int32
         fileprivate let owner: UInt32
-
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -256,30 +258,34 @@ public struct OahuWriter {
     public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
         let count = items.count
         try writeCount(count)
-        if listOwner == 0 { listOwner = ListOwner.next() }
-        openLists += 1
-        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: listOwner)
+        let call = call
+        if call.listOwner == 0 { call.listOwner = ListOwner.next() }
+        call.openLists += 1
+        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: call.listOwner)
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
     /// An item that wrote no bytes is a codec fault and stops the process, unless its codec caught a refusal: then
-    /// the list ends there and `encode` throws that refusal. A cursor from another writer stops the process too.
+    /// the list ends there and `encode` throws that refusal. A copy of the writer restored inside the loop is the
+    /// same writer: if it holds no more bytes than when the item began, the item wrote none. A cursor from
+    /// another `encode` call's writer stops the process too.
     /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
     /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
-        precondition(list.owner == listOwner, "A list cursor was used with a writer other than the one that made it.")
+        let call = call
+        precondition(list.owner == call.listOwner, "A list cursor was used with a writer other than the one that made it.")
         guard list.remaining >= 0 else { return nil }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
             list.remaining = endedOnRefusal
-            openLists -= 1
+            call.openLists -= 1
             return nil
         }
         let item = list.iterator.next()
         guard let item, list.remaining > 0 else {
             if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
             list.remaining = endedList
-            openLists -= 1
+            call.openLists -= 1
             return nil
         }
         list.remaining -= 1
@@ -349,7 +355,7 @@ public struct OahuWriter {
     private mutating func enterNested() throws(OahuWriteError) -> EncodeCall {
         let call = call
         guard call.depth < maxNestingDepth else { throw refuse(.tooDeep) }
-        guard stack.hasRoom(outermost: call.depth == 0) else { throw refuse(.insufficientStack) }
+        guard call.stack.hasRoom(outermost: call.depth == 0) else { throw refuse(.insufficientStack) }
         call.depth += 1
         return call
     }

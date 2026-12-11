@@ -197,10 +197,10 @@ private enum Codec: CaseIterable, Sendable {
 }
 
 // The codecs recurse on the call stack. Measured from the top of the thread's stack at entry to the 64th Node of
-// chain(64), the closure codec has used 429 KiB to write and 345 KiB to read unoptimized, and 177 KiB and 117 KiB
-// optimized; the inline codec 150 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. At the 64th Wrapped
-// record of wrappedChain(64), the closure codec has used 629 KiB and 474 KiB unoptimized, and 274 KiB and 120 KiB
-// optimized; the inline codec 263 KiB and 187 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
+// chain(64), the closure codec has used 360 KiB to write and 345 KiB to read unoptimized, and 177 KiB and 117 KiB
+// optimized; the inline codec 144 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. At the 64th Wrapped
+// record of wrappedChain(64), the closure codec has used 498 KiB and 474 KiB unoptimized, and 274 KiB and 120 KiB
+// optimized; the inline codec 257 KiB and 187 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
 // default stack of a secondary thread on Apple platforms, holds each of them with more than the reader's and
 // writer's 64 KiB reserve left except the unoptimized closure codec of Wrapped, which the floor refuses. The tests
 // of the deepest values run on a thread asked for that size and check what they found on the test's own thread.
@@ -618,7 +618,7 @@ struct RecursionTests {
         // Its closure, which the thread may release after the test has moved on, holds the Node unowned, so the
         // test's own thread frees it.
         let deepest = Deepest()
-        let (refusal, encoded, stack) = try onThread(stackSize: smallStack) { [unowned deepest] in
+        let (refusal, encoded, restored, stack) = try onThread(stackSize: smallStack) { [unowned deepest] in
             let node = deepest.node
             // What the codec itself throws, before encode turns the refusal into the message's.
             var refusal: OahuWriteError?
@@ -632,12 +632,22 @@ struct RecursionTests {
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in try? codec.write(&writer, node) }
             }
-            return (refusal, encoded, reportedStack())
+            // The refusal is the call's, so restoring a copy saved before the value keeps it.
+            let restored = Result { () throws(OahuWriteError) in
+                try OahuWriter.encode { writer throws(OahuWriteError) in
+                    let saved = writer
+                    try? codec.write(&writer, node)
+                    writer = saved
+                    writer.writeBool(true)
+                }
+            }
+            return (refusal, encoded, restored, reportedStack())
         }
         withExtendedLifetime(deepest) {}
         #expect(stack - reserve < smallestNeed)
         #expect(refusal == .insufficientStack)
         #expect(throws: OahuWriteError.insufficientStack) { try encoded.get() }
+        #expect(throws: OahuWriteError.insufficientStack) { try restored.get() }
     }
 
     @Test func aReaderMovedToAnotherThreadInsideAValueChecksThatThreadsStack() throws {

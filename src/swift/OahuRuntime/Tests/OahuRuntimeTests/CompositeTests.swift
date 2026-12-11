@@ -423,6 +423,17 @@ struct CompositeTests {
                 _ = writer.nextItem(&list)
             }
         }
+        // A copy saved before the item and restored after it is the same writer, and the item wrote nothing.
+        await #expect(processExitsWith: .failure) {
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([Int32(1)])
+                while let item = writer.nextItem(&list) {
+                    let saved = writer
+                    writer.writeInt(item)
+                    writer = saved
+                }
+            }
+        }
     }
 
     @Test func theWriterStopsAtAnUndeclaredIndex() async {
