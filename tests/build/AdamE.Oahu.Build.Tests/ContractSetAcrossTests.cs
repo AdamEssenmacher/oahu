@@ -43,9 +43,9 @@ public sealed class ContractSetAcrossTests
         Assert.Empty(set.Contracts);
         Assert.Equal(
             [
-                Clash("App", $"Contract App.IScreen, of assembly App, has the native name Screen, as does contract Lib.IScreen, of assembly Lib, and 1 other contract, {Compared}. {OneModule}"),
-                Clash("Lib", $"Contract Lib.IScreen, of assembly Lib, has the native name Screen, as does contract App.IScreen, of assembly App, and 1 other contract, {Compared}. {OneModule}"),
-                Clash("Mid", $"Contract Mid.IScreen, of assembly Mid, has the native name Screen, as does contract App.IScreen, of assembly App, and 1 other contract, {Compared}. {OneModule}"),
+                Clash("App", $"Contract App.IScreen, of assembly App, has the native name Screen, as do contract Lib.IScreen, of assembly Lib, and 1 other contract, {Compared}. {OneModule}"),
+                Clash("Lib", $"Contract Lib.IScreen, of assembly Lib, has the native name Screen, as do contract App.IScreen, of assembly App, and 1 other contract, {Compared}. {OneModule}"),
+                Clash("Mid", $"Contract Mid.IScreen, of assembly Mid, has the native name Screen, as do contract App.IScreen, of assembly App, and 1 other contract, {Compared}. {OneModule}"),
             ],
             set.Diagnostics);
     }
@@ -115,6 +115,27 @@ public sealed class ContractSetAcrossTests
         Assert.Equal([ContractRules.Enums], set.Diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
+    // A, B and C each use a Person of their own: each names the first of the others' Persons and the contract that uses
+    // it, and counts the rest as types the contracts use, not as the named contract's.
+    [Fact]
+    public void Three_contracts_each_using_a_type_of_one_name_name_one_and_count_the_rest()
+    {
+        var set = Read(
+            ("Alpha", "Alpha.IAlpha", "oahu 1 contract Alpha\nstream 0 state Shown: Person\ntype Person = record {Name: string}"),
+            ("Beta", "Beta.IBeta", "oahu 1 contract Beta\nstream 0 state Shown: Person\ntype Person = record {Name: int}"),
+            ("Gamma", "Gamma.IGamma", "oahu 1 contract Gamma\nstream 0 state Shown: Person\ntype Person = record {Name: bool}"));
+
+        const string Rest = ", and contracts use 1 other type of that name";
+        Assert.Empty(set.Contracts);
+        Assert.Equal(
+            [
+                Clash("Alpha", TypeClash("Alpha.IAlpha, of assembly Alpha", "Person", "Gamma.IGamma, of assembly Gamma", "Person", Rest)),
+                Clash("Beta", TypeClash("Beta.IBeta, of assembly Beta", "Person", "Gamma.IGamma, of assembly Gamma", "Person", Rest)),
+                Clash("Gamma", TypeClash("Gamma.IGamma, of assembly Gamma", "Person", "Beta.IBeta, of assembly Beta", "Person", Rest)),
+            ],
+            set.Diagnostics);
+    }
+
     // A clashes with B, and B with C, but A not with C: all three are refused, each error naming the party it clashes
     // with, contract by contract in the set's order, A, B and C by their native names, whatever order they are given in.
     [Theory]
@@ -179,8 +200,11 @@ public sealed class ContractSetAcrossTests
     private const string OneModule = "Every contract's native model is in one generated module: rename all but one of the interfaces.";
 
     private static string TypeClash(string contract, string type, string other, string otherType) =>
-        $"Contract {contract}, uses the type {type}, and contract {other}, uses another type {otherType}, {Compared}: the two " +
-        "read otherwise, or hold types that do. Every contract's types are in one generated module: rename one.";
+        TypeClash(contract, type, other, otherType, "");
+
+    private static string TypeClash(string contract, string type, string other, string otherType, string rest) =>
+        $"Contract {contract}, uses the type {type}, and contract {other}, uses another type {otherType}{rest}, {Compared}: " +
+        "they read otherwise, or hold types that do. Every contract's types are in one generated module: rename one.";
 
     private static NativeDiagnostic Clash(string assembly, string message) =>
         new(ContractRules.NativeNames, NativeSeverity.Error, message, Path.GetFullPath($"{assembly}.dll"));

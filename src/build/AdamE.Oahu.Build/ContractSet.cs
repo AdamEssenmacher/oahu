@@ -244,24 +244,27 @@ internal sealed record ContractSet(
     {
         const string Compared = "compared ignoring letter case and underscores";
         string Named(int contract) => $"{across.Contracts[contract].FullName}, of assembly {across.Contracts[contract].Assembly}";
-        string Rest(int count, string what, string after = "") =>
-            count == 0 ? "" : $", and {Count(count)} other {what}{(count == 1 ? "" : "s")}{after}";
+        // The rest of the contracts of one native name, which share it with the one named.
+        string Rest(int count, string what) => count == 0 ? "" : $", and {Count(count)} other {what}{(count == 1 ? "" : "s")}";
         var contract = Named(finding.Contract);
         var other = Named(finding.OtherContract);
         switch (finding.Problem)
         {
             case ContractChecks.AcrossProblem.SameNativeName:
-                return $"Contract {contract}, has the native name {across.Contracts[finding.Contract].Model.NativeName}, as does contract " +
-                    $"{other}{Rest(finding.Count - 1, "contract")}, {Compared}. Every contract's native model is in one generated " +
+                return $"Contract {contract}, has the native name {across.Contracts[finding.Contract].Model.NativeName}, as " +
+                    $"{(finding.Count == 1 ? "does" : "do")} contract {other}{Rest(finding.Count - 1, "contract")}, {Compared}. Every contract's native model is in one generated " +
                     "module: rename all but one of the interfaces.";
             case ContractChecks.AcrossProblem.OthersNativeName:
                 return $"Contract {contract}, uses the type {Type(finding.Use)}, whose name is the native name of contract " +
                     $"{other}{Rest(finding.Count - 1, "contract")}, {Compared}. Every contract's native model and the types the " +
                     "contracts use are in one generated module: rename the type or the interface.";
             case ContractChecks.AcrossProblem.OthersTypeName:
+                var more = finding.Count - 1;
                 return $"Contract {contract}, uses the type {Type(finding.Use)}, and contract {other}, uses another type " +
-                    $"{across.Types[finding.OtherType].Name}{Rest(finding.Count - 1, "type", " of that name")}, {Compared}: the two read " +
-                    "otherwise, or hold types that do. Every contract's types are in one generated module: rename one.";
+                    $"{across.Types[finding.OtherType].Name}" +
+                    (more == 0 ? "" : $", and contracts use {Count(more)} other type{(more == 1 ? "" : "s")} of that name") +
+                    $", {Compared}: they read otherwise, or hold types that do. Every contract's types are in one generated " +
+                    "module: rename one.";
             default:
                 throw new InvalidOperationException($"No words are said for {finding.Problem}.");
         }
