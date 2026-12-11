@@ -4517,6 +4517,38 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // A host can give the saved inventory and this run's different separators, and the analyzer config still gives both
+    // the Compile item's options. This run's inventory is still the one read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_inventory_compiled_again_with_other_separators_is_not_read(bool savedWithBackslashes)
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain('\\', inventory.FilePath);
+        var backslashed = inventory.FilePath.Replace('/', '\\');
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var stale = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, savedWithBackslashes ? backslashed : inventory.FilePath,
+            TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(stale);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)stale.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath == inventory.FilePath);
+        if (!savedWithBackslashes)
+            output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(backslashed));
+        Assert.Single(output.SyntaxTrees, tree => tree.FilePath == inventory.FilePath);
+        Assert.Single(output.SyntaxTrees, tree => tree.FilePath == backslashed);
+
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
     // An analyzer run without Oahu's generator, as a host that runs analyzers alone, over a project that compiles the
     // generator's output folder again: the only inventory is the previous build's, a Compile item. Discovery did not
     // run, so nothing is compared, as with no inventory at all.
@@ -5049,15 +5081,18 @@ public sealed class OtherGeneratorPartTests
 // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
 internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources, bool build = false) : AnalyzerConfigOptionsProvider
 {
-    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+    // As the analyzer config does, a path matches with either separator.
+    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
+    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
     private static readonly AnalyzerConfigOptions ProjectFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "true");
     private static readonly AnalyzerConfigOptions OtherFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "false");
     public override AnalyzerConfigOptions GlobalOptions { get; } = build
         ? new SingleOption("build_property.OahuCheckContractDiscovery", "true")
         : new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
-        _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
+        _projectFiles.Contains(Path(tree)) ? ProjectFile : _otherFiles.Contains(Path(tree)) ? OtherFile : GlobalOptions;
+
+    private static string Path(SyntaxTree tree) => tree.FilePath.Replace('\\', '/');
     public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
     private sealed class SingleOption(string option, string setting) : AnalyzerConfigOptions

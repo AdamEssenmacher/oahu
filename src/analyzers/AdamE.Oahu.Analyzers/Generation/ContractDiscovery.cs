@@ -35,23 +35,17 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         if (!Enabled(options))
             return null;
 
-        var suffix = typeof(ExporterGenerator).FullName + "/" + Hint;
-        // A project that compiles the generator's output folder again has the previous run's inventory too, at the path
-        // of this run's, so with its Compile item's options. The compiler adds generated files after the project's: this
-        // run's inventory is the last at its path. A Compile item alone at its path is a saved inventory with none from
-        // this run beside it, as where the analyzer runs without the generator: discovery did not run.
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tree in compilation.SyntaxTrees.Reverse())
+        var suffix = "/" + typeof(ExporterGenerator).FullName + "/" + Hint;
+        // A project that compiles the generator's output folder again has the previous run's inventory too, with its Compile
+        // item's options, which this run's shares. The compiler adds generated files after the project's: of several
+        // inventories, the last is this run's. One inventory that is a Compile item is a saved one with none from this run,
+        // as where the analyzer runs without the generator: discovery did not run. Paths are compared with either
+        // separator, as a host may give each tree its own.
+        var inventories = compilation.SyntaxTrees.Where(tree => tree.FilePath.Replace('\\', '/').EndsWith(suffix, StringComparison.Ordinal)).ToList();
+        if (inventories.Count == 1 && GeneratorInputs.IsCompileItem(inventories[0], options))
+            return null;
+        foreach (var tree in Enumerable.Reverse(inventories))
         {
-            if (!tree.FilePath.Replace('\\', '/').EndsWith("/" + suffix, StringComparison.Ordinal))
-                continue;
-            var last = seen.Add(tree.FilePath);
-            if (GeneratorInputs.IsCompileItem(tree, options) &&
-                !(last && compilation.SyntaxTrees.Count(other => other.FilePath == tree.FilePath) > 1))
-            {
-                continue;
-            }
-
             var lines = tree.GetText(cancellation).Lines;
             if (lines.Count < 2 || lines[0].ToString() != Header || !lines[1].ToString().StartsWith("// ", StringComparison.Ordinal))
                 continue;
