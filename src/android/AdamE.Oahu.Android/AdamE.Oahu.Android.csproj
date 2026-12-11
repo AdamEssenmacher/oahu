@@ -33,6 +33,8 @@
 
     <!-- Each target's own state, shared by every configuration and runtime identifier. -->
     <PropertyGroup>
+        <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
+        <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
         <KotlinRuntimeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
         <KotlinRuntimeStamp>$(BaseIntermediateOutputPath)kotlin-runtime.stamp</KotlinRuntimeStamp>
@@ -57,9 +59,15 @@
             <_KotlinRuntimeHeldJar Include="@(KotlinRuntimeJar)" Condition="Exists('%(FullPath)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <GetFileHash Files="@(_KotlinRuntimeHeldJar)" Condition="'@(_KotlinRuntimeHeldJar)' != ''">
+        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
+             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
+             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <GetFileHash Files="@(_KotlinRuntimeHeldJar)" Condition="'@(_KotlinRuntimeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeHeldJarHash" />
         </GetFileHash>
+        <PropertyGroup>
+            <_KotlinRuntimeHeldHashed>$(MSBuildLastTaskResult)</_KotlinRuntimeHeldHashed>
+        </PropertyGroup>
         <ItemGroup>
             <_KotlinRuntimeHeld Include="@(_KotlinRuntimeCaptured)" />
             <_KotlinRuntimeHeld Include="@(_KotlinRuntimeHeldJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
@@ -67,7 +75,7 @@
         <ReadLinesFromFile File="$(KotlinRuntimeStamp)" Condition="Exists('$(KotlinRuntimeStamp)')">
             <Output TaskParameter="Lines" ItemName="_KotlinRuntimeBuilt" />
         </ReadLinesFromFile>
-        <Delete Files="$(KotlinRuntimeStamp)" Condition="'@(_KotlinRuntimeBuilt)' != '@(_KotlinRuntimeHeld)'" />
+        <Delete Files="$(KotlinRuntimeStamp)" Condition="'$(_KotlinRuntimeHeldHashed)' != 'true' or '@(_KotlinRuntimeBuilt)' != '@(_KotlinRuntimeHeld)'" />
     </Target>
 
     <!-- The build consumes jars in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make

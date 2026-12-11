@@ -30,6 +30,8 @@
 
     <!-- Each target's own state, shared by every configuration and runtime identifier. -->
     <PropertyGroup>
+        <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
+        <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
         <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
         <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
@@ -54,9 +56,15 @@
             <_KotlinProbeHeldJar Include="@(KotlinProbeJar)" Condition="Exists('%(FullPath)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <GetFileHash Files="@(_KotlinProbeHeldJar)" Condition="'@(_KotlinProbeHeldJar)' != ''">
+        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
+             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
+             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <GetFileHash Files="@(_KotlinProbeHeldJar)" Condition="'@(_KotlinProbeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_KotlinProbeHeldJarHash" />
         </GetFileHash>
+        <PropertyGroup>
+            <_KotlinProbeHeldHashed>$(MSBuildLastTaskResult)</_KotlinProbeHeldHashed>
+        </PropertyGroup>
         <ItemGroup>
             <_KotlinProbeHeld Include="@(_KotlinProbeCaptured)" />
             <_KotlinProbeHeld Include="@(_KotlinProbeHeldJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
@@ -64,7 +72,7 @@
         <ReadLinesFromFile File="$(KotlinProbeStamp)" Condition="Exists('$(KotlinProbeStamp)')">
             <Output TaskParameter="Lines" ItemName="_KotlinProbeBuilt" />
         </ReadLinesFromFile>
-        <Delete Files="$(KotlinProbeStamp)" Condition="'@(_KotlinProbeBuilt)' != '@(_KotlinProbeHeld)'" />
+        <Delete Files="$(KotlinProbeStamp)" Condition="'$(_KotlinProbeHeldHashed)' != 'true' or '@(_KotlinProbeBuilt)' != '@(_KotlinProbeHeld)'" />
     </Target>
 
     <!-- The build consumes a jar in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
