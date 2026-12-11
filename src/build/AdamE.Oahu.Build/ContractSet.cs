@@ -66,8 +66,9 @@ internal sealed record ContractSet(
     /// A signature the stamp reader reads keeps the grammar of signatures, and not always the other rules of
     /// contracts, which only the analyzer's model of a contract's symbols is known to keep. So each contract is checked
     /// again with the rule kernels the analyzer checks it with, first <see cref="ContractChecks.CheckShape"/>, and then,
-    /// when its shape breaks no rule, the graph's. Each rule it breaks is a diagnostic with the rule's own ID, and the
-    /// contract is not one of the set; the others are.
+    /// when its shape breaks no rule, the graph's; and then the names' (<see cref="ContractChecks.CheckNames"/>), OAHU042
+    /// and OAHU022. Each rule it breaks is a diagnostic with the rule's own ID, and the contract is not one of the set;
+    /// the others are.
     /// </para>
     /// </remarks>
     /// <param name="paths">The paths of the assemblies to read.</param>
@@ -183,24 +184,24 @@ internal sealed record ContractSet(
     }
 
     // The rules a contract's model breaks, each with its ID and what breaks it, in words. The shape's first, and the
-    // graph's only when the shape breaks none, as a rule reads only what the rules beneath it accept.
-    //
-    // OAHU022, two types of one contract with one name or a type with the contract's native name, and OAHU042, a case's
-    // name, join here when their kernels move out of the analyzer's ContractModelBuilder, after the shape's and the
-    // graph's, each finding said in words as these are. Until then a signature that breaks them is not refused here.
+    // graph's only when the shape breaks none, as a rule reads only what the rules beneath it accept; then the names',
+    // OAHU042 for each union's cases and OAHU022 for the types, which read only names and are checked whatever the
+    // others find, as the analyzer checks them.
     private static List<(string Rule, string Finding)> RulesBroken(ContractModel model, CancellationToken cancellationToken)
     {
         var said = new Said(model);
         var broken = ContractChecks.CheckShape(model)
             .Select(finding => (finding.Finding.Rule, said.Shape(finding)))
             .ToList();
-        if (broken.Count > 0)
-            return broken;
+        if (broken.Count == 0)
+        {
+            var graph = ContractChecks.GraphOf(model);
+            broken.AddRange(ContractChecks.CheckGraph(graph, cancellationToken)
+                .Select(finding => (finding.Rule, said.Graph(graph, finding))));
+        }
 
-        var graph = ContractChecks.GraphOf(model);
-        return ContractChecks.CheckGraph(graph, cancellationToken)
-            .Select(finding => (finding.Rule, said.Graph(graph, finding)))
-            .ToList();
+        broken.AddRange(ContractChecks.CheckNames(model).Select(finding => (finding.Finding.Rule, said.Name(finding))));
+        return broken;
     }
 
     // OAHU043, the rule across the contracts of an app: no two contracts have one native name, no type a contract uses
@@ -320,6 +321,31 @@ internal sealed record ContractSet(
                 default:
                     return $"{ValuePlace(graph, graph.Lists[finding.Use])} has a list whose item is record {name}, which is no bytes";
             }
+        }
+
+        internal string Name(ContractChecks.ModelNameFinding found)
+        {
+            var (place, finding) = (found.Place, found.Finding);
+            if (place.Type == ContractChecks.Nothing)
+            {
+                var type = model.Types[finding.At].Name;
+                return finding.Problem switch
+                {
+                    ContractChecks.NameProblem.SameName => $"type {type} has the name of type {model.Types[finding.First].Name}, {Compared}",
+                    ContractChecks.NameProblem.ContractsNativeName => $"type {type} has the contract's native name {model.NativeName}, {Compared}",
+                    _ => throw new InvalidOperationException($"No words are said for {finding.Problem} of a type."),
+                };
+            }
+
+            var union = model.Types[place.Type];
+            var @case = $"case {union.Cases[finding.At].Name} of union {union.Name}";
+            return finding.Problem switch
+            {
+                ContractChecks.NameProblem.UnionsName => $"{@case} has its union's name, {Compared}",
+                ContractChecks.NameProblem.UnionsFieldName => $"{@case} has the name of the union's field Key, which each of its cases has, {Compared}",
+                ContractChecks.NameProblem.SameName => $"{@case} has the name of case {union.Cases[finding.First].Name}, {Compared}",
+                _ => throw new InvalidOperationException($"No words are said for {finding.Problem} of a case."),
+            };
         }
 
         // The way back as the analyzer's OAHU035 says it, of a model whose records each have a name of their own: each

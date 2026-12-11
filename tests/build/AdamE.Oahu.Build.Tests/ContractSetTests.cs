@@ -237,7 +237,7 @@ public sealed class ContractSetTests : IDisposable
     }
 
     // A signature that is read and that a kernel refuses, in an assembly the compiler emits: one breaks a rule of the
-    // shape, the other a rule of the graph. Each is the rule's own error, naming the contract, its assembly and what
+    // shape, one a rule of the graph, and one a rule of names. Each is the rule's own error, naming the contract, its assembly and what
     // breaks the rule, and the assembly's other contracts are the set's.
     [Theory]
     [InlineData(
@@ -248,6 +248,10 @@ public sealed class ContractSetTests : IDisposable
         "stream 0 state Title: Loop\\ntype Loop = record {Again: Loop}",
         ContractRules.Cycles,
         "record Loop holds itself through record fields alone: Loop.Again holds Loop")]
+    [InlineData(
+        "stream 0 state Title: Pet\\ntype Pet = union {P_ET {}}",
+        ContractRules.CaseNames,
+        "case P_ET of union Pet has its union's name, compared ignoring letter case and underscores")]
     public void A_signature_a_kernel_refuses_is_the_rule_s_error_and_leaves_the_others(string lines, string rule, string finding)
     {
         var refused = _builds.Copy($"(Signature = \"oahu 1 contract ScreenViewModel\\n{lines}\")");
@@ -286,6 +290,11 @@ public sealed class ContractSetTests : IDisposable
         { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", ContractRules.Cycles, "record Mark holds itself through record fields alone: Mark.Back holds Query, Query.Next holds Note, Note.Next holds Mark" },
         { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark, Back: Query}\ntype Mark = record {Back: Note}", ContractRules.Cycles, "record Mark holds itself through record fields alone: Mark.Back holds Note, Note.Next holds Mark. It and 1 more record not on this way hold each other through record fields alone: once this way is fixed, a way back left among them is reported" },
         { "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", ContractRules.ListItems, "field Marks of record Query has a list whose item is record Mark, which is no bytes" },
+        { "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}", ContractRules.TypeNames, "type Q_UERY has the name of type Query, compared ignoring letter case and underscores" },
+        { "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}", ContractRules.TypeNames, "type S_creen has the contract's native name Screen, compared ignoring letter case and underscores" },
+        { "Cat {Name: string}", "P_ET {Name: string}", ContractRules.CaseNames, "case P_ET of union Pet has its union's name, compared ignoring letter case and underscores" },
+        { "Dog {}", "C_AT {}", ContractRules.CaseNames, "case C_AT of union Pet has the name of case Cat, compared ignoring letter case and underscores" },
+        { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}", ContractRules.CaseNames, "case K_EY of union Row has the name of the union's field Key, which each of its cases has, compared ignoring letter case and underscores" },
         {
             "{Text: string}",
             "{Value: Group}\ntype Group = record {A: Block, B: Block, C: Block}\ntype Block = record {A: Part, B: Part, C: Part, D: Part}\n" +
@@ -311,6 +320,29 @@ public sealed class ContractSetTests : IDisposable
 
         Assert.Equal(["App.IOther"], set.Contracts.Select(contract => contract.Stamp.FullName));
         Assert.Equal([new NativeDiagnostic(rule, NativeSeverity.Error, Refused("App.IScreen", "App", finding), HandPath)], set.Diagnostics);
+    }
+
+    // A contract whose shape and names each break a rule is refused with both: the shape's first, then the names', as
+    // they read different facts and the analyzer reports both. Its graph, which reads only an accepted shape, is not
+    // checked.
+    [Fact]
+    public void A_contract_that_breaks_a_rule_of_its_shape_and_one_of_its_names_has_both_errors()
+    {
+        var signature = SignatureTexts.Sample
+            .Replace("enum {Calm, Busy}", "enum {}", StringComparison.Ordinal)
+            .Replace("Dog {}", "C_AT {}", StringComparison.Ordinal);
+        Assert.Null(ContractSignature.Parse(signature).Problem);
+
+        var set = Hand(("App.IScreen", signature));
+
+        Assert.Empty(set.Contracts);
+        Assert.Equal(
+            [
+                new NativeDiagnostic(ContractRules.Enums, NativeSeverity.Error, Refused("App.IScreen", "App", "enum Mood has no member"), HandPath),
+                new NativeDiagnostic(ContractRules.CaseNames, NativeSeverity.Error,
+                    Refused("App.IScreen", "App", "case C_AT of union Pet has the name of case Cat, compared ignoring letter case and underscores"), HandPath),
+            ],
+            set.Diagnostics);
     }
 
     // A ring of 8,000 records is read in time linear in its size, and its message names the first steps of the way
@@ -347,22 +379,6 @@ public sealed class ContractSetTests : IDisposable
 
         Assert.Empty(set.Diagnostics);
         Assert.Single(set.Contracts);
-    }
-
-    // OAHU022 and OAHU042 wait for their kernels to move out of the analyzer's ContractModelBuilder, and plug in where
-    // the set checks a contract; OAHU043, across contracts, after it. Until then a signature that breaks them is not
-    // refused here. When a kernel plugs in, its row moves to Broken.
-    [Theory]
-    [InlineData("type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}")]
-    [InlineData("type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}")]
-    [InlineData("Cat {Name: string}", "P_ET {Name: string}")]
-    [InlineData("Dog {}", "C_AT {}")]
-    public void The_rules_whose_kernels_have_not_moved_are_not_checked_yet(string from, string to)
-    {
-        var set = Hand(("App.IScreen", SignatureTexts.Sample.Replace(from, to, StringComparison.Ordinal)), ("App.IOther", SignatureTexts.Sample));
-
-        Assert.Empty(set.Diagnostics);
-        Assert.Equal(2, set.Contracts.Length);
     }
 
     private const string Several = """
