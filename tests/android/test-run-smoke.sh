@@ -46,7 +46,7 @@ case "$*" in
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
-            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
+            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|registration_crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
@@ -65,6 +65,8 @@ case "$*" in
             registration:1) echo 'PASS registered ItemViewModel' ;;
             # The other app's success line is not this one's.
             registration_default_pass:*) echo PASS ;;
+            # A success line that starts with a dash is text, not a grep option.
+            dash_pass:*) echo '--PASS' ;;
         esac
         ;;
     'logcat -b main -d')
@@ -133,10 +135,13 @@ SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'com.adamessenmacher.oahu.jnismoke did
 runner_args=("${registration_app[@]}")
 check registration 0 'com.adamessenmacher.oahu.registrationprobe passed.'
 check registration_failed 1 'FAIL example failure'
-check crash 1 'The process of com.adamessenmacher.oahu.registrationprobe exited without logging PASS registered ItemViewModel or FAIL.' \
+check registration_crash 1 'The process of com.adamessenmacher.oahu.registrationprobe exited without logging PASS registered ItemViewModel or FAIL.' \
     'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check registration_default_pass 1 \
     'com.adamessenmacher.oahu.registrationprobe did not log PASS registered ItemViewModel within 3 seconds.'
+
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration --PASS)
+check dash_pass 0 'com.adamessenmacher.oahu.registrationprobe passed.'
 
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main)
 check wrong_arguments 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'

@@ -83,7 +83,7 @@ while (( SECONDS < deadline )); do
         echo "$messages" >&2
         exit 1
     fi
-    if grep -qFx "$pass_line" <<< "$messages"; then
+    if grep -qFx -e "$pass_line" <<< "$messages"; then
         echo "$package passed."
         exit 0
     fi
