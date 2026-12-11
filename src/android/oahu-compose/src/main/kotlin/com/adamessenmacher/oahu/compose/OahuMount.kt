@@ -53,5 +53,10 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
     }
 }
 
-// Save the key itself. A state holder does not ask its parent to save a MutableState.
-private val PreviousKeySaver = Saver<MutableState<Any>, Any>(save = { it.value }, restore = { mutableStateOf(it) })
+// Save the key itself. A state holder does not ask its parent to save a MutableState. Compose also
+// runs the saver when the parent registry changes, before the side effect has replaced an outgoing
+// key. Save nothing for a key the new parent refuses.
+private val PreviousKeySaver = Saver<MutableState<Any>, Any>(
+    save = { state -> state.value.takeIf { canBeSaved(it) } },
+    restore = { mutableStateOf(it) },
+)

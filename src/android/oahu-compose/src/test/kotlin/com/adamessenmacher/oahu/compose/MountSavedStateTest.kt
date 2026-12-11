@@ -202,6 +202,40 @@ class MountSavedStateTest {
     }
 
     @Test
+    fun aMountChangesDestinationLikeAStateHolderWhenTheNewParentRefusesTheOldKey() {
+        val oldKey: Any = UUID.randomUUID()
+        val accepting = SaveableStateRegistry(null) { true }
+        val refusesUuids = SaveableStateRegistry(null) { it !is UUID }
+        var parent by mutableStateOf(accepting)
+        var destination by mutableStateOf(oldKey)
+        val screen = OahuComposeScreen(ui.activity, {}) { BasicText(rememberSaveable { "mount draft" }) }
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        ui.setContent {
+            CompositionLocalProvider(LocalSaveableStateRegistry provides parent) {
+                Column {
+                    rememberSaveableStateHolder().SaveableStateProvider(destination) {
+                        BasicText(rememberSaveable { "holder draft" })
+                    }
+                    OahuMount(id, destination)
+                }
+            }
+        }
+        ui.onNodeWithText("mount draft").assertExists()
+        ui.runOnIdle {
+            destination = "detail"
+            parent = refusesUuids
+        }
+        ui.onNodeWithText("holder draft").assertExists()
+        ui.onNodeWithText("mount draft").assertExists()
+        ui.runOnIdle {
+            // The holder and the mount each save a populated map under the new parent.
+            val maps = refusesUuids.performSave().values.flatten().filter { it is Map<*, *> && it.isNotEmpty() }
+            assertEquals(2, maps.size)
+            screen.close()
+        }
+    }
+
+    @Test
     fun aValueTheParentCannotSaveFailsTheSaveAsItDoesOutsideAMount() {
         class Unsaveable
         val canBeSaved = { value: Any ->
