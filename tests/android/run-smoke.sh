@@ -25,18 +25,19 @@ apk=$1 package=$2 activity=$3 tag=$4 pass_line=$5
 run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
-# Clearing the log just after boot can fail while logd is busy, so retry it.
-# An uncleared log could hold an old PASS, so the run stops if every attempt fails.
+# Clearing the logs just after boot can fail while logd is busy, so retry it.
+# An uncleared main log could hold an old PASS, and an uncleared event log an old process's start,
+# so the run stops if every attempt fails.
 cleared=
 for _ in 1 2 3 4 5; do
-    if run_adb 10 logcat -b main -c; then
+    if run_adb 10 logcat -b main -b events -c; then
         cleared=1
         break
     fi
     sleep 1
 done
 if [[ -z $cleared ]]; then
-    echo 'Could not clear the main log before launch.' >&2
+    echo 'Could not clear the main and event logs before launch.' >&2
     exit 1
 fi
 
@@ -69,6 +70,13 @@ poll_adb() {
 
 saw_process=
 while (( SECONDS < deadline )); do
+    # The activity manager logs am_proc_bound once the started process has taken the package's name and attached,
+    # so a process that dies before a pidof sample names it is still seen. Read it before pidof: a process that
+    # starts between the two reads is then named by pidof, not taken as gone.
+    if bound=$(poll_adb logcat -b events -d -v raw -s am_proc_bound:I) &&
+        grep -qF -e ",$package]" -e ",$package," <<< "$bound"; then
+        saw_process=1
+    fi
     # Check the process before reading the log, so a result logged just before it exits still counts.
     # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
     process=$(poll_adb shell "pidof $package || echo gone") || process=
@@ -91,7 +99,8 @@ while (( SECONDS < deadline )); do
         exit 0
     fi
     # Android 9 starts the app process asynchronously, so "gone" before the process is first seen
-    # can mean a slow start. Only a process that was seen and then disappears ends the run early.
+    # can mean a slow start. Only a process that was seen, by pidof or by its am_proc_bound entry,
+    # and then disappears ends the run early.
     if [[ $process == gone && -n $saw_process ]]; then
         # A fatal bridge error can end the process before either entry appears.
         echo "The process of $package exited without logging $pass_line or FAIL." >&2

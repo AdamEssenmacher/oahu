@@ -7,17 +7,19 @@ trap 'rm -rf "$test_dir"' EXIT
 export PATH="$test_dir:$PATH"
 export POLL_COUNT_FILE="$test_dir/polls"
 export CLEAR_COUNT_FILE="$test_dir/clears"
+export STARTED_FILE="$test_dir/started"
 
 cat > "$test_dir/adb" <<'ADB'
 #!/usr/bin/env bash
 set -euo pipefail
 
 read -r polls < "$POLL_COUNT_FILE"
+read -r started < "$STARTED_FILE"
 # Only the app the runner was asked for answers, so a call that names another fails the case.
 case "$*" in
     "install -r $EXPECT_APK"|"shell am force-stop $EXPECT_PACKAGE")
         ;;
-    'logcat -b main -c')
+    'logcat -b main -b events -c')
         read -r clears < "$CLEAR_COUNT_FILE"
         echo "$((clears + 1))" > "$CLEAR_COUNT_FILE"
         case "$SMOKE_CASE:$clears" in
@@ -39,21 +41,41 @@ case "$*" in
                 ;;
         esac
         ;;
+    "logcat -b events -d -v raw -s am_proc_bound:I")
+        case "$SMOKE_CASE:$polls:$started" in
+            # The process attached and died between two pidof samples.
+            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1) echo "[0,1234,$EXPECT_PACKAGE]" ;;
+            # Another app's process, whose name only starts with this one's.
+            other_process:*) echo "[0,1234,$EXPECT_PACKAGE.other]" ;;
+        esac
+        ;;
     "shell pidof $EXPECT_PACKAGE || echo gone")
+        if [[ $SMOKE_CASE == bound_slow_start ]]; then
+            # The process starts just after this sample, before the next event read.
+            if [[ $started == 1 ]]; then
+                echo 1234
+            else
+                echo gone
+                if (( polls == 2 )); then
+                    echo 1 > "$STARTED_FILE"
+                fi
+            fi
+            exit 0
+        fi
         case "$SMOKE_CASE:$polls" in
             # A failed call says nothing about the process.
             failed_process_check:1)
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
-            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|registration_crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
+            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
             # An old PASS that the failed clear left in the log.
             uncleared_log:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
@@ -98,6 +120,7 @@ check() {
     fi
     echo 0 > "$POLL_COUNT_FILE"
     echo 0 > "$CLEAR_COUNT_FILE"
+    echo 0 > "$STARTED_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
     output=$(SMOKE_CASE="$scenario" EXPECT_APK="$apk" EXPECT_PACKAGE="${app[0]}" EXPECT_ACTIVITY="${app[1]}" \
         EXPECT_TAG="${app[2]-}" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" "$apk" ${runner_args[@]+"${runner_args[@]}"} 2>&1) ||
@@ -120,7 +143,7 @@ check delayed_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The process first appears after more than five seconds.
 check slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check busy_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
-check uncleared_log 1 'Could not clear the main log before launch.'
+check uncleared_log 1 'Could not clear the main and event logs before launch.'
 check failed_process_check 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check late_result 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check stalled_poll 0 'com.adamessenmacher.oahu.jnismoke passed.'
@@ -128,6 +151,14 @@ check missing_activity 1 'The activity com.adamessenmacher.oahu.jnismoke/.ProbeA
 check failed_launch 1 'The activity com.adamessenmacher.oahu.jnismoke/.ProbeActivity did not start.' 'adb: device offline'
 check failed_probe 1 'FAIL example failure'
 check crash 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+# Seen by its am_proc_bound entry and by pidof, then gone.
+check crash_after_bound 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+# The process attaches and dies before any pidof sample names it. The run ends well before its deadline.
+SMOKE_TIMEOUT_SECONDS=10 check early_crash 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' \
+    'main diagnostics' 'crash diagnostics'
+# The process starts between a pidof sample and the next event read, and passes.
+check bound_slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
+SMOKE_TIMEOUT_SECONDS=3 check other_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check never_started 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
