@@ -232,7 +232,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task A_dependency_shared_by_a_constructor_and_a_field_is_reported_at_its_first_requiring_use(
+    public async Task A_dependency_of_a_constructor_and_of_a_field_is_reported_at_each_use(
         bool compiled, bool constructorFirst)
     {
         const string types = "public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } } " +
@@ -245,7 +245,9 @@ public sealed partial class OneProblemPerCauseTests
             compiled ? Library("Values", types, detail) : Project("Values", types, detail));
 
         Assert.Empty(Errors(compilation));
-        Assert.Equal([constructorFirst ? "OAHU045 readerUse" : "OAHU045 fieldUse"], await Diagnostics(compilation));
+        // The call's error is the compiler's, which names no declaration, so the field's type is its own cause.
+        Assert.Equal(constructorFirst ? ["OAHU045 readerUse", "OAHU045 fieldUse"] : ["OAHU045 fieldUse", "OAHU045 readerUse"],
+            await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
@@ -306,11 +308,10 @@ public sealed partial class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
-        Assert.Equal(
-            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: " +
-            "The type or namespace name 'Missing' could not be found (are you missing a using directive or an assembly " +
-            "reference?)" + OwnErrors,
-            await Message(compilation));
+        Assert.EndsWith(
+            ": Missing, which the constructor Holder.Holder(Missing) in Values takes, cannot be found in Values, so the type " +
+            "cannot be read, and Values does not compile." + OwnErrors,
+            await Message(compilation), StringComparison.Ordinal);
     }
 
     // A compiled assembly lists every interface a type implements, inherited ones too, so a record that implements an

@@ -20,7 +20,7 @@ internal sealed partial class ContractModelBuilder
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
-    /// exporter's call that builds the record Where. If the compiler gives no matching declaration, Type is the record.
+    /// exporter's call that builds the record Where, which is then Type and Writer too.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
         ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
@@ -69,9 +69,12 @@ internal sealed partial class ContractModelBuilder
             {
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
-                var advice = original is IErrorTypeSymbol
-                    ? $" Fix the errors that {user}'s own build reports, each where it reports it: the types {user} declares may be values once they can be read."
-                    : call.Id == "CS7069" ? " Reference the assembly the compiler names from the contract's project, in a version that declares the type." : "";
+                var advice = call.Id switch
+                {
+                    "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
+                    "CS7068" => " A project the contract's project references no longer declares the type: reference a version that declares it.",
+                    _ => "",
+                };
                 problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
                     $"The generated call that constructs {where.ToDisplayString()} does not compile here: {call.Id}: {said}{stop}{advice}", [reader!.Use]));
                 continue;

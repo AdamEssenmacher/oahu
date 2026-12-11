@@ -244,6 +244,36 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // The same where the version without the type is a project the contract's project references: the compiler's error
+    // is then CS7068, for a constructor's parameter type and for an argument's interface alike.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_project_without_the_type_is_named_in_the_compiler_s_words(bool compiled, bool parameter)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var types = parameter
+            ? "public sealed record Holder(int N) { public Holder(int n, IDetail? d = null) : this(n) { } }"
+            : "public sealed record Entry(int N) : IDetail; " +
+                "public sealed record Holder(Entry N) { public Holder(System.IDisposable value) : this(new Entry(0)) { } }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = compiled ? Library("Values", types, built) : Project("Values", types, built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS7068: Reference to type " +
+            "'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules. A project " +
+            "the contract's project references no longer declares the type: reference a version that declares it.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A type the version referenced forwards to an assembly the compilation does not reference: through an argument's
     // interface the call gives CS0012, which names the assembly forwarded to. Through a field, the call gives CS1068, or
     // CS1069 in a namespace, for a type it names, which the field's rule reads: that is the one cause, at its use.
@@ -309,7 +339,8 @@ public sealed partial class OneProblemPerCauseTests
 
         var shared = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }",
             values, fromDetail, fromCore);
-        Assert.Equal(["OAHU045 first"], await Diagnostics(shared));
+        // The call's error names no declaration, so a field that needs the type is its own cause.
+        Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(shared));
     }
 
     // An error of the call that does not say a type cannot be read is not the call's to report. A record obsolete as an
@@ -418,10 +449,12 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // The call's error is the compiler's own, and names no declaration. A field that needs the type the error is about
+    // is the field's cause, at its own use: the two are not matched, so each is reported.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_namespaced_type_needed_by_a_call_and_a_field_is_one_definition(bool throughInterface)
+    public async Task A_type_a_call_and_a_field_need_is_a_cause_at_each(bool throughInterface)
     {
         var detail = Library("Detail", "namespace Data { public interface IToken { } }");
         var types = "public sealed record Keeper(Data.IToken T); public sealed record Entry(int N) : Data.IToken; " +
@@ -430,21 +463,8 @@ public sealed partial class OneProblemPerCauseTests
                 : "public sealed record Holder(int N) { public Holder(int n, Data.IToken? d = null) : this(n) { } }");
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Second(Keeper next); }", Library("Values", types, detail));
 
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
-    }
-
-    [Theory]
-    [InlineData("namespace Data { public class Token<T> { } }", "Data.Token")]
-    [InlineData("public class Outer { public class Token<T> { } }", "Outer.Token")]
-    public async Task Different_arguments_of_one_missing_generic_definition_are_one_cause(string declaration, string token)
-    {
-        var detail = Library("Detail", declaration);
-        var values = Library("Values", $"public sealed record Holder(int N) {{ public Holder({token}<int> item) : this(0) {{ }} }} " +
-            $"public sealed record Keeper({token}<string> Item);", detail);
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Next(Keeper next); }", values);
-
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
     }
 
     [Theory]
@@ -454,20 +474,15 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("IIn<IDisposable>", "IIn<Item>")]
     [InlineData("IOut<Item[]>", "IOut<IDisposable[]>")]
     [InlineData("IOut<Derived>", "IOut<IDisposable>")]
-    public async Task A_variant_constructor_conversion_and_a_field_share_the_missing_interface(string source, string target)
+    public async Task A_variant_constructor_conversion_reads_the_missing_interface(string source, string target)
     {
         var detail = Library("Detail", DetailTypes);
         var values = Library("Values", "public interface IOut<out T> { } public interface IIn<in T> { } " +
             "public class Item : IDetail { } public class Derived : Item { } " +
             $"public sealed record Entry(int N) : {source}; public sealed record Holder(Entry E) " +
-            $"{{ public Holder({target} value) : this(E: new Entry(0)) {{ }} }} public sealed record Keeper(IDetail D);", detail);
-        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first);";
-        var call = Compile(Head + contract + " }", values);
-        await TheCallDecides(call, detail, reads: true, "first");
+            $"{{ public Holder({target} value) : this(E: new Entry(0)) {{ }} }}", detail);
 
-        var both = Compile(Head + contract + " void Keep(Keeper next); }", values);
-        Assert.Equal(["OAHU045 first"], await Diagnostics(both));
-        Assert.Empty(Generated.Run(both).Files);
+        await TheCallDecides(Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }", values), detail, reads: true, "first");
     }
 
     [Fact]
@@ -516,8 +531,9 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(field).Files);
     }
 
-    // A referenced project's compilation can give the call its own symbols, and the call then shows no error: the
-    // constructor the call could take is named, with the project's errors to fix. A constructor the generated code
+    // A referenced project's compilation can give the call its own symbols, and the call then shows no error. Where the
+    // compiler retargets the project, the call's error is CS0246. Either way the constructor the call could take is
+    // named, with the project's errors to fix, in the same words. A constructor the generated code
     // cannot call is not one it could take, however the project's symbols reach the call.
     [Theory]
     [InlineData(false)]
@@ -534,9 +550,8 @@ public sealed partial class OneProblemPerCauseTests
                 : Project("Values", "public sealed record Holder(int N) { public Holder(object o) : this(0) { } private Holder(Missing m) : this(0) { } }", true));
 
         Assert.Equal(["OAHU045 first"], await Diagnostics(open));
-        Assert.Equal(retarget
-            ? "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name 'Missing' could not be found (are you missing a using directive or an assembly reference?)" + OwnErrors
-            : "Holder, in Values: Missing, which the constructor Holder.Holder(Missing) in Values takes, cannot be found in Values, so the type cannot be read, and Values does not compile." + OwnErrors,
+        Assert.Equal(
+            "Holder, in Values: Missing, which the constructor Holder.Holder(Missing) in Values takes, cannot be found in Values, so the type cannot be read, and Values does not compile." + OwnErrors,
             await Message(open));
         Assert.Empty(await Diagnostics(closed));
         Assert.Empty(Errors(Generated.Run(closed).Output));
@@ -544,11 +559,11 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A constructor that takes __arglist after its parameters is one the call could take with one more argument than
-    // it has parameters: a type it takes is the one a field also needs, one cause, at the first use of either.
+    // it has parameters, so the call reads a type it takes. A field that needs the type is its own cause.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_type_an_arglist_constructor_and_a_field_need_is_one_cause(bool callFirst)
+    public async Task A_type_an_arglist_constructor_takes_is_read_by_the_call(bool callFirst)
     {
         var detail = Library("Detail", DetailTypes);
         var values = Library("Values", "public sealed record Holder(int N, int M) { public Holder(Detail d, __arglist) : this(0, 0) { } } " +
@@ -556,7 +571,7 @@ public sealed partial class OneProblemPerCauseTests
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { " +
             (callFirst ? "void Save(Holder value); void Keep(Keeper next);" : "void Keep(Keeper next); void Save(Holder value);") + " }", values);
 
-        Assert.Equal([callFirst ? "OAHU045 value" : "OAHU045 next"], await Diagnostics(compilation));
+        Assert.Equal(callFirst ? ["OAHU045 value", "OAHU045 next"] : ["OAHU045 next", "OAHU045 value"], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
@@ -594,8 +609,8 @@ public sealed partial class OneProblemPerCauseTests
     };
 
     // A conversion the call checks can read the interfaces of a type an argument's type or a constructor's parameter
-    // type reaches: through a contravariant type argument, an array's element, or a base class's interface. The
-    // interface the call needs is the one a later field needs: one cause, at the call's use.
+    // type reaches: through a contravariant type argument, an array's element, or a base class's interface. The call's
+    // error is its cause, and a later field that needs the same type is the field's.
     [Theory]
     [InlineData("a contravariant type argument", true)]
     [InlineData("a contravariant type argument", false)]
@@ -605,7 +620,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("a base class's interface", false)]
     [InlineData("a missing base class", true)]
     [InlineData("a missing base class", false)]
-    public async Task An_interface_a_conversion_reaches_is_the_cause_a_field_shares(string through, bool compiled)
+    public async Task An_interface_a_conversion_reaches_is_read_by_the_call(string through, bool compiled)
     {
         var types = ConversionPaths[through];
         var detail = Library("Detail", DetailTypes);
@@ -618,7 +633,7 @@ public sealed partial class OneProblemPerCauseTests
 
         Assert.Contains("CS0012", Errors(Compile(Head + alone, values).AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
@@ -645,7 +660,8 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         Assert.Equal(["CS0012"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
 
-        // Before the diagnostic can be reported, the walk must finish expanding Link's interface declaration.
+        // The analyzer reads no inheritance of its own to report the call's error, so a type whose interfaces never
+        // stop expanding cannot hold it up.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(timeout.Token);
@@ -660,42 +676,15 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("DetailRecord[]", "IDisposable[]", false)]
     [InlineData("IOut<DetailRecord>", "IOut<IDisposable>", true)]
     [InlineData("IOut<DetailRecord>", "IOut<IDisposable>", false)]
-    public async Task A_missing_variant_type_argument_is_the_cause_a_field_shares(string source, string target, bool compiled)
+    public async Task A_missing_variant_type_argument_is_read_by_the_call(string source, string target, bool compiled)
     {
         var detail = Library("Detail", DetailTypes);
         var types = "public interface IOut<out T> { } " +
             $"public sealed record Entry(int N) : IOut<{source}>; public sealed record Holder(Entry E) " +
-            $"{{ public Holder(IOut<{target}> item) : this(E: new Entry(0)) {{ }} }} public sealed record Keeper(DetailRecord D);";
+            $"{{ public Holder(IOut<{target}> item) : this(E: new Entry(0)) {{ }} }}";
         var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
         const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
         await TheCallDecides(Compile(Head + alone, values), detail, reads: true, "first");
-
-        var both = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }", values);
-        Assert.Equal(["OAHU045 first"], await Diagnostics(both));
-        Assert.Empty(Generated.Run(both).Files);
-    }
-
-    // Only a constructor generated code may call is one the call converts its arguments for: a private one's parameter
-    // types lead to no candidate, so an interface of the same short name they reach makes no ambiguity. A project's
-    // compilation shows its private constructors, where metadata leaves them out.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_private_constructor_s_types_are_not_candidates_of_the_call(bool compiled)
-    {
-        var detail = Library("Detail", "namespace A { public interface ITag { } } namespace B { public interface ITag { } }");
-        const string types = "public interface IOut<out T> { } public sealed record Item(int N) : A.ITag; " +
-            "public sealed record Other(int N) : B.ITag; public sealed record Entry(int N) : IOut<Item>; " +
-            "public sealed record Holder(Entry E) { public Holder(IOut<IDisposable> e) : this(new Entry(0)) { } private Holder(Other o) : this(new Entry(0)) { } } " +
-            "public sealed record Keeper(A.ITag T);";
-        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
-        const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }", values);
-        var complete = Generated.Run(Compile(Head + alone, values, detail));
-
-        Assert.Equal(["CS0012"], Errors(Compile(Head + alone, values).AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
-        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;

@@ -24,7 +24,7 @@ internal sealed partial class ContractModelBuilder
         var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
         var scope = compilation.GetCompilationNamespace(_contract.ContainingNamespace)!;
         var helper = Enumerable.Range(0, int.MaxValue).Select(i => "OahuCalls" + i.ToString(CultureInfo.InvariantCulture))
-            .First(name => !scope.GetMembers(name).Any() && !model.ExternAliases.Contains("@" + name));
+            .First(name => !scope.GetMembers(name).Any());
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
@@ -40,7 +40,7 @@ internal sealed partial class ContractModelBuilder
             var semantic = bound.GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
-                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7069" or "CS7079")
+                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7068" or "CS7069" or "CS7079")
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
@@ -48,27 +48,18 @@ internal sealed partial class ContractModelBuilder
             if (errors.Length == 0 && !_values.FromProject(site.Record))
                 continue;
 
-            var signatures = SignatureCauses(site).ToArray();
-            var candidates = errors.Length == 0 ? signatures : signatures.Concat(InterfaceCauses(site)).ToArray();
+            // A project's compilation can lend the call its own symbols, and the call then shows no error for a
+            // signature that failed to bind in the project. So the signature is read in the declaring project, in
+            // either representation, and is the project's cause. CS0246 comes only from such a project, whose cause
+            // then stands for it. Any other error is the call's own cause, in the compiler's words: no rule here says
+            // which declaration the compiler needed.
+            var broken = _values.FromProject(site.Record)
+                ? SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol).ToArray()
+                : [];
+            _unfound.AddRange(broken);
             foreach (var error in errors)
-            {
-                // Roslyn exposes the missing assembly identity for CS0012. Where several symbols remain, compare the
-                // diagnostic Roslyn formats for each symbol. The resulting cause keeps the declaration and definition.
-                var assemblies = bound.GetUnreferencedAssemblyIdentities(error);
-                var matches = candidates.Where(cause => Matches(error, assemblies, cause.Type)).ToArray();
-                // Several matching signatures can belong to the same broken project. If the possible fixes
-                // differ, keep the compiler error without assigning it to a declaration by guesswork.
-                var cause = matches.Length > 0 && (matches.Length == 1 ||
-                    matches.Select(match => CauseKey(match, OriginalType(match))).Distinct().Take(2).Count() == 1)
-                    ? matches[0]
-                    : new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader);
-                _unfound.Add(cause with { Call = error });
-            }
-
-            // A CompilationReference can reuse its original symbols. Roslyn then need not repeat a declaration error
-            // at the call. Keep the evidence from the declaring project's candidate signature in either representation.
-            if (_values.FromProject(site.Record))
-                _unfound.AddRange(signatures.Where(cause => OriginalType(cause) is IErrorTypeSymbol));
+                if (broken.Length == 0 || error.Id != "CS0246")
+                    _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)
@@ -134,83 +125,4 @@ internal sealed partial class ContractModelBuilder
     private static bool ReadsSignature(IMethodSymbol constructor, int arity) =>
         constructor.IsVararg ? arity == constructor.Parameters.Length + 1 :
         arity <= constructor.Parameters.Length && constructor.Parameters.Skip(arity).All(p => p.IsOptional);
-
-    // The compiler's message picks the missing type from the bases and interfaces reachable from constructor parameter
-    // types. Follow each constructed type's arguments, but expand inheritance from each original declaration once.
-    // Substituting arguments into inheritance can produce infinitely many types, as in Link<T> : ILink<Link<Link<T>>>.
-    private IEnumerable<Unfound> InterfaceCauses(ConstructorSite site)
-    {
-        var pending = new Stack<ITypeSymbol>(site.Record.InstanceConstructors
-            .Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract))
-            .SelectMany(constructor => constructor.Parameters.Select(parameter => parameter.Type)));
-        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        var expanded = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        while (pending.Count > 0)
-        {
-            _cancellationToken.ThrowIfCancellationRequested();
-            var type = pending.Pop();
-            if (type is IErrorTypeSymbol || !seen.Add(type))
-                continue;
-            if (type is IArrayTypeSymbol array)
-            {
-                pending.Push(array.ElementType);
-                continue;
-            }
-
-            if (type is not INamedTypeSymbol named)
-                continue;
-            foreach (var argument in named.TypeArguments)
-                pending.Push(argument);
-            var declaration = named.OriginalDefinition;
-            if (!expanded.Add(declaration))
-                continue;
-
-            if (declaration.BaseType is { } baseType)
-            {
-                foreach (var (missing, path) in UnfoundParts(baseType))
-                    yield return new Unfound(missing, site.Record, declaration, path, Reader: site.Reader);
-                pending.Push(baseType);
-            }
-
-            var interfaces = declaration.Interfaces;
-            for (var i = 0; i < interfaces.Length; i++)
-            {
-                foreach (var (missing, path) in UnfoundParts(interfaces[i]))
-                    yield return new Unfound(missing, site.Record, declaration, path, InterfaceIndex: i, Reader: site.Reader);
-                pending.Push(interfaces[i]);
-            }
-        }
-    }
-
-    private static bool Matches(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
-    {
-        // A project's signature can name Absent<int>.Nested while the compiler reports the
-        // unresolved outer Absent<>. Keep the signature's declaration as the cause in either case.
-        if (error.Id == "CS0246")
-        {
-            for (var at = type as IErrorTypeSymbol; at is not null; at = at.ContainingType as IErrorTypeSymbol)
-                if (Says(ShortName(at)))
-                    return true;
-            return false;
-        }
-
-        var identity = type.ContainingAssembly?.Identity;
-        if (!assemblies.IsEmpty && (identity is null || !assemblies.Contains(identity)))
-            return false;
-        var shortName = ShortName(type);
-        object?[]? arguments = error.Id switch
-        {
-            "CS0012" when identity is not null => [shortName, identity.ToString()],
-            "CS0731" when identity is not null && type is INamedTypeSymbol forwarded => [ExporterGenerator.MetadataName(forwarded), identity.Name],
-            "CS7069" when identity is not null => [shortName, identity.Name],
-            _ => null,
-        };
-        return arguments is not null && Says(arguments);
-
-        bool Says(params object?[] args) => error.GetMessage(CultureInfo.InvariantCulture) ==
-            Diagnostic.Create(error.Descriptor, Location.None, args).GetMessage(CultureInfo.InvariantCulture);
-
-        static string ShortName(ITypeSymbol symbol) => symbol.OriginalDefinition.WithNullableAnnotation(NullableAnnotation.None)
-            .ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
-    }
 }
