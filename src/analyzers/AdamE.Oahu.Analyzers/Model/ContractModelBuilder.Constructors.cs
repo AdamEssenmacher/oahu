@@ -85,8 +85,7 @@ internal sealed partial class ContractModelBuilder
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
-                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error,
-                    Declared: _values.Compiles(site.Record)));
+                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)

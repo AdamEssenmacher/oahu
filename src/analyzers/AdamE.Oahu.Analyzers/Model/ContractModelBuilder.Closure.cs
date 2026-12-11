@@ -20,12 +20,11 @@ internal sealed partial class ContractModelBuilder
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
-    /// exporter's call that builds the record Where, which is then Type and Writer too, and Declared where the
-    /// compilation declares that record.
+    /// exporter's call that builds the record Where, which is then Type and Writer too.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
         ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
-        Diagnostic? Call = null, bool Declared = false);
+        Diagnostic? Call = null);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -48,7 +47,7 @@ internal sealed partial class ContractModelBuilder
             .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
         foreach (var entry in inUseOrder)
         {
-            var (type, where, writer, _, _, reader, baseUse, call, _) = entry;
+            var (type, where, writer, _, _, reader, baseUse, call) = entry;
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
             // A call's error is in the generated file, never in the project's source, whoever declares the record.
@@ -170,21 +169,20 @@ internal sealed partial class ContractModelBuilder
     // record's own project gives the same words, or no project's does, a call's CS0246 is the record's project's cause.
     // Where only other projects' builds give them, the words alone do not say that the call reads a type of theirs: the
     // error is a cause of its own, of the record's assembly's calls and the words, which no project's cause can take:
-    // a project's key has no third part, and this one has the code there. Any other error of a call is a cause by the
-    // compiler's words, which name the assembly to fix, except CS7068's, which name none: there the record's assembly
-    // is the key chosen to tell two apart, not where the type was lost, which can be the assembly of any type the call
-    // reads. A record the compilation declares was built against nothing, and which type its call could not find the
-    // compiler does not say: the record is the cause, one for each record whose call cannot bind, whatever the
-    // compiler's words, so no failing call goes unreported.
+    // a project's key has no third part, and this one has the code there. A call's CS7068 names no assembly and only
+    // the short name of the type it could not find, and the assembly whose reference claims the type can be that of
+    // any type the call reads: the record is the cause, referenced or declared, one for each record whose call cannot
+    // bind, whatever the compiler's words, so no failing call goes unreported. Any other error of a call is a cause by
+    // the compiler's words, which name the assembly to fix.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, bool saidElsewhere) =>
         entry.Call?.Id == "CS0246" && saidElsewhere
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Call.GetMessage(CultureInfo.InvariantCulture), entry.Call.Id)
-            : entry is { Declared: true, Call.Id: "CS7068" }
+            : entry.Call?.Id == "CS7068"
             ? (entry.Call.Id, null, "record " + Definition(entry.Type))
             : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
             : entry.Call is { } call
-                ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), call.Id == "CS7068" ? entry.Writer.ContainingAssembly?.Identity.ToString() : null)
+                ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), null)
                 : Definition(entry.Type);
 
     // The projects the compilation references whose own build gives a CS0246 in the words given, in the order of the

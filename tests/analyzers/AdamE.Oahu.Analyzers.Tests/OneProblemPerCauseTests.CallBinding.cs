@@ -330,6 +330,56 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(both).Files);
     }
 
+    // Two records of one assembly whose calls read types of two dependencies, each lost a type of one short name: the
+    // compiler's words are the same for both calls and name neither dependency, and each record is its own cause, at
+    // its own use. Fixing one dependency leaves the other record's.
+    [Fact]
+    public async Task Types_of_one_name_two_dependencies_have_lost_are_a_cause_for_each_record_of_one_assembly()
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        const string words = "The generated call that constructs {0} does not compile here: CS7068: Reference to type 'IDetail' claims " +
+            "it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared;
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = Library("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
+        var b = Library("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
+        var holders = Library("Holders",
+            "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }", a, b);
+        var complete = Generated.Run(Compile(Head + contract, holders, a, b, builtA, builtB));
+        var both = Compile(Head + contract, holders, a, b, Project("DetailA", "public interface IOther { }"),
+            Project("DetailB", "public interface IOther { }"));
+        var one = Compile(Head + contract, holders, a, b, builtA, Project("DetailB", "public interface IOther { }"));
+
+        Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))).Distinct());
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(
+            ["Holder, in Holders: " + string.Format(words, "Holder"), "Keeper, in Holders: " + string.Format(words, "Keeper")],
+            await Messages(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(one));
+        Assert.Empty(Generated.Run(both).Files);
+    }
+
+    // One lost type behind two records of one assembly is a cause for each record: the compiler's words do not say
+    // which type a call could not find, and one fix clears both.
+    [Fact]
+    public async Task A_type_one_dependency_has_lost_is_a_cause_for_each_record_of_one_assembly()
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var holders = Library("Holders",
+            "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "public sealed record Keeper(Entry E) { public Keeper(System.IDisposable x) : this(E: new Entry(0)) { } }", values);
+        var lost = Compile(Head + contract, holders, values, Project("Detail", "public interface IOther { }"));
+
+        Assert.Empty(Errors(Generated.Run(Compile(Head + contract, holders, values, built)).Output));
+        Assert.Empty(Errors(lost));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(lost));
+        Assert.Empty(Generated.Run(lost).Files);
+    }
+
     // An error whose words name the assembly to reference is one cause for records of two assemblies: referencing it
     // fixes both calls.
     [Fact]
