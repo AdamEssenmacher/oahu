@@ -44,7 +44,7 @@ class OahuConnectionTest {
     }
 
     @Test
-    fun aFailedOuterOpenKeepsTheSubscriptionInstalledDuringReplay() {
+    fun aFailedOuterOpenClosesTheScreenWithTheSubscriptionInstalledDuringReplay() {
         val failure = IllegalStateException("Outer open failed")
         val seen = mutableListOf<Int>()
         port.replay = { stream ->
@@ -59,12 +59,11 @@ class OahuConnectionTest {
             }
         }
         assertSame(failure, thrown)
-        assertEquals(setOf(4), port.active)
-        port.send(4) { it.writeInt(3) }
-        assertEquals(listOf(2, 3), seen)
-        connection.close()
+        assertTrue(connection.isClosed)
         assertEquals(listOf(4, 4), port.ended)
         assertTrue(port.active.isEmpty())
+        port.send(4) { it.writeInt(3) }
+        assertEquals(listOf(2), seen)
     }
 
     @Test
@@ -230,10 +229,7 @@ class OahuConnectionTest {
     }
 
     @Test
-    fun duplicateSubscriptionsLeaveTheFirstHandlerAndFailedOpensCanRetry() {
-        port.replay = { error("Open failed") }
-        assertThrows(IllegalStateException::class.java) { connection.subscribe(0, { Unit }) {} }
-        port.replay = {}
+    fun duplicateSubscriptionsLeaveTheFirstHandler() {
         var count = 0
         connection.subscribe(0, { Unit }) { count++ }
         assertThrows(IllegalStateException::class.java) { connection.subscribe(0, { Unit }) { count += 10 } }
@@ -415,5 +411,177 @@ class OahuConnectionTest {
         assertFalse(delivered)
         assertTrue(port.faults.single().contains("UI thread"))
         assertTrue(connection.isClosed)
+    }
+
+    private fun open(stream: Int, finish: () -> Unit) =
+        connection.openSubscription(stream, { Unit }, { it }, requiresReplay = false, finish = finish) { _, _ -> }
+
+    @Test
+    fun closeEndsEverySubscriptionAndDetachesEveryStreamWhenAFinishThrows() {
+        val first = IllegalStateException("First finish")
+        val second = IllegalArgumentException("Second finish")
+        val ended = mutableListOf<Int>()
+        open(0) { ended += 0; throw first }
+        open(1) { ended += 1; throw second }
+        open(2) { ended += 2 }
+
+        val failure = assertThrows(IllegalStateException::class.java) { connection.close() }
+
+        assertSame(first, failure)
+        assertSame(second, failure.suppressed.single())
+        assertEquals(listOf(0, 1, 2), ended)
+        assertEquals(listOf(0, 1, 2), port.ended)
+        assertTrue(port.active.isEmpty())
+        connection.close()
+        assertEquals(listOf(0, 1, 2), ended)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun unsubscribeDetachesBeforeAThrowingFinishLeavesAndTheStreamCanOpenAgain() {
+        val failure = IllegalStateException("Finish failed")
+        var finishes = 0
+        open(0) { finishes++; throw failure }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.unsubscribe(0) })
+
+        assertEquals(1, finishes)
+        assertEquals(listOf(0), port.ended)
+        open(0) {}
+        assertEquals(setOf(0), port.active)
+    }
+
+    @Test
+    fun aPortThatFailsToDetachKeepsItsExceptionAndTheFinishFailureFollowsIt() {
+        val detach = IllegalStateException("Detach failed")
+        val finish = IllegalArgumentException("Finish failed")
+        var finishes = 0
+        open(0) { finishes++; throw finish }
+        port.beforeEnd = { throw detach }
+
+        val failure = assertThrows(IllegalStateException::class.java) { connection.unsubscribe(0) }
+
+        assertSame(detach, failure)
+        assertSame(finish, failure.suppressed.single())
+        assertEquals(1, finishes)
+        port.beforeEnd = {}
+        connection.unsubscribe(0)
+        assertEquals(1, finishes)
+        assertEquals(listOf(0), port.ended)
+    }
+
+    @Test
+    fun aMissingReplayIsStillReportedWhenItsFinishThrows() {
+        val finish = IllegalArgumentException("Finish failed")
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            connection.openSubscription(0, { Unit }, { it }, requiresReplay = true, finish = { throw finish }) { _, _ -> }
+        }
+
+        val report = "Stream 0 received no current value during subscribe."
+        assertEquals(listOf(report), port.faults)
+        assertEquals(report, failure.message)
+        assertSame(finish, failure.suppressed.single())
+    }
+
+    @Test
+    fun aPortThatFailsToSubscribeKeepsItsExceptionWhenTheFinishThrows() {
+        val subscribe = IllegalStateException("Subscribe failed")
+        val finish = IllegalArgumentException("Finish failed")
+        port.replay = { throw subscribe }
+
+        val failure = assertThrows(IllegalStateException::class.java) { open(0) { throw finish } }
+
+        assertSame(subscribe, failure)
+        assertSame(finish, failure.suppressed.single())
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
+    fun aFailedOpenOfAnyKindClosesTheScreenAndDetachesTheStreamsAlreadyOpen() {
+        val subscribe = IllegalStateException("Event subscribe failed")
+        val ended = mutableListOf<Int>()
+        port.replay = { stream -> if (stream == 1) throw subscribe else port.send(stream) }
+        connection.openSubscription(0, { Unit }, { it }, requiresReplay = true, finish = { ended += 0 }) { _, _ -> }
+
+        val failure = assertThrows(IllegalStateException::class.java) { open(1) { ended += 1 } }
+
+        assertSame(subscribe, failure)
+        assertTrue(connection.isClosed)
+        assertEquals(listOf(0, 1), ended)
+        assertEquals(listOf(0), port.ended)
+        assertTrue(port.active.isEmpty())
+        assertTrue(port.faults.isEmpty())
+        val closed = assertThrows(IllegalStateException::class.java) { open(1) {} }
+        assertEquals("Cannot subscribe after the screen closed.", closed.message)
+    }
+
+    @Test
+    fun aMissingReplayFaultsBeforeAFinishCallbackCanReachThePort() {
+        val seen = mutableListOf<String>()
+        port.onRun = { member, _ -> seen += "run $member" }
+        port.onFault = { seen += "fault" }
+        port.beforeEnd = { seen += "unsubscribe $it" }
+        port.replay = { stream -> seen += "subscribe $stream"; if (stream == 1) port.send(1) }
+        open(1) { reenter(1); seen += "finish 1" }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            connection.openSubscription(0, { Unit }, { it }, requiresReplay = true, finish = {
+                reenter(0)
+                seen += "finish 0"
+            }) { _, _ -> }
+        }
+
+        assertEquals("Stream 0 received no current value during subscribe.", failure.message)
+        assertTrue(failure.suppressed.isEmpty())
+        assertEquals(listOf("subscribe 1", "subscribe 0", "fault", "finish 1", "finish 0"), seen)
+        assertTrue(connection.isClosed)
+    }
+
+    @Test
+    fun finishCallbacksOnCloseAndOnAFailedOpenCannotReachThePort() {
+        for (failOpen in listOf(false, true)) {
+            val host = TestPort()
+            val link = OahuConnection(host)
+            val seen = mutableListOf<String>()
+            host.onRun = { member, _ -> seen += "run $member" }
+            host.beforeEnd = { seen += "unsubscribe $it" }
+            host.replay = { stream -> seen += "subscribe $stream"; if (stream == 1) error("Open failed") }
+            link.openSubscription(0, { Unit }, { it }, requiresReplay = false, finish = {
+                link.call(7)
+                assertThrows(IllegalStateException::class.java) { link.subscribe(2, { Unit }) {} }
+                link.unsubscribe(0)
+                link.close()
+                seen += "finish 0"
+            }) { _, _ -> }
+
+            if (failOpen) assertThrows(IllegalStateException::class.java) { link.subscribe(1, { Unit }) {} } else link.close()
+
+            val opened = if (failOpen) listOf("subscribe 0", "subscribe 1") else listOf("subscribe 0")
+            val detached = if (failOpen) listOf("unsubscribe 0", "unsubscribe 1") else listOf("unsubscribe 0")
+            assertEquals(opened + "finish 0" + detached, seen)
+            assertTrue(host.active.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFinishCallbackOnUnsubscribeRunsAfterTheDetachAndTheScreenStaysOpen() {
+        val seen = mutableListOf<String>()
+        port.onRun = { member, _ -> seen += "run $member" }
+        port.beforeEnd = { seen += "unsubscribe $it" }
+        open(0) { connection.call(7); seen += "finish 0" }
+
+        connection.unsubscribe(0)
+
+        assertEquals(listOf("unsubscribe 0", "run 7", "finish 0"), seen)
+        assertFalse(connection.isClosed)
+    }
+
+    // A finish callback that calls back into every member of its connection.
+    private fun reenter(stream: Int) {
+        connection.call(7)
+        assertThrows(IllegalStateException::class.java) { connection.subscribe(9, { Unit }) {} }
+        connection.unsubscribe(stream)
+        connection.close()
     }
 }

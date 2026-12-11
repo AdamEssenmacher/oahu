@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /** The screen subscribes once, even if the UI starts, stops and restarts collection. */
-internal fun <T> OahuConnection.subscribeEvents(stream: Int, read: (OahuReader) -> T): Flow<T> {
+@OahuGeneratedApi
+public fun <T> OahuConnection.subscribeEvents(stream: Int, read: (OahuReader) -> T): Flow<T> {
     val events = EventStream<T>()
     openSubscription(stream, read, { it }, requiresReplay = false, finish = events::finish) { value, _ ->
         events.publish(value)

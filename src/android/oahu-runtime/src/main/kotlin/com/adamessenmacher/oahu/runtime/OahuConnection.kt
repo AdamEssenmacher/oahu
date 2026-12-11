@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * One connection per screen, constructed on the UI thread. The host owns the port for the
  * screen's lifetime. The weak edge back to it breaks the reference cycle across the runtimes.
  */
-internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
+@OahuGeneratedApi
+public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val owner = Thread.currentThread()
     private val port = WeakReference(host)
     // A native preview has no managed host to keep the exporter alive.
@@ -25,14 +26,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private var applying = false
     @Volatile private var closed = false
 
-    val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
+    internal val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
 
     init {
         host.connect(this)
     }
 
     /** One callback per occurrence, including consecutive equal events. */
-    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
+    public fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
         openSubscription(stream, read, { it }, requiresReplay = false) { value, _ -> apply(value) }
     }
 
@@ -42,8 +43,19 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * is being applied, in arrival order, and only while this subscription is still current.
      * A stream with [requiresReplay] must receive a message during the port's subscribe, or the
      * connection faults.
+     *
+     * An open that fails once its handler is installed closes the connection before its exception leaves:
+     * the port throws from subscribe, for any kind of stream, or a required replay is missing (reported as a
+     * fault first), or the subscription ends or the screen closes during replay. Closing ends every
+     * subscription and attempts to detach every stream unless the connection faulted. Its failures are
+     * suppressed on the open's exception. One failure leaves the connection open: if a handler replaces this
+     * stream's subscription during its replay and the port's subscribe returns, this open throws
+     * [IllegalStateException] and the replacement keeps the stream. Generated handlers open no streams, so
+     * a generated model never reaches that case. [finish] runs once when the subscription ends. On close and on a
+     * failed open it runs after the connection stopped calling the port, so a call it makes is ignored.
+     * On unsubscribe it runs after the port's detach, while the connection stays open.
      */
-    fun <T, A> openSubscription(
+    public fun <T, A> openSubscription(
         stream: Int,
         read: (OahuReader) -> T,
         accept: (T) -> A,
@@ -64,12 +76,8 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         try {
             host.subscribe(stream)
         } catch (failure: Throwable) {
-            if (subscriptions[stream] === subscription) {
-                subscriptions.remove(stream)
-                subscription.finish()
-            }
-            if (requiresReplay && subscriptions[stream] == null) closeAfterFailedOpen(failure)
-            throw failure
+            // Whatever the port attached before it threw is detached with the other streams.
+            closeAfterFailedOpen(failure)
         }
 
         if (!requiresReplay) return
@@ -84,11 +92,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         if (reason != null) closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
 
         // The port broke the contract. A host ends the process inside the report; a test port can return.
+        // The fault stops every port call before any finish callback runs.
         val message = "Stream $stream received no current value during subscribe."
-        subscriptions.remove(stream)
-        subscription.finish()
         fault(host, message)
-        throw IllegalStateException(message)
+        closeAfterFailedOpen(IllegalStateException(message))
     }
 
     private fun closeAfterFailedOpen(failure: Throwable): Nothing {
@@ -100,7 +107,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         throw failure
     }
 
-    fun unsubscribe(stream: Int) {
+    internal fun unsubscribe(stream: Int) {
         checkOwner()
         if (isClosed) {
             // A faulted screen stops calling the port, but its collectors still end here.
@@ -121,17 +128,23 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private fun detach(stream: Int, host: OahuPort?) {
         if (!detaching.add(stream)) return
         val subscription = subscriptions.put(stream, null)
-        try {
+        var failure = try {
             host?.unsubscribe(stream)
             subscriptions.remove(stream)
             if (closed && subscriptions.isEmpty()) port.clear()
+            null
+        } catch (detachFailure: Throwable) {
+            detachFailure
         } finally {
             detaching.remove(stream)
-            subscription?.finish?.invoke()
         }
+        // The subscription ends even if the port threw. Its callback's failure follows the port's.
+        if (subscription != null) failure = collect(failure) { subscription.finish() }
+        failure?.let { throw it }
     }
 
-    fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
+    /** Each proposal is a member call. Proposals are ignored once this subscription of [stream] ends. */
+    public fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
         val subscription = checkNotNull(subscriptions[stream]) {
             if (stream in subscriptions) pendingDetach(stream) else "Stream $stream has no subscription to bind an edit to."
@@ -140,7 +153,8 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
     }
 
-    fun call(member: Int, write: (OahuWriter) -> Unit = {}) =
+    /** Runs [member] with the argument bytes [write] produces. Ignored once the screen closes. */
+    public fun call(member: Int, write: (OahuWriter) -> Unit = {}): Unit =
         callWhile(member, { !isClosed }, write)
 
     private fun callWhile(member: Int, isActive: () -> Boolean, write: (OahuWriter) -> Unit) {
@@ -259,23 +273,29 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         var first: Throwable? = null
         closing = true
         try {
-            ending.forEach { it.finish() }
+            // Every subscription ends once, and every stream detaches, even if a callback throws.
+            for (subscription in ending) first = collect(first) { subscription.finish() }
             if (subscriptions.isEmpty() || host is OahuPreviewPort || faulted.get() || host == null) {
                 subscriptions.clear()
                 port.clear()
-                return
-            }
-            for (stream in subscriptions.keys.toList()) {
-                try {
-                    detach(stream, host)
-                } catch (failure: Throwable) {
-                    if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
-                }
+            } else {
+                for (stream in subscriptions.keys.toList()) first = collect(first) { detach(stream, host) }
             }
         } finally {
             closing = false
         }
         if (first != null) throw first
+    }
+
+    /** Runs [action] and returns the first failure, with any later one attached to it as suppressed. */
+    private inline fun collect(first: Throwable?, action: () -> Unit): Throwable? {
+        try {
+            action()
+        } catch (failure: Throwable) {
+            if (first == null) return failure
+            if (failure !== first) first.addSuppressed(failure)
+        }
+        return first
     }
 
     private fun checkOwner() {

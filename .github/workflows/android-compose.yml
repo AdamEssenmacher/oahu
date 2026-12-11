@@ -40,25 +40,62 @@ jobs:
       - name: Lint, assemble and run the Robolectric presentation tests
         id: gradle-build
         working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest :oahu-runtime:jar
 
+      # A provider is generated into the app, so a stand-in compiled here, which no rule of its own keeps, is shrunk
+      # with the AAR. Only the AAR's consumer rules can keep it, its no-argument constructor and the interface's
+      # methods. As a control, shrinking without those rules must remove it.
       - name: Verify the release AAR keeps the Compose JNI entry points
         working-directory: src/android/oahu-compose/build/outputs/aar
         run: |
           unzip -p oahu-compose-release.aar classes.jar > presentation.jar
           unzip -p oahu-compose-release.aar proguard.txt > consumer.pro
+          runtime=../../../../oahu-runtime/build/libs/oahu-runtime.jar
+          android="$ANDROID_HOME/platforms/android-37.0/android.jar"
+          mkdir -p provider/src provider/classes
+          cat > provider/src/ProbeScreenProvider.java <<'JAVA'
+          package com.adamessenmacher.oahu.screens;
+
+          public final class ProbeScreenProvider implements com.adamessenmacher.oahu.compose.abi.OahuScreenProvider {
+              public long getContractHash() { return Long.MIN_VALUE; }
+
+              public com.adamessenmacher.oahu.compose.abi.OahuScreenHandle createScreen(
+                      android.content.Context context, com.adamessenmacher.oahu.abi.OahuPort port) {
+                  throw new UnsupportedOperationException();
+              }
+          }
+          JAVA
+          "$JAVA_HOME_21_X64/bin/javac" --release 17 -classpath "presentation.jar:$android:$runtime" \
+            -d provider/classes provider/src/ProbeScreenProvider.java
+          "$JAVA_HOME_21_X64/bin/jar" --create --file provider.jar -C provider/classes .
           # This standalone ABI check omits the UI implementation dependencies.
           echo '-dontwarn **' > standalone.pro
-          "$JAVA_HOME_21_X64/bin/java" -cp "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" com.android.tools.r8.R8 \
-            --release --classfile --lib "$JAVA_HOME_21_X64" --lib "$ANDROID_HOME/platforms/android-37.0/android.jar" \
-            --pg-conf standalone.pro --pg-conf consumer.pro --output shrunk.jar presentation.jar
-          abi=com.adamessenmacher.oahu.abi
+          shrink() {
+            "$JAVA_HOME_21_X64/bin/java" -cp "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" com.android.tools.r8.R8 \
+              --release --classfile --lib "$JAVA_HOME_21_X64" --lib "$android" --classpath "$runtime" \
+              --pg-conf standalone.pro "$@" presentation.jar provider.jar
+          }
+          shrink --pg-conf consumer.pro --output shrunk.jar
+          abi=com.adamessenmacher.oahu.compose.abi
           "$JAVA_HOME_21_X64/bin/javap" -classpath shrunk.jar "$abi.OahuScreenHandle" > handle.txt
           "$JAVA_HOME_21_X64/bin/javap" -classpath shrunk.jar "$abi.OahuMounts" > mounts.txt
+          "$JAVA_HOME_21_X64/bin/javap" -classpath shrunk.jar "$abi.OahuScreenProvider" > provider-interface.txt
+          "$JAVA_HOME_21_X64/bin/javap" -classpath shrunk.jar com.adamessenmacher.oahu.screens.ProbeScreenProvider > provider.txt
           grep -F 'android.view.View getView();' handle.txt
           grep -F 'void close();' handle.txt
-          grep -E 'public static (final )?long register\(com\.adamessenmacher\.oahu\.abi\.OahuScreenHandle\);' mounts.txt
+          grep -E 'public static (final )?long register\(com\.adamessenmacher\.oahu\.compose\.abi\.OahuScreenHandle\);' mounts.txt
           grep -E 'public static (final )?void unregister\(long\);' mounts.txt
+          create='com.adamessenmacher.oahu.compose.abi.OahuScreenHandle createScreen(android.content.Context, com.adamessenmacher.oahu.abi.OahuPort);'
+          for file in provider-interface.txt provider.txt; do
+            grep -F 'long getContractHash();' "$file"
+            grep -F "$create" "$file"
+          done
+          grep -F 'public com.adamessenmacher.oahu.screens.ProbeScreenProvider();' provider.txt
+          shrink --output control.jar
+          if unzip -l control.jar | grep -F 'com/adamessenmacher/oahu/screens/ProbeScreenProvider.class'; then
+            echo "::error::R8 kept the stand-in provider without the AAR's consumer rules, so this check cannot test them"
+            exit 1
+          fi
 
       # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
       # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
