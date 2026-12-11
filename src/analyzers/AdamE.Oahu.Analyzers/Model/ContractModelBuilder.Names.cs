@@ -188,37 +188,22 @@ internal sealed partial class ContractModelBuilder
     private void CheckCaseNames(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
         var positional = _values.PositionalParameters(union, _cancellationToken);
-        var fields = new HashSet<string>(ContractNames.Group(positional, field => field.Name).Select(group => group.Key), StringComparer.Ordinal);
-        var named = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        foreach (var @case in cases)
+        foreach (var finding in ContractChecks.CaseNames(
+            union.Name, [.. positional.Select(field => field.Name)], [.. cases.Select(@case => @case.Name)]))
         {
-            if (ContractNames.Key(@case.Name) is not { } key)
-                continue;
-
-            if (key == ContractNames.Key(union.Name))
+            var @case = cases[finding.At];
+            Problem(ContractRules.CaseNames, @case, finding.Problem switch
             {
-                Problem(ContractRules.CaseNames, @case,
+                ContractChecks.NameProblem.UnionsName =>
                     $"Case {union.Name}.{@case.Name} has its union's name, compared ignoring letter case and underscores. " +
-                    "Native code writes both in its own casing: rename the case.");
-            }
-
-            if (fields.Contains(key))
-            {
-                Problem(ContractRules.CaseNames, @case,
+                    "Native code writes both in its own casing: rename the case.",
+                ContractChecks.NameProblem.UnionsFieldName =>
                     $"Case {union.Name}.{@case.Name} has the name of a field of {union.Name}, compared ignoring letter case " +
-                    "and underscores. Native code writes both in its own casing: rename the case.");
-            }
-
-            if (named.TryGetValue(key, out var first))
-            {
-                Problem(ContractRules.CaseNames, @case,
-                    $"Case {union.Name}.{@case.Name} has the name of the case {first.Name}, compared ignoring letter case " +
-                    "and underscores. Native code could not tell them apart: rename one.");
-            }
-            else
-            {
-                named.Add(key, @case);
-            }
+                    "and underscores. Native code writes both in its own casing: rename the case.",
+                _ =>
+                    $"Case {union.Name}.{@case.Name} has the name of the case {cases[finding.First].Name}, compared ignoring letter case " +
+                    "and underscores. Native code could not tell them apart: rename one.",
+            });
         }
     }
 }
