@@ -18,6 +18,15 @@ import Foundation
 /// next subscribe, and an occurrence is dropped. After the stream is unsubscribed or the screen closes, the screen
 /// receives nothing more, as from an exporter whose late message the screen ignores.
 ///
+/// A state value whose bytes equal the stream's current value's changes nothing and is not delivered, as C# delivers
+/// no value equal to the last. C# compares values with `EqualityComparer<T>.Default`, and the port compares bytes,
+/// which differ only here: a double's 0.0 and -0.0, and two NaNs with different bits, are equal in C# but have
+/// different bytes, so the port delivers the change where C# would not; two instants in the same millisecond are
+/// different `Date`s with the same bytes, so the port delivers nothing where C# would deliver a message the screen
+/// already has. Strings (ordinal in C#, with no lone surrogate in Swift), colors, booleans, integers, records, unions,
+/// lists and nullable values compare the same both ways, field by field. Occurrences are always delivered, and an
+/// empty batch is never sent, as in C#.
+///
 /// A fault the connection detects is reported here: the port keeps the first report in ``reportedFault`` and
 /// returns, and the connection then stops with `fatalError`, so the preview shows the message rather than going
 /// on without a value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that
@@ -63,14 +72,17 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     // MARK: Values
 
     /// Gives a state or editable stream its value, which `write` encodes as one whole message. The value is the
-    /// stream's replay from now on, and if the stream is subscribed it is delivered at once. A value equal to the
-    /// last one is delivered too.
+    /// stream's replay from now on, and if the stream is subscribed it is delivered at once. A value whose bytes equal
+    /// the stream's current value's changes nothing and is not delivered, as C# delivers no equal value; the type's
+    /// notes list where byte equality and C# equality differ.
     public func setState(_ stream: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void) {
         guard enter("setting stream \(stream)") else { return }
         if let value = values[stream], case .rows = value {
             return fail("Stream \(stream) is a keyed list, so it has rows, not a state value.")
         }
         guard let message = encode(stream, write) else { return }
+        // An equal value changes nothing, as in C#. Equal here means the same bytes; see the type's notes.
+        if case .state(let held) = values[stream], held == message { return }
         values[stream] = .state(message)
         if subscribed.contains(stream) { deliver(stream, message) }
     }

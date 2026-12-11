@@ -318,6 +318,41 @@ struct PreviewPortTests {
         #expect(secondPreview.addCalls.isEmpty)
     }
 
+    // MARK: Equal values
+
+    @Test func anEqualStateValueIsNotDeliveredAgain() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        let connection = OahuConnection(previewPort: port)
+        let opened = connection.openIntState(0)
+        var changes: [Int32] = []
+        opened.onChange { changes.append($0) }
+        for value: Int32 in [1, 2, 2, 1] {
+            port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(value) }
+        }
+        #expect(changes == [2, 1])
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func zeroAndNegativeZeroHaveDifferentBytesSoTheChangeIsDelivered() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeDouble(0.0) }
+        let connection = OahuConnection(previewPort: port)
+        let opened = connection.openState(0) { reader throws(OahuFormatError) in try reader.readDouble() }
+        var changes: [FloatingPointSign] = []
+        opened.onChange { changes.append($0.sign) }
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeDouble(-0.0) }
+        #expect(changes == [.minus])
+    }
+
+    @Test func anOccurrenceEqualToTheLastIsDelivered() async {
+        let (model, preview) = TasksModel.preview(on: previewPort(log))
+        preview.emitMessage("same")
+        preview.emitMessage("same")
+        var messages = model.messages.makeAsyncIterator()
+        #expect(await model.messages.next(&messages, count: 2) == ["same", "same"])
+    }
+
     // MARK: The port's own faults
 
     @Test func aSecondConnectionIsAFault() {
