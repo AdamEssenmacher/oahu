@@ -47,6 +47,9 @@ public struct OahuFormatError: Error, Equatable {
         case tooDeep
         /// The thread had too little stack left to read a record or union value. Not a rule of the format.
         case insufficientStack
+        /// A list from `readListCount()` was left before `nextItem(_:)` reported its end, so the message could
+        /// have been read with items still unread. A fault in the codec, not a rule of the format.
+        case unfinishedList
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -63,6 +66,8 @@ public struct OahuReader {
     private var offset = 0
     private var depth = 0
     private var stack = StackFloor()
+    // Lists from readListCount whose nextItem has not yet reported the end.
+    private var openLists = 0
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -267,22 +272,31 @@ public struct OahuReader {
     public struct ListCursor {
         /// The number of items, at most the number of bytes after the count.
         public let count: Int
+        // The items begun, or one more than `count` once `nextItem` has reported the end.
         fileprivate var started = 0
         fileprivate var itemStart = 0
     }
 
     /// Reads a list's count, checked as `readList` checks it, for a codec that reads the items in its own loop
     /// instead of through a closure. Read each item after `nextItem(_:)` returns true:
-    /// `while reader.nextItem(&list) { items.append(try readItem(&reader)) }`.
+    /// `while reader.nextItem(&list) { items.append(try readItem(&reader)) }`. Run the loop until `nextItem(_:)`
+    /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
-        ListCursor(count: try readSequenceCount(isBatch: false))
+        let list = ListCursor(count: try readSequenceCount(isBatch: false))
+        openLists += 1
+        return list
     }
 
     /// Checks that the item before read at least one byte, then returns whether another item follows.
     /// An item that read no bytes is a codec fault and stops the process, as in `readList`.
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
+        guard list.started <= list.count else { return false }
         precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
-        guard list.started < list.count else { return false }
+        guard list.started < list.count else {
+            list.started += 1
+            openLists -= 1
+            return false
+        }
         list.started += 1
         list.itemStart = offset
         return true
@@ -331,8 +345,10 @@ public struct OahuReader {
         depth += 1
     }
 
-    /// Checks that the codec consumed the entire message before its value is applied.
+    /// Checks that the codec consumed the entire message before its value is applied, and that every list from
+    /// `readListCount()` was read until `nextItem(_:)` reported its end.
     public func ensureEnd() throws(OahuFormatError) {
+        guard openLists == 0 else { throw OahuFormatError(reason: .unfinishedList, offset: offset) }
         guard remaining == 0 else { throw OahuFormatError(reason: .leftoverBytes, offset: offset) }
     }
 }

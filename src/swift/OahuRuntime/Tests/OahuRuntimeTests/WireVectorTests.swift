@@ -549,8 +549,9 @@ extension OahuFormatError.Reason {
         case .batchCountExceedsBytes: "batch-count-exceeds-bytes"
         case .tagOutOfRange: "tag-range"
         case .tooDeep: "too-deep"
-        // A Swift reason, not a rule of the format, so no vector names it: a vector that gets it fails.
+        // Swift reasons, not rules of the format, so no vector names them: a vector that gets one fails.
         case .insufficientStack: "insufficient-stack"
+        case .unfinishedList: "unfinished-list"
         case .leftoverBytes: "leftover-bytes"
         }
     }

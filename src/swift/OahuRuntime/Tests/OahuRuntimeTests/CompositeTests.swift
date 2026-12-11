@@ -1,6 +1,16 @@
 import OahuRuntime
 import Testing
 
+/// What `ensureEnd()` throws for the reader, if anything.
+private func endFailure(_ reader: OahuReader) -> OahuFormatError? {
+    do throws(OahuFormatError) {
+        try reader.ensureEnd()
+        return nil
+    } catch {
+        return error
+    }
+}
+
 struct CompositeTests {
     @Test func typedCodecsComposeListAndNullableFields() throws {
         let values: [String?] = ["first", nil, "", "last"]
@@ -185,13 +195,66 @@ struct CompositeTests {
         }
     }
 
-    @Test func aReadingLoopLeftBeforeItsEndLeavesBytesForEnsureEnd() throws {
-        var reader = OahuReader([2, 2, 4])
+    @Test func aReadingLoopLeftBeforeItsEndIsRejectedByEnsureEnd() throws {
+        // A list of two ints and the string "x". Left after the first int, the string reads the second int's byte as
+        // its length and ends exactly at the end of the message.
+        var reader = OahuReader([2, 2, 2, 1, 0x78])
         var list = try reader.readListCount()
         if reader.nextItem(&list) { #expect(try reader.readInt() == 1) }
+        #expect(try reader.readString() == "\u{1}x")
+        #expect(reader.remaining == 0)
         let failure = #expect(throws: OahuFormatError.self) { try reader.ensureEnd() }
-        #expect(failure?.reason == .leftoverBytes)
-        #expect(failure?.offset == 2)
+        #expect(failure?.reason == .unfinishedList)
+        #expect(failure?.offset == 5)
+
+        // Bytes left over too: the unfinished list is the cause, so it is reported.
+        var short = OahuReader([2, 2, 4])
+        var shortList = try short.readListCount()
+        if short.nextItem(&shortList) { _ = try short.readInt() }
+        #expect(endFailure(short)?.reason == .unfinishedList)
+        #expect(endFailure(short)?.offset == 2)
+    }
+
+    @Test func aListIsUnfinishedUntilNextItemReportsItsEnd() throws {
+        // Every item read, but nextItem not called again.
+        var reader = OahuReader([2, 2, 4])
+        var list = try reader.readListCount()
+        for _ in 0..<2 where reader.nextItem(&list) { _ = try reader.readInt() }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+        #expect(endFailure(reader)?.offset == 3)
+        let more = reader.nextItem(&list)
+        #expect(!more)
+        try reader.ensureEnd()
+
+        // An inner list left early while the outer list reaches its end.
+        var nested = OahuReader([1, 2, 2, 4])
+        var outer = try nested.readListCount()
+        while nested.nextItem(&outer) {
+            var inner = try nested.readListCount()
+            if nested.nextItem(&inner) { _ = try nested.readInt() }
+        }
+        #expect(endFailure(nested)?.reason == .unfinishedList)
+        #expect(endFailure(nested)?.offset == 3)
+    }
+
+    @Test func aMalformedItemThrownOutOfTheLoopIsReportedRatherThanTheUnfinishedList() throws {
+        let failure = try #require(rejection([2, 2, 0x80]) { reader throws(OahuFormatError) in
+            var list = try reader.readListCount()
+            while reader.nextItem(&list) { _ = try reader.readInt() }
+            try reader.ensureEnd()
+        })
+        #expect(failure.error.reason == .truncatedVarUInt)
+        #expect(failure.error.offset == 2)
+    }
+
+    @Test func theClosureFormReadsWithoutALoopOfItsOwn() throws {
+        var reader = OahuReader([2, 2, 2, 4, 0, 0])
+        let read = try reader.readList { reader throws(OahuFormatError) in
+            try reader.readList { reader throws(OahuFormatError) in try reader.readInt() }
+        }
+        #expect(read == [[1, 2], []])
+        #expect(try reader.readList { reader throws(OahuFormatError) in try reader.readInt() } == [])
+        try reader.ensureEnd()
     }
 
     @Test func indexesRoundTripInTheirShortestFormAndReadLongerForms() throws {
