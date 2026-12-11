@@ -64,15 +64,16 @@ internal sealed partial class ContractModelBuilder
         {
             // Every rule of the record's declaration has run. One that refused the record or any of its members,
             // constructors or parameters has a problem here, and every problem refuses the contract's exporter
-            // (BuildWithTypes gives no model beside one). The call's errors, a lost type it reads included, are then
-            // that problem seen again, and none is reported: the record is refused either way, and an error the call
-            // still gives once that problem is fixed is reported then.
-            var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
+            // (BuildWithTypes gives no model beside one). The call's errors and a project's signature it reads, a lost
+            // type included, are then that problem seen again, and none is reported: the record is refused either way,
+            // and an error the call still gives once that problem is fixed is reported then.
             var refused = _problems.Any(problem =>
                 Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, site.Record));
-            var errors = refused
-                ? []
-                : semantic.GetDiagnostics(cancellationToken: _cancellationToken)
+            if (refused)
+                continue;
+
+            var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
+            var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error && !ReportedAtItsCause(error.Id))
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&

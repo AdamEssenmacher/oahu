@@ -1076,11 +1076,13 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A project's constructor that takes __arglist after as many parameters as the record has fields is one the call
-    // could take with one more argument, so its signature is read in the project: a type the project itself cannot
-    // find there is the project's cause, before the constructor is refused for its __arglist. With another count of
-    // parameters the call cannot reach it, the signature is not read, and the constructor is refused.
+    // could take with one more argument, so the call would read its signature in the project, where a type the project
+    // itself cannot find is the project's cause. But the constructor is refused for its __arglist, and a project's
+    // signature that the call of a refused record reads is that problem seen again: the refusal alone is reported, and
+    // removing the constructor removes the read. With another count of parameters the call cannot reach it at all, and
+    // the constructor is refused the same.
     [Theory]
-    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU045 first")]
+    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU028 first")]
     [InlineData("public sealed record Holder(int N) { public Holder(Absent d, __arglist) : this(0) { } }", "OAHU028 first")]
     public async Task A_broken_project_s_vararg_constructor_is_read_only_where_the_call_could_reach_it(string types, string expected)
     {
@@ -1088,6 +1090,22 @@ public sealed partial class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         Assert.Equal([expected], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A project record refused for a constructor that takes __arglist and a type the project cannot find: the call of
+    // a refused record reads nothing, its signature in the project included, so the refusal alone is reported.
+    [Fact]
+    public async Task A_refused_vararg_constructor_s_unresolved_project_signature_is_not_read()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            Project("Values", "public sealed record Holder(int N, int M) { public Holder(Missing item, __arglist) : this(0, 0) { } }", true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder.Holder(Missing, __arglist), in Values: Holder has the constructor Holder.Holder(Missing, __arglist), " +
+            "which takes a variable argument list. No constructor of a contract record takes __arglist: generated code builds " +
+            "the record through its constructors, and not every .NET runtime can call one that does.", await Message(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
