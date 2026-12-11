@@ -73,13 +73,13 @@ internal sealed partial class ContractModelBuilder
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
                 // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
                 // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in,
-                // which for a record the project declares is that of an argument's type, not the record's.
+                // and the assembly whose reference claims it can be the record's or that of any type the call reads, as
+                // an argument's or its base's. The advice says what is known and names none.
                 var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
-                    "CS7068" when own => " What a referenced assembly was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of the referenced assembly that does not need it.",
-                    "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
+                    "CS7068" => " An assembly the call reads was built against a version of a reference that declared the type, and the version the contract's project references does not declare it. Rebuild that assembly against the references the contract's project uses, or reference the version that declares the type.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
                 };
