@@ -4,7 +4,7 @@ using Java.Nio;
 
 namespace AdamE.Oahu.Android.Abi;
 
-public partial interface IOahuPort
+internal partial interface IOahuPort
 {
     /// <summary>Dispatch the member with the remaining bytes in the argument.</summary>
     [Register("run", "(ILjava/nio/ByteBuffer;)V", "GetRunHandler:AdamE.Oahu.Android.Abi.IOahuPortInvoker, AdamE.Oahu.Android")]
@@ -24,16 +24,12 @@ internal partial class IOahuPortInvoker
     private static unsafe void NativeRun(IntPtr env, IntPtr self, int member, IntPtr buffer) =>
         JniMarshal.SafeInvokeAction(env, self, member, buffer, &DispatchRun);
 
-    // The generated callback calls GetObject<ByteBuffer>, which reuses a caller's peer or registers a new one.
-    // The exporter needs the JVM reference only during this call. Other IOahuPort implementations receive the bound type.
-    private static void DispatchRun(IntPtr env, IntPtr self, int member, IntPtr buffer)
-    {
-        var port = Java.Lang.Object.GetObject<IOahuPort>(env, self, JniHandleOwnership.DoNotTransfer)!;
-        if (port is AndroidExporterPort exporter)
-            exporter.Run(member, new JniObjectReference(buffer));
-        else
-            port.Run(member, Java.Lang.Object.GetObject<ByteBuffer>(buffer, JniHandleOwnership.DoNotTransfer)!);
-    }
+    // The generated callback would call GetObject<ByteBuffer>, which reuses a caller's peer or registers a new one.
+    // The port needs the JVM reference only during this call. The interface is internal, so the exporter's port is its
+    // only managed implementation and the only one whose Java object can receive this call.
+    private static void DispatchRun(IntPtr env, IntPtr self, int member, IntPtr buffer) =>
+        Java.Lang.Object.GetObject<AndroidExporterPort>(env, self, JniHandleOwnership.DoNotTransfer)!
+            .Run(member, new JniObjectReference(buffer));
 
     public unsafe void Run(int member, ByteBuffer argument)
     {

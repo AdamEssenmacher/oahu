@@ -1,5 +1,8 @@
 <metadata>
     <attr path="/api/package[@name='com.adamessenmacher.oahu.abi']" name="managedName">AdamE.Oahu.Android.Abi</attr>
+    <!-- Only this assembly implements or calls the port and the sink: the exporter's port is the one managed
+         implementation, so every Java call of run reaches it and none needs a managed peer for its buffer. -->
+    <attr path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface" name="visibility">internal</attr>
     <!-- The native Run callback borrows its buffer. Its binding lives in OahuPort.Run.cs. -->
     <remove-node path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface[@name='OahuPort']/method[@name='run']" />
 </metadata>

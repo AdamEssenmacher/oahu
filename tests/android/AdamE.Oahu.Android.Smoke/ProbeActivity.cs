@@ -37,8 +37,8 @@ public sealed class ProbeActivity : Activity
             VerifyBorrowedBuffers();
             VerifyRejectedBatch();
             VerifyReadOnlyMessages();
-            VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
-            VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
+            VerifyNullFault(KotlinProbes.ConnectNull, "null sink");
+            VerifyNullFault(KotlinProbes.RunNull, "null argument buffer");
             VerifyDisposedPortActivates();
             // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
             await HostLoopChecks.VerifyBeforeInitializeAsync();
@@ -61,7 +61,7 @@ public sealed class ProbeActivity : Activity
         using var loop = new OahuLoop(host, host, host);
         var exporter = new ProbeExporter();
         using var port = new AndroidExporterPort(exporter);
-        BridgeProbe.VerifyCalls(port);
+        KotlinProbes.VerifyCalls(port);
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
             throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
     }
@@ -112,7 +112,7 @@ public sealed class ProbeActivity : Activity
             throw new InvalidOperationException("A borrowed buffer faulted.", host.Faults[0]);
 
         // Managed callers can also invoke a Kotlin implementation through the interface binding.
-        using var kotlinPort = BridgeProbe.ForwardingPort(port);
+        using var kotlinPort = KotlinProbes.ForwardingPort(port);
         using var payload = Java.Nio.ByteBuffer.Wrap([42])!;
         kotlinPort.Run(0, payload);
         if (host.Faults.Count != 0 || exporter.Count.Current != 21 || payload.Position() != 0)
@@ -127,7 +127,7 @@ public sealed class ProbeActivity : Activity
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
         using var port = new AndroidExporterPort(new ProbeExporter());
-        BridgeProbe.VerifyReadOnlyMessages(port);
+        KotlinProbes.VerifyReadOnlyMessages(port);
         if (host.Faults.Count != 0)
             throw new InvalidOperationException("The read-only delivery faulted.", host.Faults[0]);
     }
@@ -170,7 +170,7 @@ public sealed class ProbeActivity : Activity
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
         using var port = new AndroidExporterPort(new ProbeExporter());
-        BridgeProbe.VerifyRejectedBatch(port);
+        KotlinProbes.VerifyRejectedBatch(port);
         var fault = host.Faults.Single();
         if (!host.FaultWasOnUiThread || fault is not OahuFaultException ||
             !fault.Message.Contains("position 1", StringComparison.Ordinal) ||

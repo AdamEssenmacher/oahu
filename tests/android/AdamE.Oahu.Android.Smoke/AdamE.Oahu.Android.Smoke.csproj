@@ -11,7 +11,8 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" />
-        <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-smoke.jar" />
+        <!-- Packaged, not bound: KotlinProbes calls the probes by JNI name. -->
+        <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-smoke.jar" Bind="false" />
     </ItemGroup>
 
     <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, and this
