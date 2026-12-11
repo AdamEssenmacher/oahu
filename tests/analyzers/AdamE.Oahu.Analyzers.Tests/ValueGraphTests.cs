@@ -682,6 +682,15 @@ public sealed class ValueGraphTests
             other.WithAliases(["other"]));
 
         Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [
+                "Contract IOne uses the types Lib.R, in Contracts, and Lib.R, in Other, whose names are equal compared " +
+                "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+                "Contract ITwo uses the types Lib.R, in Other, and Lib.R, in Contracts, whose names are equal compared " +
+                "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU022").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
         var cycle = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035");
         Assert.Equal(new Microsoft.CodeAnalysis.Text.LinePosition(2, 37), cycle.Location.GetLineSpan().StartLinePosition);
         Assert.Equal(
@@ -709,6 +718,15 @@ public sealed class ValueGraphTests
             other.WithAliases(["other"]));
 
         Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [
+                "Contract IScreen uses the types A.Node and B.Node, whose names are equal compared ignoring letter case and " +
+                "underscores. Native code names a type by its name alone: rename one.",
+                "Contract IScreen uses the types A.Node, in Contracts, and A.Node, in Other, whose names are equal compared " +
+                "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU022").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
         Assert.Equal(
             "Record A.Node, in Contracts, holds itself through record fields alone: A.Node.Next, in Contracts, holds B.Node; " +
             "B.Node.Next holds A.Node, in Other; A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
@@ -1034,7 +1052,7 @@ public sealed class ValueGraphTests
     // A strong-name public key, as a signed assembly carries it: the signature and hash algorithms, RSA's, and the RSA
     // public key of 1024 bits, with the exponent 65537 and a fixed modulus, so that the key's token is the same each run.
     // An assembly signed publicly with it carries the key and no signature, which the compiler needs nothing else for.
-    private static readonly ImmutableArray<byte> SigningKey =
+    internal static readonly ImmutableArray<byte> SigningKey =
     [
         0x00, 0x24, 0x00, 0x00, 0x04, 0x80, 0x00, 0x00, 0x94, 0x00, 0x00, 0x00,
         0x06, 0x02, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, (byte)'R', (byte)'S', (byte)'A', (byte)'1',
@@ -1042,11 +1060,11 @@ public sealed class ValueGraphTests
         .. Enumerable.Range(0, 128).Select(i => (byte)(i == 127 ? 0xC1 : 0x35 + i)),
     ];
 
-    private static MetadataReference Emitted(string name, string source, params MetadataReference[] more) =>
+    internal static MetadataReference Emitted(string name, string source, params MetadataReference[] more) =>
         Emitted(name, source, default, more);
 
     // An assembly of the source, compiled with nullable annotations enabled, and publicly signed with the key given.
-    private static MetadataReference Emitted(string name, string source, ImmutableArray<byte> key, params MetadataReference[] more)
+    internal static MetadataReference Emitted(string name, string source, ImmutableArray<byte> key, params MetadataReference[] more)
     {
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
         if (!key.IsDefault)

@@ -22,6 +22,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _inputClashes = new(StringComparer.Ordinal);
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -402,13 +403,15 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     }
 
     // An edit can preserve the wire signature but change the generated C# (for instance by adding a
-    // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch.
+    // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch: the same
+    // text, for a contract whose names clash with no other contract's there.
     internal bool IsCurrentExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         string signature, string inputs, CancellationToken cancellationToken)
     {
         var (previous, values) = InputsFor(inputs);
-        if (values is null || exporter.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is not { } tree ||
-            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
+        if (values is null || ExporterMatch.WrittenTree(exporter) is not { } tree ||
+            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+            !values.IsContract(inputContract))
             return false;
 
         var input = ContractModelBuilder.BuildWithTypes(inputContract, values, recordCaseCandidates: true, cancellationToken);
@@ -424,7 +427,44 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             _inputMetadata.Add(inputs, metadata);
         }
         var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
-        return expected == tree.GetText(cancellationToken).ToString();
+        // The generator compares the contracts it reads, and writes none whose names clash with another's.
+        return expected == tree.GetText(cancellationToken).ToString() && !ClashesInInputs(contract, inputs, cancellationToken);
+    }
+
+    // Whether the contract's names clash with another contract's in the compilation of the generator's inputs, so that
+    // the generator, which compares the contracts it reads, writes no exporter for it. Read once for each snapshot.
+    internal bool ClashesInInputs(INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken)
+    {
+        if (!_inputClashes.TryGetValue(inputs, out var clashing))
+        {
+            clashing = new HashSet<string>(StringComparer.Ordinal);
+            if (InputsFor(inputs).Values is { } values)
+            {
+                var read = values.Contracts(cancellationToken)
+                    .Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, recordCaseCandidates: false, cancellationToken).Types))
+                    .ToList();
+                foreach (var (each, _) in ContractModelBuilder.NativeNameClashes(read))
+                    clashing.Add(ExporterGenerator.MetadataName(each));
+            }
+            _inputClashes.Add(inputs, clashing);
+        }
+        return clashing.Contains(ExporterGenerator.MetadataName(contract));
+    }
+
+    // The type the declaration of a stream, parameter or field had in the generator's inputs, with their compilation,
+    // or null when they do not have its declaration.
+    internal (ITypeSymbol Type, Compilation Inputs)? TypeInInputs(ISymbol symbol, string inputs, CancellationToken cancellationToken)
+    {
+        var (previous, _) = InputsFor(inputs);
+        if (symbol.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !previous.ContainsSyntaxTree(declaration.SyntaxTree))
+            return null;
+        return previous.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) switch
+        {
+            IParameterSymbol parameter => (parameter.Type, previous),
+            IPropertySymbol property => (property.Type, previous),
+            IFieldSymbol field => (field.Type, previous),
+            _ => null,
+        };
     }
 
     internal (Compilation Compilation, ContractValues? Values) InputsFor(string inputs)
