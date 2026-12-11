@@ -209,7 +209,7 @@ public sealed class OahuTestLoopCultureTests
     public void Finish_names_the_mounts_still_open_in_a_message_that_reads_under_an_unreadable_culture(string culture) =>
         OnItsOwnThread(() =>
         {
-            var test = new OahuTestLoop();
+            using var test = new OahuTestLoop();
             var mounts = new[] { test.Mount<IChild>(new Child()), test.Mount<IChild>(new Child()) };
 
             string? message = null;

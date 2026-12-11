@@ -4,6 +4,7 @@ using AdamE.Oahu.Testing.Tests;
 
 [assembly: ChildRegistration]
 [assembly: RegisteredClassChildRegistration]
+[assembly: DisposedClassChildRegistration]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -115,4 +116,16 @@ internal sealed class RegisteredClassChildExporter() : OahuExporter("RegisteredC
 internal sealed class RegisteredClassChildRegistrationAttribute : OahuExporterRegistrationAttribute<RegisteredClassChild>
 {
     public override OahuExporter CreateExporter(RegisteredClassChild viewModel) => new RegisteredClassChildExporter();
+}
+
+/// <summary>A class given as its own contract, whose registration throws.</summary>
+internal sealed class DisposedClassChild;
+
+/// <summary>A registration for <see cref="DisposedClassChild"/> that throws an <see cref="ObjectDisposedException"/>.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class DisposedClassChildRegistrationAttribute : OahuExporterRegistrationAttribute<DisposedClassChild>
+{
+    public static ObjectDisposedException Thrown { get; } = new(null, "The registration's service was disposed.");
+
+    public override OahuExporter CreateExporter(DisposedClassChild viewModel) => throw Thrown;
 }

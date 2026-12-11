@@ -58,8 +58,9 @@ public sealed class OahuTestLoop : IDisposable
     private const string AggregateMessage = "The test loop recorded multiple exceptions.";
 
     private const string AsyncNativeCallMessage =
-        "A native call is synchronous: an async action would run only up to its first await inside the call. Use " +
-        "Run(Func<Task>) and call RunAsNativeCall inside it.";
+        "RunAsNativeCall takes a synchronous Action, and this argument converts to Func<Task>: it is async, returns " +
+        "a Task, never returns, or is null. Cast a synchronous lambda to Action; give async code to Run(Func<Task>) " +
+        "and call RunAsNativeCall inside it.";
 
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
@@ -274,13 +275,18 @@ public sealed class OahuTestLoop : IDisposable
     /// <see cref="TakeFailures"/>.
     /// </para>
     /// <para>
-    /// A native call is synchronous, so an async action does not compile: only its code before the first
-    /// <see langword="await"/> would run inside the call. A lambda that returns a <see cref="Task"/>, such as
-    /// <c>() => model.SaveAsync()</c>, does not compile either, nor does a lambda that only throws, which could return a
-    /// <see cref="Task"/>: give that as an <see cref="Action"/>. For awaited work, give the async code to
-    /// <see cref="Run(Func{Task})"/> and call this inside it. An action must not be an <see langword="async"/>
-    /// <see langword="void"/> method either: what such a method throws after its first <see langword="await"/> is
-    /// posted to the run's context, and ends the test loop as queued work that throws does.
+    /// A native call is synchronous: of async code, only what runs before its first incomplete
+    /// <see langword="await"/> would be inside the call. So an argument that converts to a
+    /// <see cref="Func{TResult}"/> of <see cref="Task"/> does not compile: an async lambda, a lambda or method group
+    /// that returns a <see cref="Task"/>, such as <c>() => model.SaveAsync()</c>, a lambda that never returns, such as
+    /// one that only throws, a lambda that returns <see langword="dynamic"/>, and <see langword="null"/>. Cast a
+    /// synchronous lambda among them, or a null argument, to <see cref="Action"/>. For
+    /// awaited work, give the async code to <see cref="Run(Func{Task})"/> and call this inside it. Some async code does
+    /// compile, and still runs only up to its first incomplete <see langword="await"/> inside the call: an
+    /// <see langword="async"/> <see langword="void"/> method, and a lambda that only calls a method returning a
+    /// <see cref="ValueTask"/>. An action must not be either: what an <see langword="async"/> <see langword="void"/>
+    /// method throws after its first incomplete <see langword="await"/> is posted to the run's context, and ends the
+    /// test loop as queued work that throws does.
     /// </para>
     /// <para>
     /// If the core refuses the call, as it does from code that reads or writes a value, the action does not run and
@@ -320,12 +326,14 @@ public sealed class OahuTestLoop : IDisposable
         });
     }
 
-    /// <summary>Not supported: a native call is synchronous. An async action does not compile.</summary>
+    /// <summary>Not supported: a native call is synchronous. An argument that converts to this does not compile.</summary>
     /// <remarks>
-    /// It exists so that an async lambda, or a lambda or method group that returns a <see cref="Task"/>, given to
-    /// <see cref="RunAsNativeCall(Action)"/> is an error at compile time: only its code before the first
-    /// <see langword="await"/> would run inside the call. Give the async code to <see cref="Run(Func{Task})"/> and call
-    /// <see cref="RunAsNativeCall(Action)"/> inside it.
+    /// It exists so that an argument to <see cref="RunAsNativeCall(Action)"/> that converts to a
+    /// <see cref="Func{TResult}"/> of <see cref="Task"/> is an error at compile time: an async lambda, a lambda or
+    /// method group that returns a <see cref="Task"/>, a lambda that never returns or returns
+    /// <see langword="dynamic"/>, and <see langword="null"/>. Of async code, only what runs before its first incomplete
+    /// <see langword="await"/> would be inside the call. Cast a synchronous lambda to <see cref="Action"/>; give async
+    /// code to <see cref="Run(Func{Task})"/> and call <see cref="RunAsNativeCall(Action)"/> inside it.
     /// </remarks>
     /// <param name="action">Not used.</param>
     /// <exception cref="NotSupportedException">Always.</exception>
@@ -341,10 +349,10 @@ public sealed class OahuTestLoop : IDisposable
     /// <para>
     /// It takes the path a host takes: <see cref="OahuExporter.Create{TContract}"/> creates the exporter registered for
     /// the contract, <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/> creates an owned screen with
-    /// <paramref name="owned"/>, and <see cref="OahuScreen{TScreen}.RegisterMount"/> registers it. The mount is the
-    /// core's, so its <see cref="OahuMount.Id"/>, <see cref="OahuMount.State"/>, its close, deferred inside a native
-    /// call, and the teardown order are the core's: the stand-in screen, then the exporter, then
-    /// <paramref name="owned"/>.
+    /// <paramref name="owned"/>, and <see cref="OahuScreen{TScreen}.RegisterMount"/> registers it with the test loop's
+    /// stand-in registry, which issues its <see cref="OahuMount.Id"/>. The mount is the core's, so its
+    /// <see cref="OahuMount.State"/>, its close, deferred inside a native call, and the teardown order are the core's:
+    /// the stand-in screen, then the exporter, then <paramref name="owned"/>.
     /// </para>
     /// <para>
     /// The stand-in screen connects no sink, subscribes to no stream and calls no member, so it receives nothing. Its
@@ -355,10 +363,11 @@ public sealed class OahuTestLoop : IDisposable
     /// </para>
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run, inside a native call or a delivery. If it throws,
-    /// nothing it created is left open and <paramref name="owned"/> is untouched: the screen's teardown disposes
-    /// <paramref name="owned"/> only if the mount was returned. That holds also when the loop ends while screen
-    /// creation or registration delivers what it changed: the stand-in screen's close is requested, which closes it and
-    /// disposes its exporter at once, or, inside a native call, waits for a later pass as any close does there.
+    /// <paramref name="owned"/> is untouched, as the screen's teardown disposes it only if the mount was returned, and
+    /// no mount is recorded as open. Outside a native call, a stand-in screen it created is closed at once, which
+    /// disposes its exporter, as when the drain that ends screen creation faults the loop. If the core refuses the
+    /// call, as from code that reads or writes a value, or the loop faults while it is inside a native call, the
+    /// stand-in's exporter may be left undisposed; it holds the view model and nothing of a screen.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract whose registered exporter the mount's screen uses.</typeparam>
@@ -368,9 +377,13 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread; or the contract has no registered exporter or several; or the loop has faulted and
-    /// refuses to create a screen. When the type argument is a class and creating its exporter throws this exception,
+    /// refuses to create a screen. When the type argument is a class and creating its exporter throws exactly this type,
     /// it is thrown in a new one that adds, after its message, that a class may have been inferred from the view model
     /// in place of the contract interface, with the original as the inner exception.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// Called from code that reads or writes a value, where the core refuses every call into an exporter. The loop
+    /// faults.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
@@ -386,10 +399,12 @@ public sealed class OahuTestLoop : IDisposable
         {
             exporter = OahuExporter.Create(viewModel);
         }
-        catch (InvalidOperationException notCreated) when (!typeof(TContract).IsInterface)
+        catch (InvalidOperationException notCreated)
+            when (!typeof(TContract).IsInterface && notCreated.GetType() == typeof(InvalidOperationException))
         {
-            // Create's own refusal cannot be told apart from what else it throws as this type without reading its
-            // message, so every one is wrapped, with a sentence true in each case.
+            // Create's own refusal cannot be told apart from what else it throws as exactly this type without reading
+            // its message, so each such exception is wrapped, with a sentence true in every case. A subclass, such as an
+            // ObjectDisposedException a registration throws, is left as it is.
             throw new InvalidOperationException(
                 notCreated.Message + " If Mount inferred the view model's class, pass the contract interface as the " +
                 "type argument, as in Mount<IContract>(viewModel).",
