@@ -409,7 +409,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         string signature, string inputs, CancellationToken cancellationToken)
     {
         var (previous, values) = InputsFor(inputs);
-        if (values is null || exporter.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is not { } tree ||
+        if (values is null || ExporterMatch.WrittenTree(exporter) is not { } tree ||
             previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
             !values.IsContract(inputContract))
             return false;

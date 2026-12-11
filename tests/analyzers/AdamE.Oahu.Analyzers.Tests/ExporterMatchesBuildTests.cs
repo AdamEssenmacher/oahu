@@ -556,6 +556,43 @@ public sealed class ExporterMatchesBuildTests
             Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
     }
 
+    // A copy of a referenced exporter that another generator writes at its initialization is one Oahu's generator read,
+    // which wrote no exporter of its own beside it. A late alias that names the copy changed the contract: the general
+    // message applies, not the one for an exporter Oahu's generator wrote in this build.
+    [Fact]
+    public async Task A_parameter_type_that_a_copied_exporter_takes_through_a_late_alias_is_reported_as_a_broken_rule()
+    {
+        const string Detail = "namespace Remote { [OahuContract] public interface IDetail { void Go(); } }";
+        var copy = Generated.Run(Usings + Detail).Files.Single().Text;
+        var run = await Run([Usings + "using Old;\n" + Detail + "\nnamespace Old { public sealed record Payload(int Count); }\n" +
+            "namespace App { [OahuContract] public interface IScreen { void Take(Payload value); } }"],
+            new Writes("global using Payload = Remote.DetailExporter;", initialization: copy));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Contains(ContractRules.ExporterName, run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(
+            "Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built, so Oahu's generator writes no exporter for it. " +
+            "The rule's own error says which. Another source generator's ordinary output changed the contract after Oahu's generator read it, " +
+            "and no generator sees that output. Declare the part, type, base class or alias it adds in project source, or have that generator " +
+            "write it in its post-initialization output, which every generator sees.",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Another generator's class takes the exporter's name in its ordinary output, beside the exporter Oahu's generator
+    // writes: the name taken is the one cause, and the same in whichever order the generators run.
+    [Fact]
+    public async Task A_class_of_the_exporters_name_in_another_generators_output_is_reported_alike_in_either_order()
+    {
+        const string Taker = "namespace App { public class ScreenExporter { } }";
+        var first = await Run([Contract("IOahuState<int> Count { get; }")], new Writes(Taker), otherFirst: false);
+        var second = await Run([Contract("IOahuState<int> Count { get; }")], new Writes(Taker), otherFirst: true);
+        Assert.Contains("CS0101", first.Compiler);
+        Assert.Equal(first.Compiler, second.Compiler);
+        Assert.Equal([ContractRules.ExporterName], first.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(
+            first.Analyzer.Select(diagnostic => diagnostic.Id + " " + diagnostic.GetMessage(CultureInfo.InvariantCulture)),
+            second.Analyzer.Select(diagnostic => diagnostic.Id + " " + diagnostic.GetMessage(CultureInfo.InvariantCulture)));
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]
@@ -734,17 +771,22 @@ public sealed class ExporterMatchesBuildTests
         return (int)item.GetType().GetProperty("Amount")!.GetValue(item)!;
     }
 
-    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
+    private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>
+        Run(sources, other, otherFirst: false, references);
+
+    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other, bool otherFirst, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
-            : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
+            : otherFirst
+                ? [other.AsSourceGenerator(), new ExporterGenerator().AsSourceGenerator()]
+                : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
         GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         ExporterPurity.Check(compilation);
-        var exporter = driver.GetRunResult().Results[0].GeneratedSources
+        var exporter = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
             .SingleOrDefault(source => source.HintName == "ScreenExporter.g.cs").SourceText?.ToString() ?? "";
         var diagnostics = await Analyze(output, compilation.SyntaxTrees);
         return new Ran(

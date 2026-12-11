@@ -4,6 +4,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
@@ -69,6 +70,21 @@ internal static class ExporterMatch
                 ? $", in {type.ContainingAssembly.Name}" : "");
     }
 
+    /// <summary>
+    /// The file of the exporter's declaration that says Oahu's generator wrote it: the file of that attribute. Another
+    /// declaration of its name, which the compiler reports, can come first. Null for an exporter of a reference.
+    /// </summary>
+    internal static SyntaxTree? WrittenTree(INamedTypeSymbol exporter) =>
+        exporter.GetAttributes().FirstOrDefault(ExporterEmitter.GeneratedByOahu)?.ApplicationSyntaxReference?.SyntaxTree;
+
+    /// <summary>
+    /// Whether the file is the one Oahu's generator writes the contract's exporter in, by its path, and not the
+    /// project's source: written by this compilation's run, which no generator read. A class like an exporter anywhere
+    /// else is a copy of one that every generator, Oahu's too, read.
+    /// </summary>
+    internal static bool WrittenByThisRun(SyntaxTree tree, INamedTypeSymbol contract, AnalyzerConfigOptionsProvider options) =>
+        ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options);
+
     /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
     internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>
         exporter.GetTypeMembers("RegistrationAttribute").FirstOrDefault()?.BaseType is
@@ -94,7 +110,7 @@ internal static class ExporterMatch
     internal static (string Exporter, string Built)? FirstDifference(
         INamedTypeSymbol exporter, ContractModel model, CancellationToken cancellationToken)
     {
-        if (exporter.GetAttributes().FirstOrDefault(ExporterEmitter.GeneratedByOahu)?.ApplicationSyntaxReference?.SyntaxTree is not { } tree)
+        if (WrittenTree(exporter) is not { } tree)
             return null;
 
         var written = tree.GetText(cancellationToken).ToString();

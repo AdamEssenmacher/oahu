@@ -347,8 +347,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // Last, when no diagnostic above names a cause, and once the contracts are compared with each other: the
             // exporter is the one Oahu's generator writes for the contract as built. A part of the contract itself that the
             // generator did not see is the rule that a contract is one declaration, which reads every part, and the
-            // compiler's error too when the contract is not partial.
-            if (!explained && exporter is not null && !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration))
+            // compiler's error too when the contract is not partial. A type or namespace that takes the exporter's name
+            // is its rule's alone, and the compiler's error beside the exporter: in whichever generator's output it is,
+            // the exporter is not what changed.
+            if (!explained && exporter is not null &&
+                !problems.Any(problem => problem.Rule is ContractRules.OneDeclaration or ContractRules.ExporterName))
             {
                 exported.Add((contract, exporter, model, problems, current!));
             }
@@ -373,7 +376,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var refused = clashing.Contains(contract);
             if (!refused && model is null && !problems.Any(problem => problem.Unbound.IsEmpty))
                 continue;
-            if (NotAsBuilt(compilation, contract, exporter, refused ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
+            if (NotAsBuilt(compilation, contract, exporter, refused ? null : model, problems, current, exporterSignature, options, cancellationToken) is { } unlike)
                 Add(contract, unlike);
         }
 
@@ -406,7 +409,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // contract's is an exporter this compilation's generator writes, its own. Otherwise a source edit is pending, and
     // the next run writes another exporter, or none.
     private static ModelProblem? NotAsBuilt(Compilation build, INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
-        ImmutableArray<ModelProblem> problems, System.Lazy<bool> current, ExporterSignature exporterSignature, CancellationToken cancellationToken)
+        ImmutableArray<ModelProblem> problems, System.Lazy<bool> current, ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options,
+        CancellationToken cancellationToken)
     {
         (string Exporter, string Built)? difference = null;
         if (model is not null && (difference = ExporterMatch.FirstDifference(exporter, model, cancellationToken)) is null)
@@ -416,7 +420,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!current.Value)
             return null;
 
-        if (difference is null && Shadowed(build, problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, argument, compilation))
+        if (difference is null && Shadowed(build, problems, inputs, exporterSignature, options, cancellationToken) is var (use, taken, former, argument, compilation))
         {
             var where = use is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
                 ? method.MethodKind == MethodKind.Constructor
@@ -447,7 +451,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // A problem's stream, parameter or field whose type in the build has one of Oahu's exporters where the same
     // declaration, as the generator read it, bound another type.
     private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument, Compilation Inputs)? Shadowed(
-        Compilation build, ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
+        Compilation build, ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature,
+        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         foreach (var problem in problems)
         {
@@ -460,7 +465,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             };
             if (built is not null && exporterSignature.TypeInInputs(problem.Symbol, inputs, cancellationToken) is var (type, compilation) &&
                 ExporterMatch.Shadowed(built, type) is var (exporter, former, argument) &&
-                SymbolEqualityComparer.Default.Equals(exporter.ContainingAssembly, build.Assembly))
+                SymbolEqualityComparer.Default.Equals(exporter.ContainingAssembly, build.Assembly) &&
+                ExporterMatch.WrittenTree(exporter) is { } written && ExporterMatch.ContractOf(exporter) is INamedTypeSymbol owner &&
+                ExporterMatch.WrittenByThisRun(written, owner, options))
             {
                 return (problem.Symbol, exporter, former, argument, compilation);
             }
@@ -485,7 +492,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             return null;
 
         var tree = exporter.DeclaringSyntaxReferences[0].SyntaxTree;
-        if (ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options))
+        if (ExporterMatch.WrittenByThisRun(tree, contract, options))
             return null;
 
         return ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellationToken));
