@@ -2586,8 +2586,9 @@ public sealed class DerivedStateTests
             written.Value = Huge.Of(2);
             var thrown = Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => _ = last.Current));
             Assert.Contains("ran out of stack", thrown.Message, StringComparison.Ordinal);
-            Assert.IsType<InsufficientExecutionStackException>(
-                WhereStackRunsLow(() => last.Subscribe(new RecordingObserver<Huge>())));
+            var refused = new RecordingObserver<Huge>();
+            Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => last.Subscribe(refused)));
+            Assert.Empty(refused.Values);
             Assert.Equal(0, source.WatcherCount);
             Assert.Equal(0, written.Observers);
 
@@ -2595,11 +2596,19 @@ public sealed class DerivedStateTests
             // leaves nothing subscribed or watched either.
             ReadsOrRunsOutOfStack(last, 2.0);
             var observer = new RecordingObserver<Huge>();
-            var failure = Record.Exception(() => last.Subscribe(observer).Dispose());
+            IDisposable? subscription = null;
+            var failure = Record.Exception(() => subscription = last.Subscribe(observer));
             if (failure is null)
+            {
                 Assert.Equal(2.0, Assert.Single(observer.Values)[0]);
+                subscription!.Dispose();
+            }
             else
+            {
                 Assert.IsType<InsufficientExecutionStackException>(failure);
+                Assert.Empty(observer.Values);
+            }
+
             Assert.Equal(0, source.WatcherCount);
             Assert.Equal(0, written.Observers);
             Assert.Empty(host.Sink.Faults);
@@ -2856,37 +2865,43 @@ public sealed class DerivedStateTests
                 Span<byte> padding = stackalloc byte[2048];
                 padding[depth % padding.Length] = 1;
                 var value = source.Current + 1;
+
+                // Only the subscribe may be refused for want of stack, and then it delivers and watches nothing.
+                var observer = new RecordingObserver<int>();
+                IDisposable subscription;
                 try
                 {
-                    var observer = new RecordingObserver<int>();
-                    var subscription = last.Subscribe(observer);
-                    try
-                    {
-                        // The change is delivered here, from this depth, before the subscription is released.
-                        source.Set(value);
-                        host.Dispatcher.RunPosted();
-                    }
-                    finally
-                    {
-                        subscription.Dispose();
-                    }
-
-                    // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
-                    if (host.Sink.Faults.Count > 0)
-                    {
-                        AssertOutOfStack(host.Sink.Faults);
-                        outcomes.Add("fault");
-                        return;
-                    }
-
-                    Assert.Equal(value + 256, observer.Values[^1]);
-                    outcomes.Add("worked");
+                    subscription = last.Subscribe(observer);
                 }
                 catch (InsufficientExecutionStackException)
                 {
+                    Assert.Empty(observer.Values);
+                    Assert.Equal(0, source.WatcherCount);
                     outcomes.Add(nameof(InsufficientExecutionStackException));
                     return;
                 }
+
+                try
+                {
+                    // The change is delivered here, from this depth, before the subscription is released.
+                    source.Set(value);
+                    host.Dispatcher.RunPosted();
+                }
+                finally
+                {
+                    subscription.Dispose();
+                }
+
+                // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
+                if (host.Sink.Faults.Count > 0)
+                {
+                    AssertOutOfStack(host.Sink.Faults);
+                    outcomes.Add("fault");
+                    return;
+                }
+
+                Assert.Equal(value + 256, observer.Values[^1]);
+                outcomes.Add("worked");
 
                 // Until the stack runs low, however much the thread was given: a subscribe from a frame where the
                 // runtime's check fails is refused before it goes a level deeper.
