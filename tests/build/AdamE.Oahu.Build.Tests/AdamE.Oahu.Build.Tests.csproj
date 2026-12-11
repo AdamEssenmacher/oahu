@@ -14,6 +14,11 @@
         <ProjectReference Include="..\..\..\src\build\AdamE.Oahu.Build\AdamE.Oahu.Build.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- A test reads AdamE.Oahu.Build's own source from the repository. -->
+        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
+    </ItemGroup>
+
     <!-- The analyzer's tests' signature texts and the contract model's vectors, which this project reads the same way. -->
     <ItemGroup>
         <Compile Include="../../analyzers/AdamE.Oahu.Analyzers.Tests/SignatureTexts.cs" Link="Shared/%(Filename)%(Extension)" />

@@ -13,10 +13,6 @@ namespace AdamE.Oahu.Build.Tests;
 /// </summary>
 public sealed class ContractSignatureTests
 {
-    [Fact]
-    public void The_model_is_compiled_into_the_build_assembly() =>
-        Assert.Same(typeof(NativeSourceWriter).Assembly, typeof(ContractSignature).Assembly);
-
     [Theory]
     [MemberData(nameof(SignatureTexts.Vectors), MemberType = typeof(SignatureTexts))]
     public void Each_vectors_signature_is_read_back_and_writes_the_same_text_with_its_hash(string vector)
@@ -33,18 +29,62 @@ public sealed class ContractSignatureTests
         Assert.Equal(hash, ContractSignature.HashText(ContractSignature.Hash(signature)));
     }
 
+    // Marked facts that no model read from a signature holds: a parsed type's Interfaces is always empty, so nothing
+    // reaches an InterfaceParts to visit its facts. That the list is empty is checked where NamedTypeModel.Interfaces is.
+    private static readonly string[] Unreachable = ["InterfaceParts.Name", "InterfaceParts.Parts"];
+
     // A model read from a signature has none of what only the C# generator reads: each fact marked [CSharpOnly], in the
-    // contract and in every stream, member, type, field and case it holds, is empty or false.
-    [Theory]
-    [MemberData(nameof(SignatureTexts.Vectors), MemberType = typeof(SignatureTexts))]
-    public void A_vectors_signature_is_read_with_nothing_only_the_CSharp_generator_reads(string vector)
+    // contract and in every stream, member, type, field and case it holds, is empty or false. The vectors together reach
+    // every marked fact of the model's records, found by reflection, but those no parsed model can hold, so the walk
+    // is known to descend into each record that holds one.
+    [Fact]
+    public void The_vectors_signatures_are_read_with_nothing_only_the_CSharp_generator_reads()
     {
-        var signature = File.ReadAllText(Path.Combine(SignatureTexts.VectorsDirectory, vector, "signature.txt")).TrimEnd('\n');
-        var marked = new List<string>();
+        var visited = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var vector in SignatureTexts.Vectors.Select(row => row.Data))
+        {
+            var signature = File.ReadAllText(Path.Combine(SignatureTexts.VectorsDirectory, vector, "signature.txt")).TrimEnd('\n');
+            AssertNothingMarked(ContractSignature.Parse(signature).Model!, visited);
+        }
 
-        AssertNothingMarked(ContractSignature.Parse(signature).Model!, marked);
+        var marked = typeof(ContractModel).Assembly.GetTypes()
+            .Where(type => type.Namespace == typeof(ContractModel).Namespace)
+            .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            .Where(property => property.IsDefined(typeof(CSharpOnlyAttribute)))
+            .Select(property => $"{property.DeclaringType!.Name}.{property.Name}")
+            .ToHashSet(StringComparer.Ordinal);
 
-        Assert.Contains("ContractModel.QualifiedName", marked);
+        Assert.Subset(marked, Unreachable.ToHashSet(StringComparer.Ordinal));
+        Assert.Equal(marked.Except(Unreachable).Order(StringComparer.Ordinal), visited);
+        Assert.Contains("NamedTypeModel.QualifiedName", visited);
+        Assert.Contains("MemberModel.ReturnsTask", visited);
+        Assert.Contains("CaseModel.QualifiedName", visited);
+    }
+
+    // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace.
+    [Fact]
+    public void No_source_of_the_build_project_is_a_copy_of_the_model()
+    {
+        var project = Path.Combine(RepositoryRoot(), "src", "build", "AdamE.Oahu.Build");
+        var sources = Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories)
+            .Where(file => Path.GetRelativePath(project, file).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj"))
+            .ToArray();
+
+        Assert.Contains(sources, file => Path.GetFileName(file) == "NativeSourceWriter.cs");
+        Assert.DoesNotContain(sources, file =>
+            File.ReadAllText(file).Contains("namespace AdamE.Oahu.Analyzers.Model", StringComparison.Ordinal));
+    }
+
+    private static string RepositoryRoot()
+    {
+        var root = typeof(ContractSignatureTests).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(attribute => attribute.Key == "RepositoryRoot")
+            ?.Value;
+        if (root is null || !File.Exists(Path.Combine(root, "Oahu.slnx")))
+            throw new InvalidOperationException($"The repository root \"{root}\" recorded by the build has no Oahu.slnx.");
+
+        return root;
     }
 
     [Fact]
@@ -64,7 +104,7 @@ public sealed class ContractSignatureTests
         Assert.Equal(new SignatureProblem(line, message), problem);
     }
 
-    private static void AssertNothingMarked(object value, List<string> marked)
+    private static void AssertNothingMarked(object value, ISet<string> marked)
     {
         foreach (var property in value.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
         {
