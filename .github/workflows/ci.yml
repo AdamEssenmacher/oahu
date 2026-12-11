@@ -62,7 +62,8 @@ jobs:
 
       # A check that scans nothing also passes, so it must reject a real violation: a copy of the tree with a
       # class calling the covariant ByteBuffer.flip() from Java 9. Only the check may fail, on that call. The copy
-      # runs without the build cache, so it stores nothing in it.
+      # runs without the build cache, so it stores nothing in it. It is not offline: this step compiles Kotlin, and
+      # an earlier step that took its classes from the build cache may not have downloaded the compiler.
       - name: Verify the Android API check rejects a call missing from API 28
         working-directory: 'checkout;api28-$$'
         shell: bash
@@ -78,7 +79,7 @@ jobs:
           internal fun flipBuffer(buffer: ByteBuffer): ByteBuffer = buffer.flip()
           KT
           log="$RUNNER_TEMP/violation-check.log"
-          if JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --console=plain :oahu-runtime:animalsnifferMain > "$log" 2>&1; then
+          if JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --console=plain :oahu-runtime:animalsnifferMain > "$log" 2>&1; then
             cat "$log"
             echo "::error::The Android API check accepted a call to ByteBuffer.flip(), which API 28 does not have"
             exit 1
