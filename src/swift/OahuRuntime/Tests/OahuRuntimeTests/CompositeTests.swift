@@ -56,6 +56,53 @@ struct CompositeTests {
         #expect(failure.remaining == 1)
     }
 
+    @Test func aListWrittenAndReadInTheCodecsOwnLoopMatchesTheClosureForm() throws {
+        let values: [[Int32]] = [[1, -2], [], [300]]
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            var outer = try writer.writeListCount(values)
+            while let items = writer.nextItem(&outer) {
+                var inner = try writer.writeListCount(items)
+                while let item = writer.nextItem(&inner) { writer.writeInt(item) }
+            }
+        }
+        #expect(bytes == (try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeList(values) { writer, items throws(OahuWriteError) in
+                try writer.writeList(items) { writer, item in writer.writeInt(item) }
+            }
+        }))
+        var reader = OahuReader(bytes)
+        var outer = try reader.readListCount()
+        #expect(outer.count == 3)
+        var read: [[Int32]] = []
+        while reader.nextItem(&outer) {
+            var inner = try reader.readListCount()
+            var items: [Int32] = []
+            while reader.nextItem(&inner) { items.append(try reader.readInt()) }
+            read.append(items)
+        }
+        #expect(read == values)
+        // The cursor stays at its end.
+        let again = reader.nextItem(&outer)
+        #expect(!again)
+        try reader.ensureEnd()
+    }
+
+    @Test func theCodecsOwnLoopRejectsAnImpossibleCountAsTheClosureFormDoes() throws {
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeBool(true)
+            try writer.writeCount(3)
+            writer.writeInt(1)
+            writer.writeInt(2)
+        }
+        let failure = try #require(rejection(bytes) { reader throws(OahuFormatError) in
+            _ = try reader.readBool()
+            _ = try reader.readListCount()
+        })
+        #expect(failure.error.reason == .listCountExceedsBytes)
+        #expect(failure.error.offset == 1)
+        #expect(failure.remaining == bytes.count - 1)
+    }
+
     @Test func indexesRoundTripInTheirShortestFormAndReadLongerForms() throws {
         let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
             writer.writeIndex(0, count: 1)
@@ -100,6 +147,37 @@ struct CompositeTests {
         await #expect(processExitsWith: .failure) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 try writer.writeList([0]) { _, _ throws(OahuWriteError) in }
+            }
+        }
+    }
+
+    // The last item is checked by the call to nextItem that ends the loop, an earlier one by the call after it.
+    @Test func anItemOfTheCodecsOwnLoopThatReadsNothingStopsTheProcess() async {
+        await #expect(processExitsWith: .failure) {
+            var reader = OahuReader([1, 0])
+            var list = try reader.readListCount()
+            while reader.nextItem(&list) {}
+        }
+        await #expect(processExitsWith: .failure) {
+            var reader = OahuReader([2, 0, 0])
+            var list = try reader.readListCount()
+            _ = reader.nextItem(&list)
+            _ = reader.nextItem(&list)
+        }
+    }
+
+    @Test func anItemOfTheCodecsOwnLoopThatWritesNothingStopsTheProcess() async {
+        await #expect(processExitsWith: .failure) {
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([0])
+                while writer.nextItem(&list) != nil {}
+            }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([0, 1])
+                _ = writer.nextItem(&list)
+                _ = writer.nextItem(&list)
             }
         }
     }

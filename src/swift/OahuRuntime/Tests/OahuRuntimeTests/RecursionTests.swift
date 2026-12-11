@@ -48,6 +48,90 @@ private func writeNode(_ writer: inout OahuWriter, _ node: Node) throws(OahuWrit
     }
 }
 
+// The same codec with each list's loop written out, as a generated codec writes it: a record is one frame of its
+// own and the frames of `nested`, whatever the lists around its children.
+private func readNodeInline(_ reader: inout OahuReader) throws(OahuFormatError) -> Node {
+    try reader.nested { reader throws(OahuFormatError) in
+        let number = try reader.readInt()
+        var children: FourLists<FourLists<Node>> = []
+        var list1 = try reader.readListCount()
+        children.reserveCapacity(list1.count)
+        while reader.nextItem(&list1) {
+            var items1: [[[FourLists<Node>]]] = []
+            var list2 = try reader.readListCount()
+            items1.reserveCapacity(list2.count)
+            while reader.nextItem(&list2) {
+                var items2: [[FourLists<Node>]] = []
+                var list3 = try reader.readListCount()
+                items2.reserveCapacity(list3.count)
+                while reader.nextItem(&list3) {
+                    var items3: [FourLists<Node>] = []
+                    var list4 = try reader.readListCount()
+                    items3.reserveCapacity(list4.count)
+                    while reader.nextItem(&list4) {
+                        var items4: FourLists<Node> = []
+                        var list5 = try reader.readListCount()
+                        items4.reserveCapacity(list5.count)
+                        while reader.nextItem(&list5) {
+                            var items5: [[[Node]]] = []
+                            var list6 = try reader.readListCount()
+                            items5.reserveCapacity(list6.count)
+                            while reader.nextItem(&list6) {
+                                var items6: [[Node]] = []
+                                var list7 = try reader.readListCount()
+                                items6.reserveCapacity(list7.count)
+                                while reader.nextItem(&list7) {
+                                    var items7: [Node] = []
+                                    var list8 = try reader.readListCount()
+                                    items7.reserveCapacity(list8.count)
+                                    while reader.nextItem(&list8) { items7.append(try readNodeInline(&reader)) }
+                                    items6.append(items7)
+                                }
+                                items5.append(items6)
+                            }
+                            items4.append(items5)
+                        }
+                        items3.append(items4)
+                    }
+                    items2.append(items3)
+                }
+                items1.append(items2)
+            }
+            children.append(items1)
+        }
+        return Node(number: number, children: children)
+    }
+}
+
+private func writeNodeInline(_ writer: inout OahuWriter, _ node: Node) throws(OahuWriteError) {
+    try writer.nested { writer throws(OahuWriteError) in
+        writer.writeInt(node.number)
+        var list1 = try writer.writeListCount(node.children)
+        while let items1 = writer.nextItem(&list1) {
+            var list2 = try writer.writeListCount(items1)
+            while let items2 = writer.nextItem(&list2) {
+                var list3 = try writer.writeListCount(items2)
+                while let items3 = writer.nextItem(&list3) {
+                    var list4 = try writer.writeListCount(items3)
+                    while let items4 = writer.nextItem(&list4) {
+                        var list5 = try writer.writeListCount(items4)
+                        while let items5 = writer.nextItem(&list5) {
+                            var list6 = try writer.writeListCount(items5)
+                            while let items6 = writer.nextItem(&list6) {
+                                var list7 = try writer.writeListCount(items6)
+                                while let items7 = writer.nextItem(&list7) {
+                                    var list8 = try writer.writeListCount(items7)
+                                    while let child = writer.nextItem(&list8) { try writeNodeInline(&writer, child) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The last record has an empty outer list. Each earlier record has one child.
 private func chain(_ levels: Int32) -> Node {
     var node = Node(number: levels, children: [])
@@ -89,16 +173,42 @@ private struct Tree: Equatable {
     }
 }
 
-// The codecs recurse on the call stack once for each record and each list around it. At entry to the 64th
-// level of chain(64), writing has used about 431 KiB of stack and reading about 425 KiB unoptimized, and
-// 172 KiB and 117 KiB optimized. 512 KiB, the default stack of a secondary thread on Apple platforms, holds
-// either direction in a debug or a release build, so the tests of the deepest Node run on a thread of exactly
-// that size and check what they found on the test's own thread.
+/// The two ways to write Node's codec.
+private enum Codec: CaseIterable, Sendable {
+    /// A closure for each list, through `readList` and `writeList`.
+    case closures
+    /// Each list's loop written out, through `readListCount` and `writeListCount`.
+    case inlineLoops
+
+    func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Node {
+        switch self {
+        case .closures: try readNode(&reader)
+        case .inlineLoops: try readNodeInline(&reader)
+        }
+    }
+
+    func write(_ writer: inout OahuWriter, _ node: Node) throws(OahuWriteError) {
+        switch self {
+        case .closures: try writeNode(&writer, node)
+        case .inlineLoops: try writeNodeInline(&writer, node)
+        }
+    }
+}
+
+// The codecs recurse on the call stack. Measured from the top of the thread's stack at entry to the 64th Node of
+// chain(64), the closure codec has used 349 KiB to write and 337 KiB to read unoptimized, and 173 KiB and 117 KiB
+// optimized; the inline codec 141 KiB and 116 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
+// default stack of a secondary thread on Apple platforms, holds either codec in either direction and build with
+// more than the reader's and writer's 64 KiB reserve left, so the tests of the deepest Node run on a thread of
+// exactly that size and check what they found on the test's own thread.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
     try onThread(stackSize: guaranteedStack, body)
 }
+
+// 16 KiB above the reserve: too little for 64 levels of either codec in either build, which need at least 30 KiB.
+private let smallStack = 80 << 10
 
 /// The bytes of `levels` Nodes, each the only item of the one before, built without recursion.
 private func chainBytes(_ levels: Int32) throws -> [UInt8] {
@@ -110,23 +220,119 @@ private func chainBytes(_ levels: Int32) throws -> [UInt8] {
     }
 }
 
+/// Where each Node of chainBytes(levels) starts.
+private func chainStarts(_ levels: Int32) throws -> Set<Int> {
+    var starts: Set<Int> = []
+    for number in 1...levels {
+        // Node `number` ends chainBytes(number) as its number and an empty outer list.
+        let last = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeInt(number)
+            try writer.writeCount(0)
+        }
+        starts.insert(try chainBytes(number).count - last.count)
+    }
+    return starts
+}
+
+// Holds chain(64) for a thread whose closure must not be the one to free it.
+private final class Deepest: Sendable {
+    let node = chain(64)
+}
+
+// Lets a reader cross to another thread and back, which the reader allows between its calls.
+private final class Handoff: @unchecked Sendable {
+    var reader: OahuReader
+    var error: OahuFormatError?
+
+    init(_ reader: OahuReader) {
+        self.reader = reader
+    }
+}
+
 struct RecursionTests {
-    @Test func writesTheDeepestNodeOnA512KiBStack() throws {
+    @Test(arguments: Codec.allCases)
+    private func writesTheDeepestNodeOnA512KiBStack(_ codec: Codec) throws {
         let node = chain(64)
         let bytes = try onGuaranteedStack {
-            try OahuWriter.encode { writer throws(OahuWriteError) in try writeNode(&writer, node) }
+            try OahuWriter.encode { writer throws(OahuWriteError) in try codec.write(&writer, node) }
         }
         #expect(bytes == (try chainBytes(64)))
     }
 
-    @Test func readsTheDeepestNodeOnA512KiBStack() throws {
+    @Test(arguments: Codec.allCases)
+    private func readsTheDeepestNodeOnA512KiBStack(_ codec: Codec) throws {
         let bytes = try chainBytes(64)
         let (same, remaining) = try onGuaranteedStack {
             var reader = OahuReader(bytes)
-            return (try readNode(&reader) == chain(64), reader.remaining)
+            return (try codec.read(&reader) == chain(64), reader.remaining)
         }
         #expect(same)
         #expect(remaining == 0)
+    }
+
+    @Test(arguments: Codec.allCases)
+    private func readingDeeperThanTheStackAllowsIsRejectedWhereARecordStarts(_ codec: Codec) throws {
+        let bytes = try chainBytes(64)
+        let failure = try onThread(stackSize: smallStack) {
+            rejection(bytes) { reader throws(OahuFormatError) in _ = try codec.read(&reader) }.map { ($0.error, $0.remaining) }
+        }
+        let (error, remaining) = try #require(failure)
+        #expect(error.reason == .insufficientStack)
+        // Some records were read before the floor, and the reader stays at the start of the one it rejected.
+        #expect(error.offset > 0)
+        #expect(try chainStarts(64).contains(error.offset))
+        #expect(remaining == bytes.count - error.offset)
+    }
+
+    @Test(arguments: Codec.allCases)
+    private func writingDeeperThanTheStackAllowsIsRefused(_ codec: Codec) throws {
+        // Freeing chain(64) releases its children recursively, which takes more stack than the small thread has.
+        // Its closure, which the thread may release after the test has moved on, holds the Node unowned, so the
+        // test's own thread frees it.
+        let deepest = Deepest()
+        let (refusal, encoded) = try onThread(stackSize: smallStack) { [unowned deepest] in
+            let node = deepest.node
+            var writer = OahuWriter()
+            var refusal: OahuWriteError?
+            do throws(OahuWriteError) {
+                try codec.write(&writer, node)
+            } catch {
+                refusal = error
+            }
+            let encoded = Result { () throws(OahuWriteError) in
+                try OahuWriter.encode { writer throws(OahuWriteError) in try? codec.write(&writer, node) }
+            }
+            return (refusal, encoded)
+        }
+        withExtendedLifetime(deepest) {}
+        #expect(refusal == .insufficientStack)
+        #expect(throws: OahuWriteError.insufficientStack) { try encoded.get() }
+    }
+
+    @Test func aReaderMovedToAnotherThreadInsideAValueChecksThatThreadsStack() throws {
+        // A record with no fields around chain(63): the outer record is read on a large stack and the chain on a
+        // small one, by the same reader.
+        let bytes = try chainBytes(63)
+        let failure = try onGuaranteedStack {
+            rejection(bytes) { reader throws(OahuFormatError) in
+                try reader.nested { reader throws(OahuFormatError) in
+                    let handoff = Handoff(reader)
+                    try? onThread(stackSize: smallStack) {
+                        do throws(OahuFormatError) {
+                            _ = try readNodeInline(&handoff.reader)
+                        } catch {
+                            handoff.error = error
+                        }
+                    }
+                    reader = handoff.reader
+                    if let error = handoff.error { throw error }
+                }
+            }.map { ($0.error, $0.remaining) }
+        }
+        let (error, remaining) = try #require(failure)
+        #expect(error.reason == .insufficientStack)
+        #expect(try chainStarts(63).contains(error.offset))
+        #expect(remaining == bytes.count - error.offset)
     }
 
     @Test func eachItemOfAListStartsAgainFromTheListsDepth() throws {
@@ -140,7 +346,8 @@ struct RecursionTests {
         #expect(remaining == 0)
     }
 
-    @Test func rejectsTheNextRecordBeforeReadingItsFields() throws {
+    @Test(arguments: Codec.allCases)
+    private func rejectsTheNextRecordBeforeReadingItsFields(_ codec: Codec) throws {
         let message = try chainBytes(65)
         // The 65th Node is its number and an empty outer list.
         let lastRecordSize = try OahuWriter.encode { writer throws(OahuWriteError) in
@@ -148,7 +355,7 @@ struct RecursionTests {
             try writer.writeCount(0)
         }.count
         let failure = try onGuaranteedStack {
-            rejection(message) { reader throws(OahuFormatError) in _ = try readNode(&reader) }.map { ($0.error, $0.remaining) }
+            rejection(message) { reader throws(OahuFormatError) in _ = try codec.read(&reader) }.map { ($0.error, $0.remaining) }
         }
         let (error, remaining) = try #require(failure)
         #expect(error.reason == .tooDeep)
@@ -156,19 +363,20 @@ struct RecursionTests {
         #expect(remaining == lastRecordSize)
     }
 
-    @Test func refusesARecordAtDepth65() throws {
+    @Test(arguments: Codec.allCases)
+    private func refusesARecordAtDepth65(_ codec: Codec) throws {
         let (refusal, encoded) = try onGuaranteedStack {
             let deepest = chain(64)
             var writer = OahuWriter()
             var refusal: OahuWriteError?
             do throws(OahuWriteError) {
-                try writer.nested { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
+                try writer.nested { writer throws(OahuWriteError) in try codec.write(&writer, deepest) }
             } catch {
                 refusal = error
             }
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in
-                    try? writer.nested { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
+                    try? writer.nested { writer throws(OahuWriteError) in try codec.write(&writer, deepest) }
                 }
             }
             return (refusal, encoded)

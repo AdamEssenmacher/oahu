@@ -16,12 +16,15 @@ public enum OahuWriteError: Error, Equatable {
     case invalidRowKey
     /// A record or union value would be at nesting depth 65.
     case tooDeep
+    /// The thread had too little stack left to write a record or union value. Not a rule of the format.
+    case insufficientStack
 }
 
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
     private var depth = 0
+    private var stack = StackFloor()
     // A codec can catch a refusal after part of a composite value has been written.
     private var failure: OahuWriteError?
 
@@ -168,17 +171,40 @@ public struct OahuWriter {
     public mutating func writeList<Items: Collection>(
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
-        try writeCount(items.count)
-        // The item check is written out here, not called, to keep a frame out of each level of recursion.
-        for item in items {
-            let before = bytes.count
+        var list = try writeListCount(items)
+        while let item = nextItem(&list) {
             do throws(OahuWriteError) {
                 try write(&self, item)
             } catch {
                 throw refuse(error)
             }
-            precondition(bytes.count > before, "A list item must occupy at least one byte.")
         }
+    }
+
+    /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`.
+    public struct ListCursor<Items: Collection> {
+        fileprivate var iterator: Items.Iterator
+        fileprivate var started = false
+        fileprivate var itemStart = 0
+    }
+
+    /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
+    /// loop instead of through a closure. Write each item that `nextItem(_:)` returns:
+    /// `while let item = writer.nextItem(&list) { try writeItem(&writer, item) }`. The writer's own methods record
+    /// what they refuse, so the loop needs no `do`/`catch` for `encode` to refuse the message.
+    public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
+        try writeCount(items.count)
+        return ListCursor(iterator: items.makeIterator())
+    }
+
+    /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
+    /// An item that wrote no bytes is a codec fault and stops the process, as in `writeList`.
+    public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
+        precondition(!list.started || bytes.count > list.itemStart, "A list item must occupy at least one byte.")
+        guard let item = list.iterator.next() else { return nil }
+        list.started = true
+        list.itemStart = bytes.count
+        return item
     }
 
     /// Writes a keyed list's batch, writing each inserted or replacing row with `writeRow`.
@@ -225,15 +251,23 @@ public struct OahuWriter {
     }
 
     /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
-    /// A value at depth 65 is refused before any of its bytes.
+    /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, is refused before
+    /// any of its bytes.
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
-        guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
-        depth += 1
+        try enterNested()
         defer { depth -= 1 }
         do throws(OahuWriteError) {
             try write(&self)
         } catch {
             throw refuse(error)
         }
+    }
+
+    // The checks are a call of their own, which returns before the value is written, to keep `nested` small.
+    @inline(never)
+    private mutating func enterNested() throws(OahuWriteError) {
+        guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
+        guard stack.hasRoom(outermost: depth == 0) else { throw refuse(.insufficientStack) }
+        depth += 1
     }
 }

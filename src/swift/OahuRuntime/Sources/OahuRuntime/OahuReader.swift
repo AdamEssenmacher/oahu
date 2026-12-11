@@ -45,6 +45,8 @@ public struct OahuFormatError: Error, Equatable {
         case tagOutOfRange
         /// A record or union value was at nesting depth 65.
         case tooDeep
+        /// The thread had too little stack left to read a record or union value. Not a rule of the format.
+        case insufficientStack
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -60,6 +62,7 @@ public struct OahuReader {
     private let input: [UInt8]
     private var offset = 0
     private var depth = 0
+    private var stack = StackFloor()
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -253,16 +256,36 @@ public struct OahuReader {
     public mutating func readList<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> [Item] {
-        let count = try readSequenceCount(isBatch: false)
+        var list = try readListCount()
         var items: [Item] = []
-        items.reserveCapacity(count)
-        // The item check is written out here, not called, to keep a frame out of each level of recursion.
-        for _ in 0..<count {
-            let before = remaining
-            items.append(try read(&self))
-            precondition(remaining < before, "A list item must consume at least one byte.")
-        }
+        items.reserveCapacity(list.count)
+        while nextItem(&list) { items.append(try read(&self)) }
         return items
+    }
+
+    /// The items of a list that a codec reads in its own loop, from `readListCount()`.
+    public struct ListCursor {
+        /// The number of items, at most the number of bytes after the count.
+        public let count: Int
+        fileprivate var started = 0
+        fileprivate var itemStart = 0
+    }
+
+    /// Reads a list's count, checked as `readList` checks it, for a codec that reads the items in its own loop
+    /// instead of through a closure. Read each item after `nextItem(_:)` returns true:
+    /// `while reader.nextItem(&list) { items.append(try readItem(&reader)) }`.
+    public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
+        ListCursor(count: try readSequenceCount(isBatch: false))
+    }
+
+    /// Checks that the item before read at least one byte, then returns whether another item follows.
+    /// An item that read no bytes is a codec fault and stops the process, as in `readList`.
+    public mutating func nextItem(_ list: inout ListCursor) -> Bool {
+        precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
+        guard list.started < list.count else { return false }
+        list.started += 1
+        list.itemStart = offset
+        return true
     }
 
     /// Reads a keyed list's batch, reading each inserted or replacing row with `readRow`.
@@ -288,14 +311,24 @@ public struct OahuReader {
     }
 
     /// Reads one record or union value with `read`, one nesting level deeper. A record with no fields counts too.
-    /// A value at depth 65 throws at its first byte before `read` runs.
+    /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, throws at its first
+    /// byte before `read` runs.
     public mutating func nested<Value>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Value
     ) throws(OahuFormatError) -> Value {
-        guard depth < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
-        depth += 1
+        try enterNested()
         defer { depth -= 1 }
         return try read(&self)
+    }
+
+    // The checks are a call of their own, which returns before the value is read, to keep `nested` small.
+    @inline(never)
+    private mutating func enterNested() throws(OahuFormatError) {
+        guard depth < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
+        guard stack.hasRoom(outermost: depth == 0) else {
+            throw OahuFormatError(reason: .insufficientStack, offset: offset)
+        }
+        depth += 1
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
