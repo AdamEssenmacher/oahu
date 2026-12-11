@@ -152,7 +152,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU019` | A value's type is one a contract value may have. |
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
-| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name, compared ignoring letter case and underscores. Two types the message would name alike, as one full name in two assemblies, are each named with its assembly, as **Cycles** on the [contracts page](contracts.md#rules-for-values) says of records. |
+| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name, compared ignoring letter case and underscores. Two types, or a type and the contract, that the message would name alike, as one full name in two assemblies, are each named with its assembly, as **Cycles** on the [contracts page](contracts.md#rules-for-values) says of records. |
 | `OAHU023` | A record, a union, a union's case or an enum is not generic, nor declared in a generic type. |
 | `OAHU024` | An enum, record or union a contract uses, each case of a union, and every type it is nested in, is public or internal and not file-local, and accessible from the contract's assembly. |
 | `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |

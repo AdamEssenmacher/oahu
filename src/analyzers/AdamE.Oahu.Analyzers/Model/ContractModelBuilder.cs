@@ -1128,8 +1128,9 @@ internal sealed partial class ContractModelBuilder
     // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
     // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
     // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
-    // be reached, and the problem is on the stream or parameter through which the contract reaches it. Two types that
-    // read alike, of one full name in two assemblies, are each named with its assembly, as AssemblyLabels says.
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it. Two types, or a
+    // type and the contract, that read alike, of one full name in two assemblies, are each named with its assembly, as
+    // AssemblyLabels says.
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
@@ -1140,9 +1141,13 @@ internal sealed partial class ContractModelBuilder
             var first = group.First();
             if (group.Key == nativeKey)
             {
+                // A type of a referenced assembly can have the contract's full name: the contract is then named in full,
+                // and each with its assembly.
                 reachedFrom ??= ReachedFrom();
+                var own = new AssemblyLabels([_contract, first], type => type.ToDisplayString());
+                var contract = own.Has(_contract) ? $"{own.Named(_contract.ToDisplayString(), _contract)}," : _contract.Name;
                 Problem(ContractRules.TypeNames, reachedFrom[first],
-                    $"Contract {_contract.Name} uses the type {first.ToDisplayString()}, whose name is the contract's native " +
+                    $"Contract {contract} uses the type {own.Named(first.ToDisplayString(), first)}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }

@@ -683,6 +683,45 @@ public sealed class NameTests
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // A contract Widget, in the global namespace or in Lib, that uses the Widget of that full name of an assembly
+    // referenced by an extern alias names itself in full and each with its assembly in OAHU022.
+    [Theory]
+    [InlineData("", "Widget")]
+    [InlineData("Lib", "Lib.Widget")]
+    public async Task A_type_of_the_contract_s_own_full_name_is_named_with_its_assembly_and_the_contract_s(string space, string full)
+    {
+        var declared = space.Length == 0 ? "public sealed record Widget(int N);" : $"namespace {space};\npublic sealed record Widget(int N);";
+        var other = ValueGraphTests.Emitted("Other", declared);
+        var contract = $"[OahuContract] public interface Widget {{ IOahuState<other::{full}> Shown {{ get; }} }}";
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\n" + (space.Length == 0 ? contract : $"namespace {space} {{ {contract} }}"),
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"Contract {full}, in Contracts, uses the type {full}, in Other, whose name is the contract's native name Widget " +
+            "compared ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
+            "generated module: rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A contract IWidget that uses a Widget of another assembly and namespace is named as before, by its name alone.
+    [Fact]
+    public async Task A_type_of_the_contract_s_native_name_and_another_full_name_is_named_without_its_assembly()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Models;\npublic sealed record Widget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "using AdamE.Oahu;\nnamespace Lib { [OahuContract] public interface IWidget { IOahuState<Models.Widget> Shown { get; } } }",
+            other);
+
+        Assert.Equal(
+            "Contract IWidget uses the type Models.Widget, whose name is the contract's native name Widget compared ignoring " +
+            "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
+            "rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // Two contracts that use two types of one full name, each its own, name each type with its assembly in OAHU043.
     [Fact]
     public async Task Two_types_of_one_full_name_two_contracts_use_are_named_with_their_assemblies()
