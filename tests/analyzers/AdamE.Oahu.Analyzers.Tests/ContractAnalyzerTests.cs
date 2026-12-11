@@ -80,7 +80,7 @@ public sealed class ContractAnalyzerTests
         });
     }
 
-    // The test loop's Mount looks up the exporter as Create does, so it is read by the same rules.
+    // The test loop's Mount looks up the exporter as Create does, and carries the same marker, so it is read by the same rules.
     [Fact]
     public async Task Test_loop_mount_warns_only_when_it_infers_an_unregistered_class()
     {
@@ -161,10 +161,10 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "inferred =");
     }
 
-    // Without the test loop's assembly, the analyzer reads Create alone. A test loop the project declares itself, with
-    // the full name and the Mount of the real one, is not the test loop.
+    // A method is read as a lookup by the marker alone. A test loop the project declares itself, with the full name and
+    // the Mount of the real one but no marker, is not read.
     [Fact]
-    public async Task Without_the_test_loop_only_create_is_read()
+    public async Task An_unmarked_method_of_a_lookups_shape_is_not_read()
     {
         var compilation = Compiled("""
             using System;
@@ -186,39 +186,504 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "Create(screen)");
     }
 
-    // The test loop is found in the referenced assembly of its name, here one a test compiles. Of its Mount methods,
-    // only one that takes the view model first, typed as its type parameter, is a lookup.
-    [Fact]
-    public async Task Only_a_mount_that_takes_the_view_model_first_is_read()
+    // A host's method that wraps the lookup marks its type parameter, and is read wherever the view model is among its
+    // parameters, from a library a test compiles, referenced as a project or as a compiled or reference assembly.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_marked_method_of_a_referenced_library_is_a_lookup(Referenced how)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var testing = Compile("AdamE.Oahu.Testing", [CSharpSyntaxTree.ParseText("""
+        var library = Compile("Screens", [CSharpSyntaxTree.ParseText("""
             using System;
-            namespace AdamE.Oahu.Testing
+            using AdamE.Oahu.Hosting;
+            [assembly: RegisteredFactory]
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class Registered : Screen { }
+            public sealed class RegisteredFactory : OahuExporterRegistrationAttribute<Registered>
             {
-                public sealed class OahuTestLoop
-                {
-                    public T Mount<T>(T viewModel, IDisposable? owned = null) => viewModel;
-                    public T Mount<T>(int id, T viewModel) => viewModel;
-                    public T Mount<T>(T[] viewModels) => viewModels[0];
-                }
+                public override OahuExporter CreateExporter(Registered model) => throw new NotImplementedException();
             }
-            """, cancellationToken: cancellationToken)]);
-        Assert.DoesNotContain(testing.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
-        var host = Compiled("""
-            using AdamE.Oahu.Testing;
-            public class Screen { }
+            public sealed class Screens
+            {
+                public T Mount<[OahuContractLookup] T>(int id, T viewModel, IDisposable? owned = null) where T : class => viewModel;
+                public T First<[OahuContractLookup] T>(T[] viewModels) where T : class => viewModels[0];
+            }
+            """, path: "Screens.cs", cancellationToken: cancellationToken)]);
+        Assert.DoesNotContain(library.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var host = Compile("Host", [CSharpSyntaxTree.ParseText("""
+            using System;
             public static class Host
             {
-                public static void Test(OahuTestLoop test, Screen screen)
+                public static void Test(Screens screens, Screens? maybe, Screen screen, IScreen contract, Registered registered)
                 {
-                    _ = test.Mount(screen);
-                    _ = test.Mount(1, screen);
-                    _ = test.Mount(new[] { screen });
+                    _ = screens.Mount(1, screen);
+                    _ = maybe?.Mount(2, screen);
+                    _ = screens.Mount<IScreen>(3, screen);
+                    _ = screens.Mount<Screen>(4, screen);
+                    _ = screens.Mount(5, contract);
+                    _ = screens.Mount(6, registered);
+                    _ = screens.First(new[] { screen });
+                    Func<int, Screen, IDisposable?, Screen> group = screens.Mount;
+                    Func<int, Screen, IDisposable?, Screen> explicitGroup = screens.Mount<Screen>;
                 }
             }
-            """).AddReferences(testing.ToMetadataReference());
-        await AssertLookupWarnings(host, "Mount(screen)");
+            """, path: "Host.cs", cancellationToken: cancellationToken)]).AddReferences(Refer(library, how));
+        await AssertLookupWarnings(host, "Mount(1,", "Mount(2,", "First(", "group =");
+        Assert.Equal(
+            [
+                "_ = screens.Mount(1, screen); Screens.Mount infers the class 'Screen'",
+                "_ = maybe?.Mount(2, screen); Screens.Mount infers the class 'Screen'",
+                "_ = screens.First(new[] { screen }); Screens.First infers the class 'Screen'",
+                "Func<int, Screen, IDisposable?, Screen> group = screens.Mount; Screens.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(host));
+    }
+
+    // A method the project declares is read by its marker as one from a library is. Each marked type parameter is read,
+    // and only those; a marker on a type's type parameter, or an attribute of the marker's name from another namespace,
+    // is not read. The method is named by the type that declares it and its own name: an extension method by its static
+    // class, a local function by the type it is in, and a member of a generic or nested type by that type's own name.
+    [Fact]
+    public async Task A_marked_method_the_project_declares_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public class Other { }
+            public static class Screens
+            {
+                public static T Show<[OahuContractLookup] T>(T viewModel) where T : class => viewModel;
+                public static void Pair<[OahuContractLookup] T, [OahuContractLookup] U>(T first, U second) { }
+                public static void Half<T, [OahuContractLookup] U>(T first, U second) { }
+                public static T Present<[OahuContractLookup] T>(this T viewModel) where T : class => viewModel;
+            }
+            public class Outer<TOuter> { public static class Inner { public static T Open<[OahuContractLookup] T>(T viewModel) => viewModel; } }
+            public static class Typed<[OahuContractLookup] T> { public static U Open<U>(T owner, U viewModel) => viewModel; }
+            namespace Elsewhere
+            {
+                [AttributeUsage(AttributeTargets.GenericParameter)]
+                public sealed class OahuContractLookupAttribute : Attribute { }
+                public static class Lookalike { public static T Show<[OahuContractLookup] T>(T viewModel) => viewModel; }
+            }
+            public class Host
+            {
+                public void Test(Screen screen, IScreen contract, Other other)
+                {
+                    _ = Screens.Show(screen);
+                    _ = Screens.Show(contract);
+                    _ = Screens.Show<Screen>(screen);
+                    Screens.Pair(screen, other);
+                    Screens.Pair(contract, other);
+                    Screens.Half(screen, contract);
+                    Screens.Half(contract, screen);
+                    _ = screen.Present();
+                    _ = Outer<int>.Inner.Open(screen);
+                    _ = Typed<Screen>.Open(screen, contract);
+                    _ = Typed<IScreen>.Open(contract, screen);
+                    _ = Elsewhere.Lookalike.Show(screen);
+                    _ = Local(screen);
+                    Func<Screen, Screen> group = Screens.Show;
+                    Func<Screen> extensionGroup = screen.Present;
+
+                    T Local<[OahuContractLookup] T>(T viewModel) => viewModel;
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = Screens.Show(screen); Screens.Show infers the class 'Screen'",
+                "Screens.Pair(screen, other); Screens.Pair infers the class 'Other'",
+                "Screens.Pair(screen, other); Screens.Pair infers the class 'Screen'",
+                "Screens.Pair(contract, other); Screens.Pair infers the class 'Other'",
+                "Screens.Half(contract, screen); Screens.Half infers the class 'Screen'",
+                "_ = screen.Present(); Screens.Present infers the class 'Screen'",
+                "_ = Outer<int>.Inner.Open(screen); Inner.Open infers the class 'Screen'",
+                "_ = Local(screen); Host.Local infers the class 'Screen'",
+                "Func<Screen, Screen> group = Screens.Show; Screens.Show infers the class 'Screen'",
+                "Func<Screen> extensionGroup = screen.Present; Screens.Present infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // C# does not carry the attributes of a type parameter to an override or an implementation, so a method is read as
+    // a lookup when the method it overrides, at any depth, or an interface method it implements, also through a generic
+    // interface, marks the type parameter. A call to an explicit implementation is a call to the interface's method. A
+    // partial method is marked when either part marks it. A method of the same name that implements nothing marked is
+    // not read.
+    [Fact]
+    public async Task A_method_that_overrides_or_implements_a_marked_method_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public interface IHost<TScreen> { T Mount<[OahuContractLookup] T>(TScreen screen, T viewModel) where T : class; }
+            public sealed class Implicit : IHost
+            {
+                public T Mount<T>(T viewModel) where T : class => viewModel;
+                public T Mount<T>(int id, T viewModel) where T : class => viewModel;
+            }
+            public sealed class Explicit : IHost
+            {
+                T IHost.Mount<T>(T viewModel) => viewModel;
+                public T Mount<T>(T viewModel) where T : class => viewModel;
+            }
+            public sealed class Typed : IHost<Screen> { public T Mount<T>(Screen screen, T viewModel) where T : class => viewModel; }
+            public abstract class Base { public abstract T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class Middle : Base { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class Last : Middle { public override T Mount<T>(T viewModel) => viewModel; }
+            public static partial class Parts
+            {
+                public static partial T Show<T>(T viewModel) where T : class;
+                public static partial T Show<[OahuContractLookup] T>(T viewModel) where T : class => viewModel;
+                public static partial T Plain<T>(T viewModel) where T : class;
+                public static partial T Plain<T>(T viewModel) where T : class => viewModel;
+            }
+            public static class Host
+            {
+                public static void Test(Implicit @implicit, Explicit @explicit, Typed typed, Middle middle, Last last, Screen screen, IScreen contract)
+                {
+                    _ = @implicit.Mount(screen);
+                    _ = @implicit.Mount(contract);
+                    _ = @implicit.Mount<Screen>(screen);
+                    _ = @implicit.Mount(1, screen);
+                    _ = ((IHost)@explicit).Mount(screen);
+                    _ = @explicit.Mount(screen);
+                    _ = typed.Mount(screen, screen);
+                    _ = middle.Mount(screen);
+                    _ = last.Mount(screen);
+                    _ = Parts.Show(screen);
+                    _ = Parts.Plain(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = @implicit.Mount(screen); Implicit.Mount infers the class 'Screen'",
+                "_ = ((IHost)@explicit).Mount(screen); IHost.Mount infers the class 'Screen'",
+                "_ = typed.Mount(screen, screen); Typed.Mount infers the class 'Screen'",
+                "_ = middle.Mount(screen); Middle.Mount infers the class 'Screen'",
+                "_ = last.Mount(screen); Last.Mount infers the class 'Screen'",
+                "_ = Parts.Show(screen); Parts.Show infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // A method that implements a marked interface method only for a type derived from the one that declares it, as
+    // B's Mount does for D : B, IHost, is read through the type of the receiver it is called on: a receiver typed as D or
+    // a class derived from it, the implicit this inside D, and a method group on such a receiver. A receiver typed as B
+    // is not read, as B implements nothing marked. A receiver of a type parameter constrained to IHost calls IHost's
+    // marked method itself. A call on a class that overrides a virtual method and declares IHost binds to the override.
+    [Fact]
+    public async Task A_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class B { public T Mount<T>(T viewModel) where T : class => viewModel; }
+            public class D : B, IHost
+            {
+                public void Inside(Screen screen)
+                {
+                    _ = Mount(screen);
+                    _ = this.Mount(screen);
+                }
+            }
+            public sealed class E : D { }
+            public class VirtualBase { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Overriding : VirtualBase, IHost { public override T Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test<T>(D d, B b, E e, T t, Overriding overriding, Screen screen, IScreen contract) where T : IHost
+                {
+                    _ = d.Mount(screen);
+                    _ = d.Mount(contract);
+                    _ = d.Mount<Screen>(screen);
+                    _ = b.Mount(screen);
+                    B viaBase = new D();
+                    _ = viaBase.Mount(screen);
+                    _ = e.Mount(screen);
+                    _ = t.Mount(screen);
+                    Func<Screen, Screen> group = d.Mount;
+                    Func<Screen, Screen> baseGroup = b.Mount;
+                    _ = overriding.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = this.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = d.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = e.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = t.Mount(screen); IHost.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> group = d.Mount; B.Mount infers the class 'Screen'",
+                "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // Only written calls and method-group conversions are read. The calls C# makes for the code are not: a collection
+    // initializer's Add, a query clause's method, the Cast of a range variable whose type is written, an interpolated
+    // string handler's AppendFormatted, and the calls of a collection expression, foreach, await and a deconstruction.
+    // The same methods called as written are read.
+    [Fact]
+    public async Task Calls_csharp_makes_for_the_code_are_not_read()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using System.Threading.Tasks;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class HostScreens : IEnumerable
+            {
+                public void Add<[OahuContractLookup] T>(T viewModel) where T : class { }
+                public IEnumerator GetEnumerator() => throw new NotImplementedException();
+            }
+            public sealed class Source
+            {
+                public Source Select<[OahuContractLookup] T>(Func<int, T> selector) where T : class => this;
+                public Typed<T> Cast<[OahuContractLookup] T>() where T : class => new();
+            }
+            public sealed class Typed<T>
+            {
+                public Typed<U> Select<U>(Func<T, U> selector) => new();
+            }
+            public static class Patterns
+            {
+                public static IEnumerator<int> GetEnumerator<[OahuContractLookup] T>(this T viewModel) where T : class => throw new NotImplementedException();
+                public static Awaiter GetAwaiter<[OahuContractLookup] T>(this T viewModel) where T : class => default;
+                public static void Deconstruct<[OahuContractLookup] T>(this T viewModel, out int first, out int second) where T : class { first = 0; second = 0; }
+            }
+            public struct Awaiter : INotifyCompletion
+            {
+                public bool IsCompleted => true;
+                public void GetResult() { }
+                public void OnCompleted(Action continuation) { }
+            }
+            [InterpolatedStringHandler]
+            public ref struct Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendLiteral(string literal) { }
+                public void AppendFormatted<[OahuContractLookup] T>(T value) { }
+            }
+            public static class Host
+            {
+                public static void Log(Handler handler) { }
+                public static async Task Test(Screen screen, IScreen contract, Source source)
+                {
+                    _ = new HostScreens { screen, Make() };
+                    _ = from i in source select new Screen();
+                    _ = from Screen s in source select s;
+                    HostScreens expression = [screen];
+                    foreach (var item in screen) { }
+                    await screen;
+                    var (first, second) = screen;
+                    Log($"{screen}");
+                    new HostScreens().Add(screen);
+                    _ = source.Select(i => new Screen());
+                    _ = screen.GetEnumerator();
+                }
+                private static Screen Make() => new();
+            }
+            """);
+        Assert.Equal(
+            [
+                "new HostScreens().Add(screen); HostScreens.Add infers the class 'Screen'",
+                "_ = source.Select(i => new Screen()); Source.Select infers the class 'Screen'",
+                "_ = screen.GetEnumerator(); Patterns.GetEnumerator infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // In a C# 14 extension block, a marker is read on the extension method's own type parameter, in the instance form,
+    // the static form and a method group of either, and the method is named by the static class that declares the block,
+    // as a classic extension method is. A marker on the block's type parameter is not read, in any form, though the
+    // static form's method takes the block's type parameters first. The same holds for a block the project declares and
+    // one in a referenced library.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task An_extension_blocks_marker_is_read_on_its_methods_own_type_parameter(Referenced? how)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var declarations = """
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public class Other { }
+            public static class Helpers
+            {
+                extension<[OahuContractLookup] T>(T model) where T : class
+                {
+                    public void Ping() { }
+                    public void Plain<U>(U value) { }
+                    public void Show<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                extension<T>(T model)
+                {
+                    public void Present<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                public static void Classic<[OahuContractLookup] T>(this T model) where T : class { }
+            }
+            """;
+        var calls = """
+            using System;
+            public static class Host
+            {
+                public static void Test(Screen screen, Other other)
+                {
+                    screen.Ping();
+                    Helpers.Ping(screen);
+                    Action ping = screen.Ping;
+                    Action<Screen> staticPing = Helpers.Ping;
+                    screen.Plain(other);
+                    Helpers.Plain(screen, other);
+                    screen.Show(other);
+                    Helpers.Show(screen, other);
+                    Action<Other> show = screen.Show;
+                    Action<Screen, Other> staticShow = Helpers.Show;
+                    Helpers.Show<Screen, Other>(screen, other);
+                    screen.Present(other);
+                    Helpers.Present(screen, other);
+                    Action<Other> present = screen.Present;
+                    screen.Classic();
+                    Helpers.Classic(screen);
+                }
+            }
+            """;
+        CSharpCompilation host;
+        if (how is not { } referenced)
+        {
+            host = Compile("Host", [
+                CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken),
+                CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)]);
+        }
+        else
+        {
+            var library = Compile("Helpers", [CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken)]);
+            Assert.DoesNotContain(library.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+            host = Compile("Host", [CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)])
+                .AddReferences(Refer(library, referenced));
+        }
+
+        Assert.Equal(
+            [
+                "screen.Show(other); Helpers.Show infers the class 'Other'",
+                "Helpers.Show(screen, other); Helpers.Show infers the class 'Other'",
+                "Action<Other> show = screen.Show; Helpers.Show infers the class 'Other'",
+                "Action<Screen, Other> staticShow = Helpers.Show; Helpers.Show infers the class 'Other'",
+                "screen.Present(other); Helpers.Present infers the class 'Other'",
+                "Helpers.Present(screen, other); Helpers.Present infers the class 'Other'",
+                "Action<Other> present = screen.Present; Helpers.Present infers the class 'Other'",
+                "screen.Classic(); Helpers.Classic infers the class 'Screen'",
+                "Helpers.Classic(screen); Helpers.Classic infers the class 'Screen'",
+            ],
+            await LookupMessages(host));
+    }
+
+    // A class that implements a marked interface method with a virtual method it inherits, as Derived : Base, IHost
+    // does with Base's Mount, passes the slot to its derived classes: a call on Final, which overrides Mount, binds to
+    // Final's override while the interface still maps to Base's Mount, and is read as a lookup, as a method group on
+    // Final is. A Mount that Hiding declares with new is another method, and is not read. A class that re-declares IHost
+    // and overrides Mount implements it with its override.
+    [Fact]
+    public async Task An_override_of_a_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class Base { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public class Derived : Base, IHost { }
+            public class Final : Derived { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class AfterFinal : Final { }
+            public sealed class Hiding : Derived { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Redeclared : Derived, IHost { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class Sealed : Derived { public sealed override T Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test(Base @base, Derived derived, Final final, AfterFinal afterFinal, Hiding hiding,
+                    Redeclared redeclared, Sealed @sealed, Screen screen)
+                {
+                    _ = @base.Mount(screen);
+                    _ = derived.Mount(screen);
+                    _ = final.Mount(screen);
+                    Func<Screen, Screen> group = final.Mount;
+                    _ = afterFinal.Mount(screen);
+                    _ = hiding.Mount(screen);
+                    _ = redeclared.Mount(screen);
+                    _ = @sealed.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = derived.Mount(screen); Base.Mount infers the class 'Screen'",
+                "_ = final.Mount(screen); Final.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> group = final.Mount; Final.Mount infers the class 'Screen'",
+                "_ = afterFinal.Mount(screen); Final.Mount infers the class 'Screen'",
+                "_ = redeclared.Mount(screen); Redeclared.Mount infers the class 'Screen'",
+                "_ = @sealed.Mount(screen); Sealed.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // The other ways a base class that declares IHost passes it down. An override of its implementing method is read
+    // through the method it overrides. A method declared with new is read only on a class that re-declares IHost, which
+    // the new method then implements. A class that re-implements IHost explicitly leaves a call on it bound to the base
+    // class's method: that method still implements IHost for the base class, and is read; a public method of a class
+    // that implements nothing is not read even when a derived class implements IHost explicitly.
+    [Fact]
+    public async Task A_method_that_implements_a_marked_method_for_a_base_class_keeps_it_through_overrides_only()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class Implementing : IHost { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Overriding : Implementing { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class Hiding : Implementing { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class HidingAgain : Implementing, IHost { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Reimplementing : Implementing, IHost { T IHost.Mount<T>(T viewModel) => viewModel; }
+            public class Plain { public T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Explicit : Plain, IHost { T IHost.Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test(Overriding overriding, Hiding hiding, HidingAgain hidingAgain,
+                    Reimplementing reimplementing, Explicit @explicit, Screen screen)
+                {
+                    _ = overriding.Mount(screen);
+                    _ = hiding.Mount(screen);
+                    _ = hidingAgain.Mount(screen);
+                    _ = reimplementing.Mount(screen);
+                    _ = @explicit.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+                "_ = hidingAgain.Mount(screen); HidingAgain.Mount infers the class 'Screen'",
+                "_ = reimplementing.Mount(screen); Implementing.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
     }
 
     [Fact]
@@ -396,6 +861,21 @@ public sealed class ContractAnalyzerTests
             .GetLineFromPosition(d.Location.SourceSpan.Start).ToString()).ToArray();
         foreach (var expected in expectedLines)
             Assert.Single(lines, line => line.Contains(expected, StringComparison.Ordinal));
+    }
+
+    // Each OAHU100 in the order of its place, as the line it is on and its message up to the class it names.
+    private static async Task<string[]> LookupMessages(CSharpCompilation compilation)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.DoesNotContain(compilation.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU100", diagnostic.Id));
+        return [.. diagnostics
+            .Select(d => (d.Location.SourceSpan.Start, Line: d.Location.SourceTree!.GetText(cancellationToken).Lines
+                .GetLineFromPosition(d.Location.SourceSpan.Start).ToString().Trim(),
+                Message: d.GetMessage(CultureInfo.InvariantCulture)))
+            .OrderBy(d => d.Start).ThenBy(d => d.Message, StringComparer.Ordinal)
+            .Select(d => d.Line + " " + d.Message[..d.Message.IndexOf(", which", StringComparison.Ordinal)])];
     }
 
     // The analyzer reports what the model finds: for each broken contract, a diagnostic with the rule's ID on what breaks

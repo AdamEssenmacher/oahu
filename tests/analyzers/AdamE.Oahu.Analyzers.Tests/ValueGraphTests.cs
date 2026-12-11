@@ -720,10 +720,10 @@ public sealed class ValueGraphTests
         Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
         Assert.Equal(
             [
-                "Contract IScreen uses the types A.Node and B.Node, whose names are equal compared ignoring letter case and " +
-                "underscores. Native code names a type by its name alone: rename one.",
                 "Contract IScreen uses the types A.Node, in Contracts, and A.Node, in Other, whose names are equal compared " +
                 "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+                "Contract IScreen uses the types A.Node, in Contracts, and B.Node, whose names are equal compared ignoring " +
+                "letter case and underscores. Native code names a type by its name alone: rename one.",
             ],
             diagnostics.Where(diagnostic => diagnostic.Id == "OAHU022").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
                 .Order(StringComparer.Ordinal));

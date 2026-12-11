@@ -55,6 +55,13 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
     description = "Check the shipped runtime bytecode against Android API 28."
     classpath = animalSniffer
     mainClass.set("org.apache.tools.ant.Main")
+    // Ant turns the jar URL of the Animal Sniffer antlib into a path with a heuristic for Windows drive letters: when
+    // the working directory contains a colon, it prefixes the absolute path with the working directory up to that
+    // colon. Run Ant from the root of the project's file system, "/" on Linux and macOS, so a colon in the checkout
+    // path does not reach it. On Windows the root is the drive, as before, and the drive-letter paths that Ant reads
+    // there are not prefixed. The check file names every location absolutely, and the working directory is not part
+    // of the task's cache key.
+    workingDir = layout.projectDirectory.asFile.toPath().root.toFile()
     val runtimeJar = tasks.jar.flatMap { it.archiveFile }
     val signature = androidSignature.incoming.files
     val compileClasspath = sourceSets.main.get().compileClasspath

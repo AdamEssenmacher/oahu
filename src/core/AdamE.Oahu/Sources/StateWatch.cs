@@ -46,6 +46,15 @@ internal interface IOahuWatchedState
     bool IsVersioned { get; }
 
     /// <summary>
+    /// Whether <see cref="CurrentVersion"/> can be relied on between two moves of <see cref="StateWatch.Changes"/>
+    /// only while the state is watched: true for a state made with <see cref="OahuState.FromNotification{T}"/>, which
+    /// hears of its changes only while it listens, and for a derived state with such a state below it. A derived
+    /// state that keeps its value over one takes that value on trust only while it is watching its inputs, or once it
+    /// has checked them in the running <see cref="ReadEpoch"/>; a read of any such derived state enters an epoch.
+    /// </summary>
+    bool VersionedOnlyWhileWatched { get; }
+
+    /// <summary>
     /// A count that moves whenever the state's value changes. A derived state brings itself up to date first, which
     /// runs its function if an input changed, and throws what the function throws. Only when
     /// <see cref="IsVersioned"/> is true.
@@ -139,6 +148,75 @@ internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, I
     // A cycle revisits the same object through the same closed interface, regardless of its own equality.
     public override bool Equals(object? obj) => obj is StateBacking<T> other && ReferenceEquals(State, other.State);
     public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(State);
+}
+
+/// <summary>
+/// The outermost read of a derived state over a state made with <see cref="OahuState.FromNotification{T}"/>, on this
+/// thread. While such a state does not listen, nothing tells it of a change, so each read must look at it afresh; but
+/// within one read every state of the graph is computed once. An epoch is that one read: it starts when the outermost
+/// <see cref="IOahuState{T}.Current"/> of such a derived state starts on the thread, including the read a replay or a
+/// delivery makes, and ends when it returns or throws. Reads nested in it, by the graph's own functions or by a
+/// notification state's read function, share it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Its number is unique in the process, never 0, and never reused, so a state that recorded an epoch on one thread
+/// never mistakes it for a later read on this or another thread. Only reads of derived states with such an input
+/// below them enter an epoch: no other read pays for it.
+/// </para>
+/// <para>
+/// What a notification state remembers for one read, the version it gave and the value it read, belongs to the read
+/// and not to the state: it is kept in tables of the thread, which the outermost read clears as it ends. So another
+/// thread's read never sees or replaces it, and nothing it refers to outlives the read. The tables are kept for the
+/// thread's next read, so a read allocates nothing once they have grown.
+/// </para>
+/// </remarks>
+internal static class ReadEpoch
+{
+    // The tables written in the running epoch, to clear as it ends. Kept, emptied, for the next one.
+    [ThreadStatic]
+    private static List<IEpochTable>? t_written;
+
+    private static long s_last;
+
+    [ThreadStatic]
+    private static long t_current;
+
+    [ThreadStatic]
+    private static int t_depth;
+
+    /// <summary>The epoch of the read running on this thread, or 0 outside one.</summary>
+    internal static long Current => t_current;
+
+    /// <summary>Enters a read: the outermost one starts a new epoch. Pair with <see cref="Exit"/> in a finally.</summary>
+    internal static void Enter()
+    {
+        if (t_depth++ == 0)
+            t_current = Interlocked.Increment(ref s_last);
+    }
+
+    internal static void Exit()
+    {
+        if (--t_depth != 0)
+            return;
+
+        t_current = 0;
+        if (t_written is { Count: > 0 } written)
+        {
+            foreach (var table in written)
+                table.Clear();
+            written.Clear();
+        }
+    }
+
+    /// <summary>Has the running epoch clear <paramref name="table"/> as it ends. Once for each epoch.</summary>
+    internal static void Written(IEpochTable table) => (t_written ??= []).Add(table);
+}
+
+/// <summary>What one thread's running read remembers, cleared as the read ends. It runs no user code.</summary>
+internal interface IEpochTable
+{
+    void Clear();
 }
 
 internal static class StateWatch
@@ -354,8 +432,9 @@ internal static class StateWatch
     /// stack for every level, and a stack overflow ends the process and cannot be caught. A graph
     /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
     /// frames: a Debug build, another processor, the functions' own locals. It does not make a graph safe whatever
-    /// its values are: a level's frames grow with the size of a struct value, and 256 levels of 1 KiB structs
-    /// need more than a 1 MiB stack. <see cref="EnsureStack"/> is what keeps that from ending the process.
+    /// its values are: a level's frames grow with the size of a struct value, by how much depending on the platform
+    /// and on how the runtime compiled the code, so a graph inside the limit can need more stack than its thread
+    /// has. <see cref="EnsureStack"/> is what keeps that from ending the process.
     /// </summary>
     internal const int MaxDepth = 256;
 
