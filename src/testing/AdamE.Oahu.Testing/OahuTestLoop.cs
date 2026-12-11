@@ -276,8 +276,11 @@ public sealed class OahuTestLoop : IDisposable
     /// </para>
     /// <para>
     /// A call made from code the core is already calling, such as a member run through an exporter outside a run, is
-    /// nested in that call. Its run then runs nothing the call posts: the close it requested and the work it queued
-    /// wait for that outer call to end, and then for a later run, such as <see cref="RunPosted"/>.
+    /// nested in that call, and is still a run, so that the context exists. Before this returns, that run runs what was
+    /// posted to the test loop: work posted to the run's context, such as an <see langword="await"/>'s continuation,
+    /// and the delivery turn the loop posted for what the action changed. What the core holds for the outer call waits
+    /// for that call to end, and then for a later run, such as <see cref="RunPosted"/>: a close the action requested,
+    /// and work of the core's that the dispatcher reached during the call.
     /// </para>
     /// <para>
     /// A native call is synchronous: of async code, only what runs before its first incomplete
@@ -309,7 +312,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread.</exception>
     /// <exception cref="ObjectDisposedException">
-    /// The test loop is over; or its <see cref="Loop"/> was disposed directly and the thread has another test loop now.
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly, so it is no longer the thread's loop,
+    /// whether the thread has another test loop, a loop created directly, or none.
     /// </exception>
     public void RunAsNativeCall(Action action)
     {
@@ -398,7 +402,8 @@ public sealed class OahuTestLoop : IDisposable
     /// faults.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// The test loop is over; or its <see cref="Loop"/> was disposed directly and the thread has another test loop now.
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly, so it is no longer the thread's loop,
+    /// whether the thread has another test loop, a loop created directly, or none.
     /// </exception>
     public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
     {
@@ -696,20 +701,45 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     // For Mount and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose Loop
-    // was disposed directly and whose thread then got another test loop, where the core would reach that one's loop.
-    // Nothing public in the core says whether Loop was disposed, so this reads the thread's record of its test loop.
+    // was disposed directly and so is no longer the thread's loop, where the core would reach the thread's other loop,
+    // or none.
     private void CheckInForce()
     {
         if (IsOver)
             throw Over();
+        if (!IsLoopInForce())
+            throw NotInForce();
+    }
+
+    // Nothing public in the core says whether Loop was disposed, or which loop the thread has. A test loop created
+    // since has replaced the thread's record. Otherwise a probe exporter binds to the thread's loop, if it has one,
+    // and its dispose asks that loop's dispatcher whether the caller is on its thread: Loop is in force exactly when
+    // the dispatcher asked is this test loop's host. A fresh exporter's dispose holds no screen, stream or token, so
+    // it posts nothing and reports nothing. Called from value code, it raises the fault that any call into an exporter
+    // raises there, as Mount and RunAsNativeCall do.
+    private bool IsLoopInForce()
+    {
         if (!ReferenceEquals(CurrentOnThread, this))
-            throw Superseded();
+            return false;
+
+        LoopProbe probe;
+        try
+        {
+            probe = new LoopProbe();
+        }
+        catch (InvalidOperationException)
+        {
+            // The thread has no loop.
+            return false;
+        }
+
+        return _host.WasAskedDuring(probe.Dispose);
     }
 
     // No object name, as for Over.
-    private static ObjectDisposedException Superseded() =>
-        new(null, "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
-            "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.");
+    private static ObjectDisposedException NotInForce() =>
+        new(null, "The test loop's loop was disposed directly, so it is no longer the thread's loop. Mount and " +
+            "RunAsNativeCall are refused, as they would reach the thread's other loop, if it has one.");
 
     // Makes one native call into the core and calls the action inside it. Then throws what the action threw, as
     // itself, or the loop's first fault if the core refused the call and the action never ran.
@@ -859,6 +889,16 @@ public sealed class OahuTestLoop : IDisposable
         }
     }
 
+    // Binds to the thread's loop as it is created, and asks its dispatcher about the thread as it is disposed.
+    private sealed class LoopProbe() : OahuExporter("OahuTestLoopProbe", 0)
+    {
+        protected override IDisposable? OpenStream(int stream) => null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
+    }
+
     // The screen of a mount the test loop gives: nothing. It is never connected, subscribed or called.
     private sealed class StandIn;
 
@@ -924,7 +964,35 @@ public sealed class OahuTestLoop : IDisposable
         private readonly List<Exception> _failures = [];
         private volatile OahuTestLoop? _owner = owner;
 
-        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+        // Whether the loop asked IsOnThread on this thread while the test loop was listening. This thread only.
+        private bool _listening;
+        private bool _asked;
+
+        public bool IsOnThread
+        {
+            get
+            {
+                var on = ReferenceEquals(Thread.CurrentThread, _thread);
+                if (on && _listening)
+                    _asked = true;
+                return on;
+            }
+        }
+
+        // Whether the loop asked this dispatcher about the thread, on this thread, while the action ran.
+        public bool WasAskedDuring(Action action)
+        {
+            (_listening, _asked) = (true, false);
+            try
+            {
+                action();
+                return _asked;
+            }
+            finally
+            {
+                (_listening, _asked) = (false, false);
+            }
+        }
 
         // An incomplete await can retain this context after Finish or Dispose.
         public void Detach() => _owner = null;
