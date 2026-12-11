@@ -51,7 +51,16 @@ public sealed class ProbeActivity : Android.App.Activity
     protected override void OnCreate(Android.OS.Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        Program.Run();
+        try
+        {
+            Program.Run();
+        }
+        catch (Exception failure)
+        {
+            // The CI runner ends at a FAIL line without waiting to see the process exit. The crash still follows.
+            Android.Util.Log.Error("OahuRegistration", "FAIL " + failure);
+            throw;
+        }
         Android.Util.Log.Info("OahuRegistration", "PASS registered ItemViewModel");
         Finish();
     }
