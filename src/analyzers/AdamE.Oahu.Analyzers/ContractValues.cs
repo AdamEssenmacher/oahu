@@ -85,13 +85,7 @@ internal sealed class ContractValues
             return null;
 
         if (SymbolEqualityComparer.Default.Equals(owner.ContainingAssembly, reference.Compilation.Assembly))
-            return writer switch
-            {
-                IParameterSymbol field => field.Type,
-                INamedTypeSymbol when interfaceIndex is { } position => owner.Interfaces.ElementAtOrDefault(position),
-                INamedTypeSymbol => owner.BaseType,
-                _ => read,
-            };
+            return writer is IParameterSymbol field ? field.Type : read;
 
         if (writer is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } } input)
         {
