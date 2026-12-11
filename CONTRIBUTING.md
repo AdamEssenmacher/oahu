@@ -72,14 +72,17 @@ On macOS with Xcode and Swift 6, run the Swift tests from the repository root, i
 ```sh
 swift test --package-path src/swift/OahuRuntime
 swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+swift test --package-path src/swift/OahuSwiftUI
+swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+swift run --package-path tests/swift/OneRuntime
 ```
 
-The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
+The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The last command builds a small app that links both libraries and checks that it has one runtime.
 
-The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuRuntime`:
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
 ```sh
-xcodebuild test -scheme OahuRuntime-Package -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
+xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
 ```
 
 The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
