@@ -73,7 +73,7 @@ type Destination = record {Folder: string, Overwrite: bool}
 
 ### Reading a signature
 
-A signature is read back into the model it was written from. That is how anything that has a contract's signature and not its C# symbols gets the contract. The native code generator of milestone 10 is the first.
+A signature is read back into the model it was written from. That is how anything that has a contract's signature and not its C# symbols gets the contract. The native code generator of milestone 10 is the first. It reads the signature from the compiled assembly, without loading it: the attribute that registers each contract's exporter carries it, as [The generated exporter](contracts.md#the-generated-exporter) says.
 
 Only the text above is read, and nothing near it. Whatever is read writes back to the same text, character for character. So the hash of a signature that was read is the contract's hash, and no two texts are one contract. Anything else is refused, with the line that says so and why:
 

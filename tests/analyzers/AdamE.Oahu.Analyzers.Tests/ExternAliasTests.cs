@@ -747,8 +747,9 @@ public sealed class ExternAliasTests
         AssertRegistrationBindsToLocalExporter(run);
     }
 
-    // Registration names the local exporter in the assembly attribute and the factory. With warnings forced on,
-    // Roslyn reports that this local type wins over the imported type or namespace of exactly the same name.
+    // Registration names the local exporter in the assembly attribute, its signature and the factory. With warnings
+    // forced on, Roslyn reports that this local type wins over the imported type or namespace of exactly the same name.
+    // In the attribute's argument, an expression, it reports the whole qualified name.
     private static void AssertRegistrationBindsToLocalExporter(Generated run)
     {
         run.AssertCompilesClean(alsoWithWarningsOn: false);
@@ -759,8 +760,12 @@ public sealed class ExternAliasTests
             var tree = location.SourceTree!;
             var source = tree.GetText(TestContext.Current.CancellationToken);
             var exporter = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(tree.FilePath));
-            Assert.Equal(exporter, source.ToString(location.SourceSpan));
+            var named = source.ToString(location.SourceSpan);
             var line = source.Lines.GetLineFromPosition(location.SourceSpan.Start).ToString().TrimStart();
+            Assert.True(
+                named == exporter || (line.Contains($"(Signature = {named}.OahuSignature)]", StringComparison.Ordinal) &&
+                    named.StartsWith("global::", StringComparison.Ordinal) && (named.EndsWith("." + exporter, StringComparison.Ordinal) || named == "global::" + exporter)),
+                $"{named} in {line}");
             Assert.True(line.StartsWith("[assembly: ", StringComparison.Ordinal) ||
                 line.StartsWith("public override global::AdamE.Oahu.Hosting.OahuExporter CreateExporter(", StringComparison.Ordinal), line);
         }

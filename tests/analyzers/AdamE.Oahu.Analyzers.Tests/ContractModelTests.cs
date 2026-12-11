@@ -45,6 +45,23 @@ public sealed partial class ContractModelTests
         }
     }
 
+    // The registration attribute records the signature for the build to read from the compiled assembly. It names the
+    // exporter's constant, so the text is written once.
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_exporter_writes_its_signature_once_and_its_registration_names_it(string vector)
+    {
+        var model = FromSource(File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs")));
+        var exporter = $"global::{model.Namespace}.{ExporterEmitter.ClassName(model)}";
+        var literal = SymbolDisplay.FormatLiteral(model.Signature, quote: true);
+
+        var text = ExporterEmitter.Emit(model);
+
+        Assert.Contains($"\n[assembly: {exporter}.RegistrationAttribute(Signature = {exporter}.OahuSignature)]\n", text, StringComparison.Ordinal);
+        Assert.Contains($"\n        internal const string OahuSignature = {literal};\n", text, StringComparison.Ordinal);
+        Assert.Equal(2, text.Split(literal).Length);
+    }
+
     // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
     // position, each an expression of exactly the field's type, and read each field. It compiles in the contract's
     // assembly for every record and case of every vector.
