@@ -83,10 +83,14 @@ internal static class ExporterLookup
                 if (!IsOpen(inferred) && !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
                 {
                     // The method is named by the type that declares it and its own name: for an extension method, its
-                    // static class; for a local function, the type it is in; for a member of a generic or nested type,
-                    // that type's own name, without type arguments or the types that contain it.
+                    // static class, also for a method of an extension block, whose own type has no name; for a local
+                    // function, the type it is in; for a member of a generic or nested type, that type's own name,
+                    // without type arguments or the types that contain it.
+                    var declaring = method.ContainingType is { IsExtension: true, ContainingType: { } container }
+                        ? container
+                        : method.ContainingType;
                     context.ReportDiagnostic(Diagnostic.Create(Rule, location,
-                        method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
+                        declaring.Name + "." + method.Name, inferred.ToDisplayString()));
                 }
             }
         }
@@ -108,15 +112,41 @@ internal static class ExporterLookup
         private ImmutableArray<int> ReadMarked(IMethodSymbol method, IEnumerable<IMethodSymbol> declarations)
         {
             var marked = new bool[method.Arity];
+            var block = BlockArity(method);
             foreach (var source in declarations)
             {
                 foreach (var parameter in source.OriginalDefinition.TypeParameters)
                 {
-                    if (parameter.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, marker)))
+                    if (parameter.Ordinal >= block &&
+                        parameter.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, marker)))
                         marked[parameter.Ordinal] = true;
                 }
             }
             return [.. Enumerable.Range(0, marked.Length).Where(ordinal => marked[ordinal])];
+        }
+
+        // A method of a C# 14 extension block, called in its static form, is the static method that implements it, in
+        // the class that declares the block. It takes the block's type parameters first, with their attributes, and a
+        // marker is not read on them. That method is found as the AssociatedExtensionImplementation of a method of one
+        // of the class's extension blocks. In the instance form, the method is the block's own, with only its own type
+        // parameters.
+        private static int BlockArity(IMethodSymbol method)
+        {
+            if (method is not { IsStatic: true, ContainingType: { IsStatic: true, IsExtension: false } container })
+                return 0;
+
+            foreach (var block in container.GetTypeMembers())
+            {
+                if (!block.IsExtension)
+                    continue;
+                foreach (var member in block.GetMembers(method.Name))
+                {
+                    if (member is IMethodSymbol extension &&
+                        SymbolEqualityComparer.Default.Equals(extension.AssociatedExtensionImplementation?.OriginalDefinition, method.OriginalDefinition))
+                        return block.Arity;
+                }
+            }
+            return 0;
         }
 
         private static IEnumerable<IMethodSymbol> Declarations(IMethodSymbol method)

@@ -503,6 +503,93 @@ public sealed class ContractAnalyzerTests
             await LookupMessages(compilation));
     }
 
+    // In a C# 14 extension block, a marker is read on the extension method's own type parameter, in the instance form,
+    // the static form and a method group of either, and the method is named by the static class that declares the block,
+    // as a classic extension method is. A marker on the block's type parameter is not read, in any form, though the
+    // static form's method takes the block's type parameters first. The same holds for a block the project declares and
+    // one in a referenced library.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task An_extension_blocks_marker_is_read_on_its_methods_own_type_parameter(Referenced? how)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var declarations = """
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public class Other { }
+            public static class Helpers
+            {
+                extension<[OahuContractLookup] T>(T model) where T : class
+                {
+                    public void Ping() { }
+                    public void Plain<U>(U value) { }
+                    public void Show<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                extension<T>(T model)
+                {
+                    public void Present<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                public static void Classic<[OahuContractLookup] T>(this T model) where T : class { }
+            }
+            """;
+        var calls = """
+            using System;
+            public static class Host
+            {
+                public static void Test(Screen screen, Other other)
+                {
+                    screen.Ping();
+                    Helpers.Ping(screen);
+                    Action ping = screen.Ping;
+                    Action<Screen> staticPing = Helpers.Ping;
+                    screen.Plain(other);
+                    Helpers.Plain(screen, other);
+                    screen.Show(other);
+                    Helpers.Show(screen, other);
+                    Action<Other> show = screen.Show;
+                    Action<Screen, Other> staticShow = Helpers.Show;
+                    Helpers.Show<Screen, Other>(screen, other);
+                    screen.Present(other);
+                    Helpers.Present(screen, other);
+                    Action<Other> present = screen.Present;
+                    screen.Classic();
+                    Helpers.Classic(screen);
+                }
+            }
+            """;
+        CSharpCompilation host;
+        if (how is not { } referenced)
+        {
+            host = Compile("Host", [
+                CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken),
+                CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)]);
+        }
+        else
+        {
+            var library = Compile("Helpers", [CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken)]);
+            Assert.DoesNotContain(library.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+            host = Compile("Host", [CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)])
+                .AddReferences(Refer(library, referenced));
+        }
+
+        Assert.Equal(
+            [
+                "screen.Show(other); Helpers.Show infers the class 'Other'",
+                "Helpers.Show(screen, other); Helpers.Show infers the class 'Other'",
+                "Action<Other> show = screen.Show; Helpers.Show infers the class 'Other'",
+                "Action<Screen, Other> staticShow = Helpers.Show; Helpers.Show infers the class 'Other'",
+                "screen.Present(other); Helpers.Present infers the class 'Other'",
+                "Helpers.Present(screen, other); Helpers.Present infers the class 'Other'",
+                "Action<Other> present = screen.Present; Helpers.Present infers the class 'Other'",
+                "screen.Classic(); Helpers.Classic infers the class 'Screen'",
+                "Helpers.Classic(screen); Helpers.Classic infers the class 'Screen'",
+            ],
+            await LookupMessages(host));
+    }
+
     [Fact]
     public async Task Exporter_method_groups_warn_at_the_inferred_factory_reference()
     {
