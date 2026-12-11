@@ -76,6 +76,12 @@ swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as
 
 The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuRuntime`:
+
+```sh
+xcodebuild test -scheme OahuRuntime-Package -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
+```
+
 The Kotlin runtime builds separately with JDK 17 or 21. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
