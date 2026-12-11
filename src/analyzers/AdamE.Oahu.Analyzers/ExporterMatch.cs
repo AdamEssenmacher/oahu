@@ -33,10 +33,14 @@ internal static class ExporterMatch
 
     /// <summary>
     /// Where a type of the build has one of Oahu's exporters, the type the generator's inputs bound at the same place,
-    /// when that is another type: the exporter took the name. Null when no exporter is in the type, or the inputs bound
-    /// nothing, or the same type, there.
+    /// when that is another type: the exporter took the name. Argument says that the place is a type argument, at any
+    /// depth, and not the type itself. Null when no exporter is in the type, or the inputs bound nothing, or the same
+    /// type, there.
     /// </summary>
-    internal static (INamedTypeSymbol Exporter, INamedTypeSymbol Former)? Shadowed(ITypeSymbol built, ITypeSymbol former)
+    internal static (INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument)? Shadowed(ITypeSymbol built, ITypeSymbol former) =>
+        Shadowed(built, former, argument: false);
+
+    private static (INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument)? Shadowed(ITypeSymbol built, ITypeSymbol former, bool argument)
     {
         if (built is not INamedTypeSymbol named || former is not INamedTypeSymbol before)
             return null;
@@ -44,13 +48,13 @@ internal static class ExporterMatch
         {
             return before.TypeKind != TypeKind.Error &&
                 before.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) != named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-                ? (named, before) : null;
+                ? (named, before, argument) : null;
         }
         if (named.TypeArguments.Length != before.TypeArguments.Length)
             return null;
         for (var i = 0; i < named.TypeArguments.Length; i++)
         {
-            if (Shadowed(named.TypeArguments[i], before.TypeArguments[i]) is { } shadowed)
+            if (Shadowed(named.TypeArguments[i], before.TypeArguments[i], argument: true) is { } shadowed)
                 return shadowed;
         }
         return null;
@@ -59,14 +63,15 @@ internal static class ExporterMatch
     /// <summary>
     /// The spelling of a type that binds to it alone where the node is: its full name from the global namespace, or from
     /// the extern alias of a reference that has it only under aliases, with the alias's declaration when the node's
-    /// file does not declare it there.
+    /// file does not declare it there. A nullable reference keeps its annotation.
     /// </summary>
     internal static string Unambiguous(INamedTypeSymbol type, Compilation compilation, SyntaxNode at)
     {
+        var format = SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
         var aliases = type.ContainingAssembly is { } assembly && compilation.GetMetadataReference(assembly) is { } reference
             ? reference.Properties.Aliases : [];
         if (aliases.IsDefaultOrEmpty || aliases.Contains(MetadataReferenceProperties.GlobalAlias))
-            return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            return type.ToDisplayString(format);
 
         var declared = at.AncestorsAndSelf()
             .SelectMany(node => node switch
@@ -78,8 +83,7 @@ internal static class ExporterMatch
             .Select(directive => directive.Identifier.ValueText)
             .ToList();
         var alias = aliases.FirstOrDefault(declared.Contains) ?? aliases[0];
-        var spelling = alias + "::" + type.ToDisplayString(
-            SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
+        var spelling = alias + "::" + type.ToDisplayString(format.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
         return declared.Contains(alias) ? spelling : $"{spelling}, with extern alias {alias}; at the top of the file";
     }
 

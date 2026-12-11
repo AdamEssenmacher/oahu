@@ -471,6 +471,37 @@ public sealed class ExporterMatchesBuildTests
             StringComparison.Ordinal);
     }
 
+    // The name the exporter takes can be a type argument of the member's type, at any depth, or a nullable reference.
+    // The message says which, and the spelling it gives, written in place of the name, keeps the type.
+    [Theory]
+    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter")]
+    [InlineData("void Take(OahuList<{0}> value);", "DetailExporter", "a type argument of the type of parameter value of App.IScreen.Take", "that type argument", "global::Lib.DetailExporter")]
+    [InlineData("void Take({0} value);", "DetailExporter?", "the type of parameter value of App.IScreen.Take", "the type", "global::Lib.DetailExporter?")]
+    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter?", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter?")]
+    [InlineData("IOahuState<OahuList<{0}>> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter")]
+    public async Task A_type_argument_or_nullable_type_that_one_of_Oahu_s_own_exporters_takes_is_named_as_it_is_written(
+        string member, string name, string place, string written, string spelling)
+    {
+        var library = GeneratorCompilations.Create("namespace Lib; public sealed record DetailExporter(int Count);").WithAssemblyName("Lib").ToMetadataReference();
+        string Screen(string type) => Usings + "using Lib;\nnamespace App;\n[OahuContract] public interface IScreen { " +
+            string.Format(CultureInfo.InvariantCulture, member, type) + " }\n[OahuContract] public interface IDetail { void Go(); }\n";
+        var run = await Run([Screen(name)], null, library);
+        Assert.Empty(run.Generator);
+        Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            $"Exporter ScreenExporter was written for App.IScreen when {place} bound to {(name.EndsWith('?') ? "Lib.DetailExporter?" : "Lib.DetailExporter")}. " +
+            "In the build that name binds to App.DetailExporter, the exporter Oahu's generator writes for App.IDetail, which no generator sees " +
+            $"when it reads a contract. Write {written} as {spelling}, which binds to it alone.",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
+
+        var fixedRun = await Run([Screen(spelling)], null, library);
+        Assert.Empty(fixedRun.Compiler);
+        Assert.Empty(fixedRun.Analyzer);
+        var before = ExporterSignature.Recorded(run.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature);
+        Assert.Contains("Count", before, StringComparison.Ordinal);
+        Assert.Equal(before, ExporterSignature.Recorded(fixedRun.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature));
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]

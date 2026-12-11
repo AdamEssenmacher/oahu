@@ -403,7 +403,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!current.Value || (model is null && exporterSignature.ClashesInInputs(contract, inputs, cancellationToken)))
             return null;
 
-        if (difference is null && Shadowed(problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, compilation))
+        if (difference is null && Shadowed(problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, argument, compilation))
         {
             var where = use is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
                 ? method.MethodKind == MethodKind.Constructor
@@ -411,10 +411,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     : $"parameter {parameter.Name} of {method.ContainingType.ToDisplayString()}.{method.Name}"
                 : $"{use.ContainingType.ToDisplayString()}.{use.Name}";
             var whose = ExporterMatch.ContractOf(taken) is { } other ? $", the exporter Oahu's generator writes for {other.ToDisplayString()}" : "";
+            var place = argument ? "a type argument of the type of" : "the type of";
+            var written = argument ? "that type argument" : "the type";
             return new ModelProblem(ContractRules.UnseenParts, contract,
-                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when the type of {where} bound to " +
-                $"{former.ToDisplayString()}. In the build that name binds to {taken.ToDisplayString()}{whose}, which no generator sees " +
-                $"when it reads a contract. Write the type as " +
+                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when {place} {where} bound to " +
+                $"{former.ToDisplayString()}. In the build that name binds to {taken.OriginalDefinition.ToDisplayString()}{whose}, which no generator sees " +
+                $"when it reads a contract. Write {written} as " +
                 $"{ExporterMatch.Unambiguous(former, compilation, use.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken))}, which binds to it alone.", [contract]);
         }
 
@@ -431,7 +433,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // A problem's stream, parameter or field whose type in the build has one of Oahu's exporters where the same
     // declaration, as the generator read it, bound another type.
-    private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, Compilation Inputs)? Shadowed(
+    private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument, Compilation Inputs)? Shadowed(
         ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
     {
         foreach (var problem in problems)
@@ -444,9 +446,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 _ => null,
             };
             if (built is not null && exporterSignature.TypeInInputs(problem.Symbol, inputs, cancellationToken) is var (type, compilation) &&
-                ExporterMatch.Shadowed(built, type) is var (exporter, former))
+                ExporterMatch.Shadowed(built, type) is var (exporter, former, argument))
             {
-                return (problem.Symbol, exporter, former, compilation);
+                return (problem.Symbol, exporter, former, argument, compilation);
             }
         }
         return null;
