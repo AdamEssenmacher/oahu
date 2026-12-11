@@ -55,11 +55,20 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
+/// The nesting depth of one reader and of every copy of it. A codec can save a copy of the reader and restore it,
+/// which brings back the copy's offset. The copies share this object from the reader's creation, so a restore
+/// cannot change the depth, inside a record or after it.
+private final class ReaderDepth {
+    /// The number of record and union values entered and not yet left. Only `nested` changes it, and it sets it
+    /// back to the value it found, so it is never below the depth of the `nested` calls on the stack.
+    var value = 0
+}
+
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
 public struct OahuReader {
     private let input: [UInt8]
     private var offset = 0
-    private var depth = 0
+    private let depth = ReaderDepth()
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -292,9 +301,13 @@ public struct OahuReader {
     public mutating func nested<Value>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Value
     ) throws(OahuFormatError) -> Value {
-        guard depth < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
-        depth += 1
-        defer { depth -= 1 }
+        // Keep this reader's own object and the depth found, so the exit restores them even if the codec restores
+        // a copy or swaps in another reader.
+        let depth = depth
+        let entry = depth.value
+        guard entry < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
+        depth.value = entry + 1
+        defer { depth.value = entry }
         return try read(&self)
     }
 

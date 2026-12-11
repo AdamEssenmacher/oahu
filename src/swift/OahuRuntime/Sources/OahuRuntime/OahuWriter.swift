@@ -16,17 +16,30 @@ public enum OahuWriteError: Error, Equatable {
     case invalidRowKey
     /// A record or union value would be at nesting depth 65.
     case tooDeep
+    /// The codec put a writer from another `encode` call in place of its own, so its bytes are not this message's.
+    case foreignWriter
+}
+
+/// What the checks of one `encode` call rely on, apart from the bytes. A codec can save a copy of its writer and
+/// restore it, which brings back the copy's bytes. Every copy shares this object, so a restore keeps a caught
+/// refusal and cannot change the depth, and `encode` can tell its own writer from another call's by identity.
+private final class EncodeCall {
+    /// The first refusal, even one the codec caught.
+    var firstRefusal: OahuWriteError?
+    /// The number of record and union values entered and not yet left. Only `nested` changes it, by one each way
+    /// on the same object, so it is never below zero.
+    var depth = 0
 }
 
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
-    private var depth = 0
-    // A codec can catch a refusal after part of a composite value has been written.
-    private var failure: OahuWriteError?
+    private let call = EncodeCall()
 
-    /// Starts an empty message.
-    public init() {}
+    private var failure: OahuWriteError? { call.firstRefusal }
+
+    /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
+    init() {}
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned.
@@ -34,17 +47,22 @@ public struct OahuWriter {
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
         var writer = OahuWriter()
+        // Keep this call's own object, which a codec cannot replace, to read the refusal from and to recognise
+        // the writer it gets back.
+        let call = writer.call
         do throws(OahuWriteError) {
             try write(&writer)
         } catch {
-            throw writer.failure ?? error
+            throw call.firstRefusal ?? error
         }
-        if let failure = writer.failure { throw failure }
+        if let failure = call.firstRefusal { throw failure }
+        // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
+        guard writer.call === call else { throw .foreignWriter }
         return writer.bytes
     }
 
-    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
-        if failure == nil { failure = error }
+    private func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if call.firstRefusal == nil { call.firstRefusal = error }
         return error
     }
 
@@ -161,7 +179,16 @@ public struct OahuWriter {
         } catch {
             throw refuse(error)
         }
-        precondition(bytes.count > before, "A list item must occupy at least one byte.")
+        try checkItemWrote(after: before)
+    }
+
+    /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
+    /// process. It runs after the item's codec returns, so it adds no frame to a recursive codec's stack.
+    private func checkItemWrote(after before: Int) throws(OahuWriteError) {
+        guard bytes.count > before else {
+            if let failure { throw failure }
+            preconditionFailure("A list item must occupy at least one byte.")
+        }
     }
 
     /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
@@ -169,7 +196,7 @@ public struct OahuWriter {
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         try writeCount(items.count)
-        // The item check is written out here, not called, to keep a frame out of each level of recursion.
+        // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
         for item in items {
             let before = bytes.count
             do throws(OahuWriteError) {
@@ -177,7 +204,7 @@ public struct OahuWriter {
             } catch {
                 throw refuse(error)
             }
-            precondition(bytes.count > before, "A list item must occupy at least one byte.")
+            try checkItemWrote(after: before)
         }
     }
 
@@ -227,9 +254,11 @@ public struct OahuWriter {
     /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
     /// A value at depth 65 is refused before any of its bytes.
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
-        guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
-        depth += 1
-        defer { depth -= 1 }
+        // Leave the object entered, even if the codec swaps in another call's writer.
+        let call = call
+        guard call.depth < maxNestingDepth else { throw refuse(.tooDeep) }
+        call.depth += 1
+        defer { call.depth -= 1 }
         do throws(OahuWriteError) {
             try write(&self)
         } catch {
