@@ -313,10 +313,10 @@ public sealed partial class ContractModelTests
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
-        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract Base.IScreen uses the types Other.Query and Base.Query," },
         {
             "IOahuState<Other.Screen> Other { get; }", "OAHU022",
-            "Contract IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
+            "Contract Base.IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
             "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
             "rename the type or the interface."
         },
@@ -592,11 +592,11 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 (ContractRules.TypeNames, "Shown",
-                    "Contract IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
+                    "Contract Names.IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
                     "ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
                     "generated module: rename the type or the interface."),
                 (ContractRules.TypeNames, "Shown",
-                    "Contract IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
+                    "Contract Names.IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
                     "letter case and underscores. Native code names a type by its name alone: rename one."),
             ],
             problems.Select(problem => (problem.Rule, problem.Symbol.Name, problem.Message)));
