@@ -375,6 +375,221 @@ public sealed class ContractAnalyzerTests
             await LookupMessages(compilation));
     }
 
+    // A method that implements a marked interface method only for a type derived from the one that declares it, as
+    // B's Mount does for D : B, IHost, is read through the type of the receiver it is called on: a receiver typed as D or
+    // a class derived from it, the implicit this inside D, and a method group on such a receiver. A receiver typed as B
+    // is not read, as B implements nothing marked. A receiver of a type parameter constrained to IHost calls IHost's
+    // marked method itself. A call on a class that overrides a virtual method and declares IHost binds to the override.
+    [Fact]
+    public async Task A_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class B { public T Mount<T>(T viewModel) where T : class => viewModel; }
+            public class D : B, IHost
+            {
+                public void Inside(Screen screen)
+                {
+                    _ = Mount(screen);
+                    _ = this.Mount(screen);
+                }
+            }
+            public sealed class E : D { }
+            public class VirtualBase { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Overriding : VirtualBase, IHost { public override T Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test<T>(D d, B b, E e, T t, Overriding overriding, Screen screen, IScreen contract) where T : IHost
+                {
+                    _ = d.Mount(screen);
+                    _ = d.Mount(contract);
+                    _ = d.Mount<Screen>(screen);
+                    _ = b.Mount(screen);
+                    B viaBase = new D();
+                    _ = viaBase.Mount(screen);
+                    _ = e.Mount(screen);
+                    _ = t.Mount(screen);
+                    Func<Screen, Screen> group = d.Mount;
+                    Func<Screen, Screen> baseGroup = b.Mount;
+                    _ = overriding.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = this.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = d.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = e.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = t.Mount(screen); IHost.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> group = d.Mount; B.Mount infers the class 'Screen'",
+                "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // Of the calls C# makes for the code, a collection initializer's Add, a query clause's method and an interpolated
+    // string handler's AppendFormatted are read, and reported where C# makes them. The calls of a collection expression,
+    // foreach, await and a deconstruction are not.
+    [Fact]
+    public async Task Calls_csharp_makes_for_an_initializer_a_query_or_a_handler_are_read()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using System.Threading.Tasks;
+            using AdamE.Oahu.Hosting;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class HostScreens : IEnumerable
+            {
+                public void Add<[OahuContractLookup] T>(T viewModel) where T : class { }
+                public IEnumerator GetEnumerator() => throw new NotImplementedException();
+            }
+            public sealed class Source
+            {
+                public Source Select<[OahuContractLookup] T>(Func<int, T> selector) where T : class => this;
+            }
+            public static class Patterns
+            {
+                public static IEnumerator<int> GetEnumerator<[OahuContractLookup] T>(this T viewModel) where T : class => throw new NotImplementedException();
+                public static Awaiter GetAwaiter<[OahuContractLookup] T>(this T viewModel) where T : class => default;
+                public static void Deconstruct<[OahuContractLookup] T>(this T viewModel, out int first, out int second) where T : class { first = 0; second = 0; }
+            }
+            public struct Awaiter : INotifyCompletion
+            {
+                public bool IsCompleted => true;
+                public void GetResult() { }
+                public void OnCompleted(Action continuation) { }
+            }
+            [InterpolatedStringHandler]
+            public ref struct Handler
+            {
+                public Handler(int literalLength, int formattedCount) { }
+                public void AppendLiteral(string literal) { }
+                public void AppendFormatted<[OahuContractLookup] T>(T value) { }
+            }
+            public static class Host
+            {
+                public static void Log(Handler handler) { }
+                public static async Task Test(Screen screen, IScreen contract, Source source)
+                {
+                    _ = new HostScreens { screen, contract, Make() };
+                    _ = from i in source select new Screen();
+                    _ = from i in source select contract;
+                    HostScreens expression = [screen];
+                    foreach (var item in screen) { }
+                    await screen;
+                    var (first, second) = screen;
+                    Log($"{screen}");
+                    Log($"{contract}");
+                }
+                private static Screen Make() => new();
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
+                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
+                "_ = from i in source select new Screen(); Source.Select infers the class 'Screen'",
+                "Log($\"{screen}\"); Handler.AppendFormatted infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // In a C# 14 extension block, a marker is read on the extension method's own type parameter, in the instance form,
+    // the static form and a method group of either, and the method is named by the static class that declares the block,
+    // as a classic extension method is. A marker on the block's type parameter is not read, in any form, though the
+    // static form's method takes the block's type parameters first. The same holds for a block the project declares and
+    // one in a referenced library.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task An_extension_blocks_marker_is_read_on_its_methods_own_type_parameter(Referenced? how)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var declarations = """
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public class Other { }
+            public static class Helpers
+            {
+                extension<[OahuContractLookup] T>(T model) where T : class
+                {
+                    public void Ping() { }
+                    public void Plain<U>(U value) { }
+                    public void Show<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                extension<T>(T model)
+                {
+                    public void Present<[OahuContractLookup] U>(U value) where U : class { }
+                }
+                public static void Classic<[OahuContractLookup] T>(this T model) where T : class { }
+            }
+            """;
+        var calls = """
+            using System;
+            public static class Host
+            {
+                public static void Test(Screen screen, Other other)
+                {
+                    screen.Ping();
+                    Helpers.Ping(screen);
+                    Action ping = screen.Ping;
+                    Action<Screen> staticPing = Helpers.Ping;
+                    screen.Plain(other);
+                    Helpers.Plain(screen, other);
+                    screen.Show(other);
+                    Helpers.Show(screen, other);
+                    Action<Other> show = screen.Show;
+                    Action<Screen, Other> staticShow = Helpers.Show;
+                    Helpers.Show<Screen, Other>(screen, other);
+                    screen.Present(other);
+                    Helpers.Present(screen, other);
+                    Action<Other> present = screen.Present;
+                    screen.Classic();
+                    Helpers.Classic(screen);
+                }
+            }
+            """;
+        CSharpCompilation host;
+        if (how is not { } referenced)
+        {
+            host = Compile("Host", [
+                CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken),
+                CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)]);
+        }
+        else
+        {
+            var library = Compile("Helpers", [CSharpSyntaxTree.ParseText(declarations, path: "Helpers.cs", cancellationToken: cancellationToken)]);
+            Assert.DoesNotContain(library.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+            host = Compile("Host", [CSharpSyntaxTree.ParseText(calls, path: "Host.cs", cancellationToken: cancellationToken)])
+                .AddReferences(Refer(library, referenced));
+        }
+
+        Assert.Equal(
+            [
+                "screen.Show(other); Helpers.Show infers the class 'Other'",
+                "Helpers.Show(screen, other); Helpers.Show infers the class 'Other'",
+                "Action<Other> show = screen.Show; Helpers.Show infers the class 'Other'",
+                "Action<Screen, Other> staticShow = Helpers.Show; Helpers.Show infers the class 'Other'",
+                "screen.Present(other); Helpers.Present infers the class 'Other'",
+                "Helpers.Present(screen, other); Helpers.Present infers the class 'Other'",
+                "Action<Other> present = screen.Present; Helpers.Present infers the class 'Other'",
+                "screen.Classic(); Helpers.Classic infers the class 'Screen'",
+                "Helpers.Classic(screen); Helpers.Classic infers the class 'Screen'",
+            ],
+            await LookupMessages(host));
+    }
+
     [Fact]
     public async Task Exporter_method_groups_warn_at_the_inferred_factory_reference()
     {
@@ -843,6 +1058,34 @@ public sealed class ContractAnalyzerTests
         Assert.StartsWith("Widget.Ratio, in Library: float is not", diagnostics[0].GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Equal(["OAHU019 Contracts.cs Linked"], Described(await InDocument(analyzed, contracts)));
         Assert.Empty(await InDocument(analyzed, shared));
+    }
+
+    // The assembly a problem at a use names is quoted as OAHU035 quotes one, so that a name with the message's marks
+    // reads as one name.
+    [Fact]
+    public async Task The_assembly_a_problem_at_a_use_names_is_quoted_where_it_has_the_message_s_marks()
+    {
+        var library = Compile("Library, Widget.Scale", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        var contracts = CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Widget> Widget { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [contracts]).AddReferences(library.ToMetadataReference()).WithAnalyzers([new ContractAnalyzer()]);
+
+        var diagnostics = await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["OAHU019 Contracts.cs Widget"], Described(diagnostics));
+        Assert.Equal(
+            "Widget.Ratio, in \"Library, Widget.Scale\": float is not a type a contract value may have. A value is a bool, an " +
+            "int, a long, a double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an " +
+            "OahuList<T> of values, or a nullable value of one of them.",
+            diagnostics[0].GetMessage(CultureInfo.InvariantCulture));
     }
 
     // Two problems of a referenced record at one use are two diagnostics, each saying which field breaks the rule.

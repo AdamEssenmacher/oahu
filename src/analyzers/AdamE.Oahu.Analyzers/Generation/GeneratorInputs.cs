@@ -70,8 +70,13 @@ internal static class GeneratorInputs
         return files;
     }
 
+    // A Compile item of the project, with the package's marker of either value: one the compiler and every generator
+    // read. The marker's value says only whether the file is the project's own, where a diagnostic may be placed.
+    internal static bool IsCompileItem(SyntaxTree tree, AnalyzerConfigOptionsProvider options) =>
+        options.GetOptions(tree).TryGetValue(ProjectSource, out _);
+
     internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
-        options.GetOptions(tree).TryGetValue(ProjectSource, out _) || inputs.Contains(FileId(compilation, tree));
+        IsCompileItem(tree, options) || inputs.Contains(FileId(compilation, tree));
 
     internal static string Read(INamedTypeSymbol exporter) =>
         exporter.GetMembers(Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
