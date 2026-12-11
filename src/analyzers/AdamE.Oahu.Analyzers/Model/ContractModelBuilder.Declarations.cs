@@ -434,6 +434,21 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        // No constructor of a record, a union or a case takes a variable argument list, whether or not anything calls it.
+        // Generated code builds a value through its constructors, a case's can pass __arglist on to its union's from its
+        // parameter list or from a constructor of its own, and not every .NET runtime can make that call. Of a record the
+        // compilation does not declare, the ones a compiled assembly shows. One so refused is unknown to the checks
+        // below: it still counts as taking the fields, so the record is not also said to have no constructor, and its
+        // priority is not read.
+        foreach (var constructor in record.InstanceConstructors.Where(constructor =>
+            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, constructor,
+                $"{record.Name} has the constructor {constructor.ToDisplayString()}, which takes a variable argument list. " +
+                "No constructor of a contract record takes __arglist: generated code builds the record through its " +
+                "constructors, and not every .NET runtime can call one that does.");
+        }
+
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
             MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
@@ -444,7 +459,7 @@ internal sealed partial class ContractModelBuilder
                     $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
         }
 
-        CheckPriorities(record, union, constructor => MatchesFieldParameters(constructor, positional));
+        CheckPriorities(record, union, constructor => !constructor.IsVararg && MatchesFieldParameters(constructor, positional));
 
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
@@ -530,7 +545,7 @@ internal sealed partial class ContractModelBuilder
 
         var intended = takers.OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None)).First();
         var top = ContractValues.Priority(intended);
-        foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
+        foreach (var other in callable.Where(constructor => !constructor.IsVararg && ContractValues.Priority(constructor) > top &&
             !SymbolEqualityComparer.Default.Equals(constructor, intended)))
         {
             var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other).ToString(CultureInfo.InvariantCulture)})]";
@@ -691,7 +706,9 @@ internal sealed partial class ContractModelBuilder
             {
                 foreach (var (argument, to) in passed)
                 {
-                    if (to is "")
+                    // An __arglist goes to a constructor of the union that takes one, which is reported on that constructor.
+                    if (to is "" || argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
+                        literal.IsKind(SyntaxKind.ArgListExpression))
                         continue;
                     if (to is null || !names.Contains(to))
                         extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";

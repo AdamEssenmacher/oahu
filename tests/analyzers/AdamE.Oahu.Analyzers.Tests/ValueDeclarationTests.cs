@@ -711,15 +711,116 @@ public sealed class ValueDeclarationTests
             public interface IScreen { IOahuState<Referenced.Item> Item { get; } }
             """, values);
 
+        // The overload is refused for its __arglist, and its [AllowNull] is not the field's.
+        Assert.Equal(primaryAllowsNull ? ["OAHU028 Item", "OAHU038 Item"] : ["OAHU028 Item"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("Item(string, __arglist), which takes a variable argument list", StringComparison.Ordinal));
         if (primaryAllowsNull)
         {
-            var diagnostic = Assert.Single(diagnostics);
-            Assert.Equal("OAHU038 Item", Described(diagnostic));
-            Assert.Contains("Parameter Item.Name accepts null", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+                .Contains("Parameter Item.Name accepts null", StringComparison.Ordinal));
         }
-        else
+    }
+
+    // No constructor of a record, a union or a case takes a variable argument list, called or not. A case can pass one to
+    // its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
+    // generated code reaches the call by building the case. Each is one problem, on the constructor: not also an extra
+    // argument of the case, a priority above the constructor that takes the fields, or a missing constructor.
+    [Theory]
+    [InlineData("public abstract record Choice() { protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice() { protected Choice(int code, __arglist) : this() { } " +
+        "public sealed record One : Choice { public One() : base(42, __arglist()) { } } }", "Choice")]
+    [InlineData("public abstract record Choice() { protected Choice(int code, __arglist) : this() { } " +
+        "public sealed record One : Choice { public One() : this(1) { } private One(int n) : base(n, __arglist()) { } } }", "Choice")]
+    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(); }", "Choice")]
+    [InlineData("public abstract record Choice() { private Choice(__arglist) : this() { } public sealed record One() : Choice(); }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string Name, __arglist) : this(Name) { } " +
+        "public sealed record One(string Name) : Choice(Name, __arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice { public sealed record One(int N) : Choice { public One(int N, __arglist) : this(N) { } } }", "One")]
+    [InlineData("public abstract record Choice(__arglist) { public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public sealed record Choice(string Name, __arglist);", "Choice")]
+    [InlineData("public sealed record Choice(__arglist) { public Choice() : this(__arglist()) { } }", "Choice")]
+    [InlineData("public sealed partial record Choice(string Name, __arglist); public sealed partial record Choice " +
+        "{ [OverloadResolutionPriority(1)] public Choice(string Name) : this(\"different\", __arglist()) { } }", "Choice")]
+    [InlineData("public sealed record Choice(string Name, int N) { [OverloadResolutionPriority(1)] " +
+        "public Choice(string Name, int N, __arglist) : this(Name, N) { } }", "Choice")]
+    [InlineData("public sealed record Choice(int N) { public Choice(string text, __arglist) : this(0) { } }", "Choice")]
+    [InlineData("public sealed record Choice(int N) { private Choice(string text, __arglist) : this(0) { } }", "Choice")]
+    public async Task A_constructor_with_a_variable_argument_list_is_refused(string declaration, string on)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            {{declaration}}
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal($"OAHU028 {on}", Described(diagnostic));
+        Assert.Contains("which takes a variable argument list. No constructor of a contract record takes __arglist",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
+    // A referenced record shows its public and protected constructors, so one of those that takes __arglist is refused
+    // there too, once. A private one is not shown: the record is read as if it had none.
+    [Theory]
+    [MemberData(nameof(ReferencedVarargConstructors))]
+    public async Task A_vararg_constructor_a_referenced_record_shows_is_refused(Referenced how, string declaration, bool shown)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            {{declaration}}
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); }
+            """, values);
+
+        if (!shown)
         {
             Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Value", Described(diagnostic));
+        Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    public static TheoryData<Referenced, string, bool> ReferencedVarargConstructors
+    {
+        get
+        {
+            var rows = new TheoryData<Referenced, string, bool>();
+            foreach (var how in new[] { Referenced.AsProject, Referenced.AsAssembly, Referenced.AsReferenceAssembly })
+            {
+                rows.Add(how, "public abstract record Choice() { protected Choice(int n, __arglist) : this() { } " +
+                    "public sealed record One() : Choice(0, __arglist()); }", true);
+                rows.Add(how, "public abstract record Choice { public sealed record One(int N) : Choice { public One(int N, __arglist) : this(N) { } } }", true);
+                rows.Add(how, "public sealed record Choice(string Name, __arglist);", true);
+                rows.Add(how, "public sealed record Choice(__arglist);", true);
+                rows.Add(how, "public sealed record Choice(int N) { public Choice(string text, __arglist) : this(0) { } }", true);
+                rows.Add(how, "public sealed record Choice(int N) { private Choice(string text, __arglist) : this(0) { } }", false);
+            }
+
+            return rows;
         }
     }
 
