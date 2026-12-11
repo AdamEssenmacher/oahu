@@ -240,4 +240,40 @@ internal static partial class ContractChecks
             yield return new RowField(field.Name, each.All(own => IsKey(own!)));
         }
     }
+
+    /// <summary>A rule a contract model's names break, and where.</summary>
+    /// <param name="Place">
+    /// <see cref="ShapePlace.None"/> for the types' names, whose indexes are in <see cref="ContractModel.Types"/>; or the
+    /// union, by its index there, for its cases' names, whose indexes are in its cases.
+    /// </param>
+    /// <param name="Finding">The rule.</param>
+    internal sealed record ModelNameFinding(ShapePlace Place, NameFinding Finding);
+
+    /// <summary>
+    /// Every rule of its names a contract model breaks: each union's cases' names, in the types' order, and then the
+    /// types' names, as the C# builder reports them.
+    /// </summary>
+    /// <remarks>
+    /// A model keeps a union's fields as each case's, and not the union's own, so a case with the name of a field of its
+    /// union, which the builder reports, is not found here: which fields are the union's is not known, and a field
+    /// every case has need not be one. A contract the builder refuses for it has no signature, so a model read from one
+    /// does not have it.
+    /// </remarks>
+    internal static ImmutableArray<ModelNameFinding> CheckNames(ContractModel model)
+    {
+        var findings = ImmutableArray.CreateBuilder<ModelNameFinding>();
+        for (var index = 0; index < model.Types.Length; index++)
+        {
+            var type = model.Types[index];
+            if (type.Kind == NamedKind.Union)
+            {
+                findings.AddRange(CaseNames(type.Name, [], [.. type.Cases.Select(@case => @case.Name)])
+                    .Select(finding => new ModelNameFinding(new ShapePlace(Type: index), finding)));
+            }
+        }
+
+        findings.AddRange(TypeNames(model.NativeName, [.. model.Types.Select(type => type.Name)])
+            .Select(finding => new ModelNameFinding(ShapePlace.None, finding)));
+        return findings.ToImmutable();
+    }
 }
