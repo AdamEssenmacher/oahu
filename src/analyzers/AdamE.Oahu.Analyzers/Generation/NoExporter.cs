@@ -58,7 +58,6 @@ internal static class NoExporter
         Compilation compilation, CancellationToken cancellation)
     {
         // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
-        // They are shown together, as the analyzer shows them, so that two placed at one use read apart.
         var quoted = ImmutableArray.CreateBuilder<string>();
         // Only the problems quoted are placed.
         foreach (var (problem, shown) in problems.Zip(ModelProblem.ShownAll(problems, contract, compilation, cancellation), (problem, shown) => (problem, shown)).Take(Quoted))

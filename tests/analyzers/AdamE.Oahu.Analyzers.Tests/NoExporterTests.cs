@@ -1045,14 +1045,14 @@ public sealed class NoExporterTests
         Assert.All(reported, diagnostic => Assert.Single(quoted, each => Quotes(each, diagnostic)));
     }
 
-    // A source record Shared holds the Lib.R of the first of two signed versions of Lib, whose float X is a problem
-    // placed on Shared.First. Two contracts use Shared, and one also the second version's Lib.R: that contract labels
-    // the first's X with its identity, and the other by its assembly's name. The problem is reported once at Shared.First,
-    // with the identity, whichever contract is read first.
+    // A source record Holder holds the Lib.R of the first of two signed versions of Lib, whose float X is a problem
+    // placed on Holder.First. Two contracts use Holder, and only one also the second version's Lib.R. The compilation
+    // references both versions, so each contract names the first by its identity, and the problem is reported once, at
+    // Holder.First, with the identity, whichever contract is read first.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task One_problem_two_contracts_label_differently_is_reported_once_with_the_longer_label(bool onlySharedFirst)
+    public async Task One_problem_two_contracts_reach_is_reported_once_with_its_identity(bool onlySharedFirst)
     {
         var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
             ValueGraphTests.SigningKey);

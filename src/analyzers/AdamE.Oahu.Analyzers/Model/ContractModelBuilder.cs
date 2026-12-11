@@ -76,14 +76,14 @@ internal sealed record ModelProblem(
         ShownAll([this], contract, compilation, CancellationToken.None).First();
 
     /// <summary>
-    /// What the contract's compilation shows of each of the contract's problems that are shown together: where each is
+    /// What the contract's compilation shows of each of the contract's problems: where each is
     /// placed, as <see cref="Place"/> says, and its message. A problem placed on a use of what breaks the rule says first
     /// what that is and where it is declared, as in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are
     /// told apart, and each is found where it is fixed. The assembly is labelled as <see cref="AssemblyLabels.Of"/> says,
     /// from the compilation alone. Everything that shows problems shows them here, so that the analyzer's diagnostics and
     /// the generator's error quote them alike.
     /// </summary>
-    /// <param name="problems">The contract's problems shown together, in their order.</param>
+    /// <param name="problems">The contract's problems, in their order.</param>
     /// <param name="contract">The contract the problems were read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
     /// <param name="cancellation">Stops the work.</param>

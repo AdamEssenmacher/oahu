@@ -297,13 +297,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var exporterSignature = new ExporterSignature(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
-
-        // Each problem at a location once, by what breaks the rule and its own message, whatever its labels say: two
-        // contracts can label one problem's prefix differently, as each labels among its own problems. The one with the
-        // longer text, then the ordinal greater, is kept, which needs no order of the contracts: every contract is read
-        // before any diagnostic is reported.
-        var byProblem = new Dictionary<ISymbol, Dictionary<(string Rule, Location Location, string Message), (List<Diagnostic> In, int At, string Shown)>>(
-            SymbolEqualityComparer.Default);
         var contracts = values.Contracts(cancellationToken).ToArray();
 
         var discovered = contracts.Length == 0 ? null : ContractDiscovery.Read(compilation, options, cancellationToken);
@@ -317,7 +310,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
             // bind here, where every generator's output is, is left to the compiler's error at that base. Fixing the
             // base either gives the union its case, or brings this problem back without the nested type to rest on.
-            // The problems are shown together, so that two placed at one use read apart.
+            // Each is shown as ShownAll says, as the generator's error quotes it.
             var reportedProblems = problems.Where(problem => problem.Unbound.IsEmpty).ToArray();
             var shownProblems = ModelProblem.ShownAll(reportedProblems, contract, compilation, cancellationToken).ToArray();
             for (var i = 0; i < reportedProblems.Length; i++)
@@ -404,25 +397,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (!reported.Add((problem.Rule, location, message)))
                 return;
 
-            if (!byProblem.TryGetValue(problem.Symbol, out var ofSymbol))
-                byProblem.Add(problem.Symbol, ofSymbol = []);
-            var key = (problem.Rule, location, problem.Message);
-            if (ofSymbol.TryGetValue(key, out var kept))
-            {
-                if (message.Length > kept.Shown.Length ||
-                    (message.Length == kept.Shown.Length && string.CompareOrdinal(message, kept.Shown) > 0))
-                {
-                    kept.In[kept.At] = Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message);
-                    ofSymbol[key] = (kept.In, kept.At, message);
-                }
-
-                return;
-            }
-
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
             diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message));
-            ofSymbol.Add(key, (diagnostics, diagnostics.Count - 1, message));
         }
     }
 
