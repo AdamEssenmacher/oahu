@@ -226,8 +226,7 @@ public final class OahuConnection: NSObject, OahuSink {
             // Every message taken counts, a replay or one whose stream has ended included.
             taken += 1
             if taken > maxAppliesPerDelivery {
-                let stream = slot.registration.stream
-                return fault("Stream \(stream) exceeded the limit of 1,000,000 messages applied in one delivery.")
+                return fault(applyLimitMessage(stream: slot.registration.stream))
             }
             pending[head] = nil
             head += 1
@@ -278,6 +277,22 @@ public final class OahuConnection: NSObject, OahuSink {
 
 /// The managed loop's limit on observer deliveries in one turn, applied to the messages of one outermost sink call.
 let maxAppliesPerDelivery = 1_000_000
+
+/// The fault for a delivery that would apply more than `limit` messages, in the text Kotlin's connection reports.
+func applyLimitMessage(stream: Int32, limit: Int = maxAppliesPerDelivery) -> String {
+    "Stream \(stream) exceeded the limit of \(groupedThousands(limit)) messages applied in one delivery."
+}
+
+/// Writes a count with a comma between each group of three digits, as 1,000,000, whatever the device's locale.
+func groupedThousands(_ count: Int) -> String {
+    let digits = String(count.magnitude)
+    var grouped = ""
+    for (index, digit) in digits.enumerated() {
+        if index > 0, (digits.count - index) % 3 == 0 { grouped.append(",") }
+        grouped.append(digit)
+    }
+    return count < 0 ? "-" + grouped : grouped
+}
 
 // The fewest taken slots worth dropping while a drain runs.
 private let minCompaction = 1_024

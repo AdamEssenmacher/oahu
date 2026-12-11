@@ -101,6 +101,18 @@ struct ApplyLimitTests {
         #expect(connection.queueStorageCount == 0)
     }
 
+    @Test func theLimitFaultReadsAsKotlinsForTheCurrentLimit() {
+        let kotlin = "Stream 3 exceeded the limit of 1,000,000 messages applied in one delivery."
+        #expect(maxAppliesPerDelivery == 1_000_000)
+        #expect(applyLimitMessage(stream: 3) == kotlin)
+    }
+
+    @Test(arguments: [(1, "1"), (999, "999"), (1_000, "1,000"), (2_500, "2,500"), (12_345_678, "12,345,678")])
+    func theLimitFaultTakesItsNumberFromTheLimit(_ limit: Int, _ written: String) {
+        #expect(applyLimitMessage(stream: 7, limit: limit)
+            == "Stream 7 exceeded the limit of \(written) messages applied in one delivery.")
+    }
+
     @Test func aLargeNestedBurstBelowTheLimitAppliesInArrivalOrder() {
         var seen: [Int32] = []
         for stream: Int32 in [5, 6] { openInts(stream) { seen.append($0) } }
