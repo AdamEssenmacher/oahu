@@ -600,6 +600,22 @@ struct EventsTests {
         #expect(await events.next(&iterator, count: 2) == [1, 2])
     }
 
+    /// While the port detaches the stream, messages are ignored, so nothing more is published; a collector started
+    /// then reads what was held and ends with the stream.
+    @Test func aCollectorStartedWhileTheStreamIsDetachedReadsWhatWasHeldAndEnds() async {
+        let events = connection.openIntEvents(1)
+        send(1)
+        let carried = Carried<OahuEvents<Int32>.Iterator?>(nil)
+        port.onUnsubscribe = { [port] stream in
+            carried.value = events.makeAsyncIterator()
+            port.sendInt(stream, 2)
+        }
+        connection.unsubscribe(1)
+        var iterator = carried.value!
+        #expect(await events.next(&iterator, count: 3) == [1])
+        #expect(log.faults.isEmpty)
+    }
+
     #if compiler(>=6.2)
     @Test func oneIteratorUsedByTwoTasksAtOnceTraps() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {

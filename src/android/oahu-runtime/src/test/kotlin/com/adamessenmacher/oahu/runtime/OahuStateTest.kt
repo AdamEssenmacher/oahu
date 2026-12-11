@@ -28,18 +28,37 @@ class OahuStateTest {
     }
 
     @Test
-    fun missingReplayRefusesTheScreenAndReleasesEarlierStreams() {
-        connection.subscribe(0, { Unit }) {}
-        val cleanup = IllegalStateException("Teardown failed")
-        port.onEnd = { if (it == 0) throw cleanup }
-        val failure = assertThrows(IllegalStateException::class.java) {
-            connection.subscribeState(1, OahuReader::readInt)
+    fun missingStateReplayIsAFaultAndCallsThePortNoMore() {
+        assertMissingReplayFaults { connection.subscribeState(1, OahuReader::readInt) }
+    }
+
+    @Test
+    fun missingEditableReplayIsAFaultAndCallsThePortNoMore() {
+        assertMissingReplayFaults {
+            connection.subscribeEditable(1, 5, OahuReader::readInt, OahuWriter::writeInt)
         }
-        assertTrue(failure.message!!.contains("Stream 1"))
-        assertSame(cleanup, failure.suppressed.single())
-        assertEquals(listOf(0, 1), port.ended)
-        assertTrue(port.active.isEmpty())
+    }
+
+    private fun assertMissingReplayFaults(open: () -> Unit) {
+        var earlier = 0
+        connection.subscribe(0, { Unit }) { earlier++ }
+        var closedWhenReported = false
+        port.onFault = { closedWhenReported = connection.isClosed }
+
+        // A host ends the process inside the report. This test port returns, so the open has no value to return.
+        val failure = assertThrows(IllegalStateException::class.java) { open() }
+
+        val report = "Stream 1 received no current value during subscribe."
+        assertEquals(listOf(report), port.faults)
+        assertEquals(report, failure.message)
+        assertTrue(closedWhenReported)
         assertTrue(connection.isClosed)
+        port.send(0)
+        port.send(1) { it.writeInt(10) }
+        connection.close()
+        assertEquals(0, earlier)
+        assertTrue(port.ended.isEmpty())
+        assertEquals(listOf(report), port.faults)
     }
 
     @Test

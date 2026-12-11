@@ -12,6 +12,7 @@
         <PackageReference Include="xunit.v3" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj" />
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
     </ItemGroup>
 
     <ItemGroup>

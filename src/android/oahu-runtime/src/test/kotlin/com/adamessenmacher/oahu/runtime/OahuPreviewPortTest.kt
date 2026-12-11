@@ -39,6 +39,24 @@ class OahuPreviewPortTest {
     }
 
     @Test
+    fun subscribingToAnUnseededStateOrListIsAPreviewFault() {
+        for (open in listOf<(OahuConnection) -> Unit>(
+            { it.subscribeState(3, OahuReader::readInt) },
+            { it.subscribeKeyedList(3, { row -> row }, OahuReader::readString) },
+        )) {
+            val port = OahuPreviewPort()
+            val screen = OahuConnection(port)
+            val failure = assertThrows(IllegalStateException::class.java) { open(screen) }
+            assertEquals("Stream 3 received no current value during subscribe.", port.reportedFault)
+            assertEquals(port.reportedFault, failure.message)
+            assertTrue(screen.isClosed)
+            val later = assertThrows(IllegalStateException::class.java) { port.setState(3) { it.writeInt(1) } }
+            assertEquals(port.reportedFault, later.message)
+            screen.close()
+        }
+    }
+
+    @Test
     fun unobservedEventsSkipTheirWriterAndLetTheMethodFinish() {
         val port = OahuPreviewPort()
         port.setState(0) { it.writeInt(0) }
