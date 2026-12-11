@@ -3,7 +3,8 @@ import Foundation
 /// One screen's connection to its port: the sink that receives every stream, and the calls the model makes.
 ///
 /// Create it on the main thread and use it there. The host owns the port until the screen closes; the connection
-/// holds it weakly, because the managed exporter owns the sink. Each message is decoded whole, with its end checked,
+/// holds it weakly, because the managed exporter owns the sink. A preview port has no host, so the connection holds
+/// it strongly until the screen closes, and the preview port holds the connection weakly. Each message is decoded whole, with its end checked,
 /// before it is applied. A message that arrives while another is being applied is decoded at once and applied after
 /// that one returns, in arrival order.
 ///
@@ -21,19 +22,31 @@ public final class OahuConnection: NSObject, OahuSink {
     private var pending: [Slot?] = []
     private var head = 0
     private var applying = false
-    // Whether a sink call is running, and how many messages the outermost one has taken from the queue.
+    // Whether a delivery is running, and how many messages its outermost call has applied. A sink call and a held
+    // value's apply each start one, or join the one in progress.
     private var delivering = false
     private var taken = 0
     private var closed = false
+    // A preview has no host to own its port, so the connection keeps it until close. The port holds this connection
+    // weakly, so the model alone keeps both.
+    private var previewPort: OahuPreviewPort?
 
     /// Connects to the port, which receives this connection as the screen's sink.
     public convenience init(port: OahuPort) {
         self.init(port: port, stop: { message in fatalError(message) })
     }
 
+    /// Connects to a preview port, which receives this connection as the screen's sink. The connection keeps the
+    /// port alive until the screen closes. A fault is reported to the port, which keeps it, and then stops the process
+    /// with `fatalError`.
+    public convenience init(previewPort: OahuPreviewPort) {
+        self.init(port: previewPort, stop: previewPort.stop)
+    }
+
     /// `stop` runs after a fault has been reported. A test passes one that returns; the connection stays faulted.
     init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
         faultLine = FaultLine(port: port, stop: stop)
+        previewPort = port as? OahuPreviewPort
         super.init()
         port.connect(self)
     }
@@ -133,6 +146,8 @@ public final class OahuConnection: NSObject, OahuSink {
         for registration in ending { remove(registration) }
         // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
         clearPending()
+        // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
+        previewPort = nil
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.
@@ -151,13 +166,8 @@ public final class OahuConnection: NSObject, OahuSink {
 
     private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
         guard !isClosed, faultLine.port != nil else { return }
-        // The limit on applied messages counts per outermost sink call, as the managed loop counts per turn.
-        let outermost = !delivering
-        if outermost {
-            delivering = true
-            taken = 0
-        }
-        defer { if outermost { delivering = false } }
+        let started = beginDelivery()
+        defer { endDelivery(started) }
         guard let message else {
             fault(length < 0
                 ? "Stream \(stream) arrived with a negative length, \(length)."
@@ -210,6 +220,55 @@ public final class OahuConnection: NSObject, OahuSink {
         return true
     }
 
+    /// Runs `apply` for `stream` as the connection runs a message's apply, for a value a typed opener holds until the
+    /// model registers. A message that arrives while it runs is decoded at once and applied after it returns, in
+    /// arrival order. Called during another apply, it runs at once, inside that one, ahead of the messages queued
+    /// behind it, which arrived later.
+    ///
+    /// It does nothing once the stream has begun to end, as an apply waiting in the queue is then skipped: during its
+    /// unsubscribe, after it, and once the screen has closed or the connection has faulted. The stream's handler may
+    /// not have been finished yet, as while the port detaches it. A stream number names one opening here, because a
+    /// stream cannot be opened again until its handler has been finished.
+    ///
+    /// The held value's apply is a delivery, as a sink call is: called outside one it starts a delivery, and it counts
+    /// as one message toward the limit on messages one delivery applies.
+    func runAsApply(_ stream: Int32, _ apply: StreamApply) {
+        guard !isClosed, registrations[stream]?.isLive == true else { return }
+        let started = beginDelivery()
+        defer { endDelivery(started) }
+        guard countApply(of: stream) else { return }
+        guard !applying else { return apply() }
+        applying = true
+        apply()
+        applying = false
+        applyPending()
+    }
+
+    /// Starts a delivery, unless one is in progress, which this call then joins. The limit on applied messages counts
+    /// per outermost delivery, as the managed loop counts per turn, so only a call that starts one resets the count.
+    /// Every entry point that can apply messages, a sink call or a held value's apply, begins with it. Returns whether
+    /// this call started the delivery, to pass to ``endDelivery(_:)``.
+    private func beginDelivery() -> Bool {
+        guard !delivering else { return false }
+        delivering = true
+        taken = 0
+        return true
+    }
+
+    private func endDelivery(_ started: Bool) {
+        if started { delivering = false }
+    }
+
+    /// Counts one applied message of `stream` toward the delivery's limit. Past the limit, it faults, naming the
+    /// stream, and returns false. Bounds feedback, such as a handler that reopens its stream on every replay, as a
+    /// delivery turn does.
+    private func countApply(of stream: Int32) -> Bool {
+        taken += 1
+        guard taken > maxAppliesPerDelivery else { return true }
+        fault(applyLimitMessage(stream: stream))
+        return false
+    }
+
     /// Applies from the front of the queue until it is empty or its front is still being decoded further down the
     /// stack; the delivery decoding that message applies the queue when its decode returns.
     private func applyPending() {
@@ -222,12 +281,8 @@ public final class OahuConnection: NSObject, OahuSink {
             guard !faultLine.isFaulted else { return clearPending() }
             // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
             guard slot.apply != nil || slot.isAbandoned else { return }
-            // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
             // Every message taken counts, a replay or one whose stream has ended included.
-            taken += 1
-            if taken > maxAppliesPerDelivery {
-                return fault(applyLimitMessage(stream: slot.registration.stream))
-            }
+            guard countApply(of: slot.registration.stream) else { return }
             pending[head] = nil
             head += 1
             // Taken slots hold nothing, so dropping them here runs no deinitializer.
@@ -267,8 +322,20 @@ public final class OahuConnection: NSObject, OahuSink {
         order.removeAll { $0 == registration.stream }
     }
 
-    private func fault(_ message: String) {
-        faultLine.raise(message)
+    /// Raises a fault its preview port found, as the connection raises its own: latched, reported to the port, then
+    /// stopped, once.
+    func raisePreviewFault(_ message: String) {
+        fault(message)
+    }
+
+    /// Stops this connection because its preview port refused it, which the port has recorded itself: latched and
+    /// stopped once, as for any fault, but not reported, so the port's own screen is not taken to have faulted.
+    func stopRefusedByPreviewPort(_ message: String) {
+        fault(message, reportingToPort: false)
+    }
+
+    private func fault(_ message: String, reportingToPort: Bool = true) {
+        faultLine.raise(message, reportingToPort: reportingToPort)
         // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
         // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
         clearPending()
@@ -391,14 +458,14 @@ private final class FaultLine: @unchecked Sendable {
     func markClosed() { lock.withLock { closed = true } }
 
     /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing.
-    func raise(_ message: String) {
+    func raise(_ message: String, reportingToPort: Bool = true) {
         let (first, port) = lock.withLock { () -> (Bool, OahuPort?) in
             defer { faulted = true }
             return (!faulted, port_)
         }
         guard first else { return }
         // Outside the lock: the port may call the sink back, and the host normally ends the process here.
-        port?.reportFault(message)
+        if reportingToPort { port?.reportFault(message) }
         stop(message)
     }
 

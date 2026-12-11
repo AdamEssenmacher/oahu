@@ -122,6 +122,8 @@ public sealed class EveryModelTests
         // Nor does it break a rule of its shape, read either way.
         Assert.Empty(ContractChecks.CheckShape(model));
         Assert.Empty(ContractChecks.CheckShape(read!));
+        Assert.Empty(ContractChecks.CheckNames(model));
+        Assert.Empty(ContractChecks.CheckNames(read!));
     }
 
     // Every contract of the sources, read as the generator reads it.

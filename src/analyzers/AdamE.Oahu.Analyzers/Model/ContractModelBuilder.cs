@@ -1200,28 +1200,29 @@ internal sealed partial class ContractModelBuilder
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
-        var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
         var messages = new ShownMessages<ISymbol>();
-        foreach (var group in ContractNames.Group(_order, type => type.Name))
+        foreach (var finding in ContractChecks.TypeNames(native, [.. _order.Select(type => type.Name)]))
         {
-            var first = group.First();
-            if (group.Key == nativeKey)
+            reachedFrom ??= ReachedFrom();
+            var at = _order[finding.At];
+            if (finding.Problem == ContractChecks.NameProblem.ContractsNativeName)
             {
-                reachedFrom ??= ReachedFrom();
-                messages.Add(reachedFrom[first], [_contract, first], shown =>
+                messages.Add(reachedFrom[at], [_contract, at], shown =>
                     $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }
-
-            foreach (var other in group.Skip(1))
+            else if (finding.Problem == ContractChecks.NameProblem.SameName)
             {
-                reachedFrom ??= ReachedFrom();
-                messages.Add(reachedFrom[other], [_contract, first, other], shown =>
+                messages.Add(reachedFrom[at], [_contract, _order[finding.First], at], shown =>
                     $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
+            }
+            else
+            {
+                throw new InvalidOperationException($"No message is written for {finding.Problem} of a type.");
             }
         }
 

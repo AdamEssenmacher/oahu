@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// A .NET build names a directory that only its own Gradle command writes. This project builds in a folder of it named
+// after the project, beside the runtime's output, so another Gradle run cannot replace what that build takes.
+providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it).resolve(project.name)) }
+
 android {
     namespace = "com.adamessenmacher.oahu.smokescreens"
     compileSdk = 37
