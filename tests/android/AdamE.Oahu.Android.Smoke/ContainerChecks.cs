@@ -45,6 +45,12 @@ internal interface ISmokeConstructorThrows
     IOahuState<int> Count { get; }
 }
 
+[OahuContract]
+internal interface ISmokeUnmountable
+{
+    IOahuState<int> Count { get; }
+}
+
 /// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(Context, TContract, IDisposable)"/>.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after <see cref="HostLoopChecks.VerifyProcessLoopAsync"/>. Each view model
@@ -247,7 +253,7 @@ internal static class ContainerChecks
         ExpectLog(log, "owned", "after owned threw");
     }
 
-    private static void ExpectLog(List<string> log, string expected, string when)
+    internal static void ExpectLog(List<string> log, string expected, string when)
     {
         if (string.Join('|', log) != expected)
             throw new InvalidOperationException($"Expected {expected} {when}, saw {string.Join('|', log)}.");
@@ -266,11 +272,11 @@ internal static class ContainerChecks
         }
     }
 
-    private static void Expect<TException>(Action call, string what)
+    internal static void Expect<TException>(Action call, string what)
         where TException : Exception
     {
         if (Catch(call) is not TException)
-            throw new InvalidOperationException("CreateContainer did not throw " + typeof(TException).Name + " for " + what + ".");
+            throw new InvalidOperationException("The call did not throw " + typeof(TException).Name + " for " + what + ".");
     }
 
     internal sealed class GreetingModel : ISmokeGreeting
@@ -301,8 +307,8 @@ internal static class ContainerChecks
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
-        ISmokeConstructorThrows
+    internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
+        ISmokeConstructorThrows, ISmokeUnmountable
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }

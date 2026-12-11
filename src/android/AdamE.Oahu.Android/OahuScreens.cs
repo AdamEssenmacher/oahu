@@ -135,6 +135,78 @@ public static class OahuScreens
         return Contain(context, viewModel, owned);
     }
 
+    /// <summary>
+    /// Registers a view model's screen as a mount, which the app's Compose hierarchy draws with
+    /// <c>OahuMount(id)</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Call on the main thread. It calls <see cref="Initialize()"/> first, creates the exporter registered for
+    /// <typeparamref name="TContract"/>, finds the contract's generated Kotlin screen provider as
+    /// <see cref="CreateContainer{TContract}(Context, TContract)"/> does, and has it connect a screen to the view model
+    /// with the application context, since a mounted screen draws in its parent's composition and builds no view of its
+    /// own. The Compose library's registry then issues the screen's ID, which the returned mount gives as
+    /// <see cref="OahuMount.Id"/>. The ID is positive and is not issued again in the process, so do not keep it past
+    /// the process: register the screen again and use the new ID.
+    /// </para>
+    /// <para>
+    /// Disposing the mount removes the ID from the registry, so no new placement finds the screen, then closes the
+    /// native screen, disposes the exporter, and disposes nothing else. A view model that composes child screens can
+    /// take this method as a <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of Android types.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The view model.</param>
+    /// <returns>The mount. Dispose it to close the screen.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no usable screen
+    /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
+    /// generated from another version of the contract. Another exception is one the native provider or registry threw.
+    /// </exception>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        CheckMainThread();
+        return Register(viewModel, null);
+    }
+
+    /// <summary>
+    /// Registers a view model's screen as a mount, which the app's Compose hierarchy draws with
+    /// <c>OahuMount(id)</c>, and disposes <paramref name="owned"/> once the screen has closed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As <see cref="Mount{TContract}(TContract)"/>. Disposing the mount disposes <paramref name="owned"/> last, after
+    /// the ID is removed, the native screen has closed and the exporter is disposed.
+    /// </para>
+    /// <para>
+    /// If an argument is null or the caller is not on the main thread, this throws and leaves
+    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's: if creating or
+    /// registering the screen fails, the host disposes it before the exception reaches the caller. If disposing it
+    /// throws then, the creation's exception is still the one thrown, and what <paramref name="owned"/> threw is
+    /// reported to <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The view model.</param>
+    /// <param name="owned">Disposed after the screen closes, or when creating or registering it fails.</param>
+    /// <returns>The mount. Dispose it to close the screen.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> or <paramref name="owned"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no usable screen
+    /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
+    /// generated from another version of the contract. Another exception is one the native provider or registry threw.
+    /// </exception>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel, IDisposable owned)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(owned);
+        CheckMainThread();
+        return Register(viewModel, owned);
+    }
+
     private static OahuContainer Contain<TContract>(Context context, TContract viewModel, IDisposable? owned)
         where TContract : class
     {
@@ -153,6 +225,25 @@ public static class OahuScreens
         // The owner has owned now. If the view cannot be read, the core closes the screen, which disposes it.
         var view = screen.CreateContainer(static screen => screen.View, static _ => { });
         return new OahuContainer(screen, view);
+    }
+
+    private static OahuMount Register<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
+    {
+        OahuScreen<AndroidScreen> screen;
+        try
+        {
+            Initialize();
+            screen = AndroidScreen.Open(global::Android.App.Application.Context, viewModel, owned);
+        }
+        catch
+        {
+            DisposeAfterFailure(owned);
+            throw;
+        }
+
+        // The owner has owned now. If the registry throws or issues no valid ID, the core closes the screen, which
+        // disposes it.
+        return screen.RegisterMount(static screen => screen.Register(), static id => AndroidScreen.Unregister(id));
     }
 
     private static void DisposeAfterFailure(IDisposable? owned)

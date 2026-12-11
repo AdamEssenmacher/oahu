@@ -56,6 +56,30 @@ internal static unsafe class KotlinProbes
 
         internal static int Closes() => CallStaticInt("closes");
 
+        /// <summary>The greeting a placed greeting screen last composed, or null if none has since the placement.</summary>
+        internal static string? Shown()
+        {
+            var method = Probe.GetStaticMethod("shown", "()Ljava/lang/String;");
+            var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            return JniEnvironment.Strings.ToString(ref result, JniObjectReferenceOptions.CopyAndDispose);
+        }
+
+        /// <summary>How many times the current placement has composed.</summary>
+        internal static int PlacementsComposed() => CallStaticInt("placementsComposed");
+
+        /// <summary>Draws a mount ID with <c>OahuMount</c> in a view added to the activity's content.</summary>
+        internal static unsafe void Place(global::Android.App.Activity activity, long id)
+        {
+            var method = Probe.GetStaticMethod("place", "(Landroid/app/Activity;J)V");
+            var args = stackalloc JniArgumentValue[2];
+            args[0] = new JniArgumentValue(activity.PeerReference);
+            args[1] = new JniArgumentValue(id);
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, method, args);
+            GC.KeepAlive(activity);
+        }
+
+        internal static void Unplace() => CallStatic("unplace");
+
         internal static int MismatchCreates() => CallStaticInt("mismatchCreates");
 
         internal static void Reset() => CallStatic("reset");

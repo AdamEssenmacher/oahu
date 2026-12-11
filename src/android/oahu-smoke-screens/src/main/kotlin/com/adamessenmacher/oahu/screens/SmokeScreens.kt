@@ -1,14 +1,28 @@
 // Screen providers for the .NET smoke app's test contracts. SmokeGreetingScreenProvider is written as the Kotlin
-// emitter writes a model and its provider; the others break on purpose. SmokeProbe lets the smoke app read what
-// they did, by JNI name. Each hash is the first 8 bytes of the SHA-256 of the contract's signature, in the comment.
+// emitter writes a model and its provider, except that its content reports what it shows; the others break on
+// purpose. SmokeProbe lets the smoke app read what they did, and place a mount, by JNI name. Each hash is the first 8 bytes of the SHA-256 of the contract's signature, in the comment.
 package com.adamessenmacher.oahu.screens
 
+import android.app.Activity
 import android.content.Context
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.compose.OahuComposeScreen
+import com.adamessenmacher.oahu.compose.OahuMount
 import com.adamessenmacher.oahu.compose.abi.OahuScreenHandle
 import com.adamessenmacher.oahu.compose.abi.OahuScreenProvider
 import com.adamessenmacher.oahu.runtime.OahuConnection
@@ -20,6 +34,9 @@ public object SmokeProbe {
     internal var port: OahuPort? = null
     internal var closes = 0
     internal var mismatchCreates = 0
+    internal var shown: String? = null
+    internal var placementsComposed = 0
+    private var placement: Placement? = null
 
     /** The greeting of the last screen created, or null if none was. */
     @JvmStatic
@@ -43,12 +60,67 @@ public object SmokeProbe {
     @JvmStatic
     public fun port(): OahuPort? = port
 
+    /** The greeting a placed greeting screen last composed, or null if none has since the last placement. */
+    @JvmStatic
+    public fun shown(): String? = shown
+
+    /** How many times the current placement has composed, whether or not its ID found a screen. */
+    @JvmStatic
+    public fun placementsComposed(): Int = placementsComposed
+
+    /** Draws mount [id] with OahuMount in a view added to the activity's content, replacing any earlier placement. */
+    @JvmStatic
+    public fun place(activity: Activity, id: Long) {
+        checkUiThread()
+        unplace()
+        shown = null
+        placementsComposed = 0
+        placement = Placement(activity, id)
+    }
+
+    /** Removes the placement, if any, which ends its composition. */
+    @JvmStatic
+    public fun unplace() {
+        checkUiThread()
+        placement?.remove()
+        placement = null
+    }
+
     @JvmStatic
     public fun reset() {
         greetingModel = null
         port = null
         closes = 0
         mismatchCreates = 0
+        shown = null
+    }
+}
+
+// The smoke activity is a plain Activity, so the placement brings the owners a ComposeView looks for in its view tree.
+private class Placement(activity: Activity, id: Long) : LifecycleOwner, SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val controller = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
+    private val view: View
+
+    init {
+        controller.performRestore(null)
+        registry.currentState = Lifecycle.State.RESUMED
+        view = ComposeView(activity).apply {
+            setViewTreeLifecycleOwner(this@Placement)
+            setViewTreeSavedStateRegistryOwner(this@Placement)
+            setContent {
+                OahuMount(id)
+                SideEffect { SmokeProbe.placementsComposed++ }
+            }
+        }
+        activity.addContentView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    fun remove() {
+        (view.parent as? ViewGroup)?.removeView(view)
+        registry.currentState = Lifecycle.State.DESTROYED
     }
 }
 
@@ -89,7 +161,10 @@ public class SmokeGreetingScreenProvider : OahuScreenProvider {
         checkUiThread()
         val model = SmokeGreetingModel(port)
         try {
-            val screen = OahuComposeScreen(context, { SmokeProbe.closes++; model._close() }) { }
+            val screen = OahuComposeScreen(context, { SmokeProbe.closes++; model._close() }) {
+                val greeting = model.greeting
+                SideEffect { SmokeProbe.shown = greeting }
+            }
             SmokeProbe.greetingModel = model
             SmokeProbe.port = port
             return screen
@@ -157,4 +232,23 @@ public class SmokeConstructorThrowsScreenProvider : OahuScreenProvider {
         error("The host asked a provider whose constructor threw for a screen.")
 
     private fun refuse(): Unit = throw IllegalStateException("The smoke provider's constructor failed on purpose.")
+}
+
+// oahu 1 contract SmokeUnmountable
+// stream 0 state Count: int
+// A provider whose handle has no Compose content, so the registry refuses to mount it. It counts its close.
+public class SmokeUnmountableScreenProvider : OahuScreenProvider {
+    // 0x8cda30a4d5f61353
+    override val contractHash: Long get() = -8297265878954273965L
+
+    override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
+        checkUiThread()
+        return object : OahuScreenHandle {
+            override val view: View get() = error("The host read the view of a screen it was mounting.")
+
+            override fun close() {
+                SmokeProbe.closes++
+            }
+        }
+    }
 }

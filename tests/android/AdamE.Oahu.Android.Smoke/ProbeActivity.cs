@@ -45,6 +45,7 @@ public sealed class ProbeActivity : Activity
             await HostLoopChecks.VerifyBeforeInitializeAsync(this);
             await HostLoopChecks.VerifyProcessLoopAsync();
             await ContainerChecks.VerifyAsync(this);
+            await MountChecks.VerifyAsync(this);
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)
