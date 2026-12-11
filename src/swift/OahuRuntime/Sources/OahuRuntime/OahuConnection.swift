@@ -328,8 +328,14 @@ public final class OahuConnection: NSObject, OahuSink {
         fault(message)
     }
 
-    private func fault(_ message: String) {
-        faultLine.raise(message)
+    /// Stops this connection because its preview port refused it, which the port has recorded itself: latched and
+    /// stopped once, as for any fault, but not reported, so the port's own screen is not taken to have faulted.
+    func stopRefusedByPreviewPort(_ message: String) {
+        fault(message, reportingToPort: false)
+    }
+
+    private func fault(_ message: String, reportingToPort: Bool = true) {
+        faultLine.raise(message, reportingToPort: reportingToPort)
         // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
         // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
         clearPending()
@@ -452,14 +458,14 @@ private final class FaultLine: @unchecked Sendable {
     func markClosed() { lock.withLock { closed = true } }
 
     /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing.
-    func raise(_ message: String) {
+    func raise(_ message: String, reportingToPort: Bool = true) {
         let (first, port) = lock.withLock { () -> (Bool, OahuPort?) in
             defer { faulted = true }
             return (!faulted, port_)
         }
         guard first else { return }
         // Outside the lock: the port may call the sink back, and the host normally ends the process here.
-        port?.reportFault(message)
+        if reportingToPort { port?.reportFault(message) }
         stop(message)
     }
 

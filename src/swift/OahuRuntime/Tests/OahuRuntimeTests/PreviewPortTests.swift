@@ -354,9 +354,13 @@ struct PreviewPortTests {
 
     // MARK: The port's own faults
 
-    @Test func aSecondConnectionIsAFault() {
+    @Test func aSecondConnectionIsItsOwnFaultAndTheFirstScreenGoesOn() {
         let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
         let first = OahuConnection(previewPort: port)
+        let opened = first.openIntState(0)
+        var changes: [Int32] = []
+        opened.onChange { changes.append($0) }
         let second = OahuConnection(previewPort: port)
         let report = "A preview port belongs to one screen, and it is already connected."
         #expect(port.reportedFault == report)
@@ -364,6 +368,64 @@ struct PreviewPortTests {
         // The screen that connected second broke the rule, so it is the one stopped, once.
         #expect(!first.isClosed)
         #expect(second.isClosed)
+        // The port still serves the first screen.
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(2) }
+        first.run(3) { writer throws(OahuWriteError) in writer.writeInt(4) }
+        #expect(changes == [2])
+        #expect(port.calls == [OahuPreviewCall(member: 3, argument: [8])])
+        #expect(log.all == ["stop \(report)"])
+    }
+
+    @Test func theFirstScreensFaultDuringARejectionStillStopsThePort() {
+        // The first connection faults from another thread while the second is being rejected: inside its stop.
+        final class First: @unchecked Sendable { var connection: OahuConnection? }
+        let first = First()
+        let log = log
+        let port = OahuPreviewPort(stop: { message in
+            log.add("stop \(message)")
+            guard message.hasPrefix("A preview port belongs"), let connection = first.connection else { return }
+            let done = DispatchSemaphore(value: 0)
+            Thread {
+                let bytes: [UInt8] = [2]
+                bytes.withUnsafeBytes { connection.receive(0, bytes: $0.baseAddress, length: $0.count) }
+                done.signal()
+            }.start()
+            done.wait()
+        })
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        first.connection = OahuConnection(previewPort: port)
+        _ = first.connection?.openIntState(0)
+        let second = OahuConnection(previewPort: port)
+        let rejection = "A preview port belongs to one screen, and it is already connected."
+        let offMain = "Stream 0 arrived off the main thread."
+        #expect(log.all == ["stop \(rejection)", "stop \(offMain)"])
+        #expect(port.reportedFault == rejection)
+        #expect(first.connection?.isClosed == true)
+        #expect(second.isClosed)
+        // The port's own screen faulted, so the port does nothing more.
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(2) }
+        port.run(3, bytes: nil, length: 0)
+        #expect(port.stateBytes(of: 0) == [2])
+        #expect(port.calls.isEmpty)
+    }
+
+    @Test func anArgumentReleasedAfterItsDecodeFailsIsNotCodeInsideTheReader() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        let connection = OahuConnection(previewPort: port)
+        var ran = false
+        port.on(3, read: { [port, log] reader throws(OahuFormatError) -> Witness in
+            _ = try reader.readInt()
+            return Witness(port, log)
+        }, perform: { _, _ in ran = true })
+        connection.run(3) { writer throws(OahuWriteError) in
+            writer.writeInt(1)
+            writer.writeInt(2)
+        }
+        let report = "Member 3 has an argument that does not decode: leftoverBytes at byte 1."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)", "released"])
+        #expect(!ran)
     }
 
     @Test(arguments: [
