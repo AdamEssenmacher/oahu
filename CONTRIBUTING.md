@@ -76,7 +76,7 @@ swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as
 
 The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
-The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
+The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-runtime:build
