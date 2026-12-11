@@ -10,14 +10,54 @@ public enum OahuWriteError: Error, Equatable {
     case intOverflow
     /// A date was nonfinite or outside UTC years 0001 through 9999.
     case instantOutOfRange
+    /// A batch had no operations.
+    case emptyBatch
+    /// An inserted or replacing row's key held U+0000.
+    case invalidRowKey
+    /// A record or union value would be at nesting depth 65.
+    case tooDeep
 }
 
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
+    private var depth = 0
+    // A codec can catch a refusal after part of a composite value has been written.
+    private var failure: OahuWriteError?
 
     /// Starts an empty message.
     public init() {}
+
+    /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
+    /// even one that `write` caught, so a partly written value is never returned.
+    public static func encode(
+        _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) -> [UInt8] {
+        var writer = OahuWriter()
+        do throws(OahuWriteError) {
+            try write(&writer)
+        } catch {
+            throw writer.failure ?? error
+        }
+        if let failure = writer.failure { throw failure }
+        return writer.bytes
+    }
+
+    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if failure == nil { failure = error }
+        return error
+    }
+
+    // Records an error a codec callback throws, which may not have come from this writer.
+    private mutating func forwarding(
+        _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        do throws(OahuWriteError) {
+            try write(&self)
+        } catch {
+            throw refuse(error)
+        }
+    }
 
     /// Writes the shortest unsigned LEB128 encoding of the value.
     public mutating func writeVarUInt(_ value: UInt64) {
@@ -31,9 +71,19 @@ public struct OahuWriter {
 
     /// Writes a length or item count. An invalid count leaves the buffer unchanged.
     public mutating func writeCount(_ count: Int) throws(OahuWriteError) {
-        guard count >= 0 else { throw OahuWriteError.negativeCount }
-        guard count <= Int32.max else { throw OahuWriteError.countTooLarge }
+        try checkCount(count)
         writeVarUInt(UInt64(count))
+    }
+
+    private mutating func checkCount(_ count: Int) throws(OahuWriteError) {
+        guard count >= 0 else { throw refuse(.negativeCount) }
+        guard count <= Int32.max else { throw refuse(.countTooLarge) }
+    }
+
+    /// Writes the index of an enum's value or a union's case. An index outside `0..<count` is a codec fault and stops the process.
+    public mutating func writeIndex(_ index: Int, count: Int) {
+        precondition((0..<count).contains(index), "An index must be below the number of values or cases.")
+        writeVarUInt(UInt64(index))
     }
 
     /// Writes one byte, zero for false or one for true.
@@ -48,7 +98,7 @@ public struct OahuWriter {
 
     /// Writes a Swift Int as a contract int, throwing before writing if it cannot fit in 32 bits.
     public mutating func writeInt(exactly value: Int) throws(OahuWriteError) {
-        guard let number = Int32(exactly: value) else { throw OahuWriteError.intOverflow }
+        guard let number = Int32(exactly: value) else { throw refuse(.intOverflow) }
         writeInt(number)
     }
 
@@ -73,7 +123,11 @@ public struct OahuWriter {
     /// Writes Unix milliseconds, rounding down between representable wire instants.
     /// A nonfinite or out-of-range date leaves the buffer unchanged.
     public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {
-        try writeLong(WireInstant.milliseconds(value))
+        do throws(OahuWriteError) {
+            try writeLong(WireInstant.milliseconds(value))
+        } catch {
+            throw refuse(error)
+        }
     }
 
     /// Writes a signed duration in 100-nanosecond ticks.
@@ -94,7 +148,88 @@ public struct OahuWriter {
         writeBool(present)
     }
 
-    /// Lends the written bytes to the caller for the duration of the closure.
+    /// Writes a presence byte, then the value with `write` when one is present.
+    public mutating func writeNullable<Value>(
+        _ value: Value?, _ write: (inout OahuWriter, Value) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        writePresence(value != nil)
+        if let value {
+            try forwarding { writer throws(OahuWriteError) in try write(&writer, value) }
+        }
+    }
+
+    private mutating func writeItem<Item>(
+        _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        let before = bytes.count
+        try forwarding { writer throws(OahuWriteError) in try write(&writer, item) }
+        precondition(bytes.count > before, "A list item must occupy at least one byte.")
+    }
+
+    /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
+    public mutating func writeList<Items: Collection>(
+        _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        try writeCount(items.count)
+        for item in items {
+            try writeItem(item, write)
+        }
+    }
+
+    /// Writes a keyed list's batch, writing each inserted or replacing row with `writeRow`.
+    /// Each operation is checked before any of its bytes: an empty batch, a negative index and a key that
+    /// `key` returns with U+0000 are refused.
+    public mutating func writeBatch<Operations: Collection, Row>(
+        _ operations: Operations,
+        key: (Row) -> String,
+        _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) where Operations.Element == ListOp<Row> {
+        guard !operations.isEmpty else { throw refuse(.emptyBatch) }
+        try writeCount(operations.count)
+        for operation in operations {
+            switch operation {
+            case .insert(let index, let item):
+                try writeBatchRow(tag: 0, index: index, item: item, key: key, writeRow)
+            case .remove(let index):
+                try checkCount(index)
+                writeVarUInt(1)
+                writeVarUInt(UInt64(index))
+            case .move(let from, let to):
+                try checkCount(from)
+                try checkCount(to)
+                writeVarUInt(2)
+                writeVarUInt(UInt64(from))
+                writeVarUInt(UInt64(to))
+            case .replace(let index, let item):
+                try writeBatchRow(tag: 3, index: index, item: item, key: key, writeRow)
+            case .clear:
+                writeVarUInt(4)
+            }
+        }
+    }
+
+    private mutating func writeBatchRow<Row>(
+        tag: UInt64, index: Int, item: Row, key: (Row) -> String,
+        _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
+    ) throws(OahuWriteError) {
+        guard key(item).isValidRowKey else { throw refuse(.invalidRowKey) }
+        try checkCount(index)
+        writeVarUInt(tag)
+        writeVarUInt(UInt64(index))
+        try writeItem(item, writeRow)
+    }
+
+    /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
+    /// A value at depth 65 is refused before any of its bytes.
+    public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
+        guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
+        depth += 1
+        defer { depth -= 1 }
+        try forwarding(write)
+    }
+
+    /// Lends the bytes written so far to the caller for the duration of the closure, without checking for an
+    /// earlier refusal. Use `encode` to get a whole message.
     public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
         try bytes.withUnsafeBytes(body)
     }

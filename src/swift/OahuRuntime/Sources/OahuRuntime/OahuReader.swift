@@ -1,5 +1,8 @@
 import Foundation
 
+/// The deepest record or union value a message may hold. A value at depth 65 is malformed.
+let maxNestingDepth = 64
+
 /// A malformed value or bytes left over after a complete message.
 public struct OahuFormatError: Error, Equatable {
     /// The rule the input broke.
@@ -30,6 +33,18 @@ public struct OahuFormatError: Error, Equatable {
         case truncatedColor
         /// A nullable field's presence byte was missing or outside 0...1.
         case invalidPresence
+        /// A list's count exceeded the bytes available after it.
+        case listCountExceedsBytes
+        /// An enum's or a union's index was not below the number of its values or cases.
+        case indexOutOfRange
+        /// A batch's count was zero.
+        case emptyBatch
+        /// A batch's count exceeded the bytes available after it.
+        case batchCountExceedsBytes
+        /// A batch operation's tag was larger than 4.
+        case tagOutOfRange
+        /// A record or union value was at nesting depth 65.
+        case tooDeep
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -40,10 +55,11 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-/// Reads a message in order. A failed primitive read leaves the cursor at the start of that value.
+/// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
 public struct OahuReader {
     private let input: [UInt8]
     private var offset = 0
+    private var depth = 0
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -83,15 +99,28 @@ public struct OahuReader {
         throw OahuFormatError(reason: .truncatedVarUInt, offset: offset)
     }
 
-    /// Reads a length or item count in the range 0 through 2,147,483,647.
-    public mutating func readCount() throws(OahuFormatError) -> Int {
+    private mutating func readBounded(
+        _ max: UInt64, _ reason: OahuFormatError.Reason
+    ) throws(OahuFormatError) -> Int {
         let start = offset
         let value = try readVarUInt()
-        guard value <= UInt64(Int32.max) else {
+        guard value <= max else {
             offset = start
-            throw OahuFormatError(reason: .countTooLarge, offset: start)
+            throw OahuFormatError(reason: reason, offset: start)
         }
         return Int(value)
+    }
+
+    /// Reads a length or item count in the range 0 through 2,147,483,647.
+    public mutating func readCount() throws(OahuFormatError) -> Int {
+        try readBounded(UInt64(Int32.max), .countTooLarge)
+    }
+
+    /// Reads the index of an enum's value or a union's case, which must be below `count`.
+    /// A count below one is a codec fault and stops the process.
+    public mutating func readIndex(count: Int) throws(OahuFormatError) -> Int {
+        precondition(count > 0, "An enum or union has at least one value or case.")
+        return try readBounded(UInt64(count - 1), .indexOutOfRange)
     }
 
     /// Reads one byte, accepting only zero for false and one for true.
@@ -185,6 +214,85 @@ public struct OahuReader {
         let present = input[offset] == 1
         offset += 1
         return present
+    }
+
+    /// Reads a presence byte, then the value with `read` when one is present.
+    public mutating func readNullable<Value>(
+        _ read: (inout OahuReader) throws(OahuFormatError) -> Value
+    ) throws(OahuFormatError) -> Value? {
+        try readPresence() ? try read(&self) : nil
+    }
+
+    // Every item and operation takes at least one byte, so check the count before allocating.
+    private mutating func readSequenceCount(isBatch: Bool) throws(OahuFormatError) -> Int {
+        let start = offset
+        let count = try readCount()
+        let reason: OahuFormatError.Reason
+        if isBatch && count == 0 {
+            reason = .emptyBatch
+        } else if count <= remaining {
+            return count
+        } else {
+            reason = isBatch ? .batchCountExceedsBytes : .listCountExceedsBytes
+        }
+        offset = start
+        throw OahuFormatError(reason: reason, offset: start)
+    }
+
+    private mutating func readItem<Item>(
+        _ read: (inout OahuReader) throws(OahuFormatError) -> Item
+    ) throws(OahuFormatError) -> Item {
+        let before = remaining
+        let item = try read(&self)
+        precondition(remaining < before, "A list item must consume at least one byte.")
+        return item
+    }
+
+    /// Reads a count, then that many items with `read`. An item that reads no bytes is a codec fault and stops the process.
+    /// After a malformed item, the items before it have been read.
+    public mutating func readList<Item>(
+        _ read: (inout OahuReader) throws(OahuFormatError) -> Item
+    ) throws(OahuFormatError) -> [Item] {
+        let count = try readSequenceCount(isBatch: false)
+        var items: [Item] = []
+        items.reserveCapacity(count)
+        for _ in 0..<count {
+            items.append(try readItem(read))
+        }
+        return items
+    }
+
+    /// Reads a keyed list's batch, reading each inserted or replacing row with `readRow`.
+    /// Indexes and keys are not checked against any list. After a malformed operation, the operations before it have been read.
+    public mutating func readBatch<Row>(
+        _ readRow: (inout OahuReader) throws(OahuFormatError) -> Row
+    ) throws(OahuFormatError) -> [ListOp<Row>] {
+        let count = try readSequenceCount(isBatch: true)
+        var operations: [ListOp<Row>] = []
+        operations.reserveCapacity(count)
+        for _ in 0..<count {
+            let operation: ListOp<Row>
+            switch try readBounded(4, .tagOutOfRange) {
+            case 0: operation = .insert(index: try readCount(), item: try readItem(readRow))
+            case 1: operation = .remove(index: try readCount())
+            case 2: operation = .move(from: try readCount(), to: try readCount())
+            case 3: operation = .replace(index: try readCount(), item: try readItem(readRow))
+            default: operation = .clear
+            }
+            operations.append(operation)
+        }
+        return operations
+    }
+
+    /// Reads one record or union value with `read`, one nesting level deeper. A record with no fields counts too.
+    /// A value at depth 65 throws at its first byte before `read` runs.
+    public mutating func nested<Value>(
+        _ read: (inout OahuReader) throws(OahuFormatError) -> Value
+    ) throws(OahuFormatError) -> Value {
+        guard depth < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
+        depth += 1
+        defer { depth -= 1 }
+        return try read(&self)
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
