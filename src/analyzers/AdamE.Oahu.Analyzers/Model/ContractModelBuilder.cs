@@ -66,20 +66,43 @@ internal sealed record ModelProblem(
     }
 
     /// <summary>
-    /// What the contract's compilation shows of the problem: where it is placed, as <see cref="Place"/> says, and its
-    /// message. A problem placed on a use of what breaks the rule says first what that is and where it is declared, as
-    /// in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are told apart, and each is found where it
-    /// is fixed. The assembly's name is quoted as <see cref="AssemblyLabels.Quoted"/> says.
+    /// What the contract's compilation shows of the problem alone, as <see cref="ShownAll"/> shows it among the problems
+    /// shown with it.
     /// </summary>
     /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
     /// <returns>What the problem is placed on, that symbol's first location in the compilation, and the message there.</returns>
-    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation)
+    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation) =>
+        ShownAll([this], contract, compilation, CancellationToken.None).First();
+
+    /// <summary>
+    /// What the contract's compilation shows of each of the contract's problems: where each is
+    /// placed, as <see cref="Place"/> says, and its message. A problem placed on a use of what breaks the rule says first
+    /// what that is and where it is declared, as in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are
+    /// told apart, and each is found where it is fixed. The assembly is labelled as <see cref="AssemblyLabels.Of"/> says,
+    /// from the compilation alone. Everything that shows problems shows them here, so that the analyzer's diagnostics and
+    /// the generator's error quote them alike.
+    /// </summary>
+    /// <param name="problems">The contract's problems, in their order.</param>
+    /// <param name="contract">The contract the problems were read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <param name="cancellation">Stops the work.</param>
+    /// <returns>
+    /// For each problem, in order, what it is placed on, that symbol's first location, and the message there, each placed
+    /// only when it is asked for.
+    /// </returns>
+    internal static IEnumerable<(ISymbol On, Location Location, string Message)> ShownAll(
+        IReadOnlyList<ModelProblem> problems, INamedTypeSymbol contract, Compilation compilation, CancellationToken cancellation)
     {
-        var (on, location) = Place(contract, compilation);
-        return SymbolEqualityComparer.Default.Equals(on, Symbol)
-            ? (on, location, Message)
-            : (on, location, $"{AssemblyLabels.In(Named(Symbol), AssemblyLabels.Quoted(Symbol.ContainingAssembly.Name))}: {Message}");
+        // Each problem's uses are walked only when it is shown, so that showing the first few of many walks those alone.
+        foreach (var problem in problems)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var (on, location) = problem.Place(contract, compilation);
+            yield return SymbolEqualityComparer.Default.Equals(on, problem.Symbol)
+                ? (on, location, problem.Message)
+                : (on, location, $"{AssemblyLabels.In(Named(problem.Symbol), AssemblyLabels.Of(problem.Symbol.ContainingAssembly, compilation))}: {problem.Message}");
+        }
 
         // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
         // and its own: a record's field as Widget.Ratio.
@@ -159,12 +182,17 @@ internal sealed partial class ContractModelBuilder
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
     private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
 
+    // For tests: what the builder has recorded of the values it read.
+    internal int RequiredValueCount => _requiredValues.Count;
+    internal int NullabilityConflictCount => _nullabilityConflicts.Count;
+    internal bool IsRefusedValue(ITypeSymbol type) => _refusedValues.Contains(type);
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
     private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
-    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
+    internal ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
     {
         _contract = contract;
         _lookup = values.TypeLookup(cancellationToken);
@@ -788,8 +816,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         // A keyed list's row is never null either. Only the compiler's warning keeps a reference row from being nullable,
-        // and a project may turn that warning off or not see it, with nullable reference types disabled.
-        if (kind == StreamKind.KeyedList && nullable)
+        // and a project may turn that warning off or not see it, with nullable reference types disabled. The row is not
+        // read yet: whether it is a row is asked below, once it is.
+        if (kind == StreamKind.KeyedList && !ContractChecks.KeyedListRow(rowNullable: nullable, rowRead: false, rowIsRow: false).IsEmpty)
         {
             Problem(ContractRules.StreamShape, property,
                 $"Keyed list {property.Name}'s row is nullable. A row is never null: write the row's type without the `?`, " +
@@ -817,12 +846,13 @@ internal sealed partial class ContractModelBuilder
         // constraint, which does not compile, so it checks it itself. A nullable row is the stream's shape, refused above,
         // so the row is asked of its type without the ?. A value that is not one at all is already a problem, and only
         // that: its rules as a row are not asked. The row's own rules are its type's, as CheckRow says.
-        if (kind == StreamKind.KeyedList && value is not null)
+        if (kind == StreamKind.KeyedList)
         {
             var row = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
                 ? wrapped.TypeArguments[0]
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            if (!IsKeyed(row))
+            if (ContractChecks.KeyedListRow(rowNullable: nullable, rowRead: value is not null, rowIsRow: IsKeyed(row))
+                .Any(finding => finding.Problem == ContractChecks.ShapeProblem.NotARow))
             {
                 MeetInterfaces(row);
                 Problem(ContractRules.Rows, property,
@@ -1148,15 +1178,12 @@ internal sealed partial class ContractModelBuilder
     // all the same, and telling them from a duplicate is the compiler's comparison, which this does not repeat.
     private void CheckMemberNames(List<ISymbol> named)
     {
-        foreach (var group in ContractNames.Group(named, member => member.Name))
+        foreach (var finding in ContractChecks.MemberNames([.. named.Select(member => member.Name)]))
         {
-            var first = group.First();
-            foreach (var other in group.Skip(1))
-            {
-                Problem(ContractRules.MemberNames, other,
-                    $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
-                    "case and underscores. Native code calls and names each by its name alone: give each its own name.");
-            }
+            var (first, other) = (named[finding.First], named[finding.At]);
+            Problem(ContractRules.MemberNames, other,
+                $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
+                "case and underscores. Native code calls and names each by its name alone: give each its own name.");
         }
     }
 
@@ -1166,22 +1193,22 @@ internal sealed partial class ContractModelBuilder
     // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
     // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
     // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
-    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The message names
-    // the contract and the types in full, through AssemblyLabels.Show, which names any two of them that read alike with
-    // their assemblies.
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The messages name
+    // the contract and the types in full, through ShownMessages, which names any two that the contract's messages of
+    // the rule show alike with their assemblies.
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
         var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
+        var messages = new ShownMessages<ISymbol>();
         foreach (var group in ContractNames.Group(_order, type => type.Name))
         {
             var first = group.First();
             if (group.Key == nativeKey)
             {
                 reachedFrom ??= ReachedFrom();
-                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first);
-                Problem(ContractRules.TypeNames, reachedFrom[first],
+                messages.Add(reachedFrom[first], [_contract, first], shown =>
                     $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
@@ -1190,13 +1217,15 @@ internal sealed partial class ContractModelBuilder
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();
-                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first, other);
-                Problem(ContractRules.TypeNames, reachedFrom[other],
+                messages.Add(reachedFrom[other], [_contract, first, other], shown =>
                     $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
             }
         }
+
+        foreach (var (on, message) in messages.Written(_contract.ContainingAssembly))
+            Problem(ContractRules.TypeNames, on, message);
     }
 
     // The contract's own stream or parameter through which each type is reached. A type is listed after the type that
@@ -1220,7 +1249,19 @@ internal sealed partial class ContractModelBuilder
             _qualifiedScopes.UnionWith(Qualifiers(field));
 
         Meet(type, where);
-        var value = ReadValue(type, where, unitAllowed, 0, out var named);
+        var value = ReadValue(type, where, 0, out var named);
+
+        // OahuUnit is read wherever it is, and refused here, where whether it is the whole of an events stream's value
+        // is known. Nothing between it and here records anything of a value that holds it: a list, a nullable value and
+        // OahuUnit itself have no definition, and are no required value.
+        if (value is not null && !ContractChecks.UnitOutsideEvents(value, wholeOfEvents: unitAllowed).IsEmpty)
+        {
+            Problem(ContractRules.NoValueOutsideEvents, where,
+                "OahuUnit is only ever the whole type of an events stream. A method with no value declares no " +
+                "parameter, and a value with no fields is a record with none.");
+            value = null;
+        }
+
         if (value is null)
             _refusedValues.Add(type);
         else if (named is not null)
@@ -1229,7 +1270,7 @@ internal sealed partial class ContractModelBuilder
     }
 
     // One list too many is reported where it is met, and what it holds is not read.
-    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists, out INamedTypeSymbol? definition)
+    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, int lists, out INamedTypeSymbol? definition)
     {
         definition = null;
         _cancellationToken.ThrowIfCancellationRequested();
@@ -1237,10 +1278,10 @@ internal sealed partial class ContractModelBuilder
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists, out definition));
+            return Nullable(ReadValue(nullable.TypeArguments[0], where, lists, out definition));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists, out definition));
+            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, lists, out definition));
 
         switch (type.SpecialType)
         {
@@ -1265,14 +1306,7 @@ internal sealed partial class ContractModelBuilder
             if (Is(named, _values.Color))
                 return new ValueTypeModel(ValueKind.Color, false);
             if (Is(named, _values.Unit))
-            {
-                if (unitAllowed)
-                    return new ValueTypeModel(ValueKind.Unit, false);
-                Problem(ContractRules.NoValueOutsideEvents, where,
-                    "OahuUnit is only ever the whole type of an events stream. A method with no value declares no " +
-                    "parameter, and a value with no fields is a record with none.");
-                return null;
-            }
+                return new ValueTypeModel(ValueKind.Unit, false);
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
@@ -1283,7 +1317,7 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 _lists.Add((named.TypeArguments[0], where));
-                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1, out definition) is { } item
+                return ReadValue(named.TypeArguments[0], where, lists + 1, out definition) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
