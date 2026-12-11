@@ -663,6 +663,7 @@ public sealed class ValueGraphTests
     // Two records of one full name hold each other: one the project declares, and one of an assembly it references by
     // an extern alias, built against the project's assembly. Two contracts reach the set from different ends, and each
     // reports it at the same record, so that it is one problem: the project's own, which comes first by its assembly.
+    // The full name does not tell the two apart, so each is named with its assembly.
     [Fact]
     public async Task Two_records_of_one_full_name_on_one_cycle_are_one_problem_whichever_end_a_contract_reaches()
     {
@@ -680,22 +681,158 @@ public sealed class ValueGraphTests
         var cycle = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035");
         Assert.Equal(new Microsoft.CodeAnalysis.Text.LinePosition(2, 37), cycle.Location.GetLineSpan().StartLinePosition);
         Assert.Equal(
-            "Record R holds itself through record fields alone: R.Other holds R, R.Back holds R. No value of it could ever " +
-            "be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
+            "Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in Other, " +
+            "R.Back, in Other, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
             cycle.GetMessage(CultureInfo.InvariantCulture));
+    }
 
-        static MetadataReference Emitted(string name, string source, params MetadataReference[] more)
+    // Records of one simple name are named in full, and two of them that are still named alike, of one full name in two
+    // assemblies, are each named with its assembly as well. The project's A.Node holds B.Node, which holds the A.Node
+    // of an assembly referenced by an extern alias, which holds the project's A.Node.
+    [Fact]
+    public async Task Records_of_one_full_name_beside_one_of_another_are_named_with_their_assemblies()
+    {
+        var project = Emitted("Contracts", "namespace A;\npublic sealed record Node(int N);");
+        var other = Emitted("Other", "extern alias contracts;\nnamespace A;\npublic sealed record Node(contracts::A.Node Next);",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace A { public sealed record Node(B.Node Next); }\n" +
+            "namespace B { public sealed record Node(other::A.Node Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<A.Node> Value { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Record A.Node, in Contracts, holds itself through record fields alone: A.Node.Next, in Contracts, holds B.Node, " +
+            "B.Node.Next holds A.Node, in Other, A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
+            "ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A record nested in a type and a record of a namespace, in two assemblies, have one full name in C#, as the compiler
+    // displays it, though not in metadata: the project's A.Outer.Node, nested in the class A.Outer, holds the Node of the
+    // namespace A.Outer of an assembly referenced by an extern alias, which holds the project's. Each is named with its
+    // assembly.
+    [Fact]
+    public async Task A_nested_record_and_one_of_a_namespace_of_one_full_name_are_named_with_their_assemblies()
+    {
+        var project = Emitted("Contracts", "namespace A { public static class Outer { public sealed record Node(int N); } }");
+        var other = Emitted("Other", "extern alias contracts;\nnamespace A.Outer { public sealed record Node(contracts::A.Outer.Node Next); }",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\n" +
+            "namespace A { public static class Outer { public sealed record Node(other::A.Outer.Node Next); } }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<A.Outer.Node> Value { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(["OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Record Node, in Contracts, holds itself through record fields alone: Node.Next, in Contracts, holds Node, in " +
+            "Other, Node.Next, in Other, holds Node, in Contracts. No value of it could ever be built. Make a field on the " +
+            "way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two versions of one signed assembly, each referenced by an extern alias, declare Lib.R, and so does the project.
+    // The project's R holds the first version's, which holds the project's Model.Y, which holds the second version's, which
+    // holds the project's R. The versions' Rs are of assemblies of one name, so each is named with its assembly's
+    // identity; the project's R with its assembly's name. Assemblies of one name that are not signed cannot both be
+    // referenced: the compiler reports CS1704.
+    [Fact]
+    public async Task Records_of_one_full_name_of_two_versions_of_one_assembly_are_named_with_its_identities()
+    {
+        var project = Emitted("Contracts", "namespace Lib { public sealed record R(int N); }\nnamespace Model { public sealed record Y(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(Model.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "extern alias contracts;\n[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\n" +
+            "namespace Lib { public sealed record R(contracts::Lib.R Next); }", SigningKey, project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "namespace Lib { public sealed record R(one::Lib.R Next); }\nnamespace Model { public sealed record Y(two::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        Assert.Equal(
+            "Record R, in Contracts, holds itself through record fields alone: R.Next, in Contracts, holds R, in Lib, " +
+            "Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54, R.Next, in Lib, Version=1.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, holds Y, Y.Next holds R, in Lib, Version=2.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds R, in Contracts. No value of it could ever be built. Make a field on the " +
+            "way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A way back that is shortened names with their assemblies only the records of the steps it shows. In a ring of 18
+    // records of the project, Ring.T0 to Ring.T17, one is replaced by the Ring.T0 of an assembly referenced by an extern
+    // alias: at 12 it is in no step that is shown, so no record is named with its assembly; at 8 the eighth step holds
+    // it; at 17 the last step is its own.
+    [Theory]
+    [InlineData(12, "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
+        "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 fields more, then " +
+        "T17.Next holds T0")]
+    [InlineData(8, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1, " +
+        "T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next " +
+        "holds T0, in Other, then 9 fields more, then T17.Next holds T0, in Contracts")]
+    [InlineData(17, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1, " +
+        "T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next " +
+        "holds T8, then 9 fields more, then T0.Next, in Other, holds T0, in Contracts")]
+    public async Task A_shortened_way_back_names_with_their_assemblies_only_the_records_of_one_full_name_that_it_shows(int twin, string way)
+    {
+        const int Length = 18;
+        var after = (twin + 1) % Length;
+        var project = Emitted("Contracts", $"namespace Ring;\npublic sealed record T{after}(int N);");
+        var other = Emitted("Other", $"extern alias contracts;\nnamespace Ring;\npublic sealed record T0(contracts::Ring.T{after} Next);",
+            project.WithAliases(["contracts"]));
+        var source = new System.Text.StringBuilder(
+            "extern alias other;\nusing AdamE.Oahu;\n[OahuContract]\npublic interface IRing { IOahuState<Ring.T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
         {
-            var compilation = CSharpCompilation.Create(
-                name,
-                [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
-                [.. ValueDeclarationTests.References, .. more],
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-            using var stream = new MemoryStream();
-            var result = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            return MetadataReference.CreateFromImage(stream.ToArray());
+            var next = (i + 1) % Length;
+            if (i != twin)
+                source.Append(CultureInfo.InvariantCulture, $"namespace Ring {{ public sealed record T{i}({(next == twin ? "other::" : "")}Ring.T{(next == twin ? 0 : next)} Next); }}\n");
         }
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(source.ToString(), other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"{way}. No value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a " +
+            "case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A strong-name public key, as a signed assembly carries it: the signature and hash algorithms, RSA's, and the RSA
+    // public key of 1024 bits, with the exponent 65537 and a fixed modulus, so that the key's token is the same each run.
+    // An assembly signed publicly with it carries the key and no signature, which the compiler needs nothing else for.
+    private static readonly ImmutableArray<byte> SigningKey =
+    [
+        0x00, 0x24, 0x00, 0x00, 0x04, 0x80, 0x00, 0x00, 0x94, 0x00, 0x00, 0x00,
+        0x06, 0x02, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, (byte)'R', (byte)'S', (byte)'A', (byte)'1',
+        0x00, 0x04, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        .. Enumerable.Range(0, 128).Select(i => (byte)(i == 127 ? 0xC1 : 0x35 + i)),
+    ];
+
+    private static MetadataReference Emitted(string name, string source, params MetadataReference[] more) =>
+        Emitted(name, source, default, more);
+
+    // An assembly of the source, compiled with nullable annotations enabled, and publicly signed with the key given.
+    private static MetadataReference Emitted(string name, string source, ImmutableArray<byte> key, params MetadataReference[] more)
+    {
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        if (!key.IsDefault)
+            options = options.WithPublicSign(true).WithCryptoPublicKey(key);
+        var compilation = CSharpCompilation.Create(
+            name,
+            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. ValueDeclarationTests.References, .. more],
+            options);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
     // A chain of many cycles is one problem for each, and reading it allocates about as much as reading the same

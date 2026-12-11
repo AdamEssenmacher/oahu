@@ -373,27 +373,47 @@ internal sealed partial class ContractModelBuilder
     // its last, with the number of the steps between them. A record is named by its name alone, as long as no other
     // record the message names has that name: those that share one are each named in full, with their namespaces and
     // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
-    // not named, and so changes no name. Records of one full name, of two assemblies, keep the name alone when no
-    // record of another full name shares it: the full name does not tell them apart either.
+    // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
+    // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
+    // identity, with its version and key, when another of them is of an assembly of that name too. The field of a step
+    // is named before its record's assembly, as in R.Next, in Library.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
         var last = path[path.Count - 1];
         var whole = path.Count <= 2 * Shown;
         var first = whole ? path : path.Take(Shown).ToList();
+        var records = first.Append(last).SelectMany(step => new[] { step.Part.Owner, step.Holding.Type! })
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToArray();
         var shared = new HashSet<string>(
-            first.Append(last).SelectMany(step => new[] { step.Part.Owner, step.Holding.Type! })
-                .GroupBy(named => named.Name, StringComparer.Ordinal)
+            records.GroupBy(named => named.Name, StringComparer.Ordinal)
                 .Where(named => named.Select(record => record.ToDisplayString()).Distinct(StringComparer.Ordinal).Count() > 1)
                 .Select(named => named.Key),
             StringComparer.Ordinal);
         string Name(INamedTypeSymbol record) => shared.Contains(record.Name) ? record.ToDisplayString() : record.Name;
+        var assemblies = new Dictionary<INamedTypeSymbol, string>(SymbolEqualityComparer.Default);
+        foreach (var alike in records.GroupBy(Name, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
+        {
+            foreach (var record in alike)
+            {
+                var assembly = record.ContainingAssembly;
+                assemblies.Add(record, alike.Count(other => other.ContainingAssembly.Name == assembly.Name) > 1
+                    ? assembly.Identity.GetDisplayName()
+                    : assembly.Name);
+            }
+        }
+
+        // A record's assembly is set off by commas, and the comma or full stop after a step closes it.
+        string In(INamedTypeSymbol record) => assemblies.TryGetValue(record, out var assembly) ? $", in {assembly}" : "";
+        string Closed(INamedTypeSymbol record) => assemblies.ContainsKey(record) ? "," : "";
         string Step((Part Part, Holding Holding) step) =>
-            $"{Name(step.Part.Owner)}.{step.Holding.Field.Name} holds {Name(step.Holding.Type!)}";
+            $"{Name(step.Part.Owner)}.{step.Holding.Field.Name}{In(step.Part.Owner)}{Closed(step.Part.Owner)} holds " +
+            $"{Name(step.Holding.Type!)}{In(step.Holding.Type!)}";
 
         // The way's last step holds the record the way is from.
+        var start = last.Holding.Type!;
         var way = string.Join(", ", first.Select(Step));
-        return $"Record {Name(last.Holding.Type!)} holds itself through record fields alone: " +
+        return $"Record {Name(start)}{In(start)}{Closed(start)} holds itself through record fields alone: " +
             (whole ? way : $"{way}, then {path.Count - Shown - 1} fields more, then {Step(last)}");
     }
 
