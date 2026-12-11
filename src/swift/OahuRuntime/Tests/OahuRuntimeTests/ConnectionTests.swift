@@ -616,6 +616,22 @@ struct ConnectionTests {
         #expect(Array(log.all.suffix(5)) == ["apply 3: 7"] + ending + ["fault \(expected)", "stop \(expected)"])
     }
 
+    // A failed open is a fault, so a model's initializer that already opened streams needs no cleanup of its own:
+    // when the stop returns, as in a test, close finishes the earlier stream and the failed one, and calls the port no
+    // more.
+    @Test func closeAfterAMissingReplayFinishesTheOpenStreamsWithoutThePort() {
+        connection.openInts(1, log: log)
+        connection.openInts(2, requiresReplay: true, log: log)
+        let afterOpen = log.all.count
+        connection.close()
+        #expect(Array(log.all.prefix(afterOpen).suffix(2)) == [
+            "fault Stream 2 received no current value during subscribe.",
+            "stop Stream 2 received no current value during subscribe.",
+        ])
+        #expect(Array(log.all.dropFirst(afterOpen)) == ["finish 1", "finish 2"])
+        #expect(connection.isClosed)
+    }
+
     @Test func aStreamWithoutAReplayMayEndDuringItsSubscribe() {
         port.replay = { [connection] stream in connection.unsubscribe(stream) }
         connection.openInts(3, log: log)
