@@ -116,7 +116,7 @@ internal static class HostLoopChecks
         {
             ((IOahuFailureSink)host).ReportFailure(hostile);
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
-            return AndroidMainThreadHost.Describe(new AggregateException(new ArgumentException("inner"), hostile));
+            return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }));
         if (Volatile.Read(ref ends) != 1)
             throw new InvalidOperationException("The default fault handler did not end the process once.");
@@ -137,12 +137,12 @@ internal static class HostLoopChecks
         Exception deep = new ArgumentException("leaf");
         for (var level = 0; level < 10; level++)
             deep = new InvalidOperationException("level", deep);
-        var lines = AndroidMainThreadHost.Describe(deep).Split('\n');
+        var lines = OahuExceptionDescription.Describe(deep).Split('\n');
         if (lines.Length != 6 || !lines[4].StartsWith("  inner 1.1.1.1: ", StringComparison.Ordinal) ||
             !lines[5].EndsWith(" 1" + Omitted, StringComparison.Ordinal))
             throw new InvalidOperationException("The default handlers did not bound the depth: " + string.Join('|', lines));
 
-        var wide = AndroidMainThreadHost.Describe(
+        var wide = OahuExceptionDescription.Describe(
             new AggregateException(Enumerable.Range(0, 20).Select(static _ => new ArgumentException("wide"))));
         if (!wide.EndsWith(" 4" + Omitted, StringComparison.Ordinal) || wide.Split('\n').Length != 18)
             throw new InvalidOperationException("The default handlers did not bound the count: " + wide);
@@ -154,9 +154,9 @@ internal static class HostLoopChecks
                 .Select(static _ => (Exception)new AggregateException(
                     Enumerable.Range(0, 17).Select(static _ => new ArgumentException("child"))))
                 .Append(new CleanupFailedException()));
-        var described = AndroidMainThreadHost.Describe(nested);
+        var described = OahuExceptionDescription.Describe(nested);
         var bytes = System.Text.Encoding.UTF8.GetByteCount(described);
-        if (bytes > AndroidMainThreadHost.DescriptionBudget ||
+        if (bytes > OahuExceptionDescription.Budget ||
             !described.Contains("  inner 16: " + typeof(CleanupFailedException).FullName, StringComparison.Ordinal) ||
             !described.Contains(Omitted, StringComparison.Ordinal))
             throw new InvalidOperationException($"The default handlers did not keep a nested failure within budget ({bytes} bytes): " + described);
@@ -164,9 +164,9 @@ internal static class HostLoopChecks
         // One over-long type name is cut with a marker.
         var longName = new GenericException<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<int>>>>>>>>>();
         var fullName = typeof(GenericException<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<int>>>>>>>>>).FullName!;
-        var cut = AndroidMainThreadHost.Describe(longName);
-        if (System.Text.Encoding.UTF8.GetByteCount(fullName) <= AndroidMainThreadHost.MaxNameBytes ||
-            System.Text.Encoding.UTF8.GetByteCount(cut) > AndroidMainThreadHost.MaxNameBytes ||
+        var cut = OahuExceptionDescription.Describe(longName);
+        if (System.Text.Encoding.UTF8.GetByteCount(fullName) <= OahuExceptionDescription.MaxNameBytes ||
+            System.Text.Encoding.UTF8.GetByteCount(cut) > OahuExceptionDescription.MaxNameBytes ||
             !cut.EndsWith('\u2026') || !fullName.StartsWith(cut[..^1], StringComparison.Ordinal))
             throw new InvalidOperationException("The default handlers did not cut an over-long type name: " + cut);
     }
@@ -252,7 +252,7 @@ internal static class HostLoopChecks
                 throw new InvalidOperationException("A worker's fault did not end on the worker: " + string.Join('|', calls));
 
             // The default handlers keep the message of Oahu's own fault, which Oahu wrote.
-            var described = thrown is null ? "" : AndroidMainThreadHost.Describe(thrown);
+            var described = thrown is null ? "" : OahuExceptionDescription.Describe(thrown);
             if (!described.StartsWith(typeof(OahuFaultException).FullName + ": ", StringComparison.Ordinal) ||
                 described.Length <= typeof(OahuFaultException).FullName!.Length + 2)
                 throw new InvalidOperationException("The default handlers dropped the message of Oahu's own fault: " + described);
