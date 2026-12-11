@@ -5,6 +5,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
@@ -230,7 +231,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        Rules.Values.OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
+        Rules.Values.Append(ExporterLookup.Rule).OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -241,6 +242,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             if (ContractValues.Create(start.Compilation) is not { } values)
                 return;
+
+            var core = values.List.ContainingAssembly;
+            if (core.GetTypeByMetadataName(ExporterEmitter.BaseClass) is { } exporter &&
+                core.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute`1") is { } registration)
+            {
+                start.RegisterSyntaxNodeAction(context => ExporterLookup.Check(context, exporter, registration), SyntaxKind.IdentifierName);
+            }
 
             var compilation = start.Compilation;
             var options = start.Options.AnalyzerConfigOptionsProvider;

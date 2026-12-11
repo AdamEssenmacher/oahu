@@ -30,6 +30,177 @@ public sealed class ContractAnalyzerTests
         Assert.Empty(await Diagnostics(ContractRulesTests.Valid));
     }
 
+    [Fact]
+    public async Task Exporter_lookup_warns_only_when_it_infers_an_unregistered_class()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            using static AdamE.Oahu.Hosting.OahuExporter;
+
+            [assembly: RegisteredFactory]
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class Registered : Screen { }
+            public sealed class RegisteredFactory : OahuExporterRegistrationAttribute<Registered>
+            {
+                public override OahuExporter CreateExporter(Registered model) => throw new System.NotImplementedException();
+            }
+
+            public static class Host
+            {
+                public static void Test<T>(Screen screen, IScreen contract, Registered registered, T generic) where T : class
+                {
+                    _ = OahuExporter.Create(screen);
+                    _ = Create(viewModel: screen);
+                    _ = OahuExporter.Create<IScreen>(screen);
+                    _ = OahuExporter.Create<Screen>(screen);
+                    _ = OahuExporter.Create(contract);
+                    _ = OahuExporter.Create(generic);
+                    _ = OahuExporter.Create(registered);
+                    _ = Unrelated.Create(screen);
+                }
+            }
+            public static class Unrelated { public static T Create<T>(T value) => value; }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, diagnostics.Length);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var calls = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().Take(2);
+        Assert.Equal(calls.Select(call => call.Expression.GetLastToken().SpanStart),
+            diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan.Start).Order());
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("OAHU100", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.Contains("'Screen'", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task Exporter_method_groups_warn_at_the_inferred_factory_reference()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            using static AdamE.Oahu.Hosting.OahuExporter;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public class Host
+            {
+                Func<Screen, OahuExporter> inferred = OahuExporter.Create;
+                Func<Screen, OahuExporter> imported = Create;
+                Func<Screen, OahuExporter> explicitClass = OahuExporter.Create<Screen>;
+                Func<IScreen, OahuExporter> contract = OahuExporter.Create;
+            }
+            """);
+        await AssertLookupWarnings(compilation, "inferred =", "imported =");
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_matches_closed_generic_models_and_leaves_open_ones_to_run_time()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Screen<T, U> { }
+            public class Outer<T> { public class Inner { } }
+            public sealed class Factory : OahuExporterRegistrationAttribute<Screen<object, int[]>>
+            {
+                public override OahuExporter CreateExporter(Screen<object, int[]> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public void Test<T>(Screen<T, int[]> open, Screen<dynamic, int[]> alias, Screen<object, T[]> openArray,
+                    Screen<string, T[]> unknown, Screen<string, int[]> closed, Screen<object, int[]> registered,
+                    Outer<T>.Inner nested, Outer<int>.Inner closedNested)
+                {
+                    _ = OahuExporter.Create(open);
+                    _ = OahuExporter.Create(alias);
+                    _ = OahuExporter.Create(openArray);
+                    _ = OahuExporter.Create(unknown);
+                    _ = OahuExporter.Create(closed);
+                    _ = OahuExporter.Create(registered);
+                    _ = OahuExporter.Create(nested);
+                    _ = OahuExporter.Create(closedNested);
+                }
+            }
+            """).AddReferences(MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Linq.Expressions.dll")));
+        await AssertLookupWarnings(compilation, "Create(closed)", "Create(closedNested)");
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_finds_type_parameters_in_pointer_and_function_pointer_arguments()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public unsafe class Factory : OahuExporterRegistrationAttribute<Model<int*[]>>
+            {
+                public override OahuExporter CreateExporter(Model<int*[]> model) => throw new System.NotImplementedException();
+            }
+            public unsafe class Host
+            {
+                public OahuExporter Pointer<T>(Model<T*[]> model) where T : unmanaged => OahuExporter.Create(model);
+                public OahuExporter Parameter<T>(Model<delegate*<T, void>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Return<T>(Model<delegate*<T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Registered(Model<int*[]> model) => OahuExporter.Create(model);
+                public OahuExporter WrongElement(Model<long*[]> model) => OahuExporter.Create(model);
+                public OahuExporter ClosedFunction(Model<delegate*<int, void>[]> model) => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
+            "WrongElement(", "ClosedFunction(");
+    }
+
+    [Theory]
+    [InlineData("", false, false)]
+    [InlineData("", true, true)]
+    [InlineData("#undef ENABLE_FACTORY", true, false)]
+    [InlineData("#define ENABLE_FACTORY", false, true)]
+    [InlineData("#define ENABLE_FACTORY\n#undef ENABLE_FACTORY", false, false)]
+    [InlineData("#if false\n#define ENABLE_FACTORY\n#endif", false, false)]
+    [InlineData("#define ALTERNATE", false, true)]
+    public async Task Exporter_lookup_reads_conditions_in_the_file_that_applies_the_factory(string directives, bool projectDefinesFactory, bool emitted)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var options = projectDefinesFactory ? CSharpParseOptions.Default.WithPreprocessorSymbols("ENABLE_FACTORY") : CSharpParseOptions.Default;
+        var application = CSharpSyntaxTree.ParseText(directives + "\n[assembly: Factory]", options, cancellationToken: cancellationToken);
+        var host = CSharpSyntaxTree.ParseText("""
+            #define ENABLE_FACTORY
+            using System.Diagnostics;
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            [Conditional("ENABLE_FACTORY")]
+            public abstract class BaseFactory : OahuExporterRegistrationAttribute<Screen> { }
+            [Conditional("ALTERNATE")]
+            public sealed class Factory : BaseFactory
+            {
+                public override OahuExporter CreateExporter(Screen model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Export(Screen model) => OahuExporter.Create(model);
+            }
+            """, cancellationToken: cancellationToken);
+        await AssertLookupWarnings(Compile("Conditional", [application, host]), emitted ? [] : ["Create(model)"]);
+    }
+
+    private static async Task AssertLookupWarnings(CSharpCompilation compilation, params string[] expectedLines)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Assert.DoesNotContain(compilation.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(cancellationToken);
+        Assert.Equal(expectedLines.Length, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU100", diagnostic.Id));
+        var lines = diagnostics.Select(d => d.Location.SourceTree!.GetText(cancellationToken).Lines
+            .GetLineFromPosition(d.Location.SourceSpan.Start).ToString()).ToArray();
+        foreach (var expected in expectedLines)
+            Assert.Single(lines, line => line.Contains(expected, StringComparison.Ordinal));
+    }
+
     // The analyzer reports what the model finds: for each broken contract, a diagnostic with the rule's ID on what breaks
     // the rule, as an error.
     [Theory]
@@ -126,7 +297,7 @@ public sealed class ContractAnalyzerTests
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
             .Order(StringComparer.Ordinal);
-        var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
+        var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).Where(id => id != "OAHU100").ToArray();
 
         Assert.Equal(rules, ids);
     }
