@@ -133,6 +133,46 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func restoringACopyFromInsideAListThatHasEndedIsRefused() {
+        // The copy's bytes hold the count and the first item of two.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var saved = writer
+                var list = try writer.writeListCount([Int32(1), 2])
+                var written = 0
+                while let item = writer.nextItem(&list) {
+                    writer.writeInt(item)
+                    written += 1
+                    if written == 1 { saved = writer }
+                }
+                writer = saved
+            }
+        }
+    }
+
+    @Test func restoringACopyFromBeforeAListsCountAndEndingItsLoopIsRefused() {
+        // The bytes hold the list's item without its count.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                var list = try writer.writeListCount([Int32(7)])
+                writer = saved
+                while let item = writer.nextItem(&list) { writer.writeInt(item) }
+            }
+        }
+    }
+
+    @Test func restoringACopyFromBeforeAWholeListIsAccepted() throws {
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            let saved = writer
+            var list = try writer.writeListCount([Int32(1), 2])
+            while let item = writer.nextItem(&list) { writer.writeInt(item) }
+            writer = saved
+            writer.writeBool(true)
+        }
+        #expect(bytes == [1])
+    }
+
     @Test func anItemThatRestoredACopyAfterACaughtRefusalEndsItsListWithTheRefusal() {
         var items = 0
         let encoded = Result { () throws(OahuWriteError) in

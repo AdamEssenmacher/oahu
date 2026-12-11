@@ -55,6 +55,10 @@ private let endedOnRefusal: Int32 = -2
 public struct OahuWriter {
     private var bytes: [UInt8] = []
     private let call = EncodeCall()
+    // The lists that these bytes are inside: opened by writeListCount and not yet ended. A copy that a codec restores
+    // brings it back with its bytes, so it says whether the bytes returned end inside a list. It goes below zero
+    // when a list's count was taken back by a restore and its loop then ended.
+    private var listsInBytes = 0
 
     private var failure: OahuWriteError? { call.firstRefusal }
 
@@ -64,7 +68,8 @@ public struct OahuWriter {
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned. Without one, throws
     /// `.foreignWriter` if `write` left a writer of another call in place of its own, and then `.unfinishedList`
-    /// if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
+    /// if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end, or if the bytes returned
+    /// end inside a list, or hold the items of a list without its count, because the codec restored a copy.
     public static func encode(
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
@@ -80,7 +85,9 @@ public struct OahuWriter {
         if let failure = call.firstRefusal { throw failure }
         // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
         guard writer.call === call else { throw .foreignWriter }
-        guard call.openLists == 0 else { throw .unfinishedList }
+        // The call's count holds every list opened, whatever was restored since; the writer's own holds the lists
+        // its bytes are in. Both must be closed.
+        guard call.openLists == 0, writer.listsInBytes == 0 else { throw .unfinishedList }
         return writer.bytes
     }
 
@@ -261,6 +268,7 @@ public struct OahuWriter {
         let call = call
         if call.listOwner == 0 { call.listOwner = ListOwner.next() }
         call.openLists += 1
+        listsInBytes += 1
         return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: call.listOwner)
     }
 
@@ -279,6 +287,7 @@ public struct OahuWriter {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
             list.remaining = endedOnRefusal
             call.openLists -= 1
+            listsInBytes -= 1
             return nil
         }
         let item = list.iterator.next()
@@ -286,6 +295,7 @@ public struct OahuWriter {
             if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
             list.remaining = endedList
             call.openLists -= 1
+            listsInBytes -= 1
             return nil
         }
         list.remaining -= 1
