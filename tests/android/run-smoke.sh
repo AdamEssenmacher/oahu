@@ -14,7 +14,10 @@ run_adb() {
 usage='Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
 if (( $# == 1 )); then
     set -- "$1" com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke PASS
-elif (( $# != 5 )); then
+fi
+# An empty argument would name no app or tag. An empty pass line, or one with a line break, which grep reads as
+# several patterns, could match an empty log read and pass a run in which the app logged nothing.
+if (( $# != 5 )) || [[ -z $1 || -z $2 || -z $3 || -z $4 || -z $5 || $5 == *$'\n'* ]]; then
     echo "$usage" >&2
     exit 2
 fi

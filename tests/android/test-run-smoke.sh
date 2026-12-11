@@ -145,3 +145,12 @@ check dash_pass 0 'com.adamessenmacher.oahu.registrationprobe passed.'
 
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main)
 check wrong_arguments 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+# Each refused before any adb call, so the empty log read that an empty pass line would match never happens.
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration '')
+check empty_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration $'\nPASS registered ItemViewModel')
+check split_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=('' .Main OahuRegistration 'PASS registered ItemViewModel')
+check empty_package 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main '' 'PASS registered ItemViewModel')
+check empty_tag 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
