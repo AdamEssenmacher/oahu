@@ -90,8 +90,8 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>link; any; not planned</term><description>left, and named in a warning / Unexpected</description></item>
 /// <item><term>the marker, the Git attributes or their staged names</term><description>the tool's by name: the Git attributes only when their first line is the tool's, else refused, PathTaken</description></item>
 /// <item><term>regular file; pending or stale, and cannot tell; any</term><description>left, its entries kept, and nothing written over it: <see cref="NativeRules.FileSystemFailure"/> / the same error</description></item>
-/// <item><term>regular file that cannot be read; file; planned</term><description>written over, by a rename, which needs no read, as the marker says the tool wrote it / FileSystemFailure, and not current</description></item>
-/// <item><term>regular file that cannot be read; file; not planned</term><description>deleted, as the marker says the tool wrote it, its file entry kept in the first marker for want of a hash / Stale</description></item>
+/// <item><term>regular file that cannot be read; file; planned</term><description>written over, by a rename, which needs no read, as the marker says the tool wrote it; until the rename the first marker keeps its file entry beside the pending one, and the old file is still there and still the tool's, so a run that stops loses nothing / FileSystemFailure, and not current</description></item>
+/// <item><term>regular file that cannot be read; file; not planned</term><description>left, its file entry kept, as it cannot be deleted without a stale entry of its bytes: FileSystemFailure, and deleted by the first run that can read it / the same error</description></item>
 /// <item><term>folder that cannot be listed; any; any</term><description>nothing in it deleted or written, every entry in it kept: FileSystemFailure / the same error</description></item>
 /// <item><term>the Git attributes, cannot be read</term><description>left, and no planned file written: FileSystemFailure / the same error</description></item>
 /// <item><term>the marker, cannot be read</term><description>nothing touched: FileSystemFailure / the same error</description></item>
@@ -108,7 +108,9 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <b>Writing</b> keeps this, whenever a run stops, by a crash, a failure or cancellation: no path is deleted or written
 /// over unless the marker on disk says the tool wrote what is there, by <c>file</c> or by a matching <c>pending</c>; and
 /// every file the tool has written is in the marker on disk so, from before it is written until it is deleted. So the
-/// next run misses none of the tool's files and takes no one else's. In order:
+/// next run misses none of the tool's files and takes no one else's. Nor does the marker on disk ever hold a
+/// <c>file</c> entry for a path the tool is about to delete or has deleted: a file to delete is listed by its bytes, and
+/// one whose bytes cannot be read is not deleted. In order:
 /// <list type="number">
 /// <item><description>A staged marker left by a stopped run is deleted; it is the tool's by name.</description></item>
 /// <item><description>The marker is written with, for each file that is the tool's, by a <c>file</c> entry or a
@@ -756,17 +758,12 @@ internal static class OwnedFolder
                 }
             }
 
-            // Stale: the tool's that the plan does not have; a regular file at a pending path's staged name; the marker's
-            // and the Git attributes' staged files.
-            var staged = new HashSet<string>(listing.Pending.Keys.Select(path => path + Staged).Append(Marker + Staged).Append(GitAttributes + Staged), StringComparer.Ordinal);
-            Stale = [.. entries.Where(entry => entry.Kind == EntryKind.File && !IsUnknown(entry.Path) &&
-                ((Ours.Contains(entry.Path) && !plannedPaths.Contains(entry.Path)) || staged.Contains(entry.Path)))];
-            var stale = new HashSet<string>(Stale.Select(entry => entry.Path), StringComparer.Ordinal);
-
-            // The SHA-256 of each file of the tool's to delete, for the stale entry that keeps it the tool's only by its bytes.
-            // One that cannot be read keeps its file entry, and its delete, which needs no read, is tried as any other.
+            // The SHA-256 of each file of the tool's to delete, for the stale entry that keeps it the tool's only by its bytes
+            // once it is gone. One that cannot be read cannot have that entry, and a file entry for a path that is gone
+            // would take a file put there later as the tool's: the tool cannot tell, so it is left, with its entry, until
+            // it can be read.
             StaleHashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var path in Ours.Where(path => !plannedPaths.Contains(path)))
+            foreach (var path in Ours.Where(path => !plannedPaths.Contains(path)).Order(StringComparer.Ordinal).ToList())
             {
                 try
                 {
@@ -774,9 +771,20 @@ internal static class OwnedFolder
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                 {
-                    // Kept as a file entry.
+                    Ours.Remove(path);
+                    Unknown[path] = exception.Message;
+                    Unreadable.Add((path, $"The {language} output {path} in {full} cannot be read, so the tool cannot keep its bytes in the " +
+                        $"{Marker} before it deletes it: {exception.Message} It is left, with its entry, until it can be read."));
                 }
             }
+
+            // Stale: the tool's that the plan does not have; a regular file at a pending path's staged name; the marker's
+            // and the Git attributes' staged files.
+            var staged = new HashSet<string>(listing.Pending.Keys.Select(path => path + Staged).Append(Marker + Staged).Append(GitAttributes + Staged), StringComparer.Ordinal);
+            Stale = [.. entries.Where(entry => entry.Kind == EntryKind.File && !IsUnknown(entry.Path) &&
+                ((Ours.Contains(entry.Path) && !plannedPaths.Contains(entry.Path)) || staged.Contains(entry.Path)))];
+            var stale = new HashSet<string>(Stale.Select(entry => entry.Path), StringComparer.Ordinal);
+
 
             // The tool's to remove: a folder no planned path is in, that the marker lists or lists a path in, all it holds,
             // if anything, the tool's to delete or remove; deepest first.
