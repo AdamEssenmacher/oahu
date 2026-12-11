@@ -73,6 +73,16 @@ internal sealed class ContractValues
     internal bool Compiles(ISymbol symbol) =>
         SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
 
+    /// <summary>
+    /// Whether the compiler cannot bind a type as the compilation's source writes it: it finds none of that name, or
+    /// finds one it cannot use there, such as one it cannot access or one with other type parameters.
+    /// </summary>
+    /// <param name="written">A type's name in one of the compilation's syntax trees.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>Whether the name is a compiler error where it is written.</returns>
+    internal bool Unbound(TypeSyntax written, CancellationToken cancellationToken) =>
+        _compilation.GetSemanticModel(written.SyntaxTree).GetSymbolInfo(written, cancellationToken).Symbol is null;
+
     // The field, constructor parameter, base or interface as its declaring project bound it, before Roslyn substituted
     // the consumer's references. A linked module or an emitted assembly has no source binding in this compilation.
     internal ITypeSymbol? TypeInDeclaringProject(ISymbol writer, ITypeSymbol read, int? interfaceIndex, CancellationToken cancellationToken)

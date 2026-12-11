@@ -24,9 +24,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
-    /// The nested types, of the union or of a union it would be built through were that one built, whose base the
-    /// compiler cannot bind in this compilation's source. Any one of them may be the missing case or the case that ends
-    /// the union. Oahu's generator cannot tell a base that is mistyped from one that another generator writes, such as
+    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
+    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from one that another generator writes, such as
     /// an alias of the union, so it reports the problem and names them. The analyzer sees the build with every
     /// generator's output, where such a base is the compiler's error, the one cause: it does not report the problem.
     /// Empty for every other problem.
@@ -103,7 +102,6 @@ internal sealed partial class ContractModelBuilder
 
     // The most nested types whose base the compiler cannot bind that one problem names; the rest are counted.
     private const int NamedUnbound = 3;
-    private readonly Dictionary<INamedTypeSymbol, ImmutableArray<INamedTypeSymbol>> _unbound = new(SymbolEqualityComparer.Default);
 
     // The named types reached, in the order they were first reached, and what each is once its fields are read. A type
     // is listed when it is first reached, before its fields are, so a type that reaches itself is listed once.
@@ -1286,19 +1284,20 @@ internal sealed partial class ContractModelBuilder
     private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
-    // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
-    // verdict may rest on named: each, of the union or of another the verdict rests on, as Unbound says, with what
-    // makes one a case, which holds whatever its base is: a mistyped name, or one another generator declares. A union
-    // that cannot be built rests on the nested types restsOn gives, of the unions that would end it were they built.
-    // Only the first few are named, and the rest counted, so a message stays short however many a contract has.
-    private void UnionProblem(string rule, INamedTypeSymbol union, string message, ImmutableArray<INamedTypeSymbol>? restsOn = null)
+    // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the union's nested types
+    // the verdict may rest on named, and what makes one a case, which holds whatever its base is: a mistyped name, or
+    // one another generator declares. Only the union's own nested types count: a union that cannot be built because
+    // one it holds has such a type is reported as any other, beside the compiler's error. Only the first few are named,
+    // and the rest counted, so a message stays short however many the union has.
+    private void UnionProblem(string rule, INamedTypeSymbol union, string message)
     {
-        var unbound = restsOn ?? Unbound(union);
+        ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
+            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))];
         if (unbound.Length > 0)
         {
             var one = unbound.Length == 1;
             var each = unbound.Take(NamedUnbound).Select(nested =>
-                $"{nested.ContainingType.Name}.{nested.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, which derives from " +
+                $"{union.Name}.{nested.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, which derives from " +
                 WrittenBase(nested)).ToList();
             var more = unbound.Length - each.Count;
             if (more > 0)
@@ -1314,24 +1313,13 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
-    // find, one it finds but cannot use, or an alias of either, each as the author wrote it.
+    // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Of the names its
+    // declarations' base lists give, it is the first the compiler cannot bind: another part may list only interfaces.
     private string WrittenBase(INamedTypeSymbol nested) =>
         nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken)).OfType<TypeDeclarationSyntax>()
-            .Select(declaration => declaration.BaseList?.Types.FirstOrDefault()?.Type.ToString()).FirstOrDefault(written => written is not null)
+            .SelectMany(declaration => declaration.BaseList?.Types ?? default)
+            .FirstOrDefault(written => _values.Unbound(written.Type, _cancellationToken))?.Type.ToString()
         ?? nested.BaseType!.ToDisplayString();
-
-    // A union's nested types declared in this compilation's source whose base the compiler cannot bind: none is read as
-    // a case, though one may be meant as one. Found once for each union, as many problems may ask.
-    private ImmutableArray<INamedTypeSymbol> Unbound(INamedTypeSymbol union)
-    {
-        if (!_unbound.TryGetValue(union, out var unbound))
-        {
-            _unbound.Add(union, unbound = [.. union.GetTypeMembers().Where(nested =>
-                nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))]);
-        }
-
-        return unbound;
-    }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.
