@@ -153,7 +153,7 @@ public sealed class OtherGeneratorTests
     [Theory]
     [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N);", true, "", "")]
     [InlineData("", "public abstract record GeneratedBase<T>(int N);", false, "Problem: OAHU030 on record App.Shape ", "OAHU030")]
-    [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N) : Shape(N);", true, "", "OAHU030")]
+    [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N) : Shape(N);", true, "", "OAHU030 OAHU047")]
     public async Task A_union_s_nested_record_whose_base_another_generator_writes_is_no_case(
         string @case, string generated, bool exported, string named, string analyzer)
     {
@@ -163,7 +163,7 @@ public sealed class OtherGeneratorTests
 
         Assert.Equal(exported ? ["Detail.g.cs", "ScreenExporter.g.cs"] : ["Detail.g.cs"], run.Files);
         Assert.Empty(run.Compiler);
-        Assert.Equal(analyzer.Length == 0 ? [] : [analyzer], run.Analyzer.Select(error => error.Id));
+        Assert.Equal(analyzer.Length == 0 ? [] : analyzer.Split(' '), run.Analyzer.Select(error => error.Id).Order(StringComparer.Ordinal));
         if (named.Length == 0)
             Assert.Empty(run.Generator);
         else
@@ -374,7 +374,8 @@ public sealed class OtherGeneratorTests
 
         Assert.Equal(["Detail.g.cs", "ScreenExporter.g.cs"], run.Files);
         Assert.Empty(run.Generator);
-        Assert.Equal(ContractRules.DerivedRecords, Assert.Single(run.Analyzer).Id);
+        // The exporter was written for a contract the build refuses, which is an error of its own.
+        Assert.Equal([ContractRules.DerivedRecords, ContractRules.UnseenParts], run.Analyzer.Select(error => error.Id).Order(StringComparer.Ordinal));
     }
 
     private static async Task<Ran> Run(string[] sources, params IIncrementalGenerator[] others) =>

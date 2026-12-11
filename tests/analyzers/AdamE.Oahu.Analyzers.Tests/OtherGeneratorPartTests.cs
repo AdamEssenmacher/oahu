@@ -436,14 +436,16 @@ public sealed class OtherGeneratorPartTests
         """;
 
     [Theory]
-    [InlineData(CountRecord, "Double", "global using Double = System.Double;")]
-    [InlineData(EquivalentRecords, "Detail", "global using Detail = New.Detail;")]
-    public async Task A_wire_equivalent_alias_does_not_report_an_edit_to_field_nullability(string shape, string type, string alias)
+    [InlineData(CountRecord, "Double", "global using Double = System.Double;", false)]
+    [InlineData(EquivalentRecords, "Detail", "global using Detail = New.Detail;", true)]
+    public async Task A_wire_equivalent_alias_does_not_report_an_edit_to_field_nullability(string shape, string type, string alias, bool converts)
     {
+        // An alias that selects another record makes the reader's constructor call convert, which the exporter written
+        // for the build would not: OAHU047 on the contract. The edit is pending, and adds nothing.
         var before = await Run([Contract("void Move(Shape value);"), shape], new Writes(alias));
         Assert.Empty(before.Generator);
         Assert.Empty(before.Compiler);
-        Assert.Empty(before.Analyzer);
+        Assert.Equal(converts ? [ContractRules.UnseenParts] : [], before.Analyzer.Select(diagnostic => diagnostic.Id));
         var source = before.ProjectSources.Last();
         var edited = CSharpSyntaxTree.ParseText(shape.Replace($"{type} Count", $"{type}? Count", StringComparison.Ordinal),
             (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
@@ -3050,7 +3052,9 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Empty(run.Analyzer);
+        // The writer converts the generated record to the one Oahu read, which the exporter written for the build would
+        // not: OAHU047 on the contract, though the wire signature is the same.
+        Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
         Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
     }
 
@@ -4242,7 +4246,8 @@ public sealed class OtherGeneratorPartTests
     }
 
     // A case another generator declares in a part of a union breaks the rule on a union's cases, which reads every
-    // part, generated or not. So that rule is reported, and not OAHU047.
+    // part, generated or not. So that rule is reported, and OAHU047 says the exporter was written for the union without
+    // it, which a #pragma on the rule leaves.
     [Fact]
     public async Task A_case_in_another_generator_s_part_is_the_case_order_rule()
     {
@@ -4251,7 +4256,8 @@ public sealed class OtherGeneratorPartTests
             new Writes("namespace App;\npublic abstract partial record Shape { public sealed record Square(int S) : Shape; }"));
 
         Assert.Empty(run.Generator);
-        Assert.Equal([ContractRules.CaseOrder, ContractRules.CaseOrder], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal([ContractRules.CaseOrder, ContractRules.CaseOrder, ContractRules.UnseenParts],
+            run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
     }
 
     // A contract is one declaration, so a part another generator writes of it is that rule's, and the compiler's too
