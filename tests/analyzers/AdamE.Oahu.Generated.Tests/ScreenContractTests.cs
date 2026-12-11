@@ -190,7 +190,7 @@ public sealed class ScreenContractTests
         Exception? registered = null;
         var worker = new Thread(() =>
         {
-            unregistered = Record.Exception(() => OahuExporter.Create(model));
+            unregistered = Record.Exception(() => OahuExporter.Create<ViewModel>(model));
             registered = Record.Exception(() => OahuExporter.Create<IItemViewModel>(model));
         });
         worker.Start();
@@ -208,7 +208,7 @@ public sealed class ScreenContractTests
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
-        var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create(model));
+        var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create<ViewModel>(model));
         Assert.Contains(typeof(ViewModel).FullName!, error.Message, StringComparison.Ordinal);
         Assert.Throws<ArgumentNullException>(() => OahuExporter.Create<IItemViewModel>(null!));
         loop.Finish();

@@ -23,6 +23,48 @@ The format check needs the build before it. It compiles the solution in memory a
 
 CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the `Test Swift runtime` step. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
+### Exporter registration after publishing
+
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads.
+
+On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
+
+```sh
+probe=tests/analyzers/RegistrationProbe
+dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64 &&
+    xcrun simctl install booted "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" &&
+    xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 2>&1 |
+        grep -F 'PASS registered ItemViewModel'
+```
+
+To compile the NativeAOT build for an iOS device without signing or packaging an IPA, run this separately.
+
+```sh
+dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+```
+
+For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. The log wait ends when the probe reports success, when Android reports an uncaught exception in the probe's process, or after 30 seconds. The check succeeds only when it sees the success marker.
+
+```sh
+(
+    probe=tests/analyzers/RegistrationProbe
+    rid=android-arm64
+    package=com.adamessenmacher.oahu.registrationprobe
+    package_pattern=$(printf '%s\n' "$package" | sed 's/\./[.]/g')
+    dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:AndroidPackageFormats=apk || exit
+    adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk" || exit
+    since=$(adb shell "date '+%m-%d %H:%M:%S.000'") || exit
+    if ! launch=$(adb shell am start -S -n "$package/.Main" 2>&1) ||
+        printf '%s\n' "$launch" | grep -qF 'Error'; then
+        printf '%s\n' "$launch" >&2
+        exit 1
+    fi
+    adb shell "timeout 30 logcat -T '$since' -m 1 \
+        -e 'PASS registered ItemViewModel|Process: $package_pattern, PID:' -s OahuRegistration:I AndroidRuntime:E" |
+        grep -F 'PASS registered ItemViewModel'
+)
+```
+
 ### Swift runtime
 
 On macOS with Xcode and Swift 6, run the Swift tests from the repository root.
@@ -47,7 +89,7 @@ The Compose presentation library uses the same wrapper. With JDK 21 and Android 
 ./src/android/gradlew -p src/android/oahu-compose lintRelease assembleRelease testDebugUnitTest
 ```
 
-The `Build the Android JNI smoke APK` job builds the managed Android binding and packages it with the Kotlin runtime and test fixture. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
+The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
 ## Pull requests
 

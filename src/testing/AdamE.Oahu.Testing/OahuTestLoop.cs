@@ -38,6 +38,10 @@ public sealed class OahuTestLoop : IDisposable
         "the next test loop created there outside one of its runs will dispose it. Keep the test method synchronous, " +
         "and give its async code to Run(Func<Task>).";
 
+    private const string ObservedMessage =
+        " The inner exception carries the loop's first fault, if recorded, and any untaken failures. " +
+        "Multiple exceptions are aggregated with the fault first. The refusal leaves them available to the owning thread.";
+
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
     // this record is weak and the next successful constructor replaces it.
@@ -281,7 +285,10 @@ public sealed class OahuTestLoop : IDisposable
     /// dispose this instance explicitly on its creating thread outside a run.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// Called on another thread, or inside a run, on a test loop that has not ended.
+    /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
+    /// the exception carries the loop's first fault, if recorded, and any untaken failures. A single exception is the
+    /// inner exception. Several form an <see cref="AggregateException"/> with the fault first. The refusal consumes
+    /// none of them, even if a run on the owning thread is already throwing the same fault.
     /// </exception>
     public void Dispose()
     {
@@ -293,7 +300,7 @@ public sealed class OahuTestLoop : IDisposable
         if (!IsOnThread)
         {
             if (!DisposeElsewhere())
-                throw new InvalidOperationException(AbandonedMessage);
+                throw Abandoned();
 
             _host.Detach();
             return;
@@ -468,6 +475,24 @@ public sealed class OahuTestLoop : IDisposable
 
     private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
 
+    // A run on the owning thread may already be throwing the recorded fault. A refusal on another thread can
+    // carry it too. Reading the fault and failures leaves them available even if nobody observes the refusal.
+    private InvalidOperationException Abandoned()
+    {
+        var observed = new List<Exception>();
+        if (Loop.GetFirstFault() is { } first)
+            observed.Add(first);
+        observed.AddRange(_host.PeekFailures());
+
+        return observed.Count switch
+        {
+            0 => new InvalidOperationException(AbandonedMessage),
+            1 => new InvalidOperationException(AbandonedMessage + ObservedMessage, observed[0]),
+            _ => new InvalidOperationException(AbandonedMessage + ObservedMessage,
+                new AggregateException("The test loop recorded multiple exceptions.", observed)),
+        };
+    }
+
     private void Enqueue(Action action)
     {
         lock (_gate)
@@ -530,6 +555,13 @@ public sealed class OahuTestLoop : IDisposable
         {
             lock (_failures)
                 _failures.Add(exception);
+        }
+
+        // The failures nobody has taken, left in place.
+        public IReadOnlyList<Exception> PeekFailures()
+        {
+            lock (_failures)
+                return _failures.Count == 0 ? [] : _failures.ToArray();
         }
 
         public IReadOnlyList<Exception> TakeFailures()

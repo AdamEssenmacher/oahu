@@ -22,10 +22,15 @@ jobs:
     name: Build and test the Kotlin runtime
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Exercise Ant path separators and dollar escaping in signature and dependency paths.
+      GRADLE_USER_HOME: '${{ github.workspace }}/gradle-cache;api28-$$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Exercise the same characters in the runtime JAR path.
+          path: 'checkout;api28-$$'
 
       # Cache the Gradle distribution and dependencies to reduce repeat downloads from Maven Central.
       # Runs on main write the cache; pull requests only read it. The open-source provider, not the default
@@ -35,19 +40,39 @@ jobs:
           cache-provider: basic
 
       - name: Build and run the wire conformance tests on the JVM
-        working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
+        working-directory: 'checkout;api28-$$/src/android'
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+
+      - name: Verify the unchanged Android API check is up to date
+        working-directory: 'checkout;api28-$$/src/android'
+        shell: bash
+        run: |
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --console=plain :oahu-runtime:animalsnifferMain | tee "$RUNNER_TEMP/api-check.log"
+          grep -Fx '> Task :oahu-runtime:animalsnifferMain UP-TO-DATE' "$RUNNER_TEMP/api-check.log"
+
+      - name: Verify the Android API check is cached across checkouts
+        working-directory: 'checkout;api28-$$'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/relocated"
+          git archive HEAD src/android | tar -x -C "$RUNNER_TEMP/relocated"
+          cd "$RUNNER_TEMP/relocated/src/android"
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --build-cache --console=plain :oahu-runtime:animalsnifferMain | tee "$RUNNER_TEMP/relocated-check.log"
+          grep -Fx '> Task :oahu-runtime:animalsnifferMain FROM-CACHE' "$RUNNER_TEMP/relocated-check.log"
 
   android:
-    name: Build the Android JNI smoke APK
+    name: Run the Android JNI smoke APK
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Test the smoke runner
+        run: bash tests/android/test-run-smoke.sh
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -60,6 +85,19 @@ jobs:
 
       - name: Build the ARM64 smoke APK
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64
+
+      - name: Build the x86-64 smoke APK
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64
+
+      - name: Enable KVM for the emulator
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Run the smoke activity on Android API 28
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 28
+          arch: x86_64
+          script: bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk
 
   build:
     name: Build and test (${{ matrix.name }})
@@ -104,6 +142,18 @@ jobs:
         env:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
+
+      # It runs after the tests and whenever the build succeeded, so a failure here does not skip them, and a failed
+      # Test step does not hide one here.
+      - name: Check exporter registration after full trimming and NativeAOT
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          probe=tests/analyzers/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 --self-contained -o artifacts/registration-trimmed
+          artifacts/registration-trimmed/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 -p:ProbeAot=true -o artifacts/registration-aot
+          artifacts/registration-aot/RegistrationProbe
 
       - name: Test the core with production defaults
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}

@@ -51,6 +51,8 @@ internal sealed class ContractValues
 
     internal INamedTypeSymbol List => _list;
 
+    internal TypeLookup TypeLookup(CancellationToken cancellationToken) => new(_compilation, cancellationToken);
+
     /// <summary>
     /// Whether the compilation being read declares a symbol, and so whether its compiler checks it and reports what is
     /// wrong in it. A symbol of a referenced project has syntax too, in that project's compilation, and a file linked
