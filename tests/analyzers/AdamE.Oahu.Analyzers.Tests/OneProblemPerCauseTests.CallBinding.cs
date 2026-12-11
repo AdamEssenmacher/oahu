@@ -331,10 +331,13 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
-    // The fix the message gives for a call's CS0246, which only a referenced project that does not compile gives: the
-    // project whose own build gives the same error.
-    private static string ProjectErrors(string project) => $" {project} does not compile, and the call reads a type it could not find. " +
-        $"Fix the errors that {project}'s own build reports, each where it reports it.";
+    // The fix the message gives for a call's CS0246, which only a referenced project that does not compile gives.
+    private const string ProjectErrors = " A referenced project does not compile, and the call reads a type it could not find. " +
+        "Fix the errors that project's own build reports, each where it reports it.";
+
+    // What the message says of a call's CS0246 that only other projects' builds give in the same words: that they do,
+    // and no more.
+    private static string SaidBy(string projects) => $" The same error is reported by the build of {projects}; fix it there.";
 
     // A call's CS0246 is an error of a referenced project that does not compile, whatever declaration of it the call
     // read. With another cause of the record's project it is that one cause, once. Alone, it is the call's, with the
@@ -356,16 +359,17 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(alone));
         Assert.Equal(
             "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name " +
-            "'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors("Values"),
+            "'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors,
             await Message(alone));
         Assert.Empty(Generated.Run(withBase).Files);
         Assert.Empty(Generated.Run(alone).Files);
     }
 
     // A call's CS0246 can come of a project other than the record's: here Item, of Others, implements an interface
-    // Others cannot find, and the call converts Entry, which implements IOut<Item>, to IOut<IDisposable>. It is the
-    // cause of the project whose own build says the same, and names it, beside the record's project's own cause. That
-    // holds for a generic type and for a type nested in one, which the compiler names by the generic type.
+    // Others cannot find, and the call converts Entry, which implements IOut<Item>, to IOut<IDisposable>. Values' own
+    // build does not give those words and Others' does: the error is a cause of its own, beside Values' own cause, and
+    // the message says that Others' build gives the same error. That holds for a generic type and for a type nested in
+    // one, which the compiler names by the generic type.
     [Theory]
     [InlineData("IMissing", "IMissing")]
     [InlineData("IMissing<int>", "IMissing<>")]
@@ -382,7 +386,7 @@ public sealed partial class OneProblemPerCauseTests
         var one = Compile(Head + contract,
             Project("Values", types.Replace(" public Holder(Missing m) : this(new Entry(0)) { }", "", StringComparison.Ordinal), true, others, detail), others);
         var call = "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name " +
-            $"'{said}' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors("Others");
+            $"'{said}' could not be found (are you missing a using directive or an assembly reference?)" + SaidBy("Others");
 
         Assert.Equal(["OAHU045 value", "OAHU045 value"], await Diagnostics(both));
         var messages = await Messages(both);
@@ -394,22 +398,51 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(one).Files);
     }
 
-    // Two projects whose own builds give the call's CS0246 are both named, the record's first, whatever the order of
-    // the references: the error is the record's project's one cause.
+    // Where the record's own project's build gives the call's CS0246 in the same words, the error is that project's
+    // cause, said as any of its errors is, though the call reads Others' type: the words do not tell which. Once Values
+    // is fixed, the error is the call's own, and the message says that Others' build gives it.
     [Fact]
-    public async Task A_call_s_error_two_broken_projects_give_names_both()
+    public async Task A_call_s_error_the_record_s_project_also_gives_is_that_project_s_cause()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "public interface IOut<out T> { } public class Item : IMissing { }" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker;
+        var broken = Compile(Head + contract, others, Project("Values", types + " public class Mine : IMissing { }", true, others, detail));
+        var fixedValues = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+        const string call = "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or " +
+            "namespace name 'IMissing' could not be found (are you missing a using directive or an assembly reference?)";
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(broken));
+        Assert.Equal(call + ProjectErrors, await Message(broken));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(fixedValues));
+        Assert.Equal(call + SaidBy("Others"), await Message(fixedValues));
+        Assert.Empty(Generated.Run(broken).Files);
+    }
+
+    // Two other projects whose builds give the call's CS0246 in the same words, one of them for an unrelated
+    // declaration, and with a cause of its own that an earlier use reports: the call's error borrows no project's cause,
+    // so both are reported, whatever the order of the references, and the message names each in that order.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_call_s_error_other_projects_also_give_is_its_own_cause(bool decoyFirst)
     {
         var detail = Library("Detail", DetailTypes);
         const string marker = " public class Marker { public Detail? Item => null; }";
         var others = Project("Others", "public interface IOut<out T> { } public class Item : IMissing { }" + marker, true, detail);
+        var decoy = Project("Decoy", "public sealed record Bad(Gone G); public class Lure : IMissing { }" + marker, true, detail);
         var values = Project("Values", "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
-            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } } public class Mine : IMissing { }" + marker, true, others, detail);
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", others, values);
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker, true, others, detail);
+        const string contract = "[OahuContract] public interface IScreen { void Load(Bad first); void Save(Holder value); }";
+        var compilation = decoyFirst ? Compile(Head + contract, decoy, others, values) : Compile(Head + contract, others, decoy, values);
 
-        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
-        Assert.EndsWith("CS0246: The type or namespace name 'IMissing' could not be found (are you missing a using directive or an assembly " +
-            "reference?) Values and Others do not compile, and each could not find the type the call reads. Fix the errors that their own " +
-            "builds report, each where it reports it.", await Message(compilation), StringComparison.Ordinal);
+        Assert.Equal(["OAHU045 first", "OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace " +
+            "name 'IMissing' could not be found (are you missing a using directive or an assembly reference?)" +
+            SaidBy(decoyFirst ? "each of Decoy and Others" : "each of Others and Decoy"), (await Messages(compilation))[1]);
         Assert.Empty(Generated.Run(compilation).Files);
     }
 

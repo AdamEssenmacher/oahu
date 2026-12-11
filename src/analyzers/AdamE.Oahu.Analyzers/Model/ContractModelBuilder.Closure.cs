@@ -64,23 +64,25 @@ internal sealed partial class ContractModelBuilder
             // compiler names it: the assembly, or a linked module, which the compilation's assembly would not name.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
             var original = type is IErrorTypeSymbol ? OriginalType(entry) : null;
-            var broken = call?.Id == "CS0246" ? Saying(values.Compilation, call, writer) : [];
-            if (!given.Add(CauseKey(entry, original, broken)))
+            var saying = call?.Id == "CS0246" ? Saying(values.Compilation, call.GetMessage(CultureInfo.InvariantCulture)) : [];
+            var others = saying.Any(project => project.Identity.Equals(writer.ContainingAssembly?.Identity)) ? [] : saying;
+            if (!given.Add(CauseKey(entry, original, others.Length > 0)))
                 continue;
 
             if (call is not null)
             {
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
-                // CS0246 comes only of a referenced project that does not compile, named where its own build says the
-                // same, and the compiler's hint is about the contract's project. CS7068 names no assembly: its "this
+                // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
+                // the contract's project. Where other projects' builds give the same words, they are named as saying
+                // them, which is all the words show: not that the call reads a type of theirs. CS7068 names no assembly: its "this
                 // assembly" is the one the type was built in, which for a record the project declares is that of an
                 // argument's type, not the record's.
                 var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
-                    "CS0246" when broken.Length == 1 => $" {broken[0].AssemblyName} does not compile, and the call reads a type it could not find. Fix the errors that {broken[0].AssemblyName}'s own build reports, each where it reports it.",
-                    "CS0246" when broken.Length > 1 => $" {Listed(broken.Select(project => project.AssemblyName!))} do not compile, and each could not find the type the call reads. Fix the errors that their own builds report, each where it reports it.",
+                    "CS0246" when others.Length == 1 => $" The same error is reported by the build of {others[0].Name}; fix it there.",
+                    "CS0246" when others.Length > 1 => $" The same error is reported by the build of each of {Listed(others.Select(project => project.Name))}; fix it there.",
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
                     "CS7068" when own => " What a referenced assembly was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of the referenced assembly that does not need it.",
                     "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
@@ -164,16 +166,17 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A type that failed to bind in its declaring project is that project's cause, and so is a call's CS0246, which
-    // only such a project gives: one cause for a project, whatever the contract meets of it. A call's CS0246 is the
-    // cause of the project whose own build says it, the record's own first, and only where none says it the record's
-    // project's. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
+    // only such a project gives: one cause for a project, whatever the contract meets of it. Where the build of the
+    // record's own project gives the same words, or no project's does, a call's CS0246 is the record's project's cause.
+    // Where only other projects' builds give them, the words alone do not say that the call reads a type of theirs: the
+    // error is a cause of its own, by its words, which no project's cause can take. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
     // CS7068's, which name none: there the record's assembly tells two apart, as what it was built against is what lost
     // the type. A record the compilation declares was built against nothing, and which type its call could not find the
     // compiler does not say: the record is the cause, one for each record whose call cannot bind, whatever the
     // compiler's words, so no failing call goes unreported.
-    private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, Compilation[] broken) =>
-        entry.Call?.Id == "CS0246" && broken.Length > 0
-            ? (broken[0].Assembly.Identity.ToString(), broken[0].SourceModule.Name, null)
+    private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, bool saidElsewhere) =>
+        entry.Call?.Id == "CS0246" && saidElsewhere
+            ? (entry.Call.Id, entry.Call.GetMessage(CultureInfo.InvariantCulture), null)
             : entry is { Declared: true, Call.Id: "CS7068" }
             ? (entry.Call.Id, null, "record " + Definition(entry.Type))
             : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
@@ -182,18 +185,28 @@ internal sealed partial class ContractModelBuilder
                 ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), call.Id == "CS7068" ? entry.Writer.ContainingAssembly?.Identity.ToString() : null)
                 : Definition(entry.Type);
 
-    // The projects the compilation references whose own build gives a call's CS0246 in the same words: the compiler
-    // gives a call that error only of a type such a project could not find, and says it as that project's build does. A
-    // project the compilation does not reference gives the call no CS0246: its types are CS0012's, which name it. The
-    // record's own project is put first, so that the call's error stays that project's one cause where it is one of
-    // them.
-    private Compilation[] Saying(Compilation compilation, Diagnostic call, ISymbol writer)
+    // The projects the compilation references whose own build gives a CS0246 in the words given, in the order of the
+    // references. Each project's CS0246 words are read once, the first time a call gives that error. A project the
+    // compilation does not reference gives a call no CS0246: its types are CS0012's, which name it.
+    private IAssemblySymbol[] Saying(Compilation compilation, string said)
     {
-        var said = call.GetMessage(CultureInfo.InvariantCulture);
-        return [.. compilation.References.OfType<CompilationReference>().Select(reference => reference.Compilation)
-            .Where(project => project.GetDeclarationDiagnostics(_cancellationToken).Any(error => error.Severity == DiagnosticSeverity.Error &&
-                error.Id == call.Id && error.GetMessage(CultureInfo.InvariantCulture) == said))
-            .OrderBy(project => project.Assembly.Identity.Equals(writer.ContainingAssembly?.Identity) ? 0 : 1)];
+        if (_saying is null)
+        {
+            _saying = [];
+            foreach (var project in compilation.References.OfType<CompilationReference>().Select(reference => reference.Compilation))
+            {
+                foreach (var words in project.GetDeclarationDiagnostics(_cancellationToken)
+                    .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id == "CS0246")
+                    .Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Distinct())
+                {
+                    if (!_saying.TryGetValue(words, out var projects))
+                        _saying[words] = projects = [];
+                    projects.Add(project.Assembly);
+                }
+            }
+        }
+
+        return _saying.TryGetValue(said, out var found) ? [.. found] : [];
     }
 
     // Names as a sentence lists them: A, B and C.
