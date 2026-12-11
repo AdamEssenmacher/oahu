@@ -388,10 +388,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // the analyzer's model with what the exporter recorded of the generator's view, or none at all when the build refuses
     // the contract, which a null model here says: it breaks a rule, or its names clash with another contract's. Equal
     // text is the common case, and needs nothing more. A difference is reported only when the generator's inputs as
-    // they are now still give the exporter in the build, as the diagnostics above check, and their contracts do not
-    // clash: then a fresh run writes it again, and what changed the contract is output the generator does not see, or,
-    // where a type name of the contract's is an exporter's, its own. Otherwise a source edit is pending, and the next
-    // run writes another exporter, or none.
+    // they are now still give the exporter in the build, as the diagnostics above check: then a fresh run writes it
+    // again, and what changed the contract is output the generator does not see, or, where a type name of the
+    // contract's is an exporter this compilation's generator writes, its own. Otherwise a source edit is pending, and
+    // the next run writes another exporter, or none.
     private static ModelProblem? NotAsBuilt(Compilation build, INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
         ImmutableArray<ModelProblem> problems, System.Lazy<bool> current, ExporterSignature exporterSignature, CancellationToken cancellationToken)
     {
@@ -400,10 +400,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             return null;
 
         var inputs = GeneratorInputs.Read(exporter);
-        if (!current.Value || (model is null && exporterSignature.ClashesInInputs(contract, inputs, cancellationToken)))
+        if (!current.Value)
             return null;
 
-        if (difference is null && Shadowed(problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, argument, compilation))
+        if (difference is null && Shadowed(build, problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, argument, compilation))
         {
             var where = use is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
                 ? method.MethodKind == MethodKind.Constructor
@@ -434,7 +434,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // A problem's stream, parameter or field whose type in the build has one of Oahu's exporters where the same
     // declaration, as the generator read it, bound another type.
     private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, bool Argument, Compilation Inputs)? Shadowed(
-        ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
+        Compilation build, ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
     {
         foreach (var problem in problems)
         {
@@ -446,7 +446,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 _ => null,
             };
             if (built is not null && exporterSignature.TypeInInputs(problem.Symbol, inputs, cancellationToken) is var (type, compilation) &&
-                ExporterMatch.Shadowed(built, type) is var (exporter, former, argument))
+                ExporterMatch.Shadowed(built, type) is var (exporter, former, argument) &&
+                SymbolEqualityComparer.Default.Equals(exporter.ContainingAssembly, build.Assembly))
             {
                 return (problem.Symbol, exporter, former, argument, compilation);
             }

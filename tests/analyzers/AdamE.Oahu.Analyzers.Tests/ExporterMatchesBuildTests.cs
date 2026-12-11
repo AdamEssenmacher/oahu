@@ -491,6 +491,46 @@ public sealed class ExporterMatchesBuildTests
         Assert.Equal(before, ExporterSignature.Recorded(fixedRun.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature));
     }
 
+    // One pending edit shortens a parameter's type to a name that another generator's alias rebinds to a type of the
+    // same wire definition, and adds a contract that takes that type. In the build the two contracts agree, so the
+    // exporter's text differs; in the generator's inputs their names clash, so the next run writes no exporter. Only
+    // what that run says is reported.
+    [Fact]
+    public async Task A_pending_edit_whose_contracts_clash_in_the_generators_inputs_does_not_report_the_old_exporter()
+    {
+        const string Records = "namespace Old { public sealed record Detail(int Count); }\nnamespace New { public sealed record Detail(int Count); }\n";
+        var run = await Run([Usings + "using Old;\n" + Records + "namespace App { [OahuContract] public interface IScreen { void Take(Old.Detail value); } }"],
+            new Writes("global using Detail = New.Detail;"));
+        Assert.Empty(run.Analyzer);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Usings + "using Old;\n" + Records +
+            "namespace App { [OahuContract] public interface IScreen { void Take(Detail value); }\n" +
+            "[OahuContract] public interface IOther { void Give(New.Detail value); } }",
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var found = await Analyze(run.Output.ReplaceSyntaxTree(source, edited), [edited]);
+        Assert.DoesNotContain(ContractRules.UnseenParts, found.Select(diagnostic => diagnostic.Id));
+    }
+
+    // An exporter of a referenced assembly was in every generator's view: only the alias that now names it came late,
+    // so the general message applies, not the one for Oahu's own output.
+    [Fact]
+    public async Task A_parameter_type_that_a_referenced_exporter_takes_through_a_late_alias_is_reported_as_a_broken_rule()
+    {
+        var remote = (await Run([Usings + "namespace Remote; [OahuContract] public interface IDetail { void Go(); }"])).Output
+            .WithAssemblyName("Remote").ToMetadataReference();
+        var run = await Run([Usings + "using Old;\nnamespace Old { public sealed record Detail(int Count); }\n" +
+            "namespace App { [OahuContract] public interface IScreen { void Take(Detail value); } }"],
+            new Writes("global using Detail = Remote.DetailExporter;"), remote);
+        Assert.NotEqual("", run.Exporter);
+        Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built, so Oahu's generator writes no exporter for it. " +
+            "The rule's own error says which. Another source generator's ordinary output changed the contract after Oahu's generator read it, " +
+            "and no generator sees that output. Declare the part, type, base class or alias it adds in project source, or have that generator " +
+            "write it in its post-initialization output, which every generator sees.",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]

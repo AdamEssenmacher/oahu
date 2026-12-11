@@ -403,7 +403,8 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     }
 
     // An edit can preserve the wire signature but change the generated C# (for instance by adding a
-    // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch.
+    // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch: the same
+    // text, for a contract whose names clash with no other contract's there.
     internal bool IsCurrentExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         string signature, string inputs, CancellationToken cancellationToken)
     {
@@ -426,7 +427,8 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             _inputMetadata.Add(inputs, metadata);
         }
         var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
-        return expected == tree.GetText(cancellationToken).ToString();
+        // The generator compares the contracts it reads, and writes none whose names clash with another's.
+        return expected == tree.GetText(cancellationToken).ToString() && !ClashesInInputs(contract, inputs, cancellationToken);
     }
 
     // Whether the contract's names clash with another contract's in the compilation of the generator's inputs, so that
