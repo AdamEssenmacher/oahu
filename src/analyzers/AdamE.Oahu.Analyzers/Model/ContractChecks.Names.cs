@@ -43,6 +43,29 @@ internal static partial class ContractChecks
     internal sealed record NameFinding(string Rule, NameProblem Problem, int At, int First = Nothing);
 
     /// <summary>
+    /// OAHU022: the types a contract uses whose names are one, and the type with the contract's native name. By name, in
+    /// the order each name first appears: the first of a name, when it is the contract's native name; then each other
+    /// type of that name, with the first of it. A name with no key is compared with none.
+    /// </summary>
+    /// <param name="nativeName">The contract's native name.</param>
+    /// <param name="typeNames">The names of the enums, records and unions the contract uses, in the order they are reached.</param>
+    internal static ImmutableArray<NameFinding> TypeNames(string nativeName, IReadOnlyList<string> typeNames)
+    {
+        var findings = ImmutableArray.CreateBuilder<NameFinding>();
+        var nativeKey = ContractNames.Key(nativeName);
+        foreach (var group in ContractNames.Group(Enumerable.Range(0, typeNames.Count), index => typeNames[index]))
+        {
+            var first = group.First();
+            if (group.Key == nativeKey)
+                findings.Add(new NameFinding(ContractRules.TypeNames, NameProblem.ContractsNativeName, first));
+            foreach (var other in group.Skip(1))
+                findings.Add(new NameFinding(ContractRules.TypeNames, NameProblem.SameName, other, first));
+        }
+
+        return findings.ToImmutable();
+    }
+
+    /// <summary>
     /// OAHU042: each case of a union, in order, whose name is its union's, then whose name is a field of its union's,
     /// then whose name is an earlier case's, with the first of it. A name with no key is compared with none.
     /// </summary>
