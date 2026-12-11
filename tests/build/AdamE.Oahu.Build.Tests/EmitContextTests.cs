@@ -41,6 +41,29 @@ public sealed class EmitContextTests
         Assert.Equal("// fake\n// Board, Clock\n", emitted.Files[^1].Text);
     }
 
+    // What the fake plans is what an owned folder writes: the folder then checks current, with the bytes planned.
+    [Fact]
+    public void The_planned_files_write_to_an_owned_folder_that_then_checks_current()
+    {
+        var emitted = Run(new FakeEmitter(), Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+        var folder = Directory.CreateTempSubdirectory("oahu-emit-");
+        try
+        {
+            var written = OwnedFolder.Write(folder.FullName, emitted.Language, emitted.Files, [HandPath], TestContext.Current.CancellationToken);
+            var checkedAfter = OwnedFolder.Check(folder.FullName, emitted.Language, emitted.Files, [HandPath], TestContext.Current.CancellationToken);
+
+            Assert.Empty(written.Diagnostics);
+            Assert.True(checkedAfter.IsCurrent);
+            Assert.All(emitted.Files, file => Assert.Equal(
+                Encoding.UTF8.GetBytes(file.Text),
+                File.ReadAllBytes(Path.Combine(folder.FullName, file.Path.Relative.Replace('/', Path.DirectorySeparatorChar)))));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void A_kotlin_emitter_plans_kt_files()
     {
