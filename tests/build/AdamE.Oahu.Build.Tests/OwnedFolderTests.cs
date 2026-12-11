@@ -485,23 +485,22 @@ public sealed class OwnedFolderTests : IDisposable
         { "Row.swift", "Row.swift", "Row.swift is a file the tool did not write" },
         { "row.swift", "Row.swift", "row.swift is a file the tool did not write" },
         { "Models", "Models/Row.swift", "Models is a file the tool did not write" },
-        { "Row.swift/", "Row.swift", "Row.swift is a folder the tool did not make" },
+        { "Row.swift/Notes.txt", "Row.swift", "Row.swift is a folder the tool did not make" },
+        { "row.swift/Notes.txt", "Row.swift", "row.swift is a folder whose name is Row.swift in other letter case" },
         { "Row.swift.oahu-tmp", "Row.swift", "Row.swift.oahu-tmp is a file the tool did not write" },
     };
 
     // A planned path where something stands that the tool did not write is an error, writing and checking, and
     // nothing is written: a user's file, the same in other letter case (one path on a file system that ignores case,
-    // and refused on every one), a user's file where a planned folder goes, a user's folder, and a user's file at the
-    // staged name.
+    // and refused on every one), a user's file where a planned folder goes, a folder holding a user's file, in either
+    // letter case, and a user's file at the staged name. An empty folder there is no one's, and is cleared.
     [Theory]
     [MemberData(nameof(TakenPaths))]
     public void A_planned_path_that_is_taken_is_an_error_and_nothing_is_written(string held, string planned, string message)
     {
         Write(Out, "swift", [Source("Board.swift", "b\n")], []);
-        if (held.EndsWith('/'))
-            Directory.CreateDirectory(Path.Combine(Out, held));
-        else
-            File.WriteAllText(Path.Combine(Out, held), "mine");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Out, held))!);
+        File.WriteAllText(Path.Combine(Out, held), "mine");
         var before = Snapshot(Out);
 
         foreach (var result in new[] { Write(Out, "swift", [Source("Board.swift", "b, changed\n"), Source(planned, "x\n")], []), Check(Out, "swift", [Source("Board.swift", "b, changed\n"), Source(planned, "x\n")], []) })
@@ -926,6 +925,7 @@ public sealed class OwnedFolderTests : IDisposable
     {
         Write(Out, "swift", [Source("Board.swift", "b\n")], []);
         Directory.CreateDirectory(Path.Combine(Out, "models"));
+        File.WriteAllText(Path.Combine(Out, "models", "Notes.txt"), "mine\n");
         var before = Snapshot(Out);
 
         var result = Write(Out, "swift", [Source("Board.swift", "b\n"), Source("Models/Row.swift", "r\n")], []);
@@ -935,6 +935,69 @@ public sealed class OwnedFolderTests : IDisposable
                 $"The swift output Models/Row.swift in {Out} cannot be written: models is a folder whose name is Models in other letter case. Move it out of the folder.", null)],
             result.Diagnostics);
         Assert.Equal(before, Snapshot(Out));
+    }
+
+    // The sequence of review raf:0aba391f5f: a run that planned models/Draft.swift stops once it has made models and
+    // staged the file in it; the next plan spells it Models. The folder is clear, as all it holds is the tool's to
+    // delete, so it is re-spelled: the staged file deleted, the folder removed and made again as Models, on a file
+    // system that ignores case and on one that does not; a check says what a write will do, and no error.
+    [Fact]
+    public void A_clear_folder_in_other_letter_case_is_respelled()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Stopped([Source("A.swift", "a\n"), Source("models/Draft.swift", "d\n")], after: ".oahu-generated");
+        Directory.CreateDirectory(Path.Combine(Out, "models"));
+        File.WriteAllText(Path.Combine(Out, "models", "Draft.swift.oahu-tmp"), "d");
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/Draft.swift", "d\n")];
+
+        var check = Check(Out, "swift", plan, []);
+        Assert.Empty(check.Diagnostics);
+        Assert.Contains(new FolderChange(FolderChangeKind.Missing, "Models/Draft.swift"), check.Changes);
+        Assert.Contains(new FolderChange(FolderChangeKind.Stale, "models/Draft.swift.oahu-tmp"), check.Changes);
+
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.Equal(["Models"], Directory.GetDirectories(Out).Select(Path.GetFileName));
+        Assert.Equal(["Draft.swift"], Directory.GetFileSystemEntries(Path.Combine(Out, "Models")).Select(Path.GetFileName));
+        var marker = File.ReadAllText(Path.Combine(Out, ".oahu-generated"));
+        Assert.Contains("file Models/Draft.swift\n", marker, StringComparison.Ordinal);
+        Assert.DoesNotContain("models/", marker, StringComparison.Ordinal);
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
+    // A folder a stopped run made for a file it never wrote, at a path now planned as a file: it is clear, so the
+    // staged file in it is deleted and it is removed for the planned file, and no error.
+    [Fact]
+    public void A_clear_folder_at_a_path_planned_as_a_file_is_removed_for_it()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Stopped([Source("A.swift", "a\n"), Source("Row.swift/X.swift", "x\n")], after: ".oahu-generated");
+        Directory.CreateDirectory(Path.Combine(Out, "Row.swift"));
+        File.WriteAllText(Path.Combine(Out, "Row.swift", "X.swift.oahu-tmp"), "x");
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Row.swift", "r\n")];
+
+        Assert.Empty(Check(Out, "swift", plan, []).Diagnostics);
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.Equal("r\n", File.ReadAllText(Path.Combine(Out, "Row.swift")));
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
+    // A folder someone made, empty, whose name a planned folder has in other letter case holds no bytes of anyone's:
+    // it is re-spelled, and no error.
+    [Fact]
+    public void An_empty_folder_someone_made_in_other_letter_case_is_respelled()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, "models", "deep"));
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/X.swift", "x\n")];
+
+        Assert.Empty(Check(Out, "swift", plan, []).Diagnostics);
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.Equal(["Models"], Directory.GetDirectories(Out).Select(Path.GetFileName));
+        Assert.Equal(["X.swift"], Directory.GetFileSystemEntries(Path.Combine(Out, "Models")).Select(Path.GetFileName));
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
     }
 
     // A plan whose marker would be larger than the tool reads is refused before anything is touched.
@@ -1030,7 +1093,11 @@ public sealed class OwnedFolderTests : IDisposable
         Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n"), Source("Gone.swift", "g\n"),
             Source("Row.swift/X.swift", "r\n"), Source("cases/X.swift", "x\n")], []);
         var unreadable = !OperatingSystem.IsWindows() && MakeUnreadableIfPossible(Path.Combine(Out, "Gone.swift"));
-        OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("Row.swift", "m\n"), Source("Cases/X.swift", "x\n"), Source("New.swift", "n\n")];
+        Directory.CreateDirectory(Path.Combine(Out, "kit"));
+        File.WriteAllText(Path.Combine(Out, "kit", "K.swift.oahu-tmp"), "k");
+        File.AppendAllText(Path.Combine(Out, ".oahu-generated"), $"pending {Sha("k\n")} kit/K.swift\n");
+        OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("Row.swift", "m\n"), Source("Cases/X.swift", "x\n"), Source("New.swift", "n\n"),
+            Source("Kit/K.swift", "k\n")];
         var steps = new List<string>();
 
         OwnedFolder.Write(Out, "swift", plan, [], TestContext.Current.CancellationToken, path =>
@@ -1050,6 +1117,8 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Contains("Old.swift", steps);
         Assert.Contains("Row.swift", steps);
         Assert.Contains("cases", steps);
+        Assert.Contains("kit", steps);
+        Assert.Equal("k\n", File.ReadAllText(Path.Combine(Out, "Kit/K.swift")));
         Assert.Equal(["Cases"], Directory.GetDirectories(Out).Select(Path.GetFileName).Where(name => name!.Equals("cases", StringComparison.OrdinalIgnoreCase)));
         Assert.Equal(!unreadable, steps.Contains("Gone.swift"));
         Assert.Equal("x\n", File.ReadAllText(Path.Combine(Out, "Cases/X.swift")));
