@@ -399,6 +399,36 @@ public sealed class StampReaderTests : IDisposable
         Assert.Equal(StampReader.Read(built.Path(reference)), StampReader.Read(built.Path(reference)));
     }
 
+    // The module version ID is the one the runtime's loader reads from the assembly: a copy of the file has it too, and
+    // another build, as the reference assembly is, has its own. An assembly that cannot be read has none.
+    [Fact]
+    public void An_assembly_s_module_version_ID_is_its_manifest_module_s()
+    {
+        var built = Build("App.Contracts", [Screen]);
+        var copy = Path.Combine(_directory.FullName, "copy.dll");
+        File.Copy(built.Path(reference: false), copy);
+        var context = new System.Runtime.Loader.AssemblyLoadContext("mvid", isCollectible: true);
+        Guid loaded;
+        try
+        {
+            using var image = new MemoryStream(built.Image);
+            loaded = context.LoadFromStream(image).ManifestModule.ModuleVersionId;
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        var read = StampReader.Read(built.Path(reference: false));
+
+        Assert.NotEqual(Guid.Empty, loaded);
+        Assert.Equal(loaded, read.Mvid);
+        Assert.Equal(loaded, StampReader.Read(copy).Mvid);
+        Assert.NotNull(StampReader.Read(built.Path(reference: true)).Mvid);
+        Assert.NotEqual(loaded, StampReader.Read(built.Path(reference: true)).Mvid);
+        Assert.Null(StampReader.Read(Path.Combine(_directory.FullName, "missing.dll")).Mvid);
+    }
+
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
     // than the file's size asks for.
     public static TheoryData<string> Hostile =>

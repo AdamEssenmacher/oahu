@@ -15,12 +15,14 @@ namespace AdamE.Oahu.Build;
 internal sealed record StampedContract(string FullName, string Assembly, string Signature, ContractModel Model);
 
 /// <summary>
-/// What an assembly registers: its absolute path, the contracts read from it, in ordinal order of their full names and
-/// then of their assemblies' names, and the diagnostics: those of attributes that cannot be read, in the order of the
-/// assembly's attributes, then those of the contracts, contract by contract in their order.
+/// What an assembly registers: its absolute path; its module version ID, the GUID the compiler gives each build of a
+/// module, which tells two copies of one build apart from two builds, or null when the assembly cannot be read; the
+/// contracts read from it, in ordinal order of their full names and then of their assemblies' names; and the
+/// diagnostics: those of attributes that cannot be read, in the order of the assembly's attributes, then those of the
+/// contracts, contract by contract in their order.
 /// </summary>
 internal sealed record AssemblyStamps(
-    string Path, EquatableArray<StampedContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics);
+    string Path, Guid? Mvid, EquatableArray<StampedContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics);
 
 /// <summary>
 /// Reads the contracts an assembly registers, and the signature each registration records, from the assembly's
@@ -61,8 +63,8 @@ internal static class StampReader
     /// <para>
     /// The whole assembly is <see cref="NativeRules.UnreadableAssembly"/>, with no contracts, when the path is not
     /// one, the file cannot be opened, or what every attribute is read through cannot be read: the PE headers, the
-    /// metadata and its tables, the assembly's own row and the list of its attributes. Its diagnostic names the
-    /// absolute path, or the path as given when it has none.
+    /// metadata and its tables, the assembly's own row, its module's row with the module version ID, and the list
+    /// of its attributes. Its diagnostic names the absolute path, or the path as given when it has none.
     /// </para>
     /// <para>
     /// Anything else that cannot be read is one assembly attribute's, and the others are read: the attribute's
@@ -115,6 +117,8 @@ internal static class StampReader
 
     private static AssemblyStamps Read(string path, MetadataReader metadata)
     {
+        // The module table's one row, which every assembly has: its manifest module's.
+        var mvid = metadata.GetGuid(metadata.GetModuleDefinition().Mvid);
         var self = metadata.GetString(metadata.GetAssemblyDefinition().Name);
         var registrations = new List<(string FullName, string Assembly, string Exporter, string? Signature)>();
         var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
@@ -214,7 +218,7 @@ internal static class StampReader
             }
         }
 
-        return new(path, contracts.ToImmutable(), diagnostics.ToImmutable());
+        return new(path, mvid, contracts.ToImmutable(), diagnostics.ToImmutable());
     }
 
     // The full name of the exporter the registration's class is nested in, when it is a registration as the generator
@@ -430,7 +434,7 @@ internal static class StampReader
     }
 
     private static AssemblyStamps Unreadable(string path, string reason) =>
-        new(path, ImmutableArray<StampedContract>.Empty, ImmutableArray.Create(Error(NativeRules.UnreadableAssembly, $"The assembly cannot be read: {reason}", path)));
+        new(path, null, ImmutableArray<StampedContract>.Empty, ImmutableArray.Create(Error(NativeRules.UnreadableAssembly, $"The assembly cannot be read: {reason}", path)));
 
     private static NativeDiagnostic Error(string id, string message, string path) => new(id, NativeSeverity.Error, message, path);
 
