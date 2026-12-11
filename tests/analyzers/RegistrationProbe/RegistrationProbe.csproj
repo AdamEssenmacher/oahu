@@ -20,9 +20,10 @@
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
     </ItemGroup>
 
-    <!-- The contract's hash, as its conformance vector records it. -->
+    <!-- The contract's hash and signature, as its conformance vector records them. -->
     <ItemGroup>
         <EmbeddedResource Include="../../conformance/contract-model/states-of-a-record-and-a-row/hash.txt" LogicalName="ContractHash" />
+        <EmbeddedResource Include="../../conformance/contract-model/states-of-a-record-and-a-row/signature.txt" LogicalName="ContractSignature" />
     </ItemGroup>
 
 </Project>
