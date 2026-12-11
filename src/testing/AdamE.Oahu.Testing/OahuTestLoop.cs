@@ -380,7 +380,13 @@ public sealed class OahuTestLoop : IDisposable
     /// stand-in's exporter may be left undisposed; it holds the view model and nothing of a screen.
     /// </para>
     /// </remarks>
-    /// <typeparam name="TContract">The contract whose registered exporter the mount's screen uses.</typeparam>
+    /// <typeparam name="TContract">
+    /// The contract whose registered exporter the mount's screen uses. Inferred, it is the compile-time type of
+    /// <paramref name="viewModel"/>: a concrete view-model class when the argument is typed as that class, and the
+    /// contract interface when it is typed as the interface. The testing package brings the core's analyzer, so in a
+    /// project that references it OAHU100 warns at build time of an inferred class that has no exporter registration,
+    /// unless the class names a type parameter of the calling code.
+    /// </typeparam>
     /// <param name="viewModel">The child view model the mount's exporter exposes.</param>
     /// <param name="owned">An optional resource for the child, disposed last when the mount closes.</param>
     /// <returns>The mount. Dispose it to close it.</returns>

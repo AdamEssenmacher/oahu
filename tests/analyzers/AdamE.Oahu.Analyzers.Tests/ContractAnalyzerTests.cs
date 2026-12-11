@@ -74,8 +74,151 @@ public sealed class ContractAnalyzerTests
         {
             Assert.Equal("OAHU100", diagnostic.Id);
             Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-            Assert.Contains("'Screen'", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Equal(
+                "OahuExporter.Create infers the class 'Screen', which has no exporter registration. Specify the contract interface as the type argument.",
+                diagnostic.GetMessage(CultureInfo.InvariantCulture));
         });
+    }
+
+    // The test loop's Mount looks up the exporter as Create does, so it is read by the same rules.
+    [Fact]
+    public async Task Test_loop_mount_warns_only_when_it_infers_an_unregistered_class()
+    {
+        var compilation = WithTestLoop(Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            using AdamE.Oahu.Testing;
+
+            [assembly: RegisteredFactory]
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class Registered : Screen { }
+            public sealed class RegisteredFactory : OahuExporterRegistrationAttribute<Registered>
+            {
+                public override OahuExporter CreateExporter(Registered model) => throw new NotImplementedException();
+            }
+
+            public static class Host
+            {
+                public static void Test<T>(OahuTestLoop test, Screen screen, IScreen contract, Registered registered, T generic,
+                    IDisposable owned, Unrelated unrelated) where T : class
+                {
+                    _ = test.Mount(screen);
+                    _ = test.Mount(viewModel: screen);
+                    _ = test.Mount(screen, owned);
+                    _ = test?.Mount(screen);
+                    _ = test.Mount<IScreen>(screen);
+                    _ = test.Mount<Screen>(screen);
+                    _ = test.Mount<IScreen>(screen, owned);
+                    _ = test.Mount(contract);
+                    _ = test.Mount(contract, owned);
+                    _ = test.Mount(generic);
+                    _ = test.Mount(registered);
+                    _ = test.Mount(registered, owned);
+                    _ = unrelated.Mount(screen);
+                    _ = unrelated.Mount(screen, owned);
+                }
+            }
+            public sealed class Unrelated { public T Mount<T>(T value, IDisposable? owned = null) => value; }
+            """));
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(4, diagnostics.Length);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var calls = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().Take(4);
+        Assert.Equal(calls.Select(call => call.Expression.GetLastToken().SpanStart),
+            diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan.Start).Order());
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("OAHU100", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.Equal(
+                "OahuTestLoop.Mount infers the class 'Screen', which has no exporter registration. Specify the contract interface as the type argument.",
+                diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        });
+    }
+
+    [Fact]
+    public async Task Test_loop_mount_method_groups_warn_at_the_inferred_reference()
+    {
+        var compilation = WithTestLoop(Compiled("""
+            using System;
+            using AdamE.Oahu;
+            using AdamE.Oahu.Testing;
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public static class Host
+            {
+                public static void Test(OahuTestLoop test)
+                {
+                    Func<Screen, IDisposable?, OahuMount> inferred = test.Mount;
+                    Func<Screen, IDisposable?, OahuMount> explicitClass = test.Mount<Screen>;
+                    Func<IScreen, IDisposable?, OahuMount> contract = test.Mount;
+                }
+            }
+            """));
+        await AssertLookupWarnings(compilation, "inferred =");
+    }
+
+    // Without the test loop's assembly, the analyzer reads Create alone. A test loop the project declares itself, with
+    // the full name and the Mount of the real one, is not the test loop.
+    [Fact]
+    public async Task Without_the_test_loop_only_create_is_read()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            namespace AdamE.Oahu.Testing
+            {
+                public sealed class OahuTestLoop { public T Mount<T>(T viewModel, IDisposable? owned = null) => viewModel; }
+            }
+            public class Screen { }
+            public static class Host
+            {
+                public static void Test(AdamE.Oahu.Testing.OahuTestLoop test, Screen screen)
+                {
+                    _ = test.Mount(screen);
+                    _ = OahuExporter.Create(screen);
+                }
+            }
+            """);
+        await AssertLookupWarnings(compilation, "Create(screen)");
+    }
+
+    // The test loop is found in the referenced assembly of its name, here one a test compiles. Of its Mount methods,
+    // only one that takes the view model first, typed as its type parameter, is a lookup.
+    [Fact]
+    public async Task Only_a_mount_that_takes_the_view_model_first_is_read()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var testing = Compile("AdamE.Oahu.Testing", [CSharpSyntaxTree.ParseText("""
+            using System;
+            namespace AdamE.Oahu.Testing
+            {
+                public sealed class OahuTestLoop
+                {
+                    public T Mount<T>(T viewModel, IDisposable? owned = null) => viewModel;
+                    public T Mount<T>(int id, T viewModel) => viewModel;
+                    public T Mount<T>(T[] viewModels) => viewModels[0];
+                }
+            }
+            """, cancellationToken: cancellationToken)]);
+        Assert.DoesNotContain(testing.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var host = Compiled("""
+            using AdamE.Oahu.Testing;
+            public class Screen { }
+            public static class Host
+            {
+                public static void Test(OahuTestLoop test, Screen screen)
+                {
+                    _ = test.Mount(screen);
+                    _ = test.Mount(1, screen);
+                    _ = test.Mount(new[] { screen });
+                }
+            }
+            """).AddReferences(testing.ToMetadataReference());
+        await AssertLookupWarnings(host, "Mount(screen)");
     }
 
     [Fact]
@@ -238,6 +381,9 @@ public sealed class ContractAnalyzerTests
             """, path: "Host.cs", cancellationToken: cancellationToken)]).AddReferences(Refer(library, how));
         await AssertLookupWarnings(host, "Base(", "Skipped(");
     }
+
+    private static CSharpCompilation WithTestLoop(CSharpCompilation compilation) =>
+        compilation.AddReferences(MetadataReference.CreateFromFile(typeof(AdamE.Oahu.Testing.OahuTestLoop).Assembly.Location));
 
     private static async Task AssertLookupWarnings(CSharpCompilation compilation, params string[] expectedLines)
     {

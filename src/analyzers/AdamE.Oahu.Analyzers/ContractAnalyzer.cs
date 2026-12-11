@@ -251,7 +251,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (core.GetTypeByMetadataName(ExporterEmitter.BaseClass) is { } exporter &&
                 core.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute`1") is { } registration)
             {
-                start.RegisterSyntaxNodeAction(context => ExporterLookup.Check(context, exporter, registration), SyntaxKind.IdentifierName);
+                var lookups = ExporterLookup.Methods(start.Compilation, exporter);
+                start.RegisterSyntaxNodeAction(context => ExporterLookup.Check(context, lookups, registration), SyntaxKind.IdentifierName);
             }
 
             var compilation = start.Compilation;
