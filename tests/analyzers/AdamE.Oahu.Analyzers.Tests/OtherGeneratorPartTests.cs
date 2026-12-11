@@ -4553,6 +4553,34 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // Two paths are one inventory path exactly when the analyzer config gives both the options of one section: asked of a
+    // real analyzer config with one absolute section, the compiler's own matching decides, and PathOf agrees with it.
+    [Theory]
+    [InlineData("{root}work/generated/{inventory}", true)]
+    [InlineData("{root}work\\generated\\{inventory}", true)]
+    [InlineData("{root}work/generated//{inventory}", true)]
+    [InlineData("{root}work/generated/./{inventory}", true)]
+    [InlineData("{root}work/other/../generated/{inventory}", true)]
+    [InlineData("{lower}work/generated/{inventory}", true)]
+    [InlineData("{root}work/Generated/{inventory}", false)]
+    [InlineData("work/generated/{inventory}", false)]
+    [InlineData("{root}other/generated/{inventory}", false)]
+    public void An_inventory_path_is_matched_as_the_analyzer_config_matches_it(string spelling, bool marked)
+    {
+        // A global section's name is an absolute path: under a drive on Windows, under '/' elsewhere.
+        var root = OperatingSystem.IsWindows() ? "C:/" : "/";
+        var lower = OperatingSystem.IsWindows() ? "c:/" : "/";
+        const string Inventory = "AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.Generation.ExporterGenerator/Oahu.ContractDiscovery.g.cs";
+        var section = root + "work/generated/" + Inventory;
+        var path = spelling.Replace("{root}", root, StringComparison.Ordinal).Replace("{lower}", lower, StringComparison.Ordinal)
+            .Replace("{inventory}", Inventory, StringComparison.Ordinal);
+        var config = AnalyzerConfig.Parse($"is_global = true\n[{section}]\nbuild_metadata.Compile.OahuProjectSource = true\n", root + "work/.globalconfig");
+        var options = AnalyzerConfigSet.Create(new[] { config }).GetOptionsForSourcePath(path).AnalyzerOptions;
+
+        Assert.Equal(marked, options.ContainsKey("build_metadata.Compile.OahuProjectSource"));
+        Assert.Equal(marked, ContractDiscovery.PathOf(path) == ContractDiscovery.PathOf(section));
+    }
+
     // A project that targets two frameworks, each with its own generated-files folder, and compiles both folders again has
     // two saved inventories at different paths, each a Compile item alone at its path. Without Oahu's generator neither
     // is this run's, so nothing is read.
