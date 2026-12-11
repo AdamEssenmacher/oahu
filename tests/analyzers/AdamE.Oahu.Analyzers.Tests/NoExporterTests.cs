@@ -155,6 +155,36 @@ public sealed class NoExporterTests
         Assert.DoesNotContain("The other", text);
     }
 
+    // A method's tokens can break the rule in several ways at once. Each is a problem of its own, so the error counts
+    // and quotes each, in the builder's order, as the analyzer reports it: the count of tokens and the void return on
+    // the method, then the default value on its token. None waits in the log for another to be fixed.
+    [Theory]
+    [InlineData("void Save(CancellationToken a, CancellationToken b = default);",
+        new[] { "Save: Method Save takes more than one token.", "Save: Method Save returns void and takes a token:", "b: Method Save gives its token a default value." })]
+    [InlineData("void Save(CancellationToken b = default);",
+        new[] { "b: Method Save returns void and takes a token:", "b: Method Save gives its token a default value." })]
+    public async Task The_error_quotes_each_cause_of_a_methods_tokens(string member, string[] causes)
+    {
+        var source = Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n    " + member + "\n}";
+        var run = Generated.Run(source);
+        var reported = await Analyzed(run.Input);
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.Equal(causes.Length, reported.Length);
+        Assert.All(reported, diagnostic => Assert.Equal("OAHU014", diagnostic.Id));
+        Assert.Contains($"The contract has {causes.Length} problems.", text);
+        Assert.DoesNotContain("The other", text);
+        var quoted = text.Split(" Problem ").Skip(1).Select(each => each[(each.IndexOf(": ", StringComparison.Ordinal) + 2)..]).ToArray();
+        Assert.Equal(causes.Length, quoted.Length);
+        for (var index = 0; index < causes.Length; index++)
+        {
+            var on = causes[index][..causes[index].IndexOf(':', StringComparison.Ordinal)];
+            Assert.StartsWith(on == "Save" ? "OAHU014 on method A.IScreen.Save(" : $"OAHU014 on parameter {on} of A.IScreen.Save(", quoted[index]);
+            Assert.Contains(": " + causes[index][(on.Length + 2)..], quoted[index]);
+            Assert.Single(reported, diagnostic => Quotes(quoted[index], diagnostic));
+        }
+    }
+
     // ---- What is quoted is what the analyzer reports, and where it reports it.
 
     [Fact]
