@@ -136,7 +136,7 @@ public sealed class OtherGeneratorPartTests
     }
 
     // When the part also adds a field, the part's diagnostic names only the field, and the row-identity diagnostic
-    // still names the row. Detail gives the exporter a field of its own, so it carries the signature compared.
+    // still names the row. Detail gives the contract a field that the generator read; the next test has none.
     [Fact]
     public async Task A_generated_part_with_a_field_and_a_generated_row_interface_are_reported_apart()
     {
@@ -171,6 +171,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
         Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
         AssertLocations(run, ["Shape", "Shape"]);
+        Assert.All(run.Analyzer, error => Assert.Contains(error.Location.SourceTree, run.ProjectSources));
     }
 
     [Fact]
