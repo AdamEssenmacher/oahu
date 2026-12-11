@@ -127,6 +127,19 @@ The class is the native **mount registry**, which issues positive `long` mount I
 
 The host finds an app's screen provider by a class name derived from the contract, so an app's native library is never bound. Android has the same shapes over JNI, with a `ByteBuffer` in place of the pointer.
 
+### The Swift fixed interface
+
+The [Swift package](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuPort.swift) declares the port and the sink as Objective-C protocols. Their Objective-C names are fixed, because the .NET host binds them by those names. Both refine `NSObject`. Stream and member numbers are `Int32`; a message's bytes are a pointer and an `Int` length, valid only during the call.
+
+| Protocol | Selector | Swift signature |
+| --- | --- | --- |
+| `OAHUPort` | `connectSink:` | `func connect(_ sink: OahuSink)` |
+| `OAHUPort` | `subscribeStream:` | `func subscribe(_ stream: Int32)` |
+| `OAHUPort` | `unsubscribeStream:` | `func unsubscribe(_ stream: Int32)` |
+| `OAHUPort` | `runMember:bytes:length:` | `func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int)` |
+| `OAHUPort` | `reportFault:` | `func reportFault(_ message: String)` |
+| `OAHUSink` | `receiveStream:bytes:length:` | `func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int)` |
+
 ### The Kotlin connection
 
 The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.
