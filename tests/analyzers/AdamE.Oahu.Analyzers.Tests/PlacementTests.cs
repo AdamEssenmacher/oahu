@@ -116,7 +116,7 @@ public sealed class PlacementTests
     {
         var values = ContractValues.Create(compilation)!;
         var read = values.Contracts(TestContext.Current.CancellationToken)
-            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken)))
+            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken)))
             .ToArray();
         return read.SelectMany(contract => contract.Built.Problems.Select(problem => (contract.Contract, Problem: problem)))
             .Concat(ContractModelBuilder.NativeNameClashes(read.Select(contract => (contract.Contract, contract.Built.Types))))
@@ -129,7 +129,7 @@ public sealed class PlacementTests
     {
         var values = ContractValues.Create(compilation)!;
         var read = values.Contracts(TestContext.Current.CancellationToken)
-            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken)))
+            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken)))
             .ToArray();
         return read.SelectMany(contract => contract.Built.Problems.Select(problem => (contract.Contract, Problem: problem)))
             .Concat(ContractModelBuilder.NativeNameClashes(read.Select(contract => (contract.Contract, contract.Built.Types))))

@@ -243,23 +243,45 @@ public sealed class ExporterMatchesBuildTests
     private const string GeneratedRootAlias = "namespace App; public record RootAlias;";
 
     // A type another generator writes in the union's namespace takes the alias's name from a nested record's base list,
-    // so the record the exporter writes as a case is not one in the build. The union's wire signature lost the case, so
-    // the comparison of each member's wire reports it, on the stream, and the general comparison adds nothing.
-    [Fact]
-    public async Task A_case_whose_base_a_generated_type_takes_from_an_alias_is_reported_beside_a_visible_case()
+    // so the record the exporter writes as a case is not one in the build. The error names the record and the type it now
+    // derives from, on the stream, and does not quote the union's wire signatures.
+    [Theory]
+    [InlineData(RootAlias, "Helper")]
+    [InlineData(RootAlias, "Helper(int N)")]
+    [InlineData("", "Helper")]
+    public async Task A_case_whose_base_a_generated_type_takes_from_an_alias_is_reported_beside_a_visible_case(string alias, string helper)
     {
-        var union = "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; public sealed record Helper : RootAlias; }";
-        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        var fileAlias = alias.Length == 0 ? "using RootAlias = App.Shape;\n" : "";
+        var union = fileAlias + "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; " +
+            $"public sealed record {helper} : RootAlias; }}";
+        var run = await Run([alias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
         Assert.Contains("CS8121", run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Contains("case global::App.Shape.Helper _:", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("case global::App.Shape.Helper ", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal("Value", Spanned(error));
-        Assert.StartsWith(
-            "The exporter of Screen and the built contract have different wire signatures. The first difference is " +
-            "'type Shape = union {End {N: int}, Helper {}}' in the exporter and 'type Shape = union {End {N: int}}' in the built contract.",
-            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(HelperNotACase, error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // The error for Shape.Helper, which the exporter writes as a case and which derives from App.RootAlias as built.
+    private const string HelperNotACase =
+        "Oahu's generator reads case Shape.Helper of union Shape and writes it in exporter ScreenExporter, but the built contract " +
+        "does not have it: Shape.Helper now derives from App.RootAlias. Another source generator's ordinary output changes the " +
+        "case's base in the build, and no generator sees that output. Name the union directly in the case's base list, or have that generator write what " +
+        "it adds in its post-initialization output, which every generator sees.";
+
+    // A generic nested type of the same name ahead of the case is not the case: the error names the case's own base.
+    [Fact]
+    public async Task A_case_whose_base_a_generated_type_takes_is_named_beside_a_generic_namesake()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record Helper<T> { } public sealed record End(int N) : Shape; " +
+            "public sealed record Helper : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal("Value", Spanned(error));
+        Assert.Equal(HelperNotACase, error.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -1012,7 +1034,7 @@ public sealed class ExporterMatchesBuildTests
         var run = Generated.Run(contract.Append("}\n").ToString(), types.ToString());
         var values = ContractValues.Create(run.Output)!;
         var screen = run.Output.GetTypeByMetadataName("App.IScreen")!;
-        var read = ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        var read = ContractModelBuilder.BuildWithTypes(screen, values, TestContext.Current.CancellationToken);
         Assert.True(read.Model is not null, string.Join(" ", read.Problems.Select(problem => problem.Message)));
         var model = read.Model;
         var exporter = ExporterMatch.Find(screen, model.NativeName)!;
@@ -1021,7 +1043,7 @@ public sealed class ExporterMatchesBuildTests
         const int Rounds = 200;
         var clock = Stopwatch.StartNew();
         for (var i = 0; i < Rounds; i++)
-            ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+            ContractModelBuilder.BuildWithTypes(screen, values, TestContext.Current.CancellationToken);
         var build = clock.Elapsed.TotalMilliseconds / Rounds;
         clock.Restart();
         for (var i = 0; i < Rounds; i++)
@@ -1340,7 +1362,7 @@ internal static class ExporterPurity
         var token = TestContext.Current.CancellationToken;
         foreach (var contract in values.Contracts(token))
         {
-            var (model, problems, _, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, token);
+            var (model, problems, _, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, token);
             if (ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name)) is not { } exporter ||
                 !exporter.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree)))
                 continue;
