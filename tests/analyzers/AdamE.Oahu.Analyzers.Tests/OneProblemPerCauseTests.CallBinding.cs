@@ -889,6 +889,61 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A record the project declares was built against nothing: what lost the type is what an assembly of a type its
+    // call passes was built against, and the compiler's words name neither. Two records whose calls pass types of two
+    // assemblies, each built against a project that has lost a type of that name, are a cause each: fixing one project
+    // leaves the other.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_two_projects_have_lost_is_a_cause_for_each_assembly_a_declared_record_s_call_passes(bool compiled)
+    {
+        const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = compiled ? Library("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA)
+            : Project("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
+        var b = compiled ? Library("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB)
+            : Project("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
+        var lostA = Project("DetailA", "public interface IOther { }");
+        var lostB = Project("DetailB", "public interface IOther { }");
+        var complete = Generated.Run(Compile(Head + contract, a, b, builtA, builtB));
+        var both = Compile(Head + contract, a, b, lostA, lostB);
+        var one = Compile(Head + contract, a, b, builtA, lostB);
+
+        Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(one));
+        Assert.Empty(Generated.Run(both).Files);
+    }
+
+    // Two records the project declares whose calls pass types of one assembly, built against a project that has lost
+    // the type, are one cause, as two referenced records of one assembly are: one version of that project fixes both.
+    // A field of the core library's type, or of a type the project declares, passes nothing that could have lost it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_one_project_has_lost_is_one_cause_for_two_declared_records(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "public enum Note { A }\n" +
+            "public sealed record Keeper(Other E, int N, Note M) { public Keeper(System.IDisposable x, int n, Note m) : this(E: new Other(0), N: n, M: m) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        const string types = "public sealed record Entry(int N) : IDetail; public sealed record Other(int N) : IDetail;";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = compiled ? Library("Values", types, built) : Project("Values", types, built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A global using alias of an extern alias's name: the generated file declares the extern alias in the contract's
     // namespace, where the global alias is not, and the call is bound as the file has it.
     [Theory]
