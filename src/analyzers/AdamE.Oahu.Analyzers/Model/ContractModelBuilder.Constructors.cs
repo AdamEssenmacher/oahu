@@ -65,12 +65,15 @@ internal sealed partial class ContractModelBuilder
             if (AlreadyReported(site.Record))
                 continue;
 
+            // An error is the call's where it lies in the name of the type the call constructs, any part of it, as a
+            // containing type's CS0619 on the qualifier, or on the whole creation, as a constructor's CS0619; nothing in
+            // the arguments is.
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error)
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan, getInnermostNodeForTie: true)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
-                    (creation.Type.Span == error.Location.SourceSpan || creation.Span == error.Location.SourceSpan) &&
+                    (creation.Type.Span.Contains(error.Location.SourceSpan) || creation.Span == error.Location.SourceSpan) &&
                     creation.Type.ToString() == site.Name)
                 // In the order of the generated file, and at one place by the compiler's words: the first is the one a
                 // cause that several errors share is reported with, whatever order the compiler gives them in.

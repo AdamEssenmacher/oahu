@@ -892,6 +892,22 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A union obsolete as an error that the contract reaches only as another record's field: the call that builds a case
+    // names the union as the case's qualifier, where the compiler puts CS0619, and that is the call's cause.
+    [Fact]
+    public async Task A_union_obsolete_as_an_error_reached_as_a_field_is_its_case_s_call_s_cause()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Outer value); }", Library("Values",
+            "[System.Obsolete(\"Use another.\", true)] public abstract record Shape { public sealed record Dot(int N) : Shape; } " +
+            "[System.Obsolete(\"Old.\")] public sealed record Outer(Shape S);"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Shape.Dot, in Values: The generated call that constructs Shape.Dot does not compile here: CS0619: 'Shape' " +
+            "is obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A record whose constructor that takes its fields is obsolete as an error, its type's use legal: the contract's
     // source has no error, and the call that builds the record gives CS0619 on the whole creation, which is its cause.
     // The call is bound for a record with no other constructor too, as the attribute is one the rules do not read.

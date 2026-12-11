@@ -423,9 +423,10 @@ internal sealed partial class ContractModelBuilder
         // record's call binds the constructors that could take it, and reading another can need a type the contract's
         // project cannot read: an argument's interface, say, of a field type from a reference. That holds for a record
         // the project declares as well as a referenced one. With no constructor but the one that takes the fields, and
-        // the parameterless one a struct has, the call reads only the fields, which the rules read, unless it meets an
-        // [Obsolete] they do not read (Obsolete).
-        if (!record.IsAbstract && _values.Declares(record) && !_values.Compiles(record))
+        // the parameterless one a struct has, the call reads only the fields, which the rules read. Whatever record it
+        // is, a linked module's included, the call can meet an [Obsolete] the rules do not read (Obsolete).
+        var linked = !record.IsAbstract && _values.Declares(record) && !_values.Compiles(record);
+        if (linked)
         {
             foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
             {
@@ -436,7 +437,8 @@ internal sealed partial class ContractModelBuilder
                 }
             }
         }
-        else if (!record.IsAbstract && (record.InstanceConstructors.Any(constructor => !MatchesFieldParameters(constructor, positional) &&
+
+        if (!record.IsAbstract && (!linked && record.InstanceConstructors.Any(constructor => !MatchesFieldParameters(constructor, positional) &&
             !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
             _values.IsAccessibleToGeneratedCode(constructor, _contract)) || Obsolete(record, positional)))
         {
