@@ -31,9 +31,11 @@ struct StageView: View {
 
     var body: some View {
         if state.filler == 0 {
+            // Keyed by position, as an app's fixed slot is: a new ID at a position changes the same mount view's ID in
+            // place, so only the mount view's own identity makes it a new placement.
             VStack {
-                ForEach(state.ids, id: \.self) { id in
-                    OahuMountView(id: id)
+                ForEach(state.ids.indices, id: \.self) { position in
+                    OahuMountView(id: state.ids[position])
                 }
                 Text("\(state.redraws)")
             }
