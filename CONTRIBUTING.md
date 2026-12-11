@@ -21,7 +21,7 @@ Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tes
 
 The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the third line sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
 
-CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the `Test Swift runtime` step. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
+CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the `Test Swift runtime with the debug build` and `Test Swift runtime` steps. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
 ### Exporter registration after publishing
 
@@ -67,29 +67,30 @@ For Android, choose the runtime identifier for the connected emulator or device.
 
 ### Swift runtime
 
-On macOS with Xcode and Swift 6, run the Swift tests from the repository root.
+On macOS with Xcode and Swift 6, run the Swift tests from the repository root, in a debug and a release build, as CI does.
 
 ```sh
+swift test --package-path src/swift/OahuRuntime
 swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
 ```
 
 The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
-The Kotlin runtime builds separately with JDK 17 or 21. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
+The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-runtime:build
 ```
 
-The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The build checks the compiled runtime against the Android 9 (API 28) platform signature. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17 and without an Android SDK in the environment. The build checks the compiled runtime against the Android 9 (API 28) platform signature. CI also checks that the check is cached, and that it rejects a violation: in a copy of the tree with a class calling the covariant `ByteBuffer.flip()`, which Android 9 lacks, `animalsnifferMain` must fail and name that call. The build also runs R8 on the runtime JAR with only the keep rules the JAR ships, and checks that the JNI interfaces the managed binding resolves by name keep their names and method descriptors (see [Verify the shrunk JNI interfaces](tests/android/README.md#verify-the-shrunk-jni-interfaces)). The first build downloads the pinned R8 from Google's Maven repository. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
 
-The Compose presentation library uses the same wrapper. With JDK 21 and Android SDK platform 37 installed, run release lint, build its Release AAR and run the Robolectric UI tests from the repository root.
+The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects.
 
 ```sh
-./src/android/gradlew -p src/android/oahu-compose lintRelease assembleRelease testDebugUnitTest
+./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
 ```
 
-The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
+The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the Debug build of the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the smoke app's Release build, published with the SDK's Release defaults so that the binding is trimmed, and requires a fresh `PASS` again. Last it runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
 ## Pull requests
 

@@ -100,7 +100,7 @@ internal static class ExporterEmitter
         var exporter = inNamespace ? $"global::{model.Namespace}.{name}" : $"global::{name}";
         if (!inNamespace)
             ExternAliases(code, model);
-        code.Line($"[assembly: {exporter}.RegistrationAttribute]");
+        code.Line($"[assembly: {exporter}.RegistrationAttribute(Signature = {exporter}.{ExporterSignature.Signature})]");
         code.Line();
         if (inNamespace)
         {
@@ -137,8 +137,9 @@ internal static class ExporterEmitter
             code.Line();
         }
 
+        // Internal, so that the registration attribute on the assembly can name it: the build reads the signature there.
         var signature = model.Signature;
-        code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+        code.Line($"internal const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
         // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
         var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
         if (tokenOnly.Length > 0)

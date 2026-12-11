@@ -39,11 +39,16 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Build and run the wire conformance tests on the JVM
+      # The Compose library is a project of the same Gradle build and is configured too. Without an Android SDK in
+      # the environment, the runtime's tasks must still run: the Android Gradle plugin looks for the SDK only when a
+      # task that needs it is scheduled.
+      - name: Build and run the wire conformance tests on the JVM without an Android SDK
+        id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
 
       - name: Verify the unchanged Android API check is up to date
+        id: gradle-up-to-date
         working-directory: 'checkout;api28-$$/src/android'
         shell: bash
         run: |
@@ -51,6 +56,7 @@ jobs:
           grep -Fx '> Task :oahu-runtime:animalsnifferMain UP-TO-DATE' "$RUNNER_TEMP/api-check.log"
 
       - name: Verify the Android API check is cached across checkouts
+        id: gradle-relocated
         working-directory: 'checkout;api28-$$'
         shell: bash
         run: |
@@ -60,12 +66,67 @@ jobs:
           JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --build-cache --console=plain :oahu-runtime:animalsnifferMain | tee "$RUNNER_TEMP/relocated-check.log"
           grep -Fx '> Task :oahu-runtime:animalsnifferMain FROM-CACHE' "$RUNNER_TEMP/relocated-check.log"
 
+      # A check that scans nothing also passes, so it must reject a real violation: a copy of the tree with a
+      # class calling the covariant ByteBuffer.flip() from Java 9. Only the check may fail, on that call. The copy
+      # runs without the build cache, so it stores nothing in it. It is not offline: this step compiles Kotlin, and
+      # an earlier step that took its classes from the build cache may not have downloaded the compiler.
+      # The copy's path contains a colon, which Ant must not read as a drive letter in its working directory. The
+      # copy's own wrapper script cannot start there, because it puts its jar on a colon-separated class path, so
+      # the checkout's wrapper builds it. A clean compile there works; an incremental one would not.
+      - name: Verify the Android API check rejects a call missing from API 28
+        id: gradle-violation
+        working-directory: 'checkout;api28-$$'
+        shell: bash
+        run: |
+          gradlew="$PWD/src/android/gradlew"
+          mkdir "$RUNNER_TEMP/violation:api28"
+          git archive HEAD src/android | tar -x -C "$RUNNER_TEMP/violation:api28"
+          cd "$RUNNER_TEMP/violation:api28/src/android"
+          cat > oahu-runtime/src/main/kotlin/ApiViolation.kt <<'KT'
+          package com.adamessenmacher.oahu.violation
+
+          import java.nio.ByteBuffer
+
+          internal fun flipBuffer(buffer: ByteBuffer): ByteBuffer = buffer.flip()
+          KT
+          log="$RUNNER_TEMP/violation-check.log"
+          if JAVA_HOME="$JAVA_HOME_17_X64" "$gradlew" -p . --no-daemon --console=plain :oahu-runtime:animalsnifferMain > "$log" 2>&1; then
+            cat "$log"
+            echo "::error::The Android API check accepted a call to ByteBuffer.flip(), which API 28 does not have"
+            exit 1
+          fi
+          cat "$log"
+          if ! grep -Fx '> Task :oahu-runtime:animalsnifferMain FAILED' "$log"; then
+            echo "::error::animalsnifferMain did not fail; the build failed elsewhere, see the log above"
+            exit 1
+          fi
+          if ! grep -E '/violation/ApiViolationKt\.class:[0-9]+: Undefined reference: java\.nio\.ByteBuffer java\.nio\.ByteBuffer\.flip\(\)$' "$log"; then
+            echo "::error::The Android API check failed without naming ByteBuffer.flip() in ApiViolationKt"
+            exit 1
+          fi
+
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
+      # throttled one or an earlier failure skipped one, would keep a partial entry until the Gradle files change.
+      # So the home is saved only if every step of this job that runs Gradle succeeded; otherwise these directories
+      # go and the post step has nothing to save. A failure elsewhere after those steps keeps the complete home.
+      # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
+      # steps above that run after a failure still use the Gradle home.
+      - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && !(steps.gradle-build.outcome == 'success' && steps.gradle-up-to-date.outcome == 'success' && steps.gradle-relocated.outcome == 'success' && steps.gradle-violation.outcome == 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
+
   android:
     name: Run the Android JNI smoke APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
+      # A Gradle home of this job's own. The cache action keys an entry by the repository's Gradle files and
+      # versions it by the cached paths, and it never rewrites an entry it restored. With the default home this job
+      # would share the Compose job's entry and could not add what only the smoke build downloads.
+      GRADLE_USER_HOME: /home/runner/gradle-home-android-smoke
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +134,13 @@ jobs:
 
       - name: Test the smoke runner
         run: bash tests/android/test-run-smoke.sh
+
+      # The smoke build starts Gradle for the Kotlin runtime. Cache its distribution and dependencies, so that a
+      # throttled Maven Central does not fail a pull request that changed nothing there. Runs on main write the
+      # entry and pull requests read it.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -85,11 +153,36 @@ jobs:
           dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
 
       - name: Build the ARM64 smoke APK
+        id: smoke-arm64-apk
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64
 
       - name: Build the x86-64 smoke APK
         id: smoke-apk
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64 -flp:"verbosity=normal;logfile=$RUNNER_TEMP/smoke-x64.log"
+
+      # The ARM64 build left the Kotlin jars current, so the x86-64 build must not start Gradle again.
+      - name: Verify the second smoke build skipped Gradle
+        run: |
+          log="$RUNNER_TEMP/smoke-x64.log"
+          grep -F 'Skipping target "BuildKotlinRuntime" because all output files are up-to-date' "$log"
+          grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$log"
+          if grep -F 'gradlew' "$log"; then echo 'The x86-64 smoke build started Gradle.'; exit 1; fi
+
+      # Change a runtime source's content and run only the two jar targets: each must start Gradle again. The source is
+      # restored afterwards; the APKs are already built.
+      - name: Verify a changed Kotlin source starts Gradle
+        id: kotlin-changed
+        run: |
+          set -o pipefail
+          source=src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuColor.kt
+          test -f "$source"
+          trap 'git checkout -- "$source"' EXIT
+          echo '// changed by CI' >> "$source"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-changed.log"
+          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-changed.log"
+          grep -F './gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar' "$RUNNER_TEMP/runtime-changed.log"
+          grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
@@ -98,17 +191,27 @@ jobs:
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish tests/analyzers/RegistrationProbe -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -p:ProbePlatform=-android -r android-x64 -p:AndroidPackageFormats=apk
 
+      # The smoke app as an app ships it: Release with the SDK's defaults, which trim the binding and compile it
+      # ahead of time with ReadyToRun. The trimmer keeps the hand-written run connector only because the SDK's
+      # linker step reads its Register attribute, which the Debug build never tests. Built under the same
+      # conditions as the probe.
+      - name: Publish the x86-64 smoke APK in Release
+        id: smoke-release-apk
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
+
       - name: Enable KVM for the emulator
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
       # the first line that fails: a failed smoke run must not keep the probe from running.
       - name: Run the smoke activity and the registration probe on Android API 28
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           SMOKE_APK_BUILT: ${{ steps.smoke-apk.outcome }}
+          SMOKE_RELEASE_APK_BUILT: ${{ steps.smoke-release-apk.outcome }}
           PROBE_APK_BUILT: ${{ steps.probe-apk.outcome }}
         with:
           api-level: 28
@@ -116,13 +219,31 @@ jobs:
           script: >-
             status=0;
             if [ "$SMOKE_APK_BUILT" = success ]; then
+            echo 'Debug smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
             fi;
+            if [ "$SMOKE_RELEASE_APK_BUILT" = success ]; then
+            echo 'Release smoke run';
+            bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
+            echo 'Registration probe run';
             bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
             fi;
             exit $status
+
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
+      # throttled one or an earlier failure skipped one, would keep a partial entry until the Gradle files change.
+      # So the home is saved only if every step of this job that runs Gradle succeeded; otherwise these directories
+      # go and the post step has nothing to save. A failure elsewhere after those steps keeps the complete home.
+      # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
+      # steps above that run after a failure still use the Gradle home.
+      - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
   build:
     name: Build and test (${{ matrix.name }})
@@ -223,7 +344,12 @@ jobs:
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
-      # Keep Swift in the required macOS check and run it even if a .NET step failed.
+      # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
+      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both.
+      - name: Test Swift runtime with the debug build
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuRuntime
+
       - name: Test Swift runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
@@ -271,8 +397,20 @@ jobs:
           for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
               with ZipFile(package) as archive:
                   (manifest,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
-                  package_id = ElementTree.fromstring(archive.read(manifest)).findtext("{*}metadata/{*}id")
+                  nuspec = ElementTree.fromstring(archive.read(manifest))
+                  package_id = nuspec.findtext("{*}metadata/{*}id")
                   missing_ids.discard(package_id)
+                  # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
+                  if package_id == "AdamE.Oahu.Testing":
+                      core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
+                      if not core:
+                          errors.append(f"No AdamE.Oahu dependency in {package.name}")
+                      for dependency in core:
+                          if "exclude" in dependency.attrib or dependency.get("include", "All").lower() != "all":
+                              errors.append(
+                                  f"The AdamE.Oahu dependency in {package.name} restricts its assets "
+                                  f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
+                                  "so a test project may lose the core's analyzer, generator and build props")
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
                   if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
@@ -318,6 +456,32 @@ jobs:
           fi
           cat invalid.log
           grep -E 'Row\.cs\([^)]*\): error OAHU037:' invalid.log
+
+      # A test project may reference only the testing package, which must bring the core's analyzer and generator.
+      - name: Check the testing package brings the packed analyzer
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/testing-consumer"
+          dotnet new classlib --no-restore -f net11.0 -o "$consumer"
+          cd "$consumer"
+          dotnet add package AdamE.Oahu.Testing --version '*-*' --no-restore
+          dotnet restore --source "$packages" --packages "$consumer/packages"
+          cat > Mount.cs <<'CS'
+          using AdamE.Oahu;
+          using AdamE.Oahu.Testing;
+          [OahuContract]
+          public interface IScreen { IOahuState<int> Count { get; } }
+          public sealed class Unregistered;
+          public static class Probe
+          {
+              public static System.Type Exporter => typeof(ScreenExporter);
+              public static OahuMount Inferred(OahuTestLoop test) => test.Mount(new Unregistered());
+          }
+          CS
+          dotnet build -c Release --no-restore > build.log 2>&1 || { cat build.log; exit 1; }
+          cat build.log
+          grep -E 'Mount\.cs\([^)]*\): warning OAHU100:' build.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

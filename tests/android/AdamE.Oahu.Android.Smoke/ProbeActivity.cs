@@ -11,18 +11,39 @@ namespace AdamE.Oahu.Android.Smoke;
 [Activity(Name = "com.adamessenmacher.oahu.jnismoke.ProbeActivity", MainLauncher = true, Exported = true)]
 public sealed class ProbeActivity : Activity
 {
+    // The checks run once per process: the process's loop they create stays. A recreated activity only finishes, and
+    // logs nothing, so the runner sees one result.
+    private static bool s_started;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        if (s_started)
+        {
+            Finish();
+            return;
+        }
+
+        s_started = true;
+        _ = RunChecksAsync();
+    }
+
+    // Starts inside OnCreate on the main thread; after an await it resumes there through the runtime's context.
+    private async Task RunChecksAsync()
+    {
         try
         {
             VerifyCalls();
             VerifyBorrowedBuffers();
             VerifyRejectedBatch();
             VerifyReadOnlyMessages();
-            VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
-            VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
+            VerifyNullFault(KotlinProbes.ConnectNull, "null sink");
+            VerifyNullFault(KotlinProbes.RunNull, "null argument buffer");
             VerifyDisposedPortActivates();
+            VerifyRunAcceptsOnlyTheExporterPort();
+            // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
+            await HostLoopChecks.VerifyBeforeInitializeAsync();
+            await HostLoopChecks.VerifyProcessLoopAsync();
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)
@@ -41,7 +62,7 @@ public sealed class ProbeActivity : Activity
         using var loop = new OahuLoop(host, host, host);
         var exporter = new ProbeExporter();
         using var port = new AndroidExporterPort(exporter);
-        BridgeProbe.VerifyCalls(port);
+        KotlinProbes.VerifyCalls(port);
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
             throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
     }
@@ -92,7 +113,7 @@ public sealed class ProbeActivity : Activity
             throw new InvalidOperationException("A borrowed buffer faulted.", host.Faults[0]);
 
         // Managed callers can also invoke a Kotlin implementation through the interface binding.
-        using var kotlinPort = BridgeProbe.ForwardingPort(port);
+        using var kotlinPort = KotlinProbes.ForwardingPort(port);
         using var payload = Java.Nio.ByteBuffer.Wrap([42])!;
         kotlinPort.Run(0, payload);
         if (host.Faults.Count != 0 || exporter.Count.Current != 21 || payload.Position() != 0)
@@ -107,7 +128,7 @@ public sealed class ProbeActivity : Activity
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
         using var port = new AndroidExporterPort(new ProbeExporter());
-        BridgeProbe.VerifyReadOnlyMessages(port);
+        KotlinProbes.VerifyReadOnlyMessages(port);
         if (host.Faults.Count != 0)
             throw new InvalidOperationException("The read-only delivery faulted.", host.Faults[0]);
     }
@@ -145,12 +166,45 @@ public sealed class ProbeActivity : Activity
         }
     }
 
+    // A Java call of run that reaches any other managed object ends the process, which this activity cannot observe.
+    // The decision before that end is checked here: the exporter's port is accepted, while another managed port and a
+    // Kotlin port's invoker are refused with a message naming their type.
+    private static void VerifyRunAcceptsOnlyTheExporterPort()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        if (!ReferenceEquals(Abi.IOahuPortInvoker.FindRunTarget(port.Handle, out _), port))
+            throw new InvalidOperationException("The run connector refused the exporter's port.");
+
+        using var other = new OtherPort();
+        using var kotlinPort = KotlinProbes.ForwardingPort(port);
+        (Java.Lang.Object Candidate, string Name)[] refused =
+            [(other, nameof(OtherPort)), ((Java.Lang.Object)kotlinPort, "IOahuPortInvoker")];
+        foreach (var (candidate, name) in refused)
+        {
+            if (Abi.IOahuPortInvoker.FindRunTarget(candidate.Handle, out var rejection) is not null ||
+                !rejection.Contains(name, StringComparison.Ordinal))
+                throw new InvalidOperationException($"The run connector did not refuse {name} by name.");
+        }
+    }
+
+    // A managed port other than the exporter's, which only this test assembly can write.
+    private sealed class OtherPort : Java.Lang.Object, Abi.IOahuPort
+    {
+        public void Connect(Abi.IOahuSink sink) { }
+        public void ReportFault(string message) { }
+        public void Run(int member, Java.Nio.ByteBuffer argument) { }
+        public void Subscribe(int stream) { }
+        public void Unsubscribe(int stream) { }
+    }
+
     private static void VerifyRejectedBatch()
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
         using var port = new AndroidExporterPort(new ProbeExporter());
-        BridgeProbe.VerifyRejectedBatch(port);
+        KotlinProbes.VerifyRejectedBatch(port);
         var fault = host.Faults.Single();
         if (!host.FaultWasOnUiThread || fault is not OahuFaultException ||
             !fault.Message.Contains("position 1", StringComparison.Ordinal) ||

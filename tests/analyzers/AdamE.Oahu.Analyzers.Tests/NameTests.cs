@@ -606,6 +606,407 @@ public sealed class NameTests
         }
     }
 
+    // A contract that uses its own Lib.R and the Lib.R of an assembly referenced by an extern alias names each of them
+    // with its assembly in OAHU022, as OAHU035 names records that read alike: the two do not hold each other here, so
+    // OAHU035 does not run.
+    [Fact]
+    public async Task Two_types_of_one_full_name_a_contract_uses_are_named_with_their_assemblies()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Mine { get; } IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            "Contract IScreen uses the types Lib.R, in Contracts, and Lib.R, in Other, whose names are equal compared " +
+            "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two types whose names differ are named as before, without their assemblies, though they are of two assemblies.
+    [Fact]
+    public async Task Two_types_of_one_name_and_two_full_names_are_named_without_their_assemblies()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace B;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "using AdamE.Oahu;\nnamespace A { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<A.R> Mine { get; } IOahuState<B.R> Theirs { get; } }",
+            other);
+
+        Assert.Equal(
+            "Contract IScreen uses the types A.R and B.R, whose names are equal compared ignoring letter case and " +
+            "underscores. Native code names a type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two versions of one signed assembly, each referenced by an extern alias, declare Lib.R: their names are alike too,
+    // so each R is named with its assembly's identity.
+    [Fact]
+    public async Task Two_types_of_one_full_name_of_two_versions_of_one_assembly_are_named_with_its_identities()
+    {
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "[OahuContract] public interface IScreen { IOahuState<one::Lib.R> First { get; } IOahuState<two::Lib.R> Second { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        Assert.Equal(
+            "Contract IScreen uses the types Lib.R, in Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54, " +
+            "and Lib.R, in Lib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54, whose names are equal " +
+            "compared ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An assembly whose name has the message's marks is named in quotes, as OAHU035 names it.
+    [Theory]
+    [InlineData("Other, and Lib.R", "\"Other, and Lib.R\"")]
+    [InlineData("Other\"\nB", "\"Other\\\"\\nB\"")]
+    public async Task An_assembly_whose_name_has_the_message_s_marks_is_named_in_quotes(string assembly, string named)
+    {
+        var other = ValueGraphTests.Emitted(assembly, "namespace Lib;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Mine { get; } IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"Contract IScreen uses the types Lib.R, in Contracts, and Lib.R, in {named}, whose names are equal compared " +
+            "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // OAHU022 names the contract in full, and the type it uses with the contract's native name: a contract Widget that
+    // uses the Widget of an assembly referenced by an extern alias, of its own full name, in the global namespace or in
+    // Lib, names each with its assembly; a contract Screen.Widget that uses the Widget of the global namespace names
+    // neither with it.
+    [Theory]
+    [InlineData("", "", "Widget, in Contracts,", "Widget, in Other")]
+    [InlineData("Lib", "Lib", "Lib.Widget, in Contracts,", "Lib.Widget, in Other")]
+    [InlineData("", "Screen", "Screen.Widget", "Widget")]
+    public async Task A_type_the_contract_s_name_would_read_as_names_the_contract_in_full(
+        string typeSpace, string contractSpace, string contractShown, string typeShown)
+    {
+        var declared = typeSpace.Length == 0 ? "public sealed record Widget(int N);" : $"namespace {typeSpace};\npublic sealed record Widget(int N);";
+        var other = ValueGraphTests.Emitted("Other", declared);
+        var used = typeSpace.Length == 0 ? "Widget" : $"{typeSpace}.Widget";
+        var contract = $"[OahuContract] public interface Widget {{ IOahuState<other::{used}> Shown {{ get; }} }}";
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\n" + (contractSpace.Length == 0 ? contract : $"namespace {contractSpace} {{ {contract} }}"),
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"Contract {contractShown} uses the type {typeShown}, whose name is the contract's native name Widget " +
+            "compared ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
+            "generated module: rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A contract Lib.IWidget that uses a Widget of another assembly and namespace is named in full, and neither with its
+    // assembly.
+    [Fact]
+    public async Task A_type_of_the_contract_s_native_name_and_another_full_name_is_named_without_its_assembly()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Models;\npublic sealed record Widget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "using AdamE.Oahu;\nnamespace Lib { [OahuContract] public interface IWidget { IOahuState<Models.Widget> Shown { get; } } }",
+            other);
+
+        Assert.Equal(
+            "Contract Lib.IWidget uses the type Models.Widget, whose name is the contract's native name Widget compared ignoring " +
+            "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
+            "rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A reference of the project's own identity, an assembly named Contracts of the same version, culture and key, can
+    // declare the Lib.R the project declares. Their identities read alike, so the project's is named as this project's
+    // assembly and the other as the referenced assembly.
+    [Fact]
+    public async Task A_type_of_a_reference_of_the_project_s_own_identity_is_named_as_the_referenced_assembly_s()
+    {
+        var other = ValueGraphTests.Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Mine { get; } IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            "Contract IScreen uses the types Lib.R, in this project's assembly Contracts, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null, and Lib.R, in the referenced assembly Contracts, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null, whose names are equal compared ignoring letter case and underscores. Native code names a " +
+            "type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two contracts, each file-local in a file of its own, each use the file-local Lib.R of their file. The two Rs read
+    // alike but are of one assembly, which would read alike too, so OAHU043 names them as they are, beside the
+    // accessibility errors of each. A contract cannot use two of them: a file-local type is named in its own file alone.
+    [Fact]
+    public async Task Two_types_of_one_full_name_of_one_assembly_are_named_without_it()
+    {
+        SyntaxTree Tree(string contract, string path) => CSharpSyntaxTree.ParseText(
+            $"namespace Lib {{ [AdamE.Oahu.OahuContract] file interface {contract} {{ AdamE.Oahu.IOahuState<R> Value {{ get; }} }} " +
+            "file sealed record R(int N); }",
+            ValueDeclarationTests.Parse, path: $"/{path}.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("Contracts", [Tree("IOne", "One"), Tree("ITwo", "Two")], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU005");
+        Assert.Equal(
+            [
+                "Contract Lib.IOne uses the type Lib.R, and contract Lib.ITwo uses the type Lib.R, whose names are equal " +
+                "compared ignoring letter case and underscores. Native code names a type by its name alone, and every " +
+                "contract's types are in one generated module: rename one.",
+                "Contract Lib.ITwo uses the type Lib.R, and contract Lib.IOne uses the type Lib.R, whose names are equal " +
+                "compared ignoring letter case and underscores. Native code names a type by its name alone, and every " +
+                "contract's types are in one generated module: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+    }
+
+    // Every contract and type a message shows is in one group, the contract whose problem it is included. A contract
+    // Screen.Widget that uses the Widget of the global namespace and Lib.Widget reads as neither: OAHU022 names all three
+    // in full, and none with its assembly.
+    [Fact]
+    public async Task A_contract_whose_name_alone_reads_as_a_type_it_uses_is_named_in_full_in_both_messages()
+    {
+        var other = ValueGraphTests.Emitted("Other", "public sealed record Widget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record Widget(int N); }\n" +
+            "namespace Screen { [OahuContract] public interface Widget { IOahuState<other::Widget> First { get; } IOahuState<Lib.Widget> Second { get; } } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            [
+                "Contract Screen.Widget uses the type Widget, whose name is the contract's native name Widget compared ignoring " +
+                "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
+                "rename the type or the interface.",
+                "Contract Screen.Widget uses the types Widget and Lib.Widget, whose names are equal compared ignoring letter " +
+                "case and underscores. Native code names a type by its name alone: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU022").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+    }
+
+    // A contract IWidget of the global namespace that uses the IWidget of the global namespace of a referenced assembly,
+    // and Models.IWidget: the contract reads as the first type, so OAHU022 names both with their assemblies.
+    [Fact]
+    public async Task A_contract_of_a_type_s_full_name_is_named_with_its_assembly_in_the_message_of_two_types()
+    {
+        var other = ValueGraphTests.Emitted("Other", "public sealed record IWidget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Models { public sealed record IWidget(int N); }\n" +
+            "[OahuContract] public interface IWidget { IOahuState<other::IWidget> First { get; } IOahuState<Models.IWidget> Second { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            "Contract IWidget, in Contracts, uses the types IWidget, in Other, and Models.IWidget, whose names are equal " +
+            "compared ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A contract Lib.IWidget, of native name Widget, uses the Lib.IWidget of a referenced assembly, whose name is the
+    // native name of a contract Lib.IIWidget: OAHU043 names the contract that uses it and the type with their assemblies.
+    [Fact]
+    public async Task A_contract_of_the_full_name_of_a_type_of_another_contract_s_native_name_is_named_with_its_assembly()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record IWidget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { [OahuContract] public interface IWidget { IOahuState<other::Lib.IWidget> Shown { get; } } " +
+            "[OahuContract] public interface IIWidget { IOahuState<int> Count { get; } } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            "Contract Lib.IWidget, in Contracts, uses the type Lib.IWidget, in Other, whose name is the native name of contract " +
+            "Lib.IIWidget, compared ignoring letter case and underscores. Every contract's native model and the types the " +
+            "contracts use are in one generated module: rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU043").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A contract Lib.IWidget uses the Lib.IWidget of a referenced assembly, and a contract Lib.IOther uses Models.IWidget:
+    // each OAHU043 names the contract Lib.IWidget and the type it reads as with their assemblies, whichever contract's
+    // problem it is.
+    [Fact]
+    public async Task A_contract_of_the_full_name_of_a_type_another_contract_s_type_clashes_with_is_named_with_its_assembly()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record IWidget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Models { public sealed record IWidget(int N); }\n" +
+            "namespace Lib { [OahuContract] public interface IWidget { IOahuState<other::Lib.IWidget> Shown { get; } } " +
+            "[OahuContract] public interface IOther { IOahuState<Models.IWidget> Shown { get; } } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            [
+                "Contract Lib.IOther uses the type Models.IWidget, and contract Lib.IWidget, in Contracts, uses the type " +
+                "Lib.IWidget, in Other, whose names are equal compared ignoring letter case and underscores. Native code names " +
+                "a type by its name alone, and every contract's types are in one generated module: rename one.",
+                "Contract Lib.IWidget, in Contracts, uses the type Lib.IWidget, in Other, and contract Lib.IOther uses the type " +
+                "Models.IWidget, whose names are equal compared ignoring letter case and underscores. Native code names a " +
+                "type by its name alone, and every contract's types are in one generated module: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+    }
+
+    // Two contracts can share a full name only as file-local interfaces in two files, refused as not accessible: they
+    // are of one assembly, which would read alike too, so OAHU043 names them as they are.
+    [Fact]
+    public async Task Two_contracts_of_one_full_name_of_one_assembly_are_named_without_it()
+    {
+        SyntaxTree Tree(string path) => CSharpSyntaxTree.ParseText(
+            "namespace Lib { [AdamE.Oahu.OahuContract] file interface IWidget { AdamE.Oahu.IOahuState<int> Count { get; } } }",
+            ValueDeclarationTests.Parse, path: $"/{path}.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("Contracts", [Tree("One"), Tree("Two")], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU005");
+        Assert.Equal(
+            Enumerable.Repeat(
+                "Contract Lib.IWidget has the native name Widget, and so does Lib.IWidget, compared ignoring letter case and " +
+                "underscores. Every contract's native model is in one generated module: rename all but one of the interfaces.", 2),
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)));
+    }
+
+    // A contract uses Lib.R of Other and of two signed versions of Lib, each by an extern alias. Every OAHU022 message
+    // names each R as the contract's messages of the rule tell it apart: Other's by its name, and the two of Lib by
+    // their identities, though each message shows only two of them.
+    [Fact]
+    public async Task Types_of_one_full_name_are_named_as_every_message_of_the_contract_tells_them_apart()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record R(int N);");
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nextern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "[OahuContract] public interface IScreen { IOahuState<other::Lib.R> A { get; } IOahuState<one::Lib.R> B { get; } " +
+            "IOahuState<two::Lib.R> C { get; } }",
+            other.WithAliases(["other"]), one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        Assert.Equal(
+            [
+                "Contract IScreen uses the types Lib.R, in Other, and Lib.R, in Lib, Version=1.0.0.0, Culture=neutral, " +
+                "PublicKeyToken=65b97b136e6cba54, whose names are equal compared ignoring letter case and underscores. Native " +
+                "code names a type by its name alone: rename one.",
+                "Contract IScreen uses the types Lib.R, in Other, and Lib.R, in Lib, Version=2.0.0.0, Culture=neutral, " +
+                "PublicKeyToken=65b97b136e6cba54, whose names are equal compared ignoring letter case and underscores. Native " +
+                "code names a type by its name alone: rename one.",
+            ],
+            diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}")
+                .Where(text => text.StartsWith("OAHU022 ", StringComparison.Ordinal)).Select(text => text[8..]).Order(StringComparer.Ordinal));
+        Assert.Equal(["OAHU022", "OAHU022"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    // Three contracts each use one of those three Rs. Every OAHU043 message names each R as the messages of the rule
+    // tell them apart, though each shows only two of them.
+    [Fact]
+    public async Task Types_of_one_full_name_are_named_as_every_message_of_the_contracts_tells_them_apart()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record R(int N);");
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(int N); }",
+            ValueGraphTests.SigningKey);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nextern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "[OahuContract] public interface IA { IOahuState<other::Lib.R> Value { get; } }\n" +
+            "[OahuContract] public interface IB { IOahuState<one::Lib.R> Value { get; } }\n" +
+            "[OahuContract] public interface IC { IOahuState<two::Lib.R> Value { get; } }",
+            other.WithAliases(["other"]), one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        const string Rest = ", and contracts use 1 other type of that name, whose names are equal compared ignoring letter case " +
+            "and underscores. Native code names a type by its name alone, and every contract's types are in one generated " +
+            "module: rename one.";
+        const string One = "Lib.R, in Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
+        const string Two = "Lib.R, in Lib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
+        Assert.Equal(
+            [
+                $"Contract IA uses the type Lib.R, in Other, and contract IB uses the type {One}{Rest}",
+                $"Contract IB uses the type {One}, and contract IA uses the type Lib.R, in Other{Rest}",
+                $"Contract IC uses the type {Two}, and contract IA uses the type Lib.R, in Other{Rest}",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU043", diagnostic.Id));
+    }
+
+    // Two contracts that use two types of one full name, each its own, name each type with its assembly in OAHU043.
+    [Fact]
+    public async Task Two_types_of_one_full_name_two_contracts_use_are_named_with_their_assemblies()
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IOne { IOahuState<global::Lib.R> Mine { get; } }\n" +
+            "[OahuContract] public interface ITwo { IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            [
+                "Contract IOne uses the type Lib.R, in Contracts, and contract ITwo uses the type Lib.R, in Other, whose " +
+                "names are equal compared ignoring letter case and underscores. Native code names a type by its name alone, " +
+                "and every contract's types are in one generated module: rename one.",
+                "Contract ITwo uses the type Lib.R, in Other, and contract IOne uses the type Lib.R, in Contracts, whose " +
+                "names are equal compared ignoring letter case and underscores. Native code names a type by its name alone, " +
+                "and every contract's types are in one generated module: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+    }
+
+    // A type of a referenced assembly can have the full name of a contract here, Lib.Widget, whose native name is its
+    // own: OAHU043 names each with its assembly where another contract uses the type, and sets the contract's assembly
+    // off by commas before the count of other contracts of that native name.
+    [Theory]
+    [InlineData("", "Lib.Widget, in Contracts")]
+    [InlineData("namespace X { [OahuContract] public interface IWidget { IOahuState<int> Count { get; } } }\n",
+        "Lib.Widget, in Contracts, and 1 other contract")]
+    public async Task A_type_of_a_contract_s_full_name_is_named_with_its_assembly_and_the_contract_s(string more, string contract)
+    {
+        var other = ValueGraphTests.Emitted("Other", "namespace Lib;\npublic sealed record Widget(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\n" + more +
+            "namespace Lib { [OahuContract] public interface Widget { IOahuState<int> Count { get; } } }\n" +
+            "namespace Lib { [OahuContract] public interface IUser { IOahuState<other::Lib.Widget> Shown { get; } } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"Contract Lib.IUser uses the type Lib.Widget, in Other, whose name is the native name of contract {contract}, " +
+            "compared ignoring letter case and underscores. Every contract's native model and the types the contracts use " +
+            "are in one generated module: rename the type or the interface.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU043" &&
+                diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Contract Lib.IUser ", StringComparison.Ordinal))
+                .GetMessage(CultureInfo.InvariantCulture));
+    }
+
     private static CSharpCompilation Compile(string source) =>
         CSharpCompilation.Create(
             "Contracts",

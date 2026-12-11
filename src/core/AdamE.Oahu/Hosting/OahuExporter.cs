@@ -101,7 +101,7 @@ public abstract class OahuExporter : IDisposable
     /// The contract has no registration or more than one, its registrations cannot be read, its registration creates
     /// no exporter, or the calling thread has no loop.
     /// </exception>
-    public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
+    public static OahuExporter Create<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         var factory = Registration<TContract>.Read() switch
@@ -212,7 +212,10 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
-    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// While the provider's hash is being read, creation is refused and native calls to this exporter do nothing.
+    /// The Kotlin connection treats a state, editable or keyed-list subscribe that brings no current value as a fault,
+    /// so an Android provider that opens one while its hash is read ends the app. An event subscribe expects no
+    /// current value: creation is refused and the host can retry.
     /// A failed hash check keeps the exporter guarded until the enclosing delivery and pending edit checks finish.
     /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks editable identity before returning.
@@ -528,10 +531,11 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// <para>
     /// After <see cref="CreateOwnedScreen{TScreen}"/> succeeds, this requests the same ordered teardown as
-    /// disposing the returned owner. A request inside a native call waits for a later UI pass. The usual
-    /// rules for native calls still apply until exporter teardown begins, after native close returns. Cleanup
-    /// failures reach the failure sink together after teardown. The owner also handles a repeated request
-    /// after shutdown if a deferred close still needs to run.
+    /// disposing the returned owner. A request inside a native call waits for a later UI pass, except that, once
+    /// registration has returned, a mount's unregister callback runs at once; a close requested during registration
+    /// calls it when the close runs. The usual rules for native calls still apply until exporter teardown begins, after
+    /// native close returns. Cleanup failures reach the failure sink together after teardown. The owner also handles a
+    /// repeated request after shutdown if a deferred close still needs to run.
     /// </para>
     /// <para>
     /// For a standalone exporter, the host disposes it after the native screen has closed. Streams that are still subscribed then are ended
@@ -751,10 +755,36 @@ public abstract class OahuExporter : IDisposable
         return SubscribeSource(list, observer, stream);
     }
 
-    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
-        source is IOahuExporterSource<T> builtIn
-            ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
-            : source.Subscribe(observer);
+    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream)
+    {
+        if (source is IOahuExporterSource<T> builtIn)
+            return builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream));
+
+        // A forwarding state adapter is still subscribed through its own Subscribe, which may do work of its own, but
+        // the built-in state it forwards to, as a derived state over it would find it, has its loop checked first.
+        if (source is IOahuStateAdapter<T> adapter && ForwardedTo(adapter) is { } forwarded)
+        {
+            forwarded.CheckWatchThread(
+                new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), new ExporterStream(_loop, stream));
+        }
+
+        return source.Subscribe(observer);
+    }
+
+    // The built-in state at the end of an adapter's backing chain, or null. An adapter whose chain cannot be followed,
+    // one with a missing backing state, a cycle or a getter that throws, is subscribed to unchecked, as it always was:
+    // the check adds no fault of its own.
+    private static IOahuWatchedState? ForwardedTo<T>(IOahuStateAdapter<T> adapter)
+    {
+        try
+        {
+            return StateWatch.ResolveInput<T>(adapter) as IOahuWatchedState;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or

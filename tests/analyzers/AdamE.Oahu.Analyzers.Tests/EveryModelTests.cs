@@ -112,6 +112,16 @@ public sealed class EveryModelTests
 
         Assert.Contains($"class {ExporterEmitter.ClassName(model)} ", text, StringComparison.Ordinal);
         Assert.False(string.IsNullOrEmpty(ExporterEmitter.HintName(model)));
+
+        // A model breaks no rule across its records and unions, and nor does the model its signature is read back as.
+        Assert.Empty(ContractChecks.CheckGraph(ContractChecks.GraphOf(model), TestContext.Current.CancellationToken));
+        var (read, problem) = ContractSignature.Parse(model.Signature);
+        Assert.Null(problem);
+        Assert.Empty(ContractChecks.CheckGraph(ContractChecks.GraphOf(read!), TestContext.Current.CancellationToken));
+
+        // Nor does it break a rule of its shape, read either way.
+        Assert.Empty(ContractChecks.CheckShape(model));
+        Assert.Empty(ContractChecks.CheckShape(read!));
     }
 
     // Every contract of the sources, read as the generator reads it.

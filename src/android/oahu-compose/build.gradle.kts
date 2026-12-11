@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.library") version "9.5.2"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.0"
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -31,16 +31,17 @@ kotlin {
 }
 
 dependencies {
-    api("androidx.compose.runtime:runtime:1.11.3")
-    implementation("androidx.compose.runtime:runtime-saveable:1.11.3")
-    implementation("androidx.compose.ui:ui:1.11.3")
-    implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
-    implementation("androidx.savedstate:savedstate-compose:1.3.2")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.17")
-    testImplementation("androidx.activity:activity:1.13.0")
-    testImplementation("androidx.compose.foundation:foundation:1.11.3")
-    testImplementation("androidx.compose.ui:ui-test-junit4:1.11.3")
-    testImplementation("androidx.compose.ui:ui-test-manifest:1.11.3")
-    testRuntimeOnly("androidx.test.espresso:espresso-core:3.7.0")
+    api(project(":oahu-runtime"))
+    api(libs.compose.runtime)
+    implementation(libs.compose.runtime.saveable)
+    implementation(libs.compose.ui)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.savedstate.compose)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.activity)
+    testImplementation(libs.compose.foundation)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.compose.ui.test.manifest)
+    testRuntimeOnly(libs.espresso.core)
 }

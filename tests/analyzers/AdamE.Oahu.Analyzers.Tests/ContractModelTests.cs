@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed partial class ContractModelTests
 {
-    private static readonly string VectorsDirectory = Path.Combine(AppContext.BaseDirectory, "ContractModel");
+    private static readonly string VectorsDirectory = SignatureTexts.VectorsDirectory;
 
     private static readonly MetadataReference[] References =
     [
@@ -25,8 +25,7 @@ public sealed partial class ContractModelTests
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
-    public static TheoryData<string> Vectors =>
-        [.. Directory.GetDirectories(VectorsDirectory).Select(directory => Path.GetFileName(directory)!).Order(StringComparer.Ordinal)];
+    public static TheoryData<string> Vectors => SignatureTexts.Vectors;
 
     [Theory]
     [MemberData(nameof(Vectors))]
@@ -43,6 +42,23 @@ public sealed partial class ContractModelTests
             Assert.Equal(signature, model.Signature);
             Assert.Equal(hash, ContractSignature.HashText(model.Hash));
         }
+    }
+
+    // The registration attribute records the signature for the build to read from the compiled assembly. It names the
+    // exporter's constant, so the text is written once.
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_exporter_writes_its_signature_once_and_its_registration_names_it(string vector)
+    {
+        var model = FromSource(File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs")));
+        var exporter = $"global::{model.Namespace}.{ExporterEmitter.ClassName(model)}";
+        var literal = SymbolDisplay.FormatLiteral(model.Signature, quote: true);
+
+        var text = ExporterEmitter.Emit(model);
+
+        Assert.Contains($"\n[assembly: {exporter}.RegistrationAttribute(Signature = {exporter}.OahuSignature)]\n", text, StringComparison.Ordinal);
+        Assert.Contains($"\n        internal const string OahuSignature = {literal};\n", text, StringComparison.Ordinal);
+        Assert.Equal(2, text.Split(literal).Length);
     }
 
     // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
@@ -313,10 +329,10 @@ public sealed partial class ContractModelTests
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
-        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract Base.IScreen uses the types Other.Query and Base.Query," },
         {
             "IOahuState<Other.Screen> Other { get; }", "OAHU022",
-            "Contract IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
+            "Contract Base.IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
             "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
             "rename the type or the interface."
         },
@@ -432,6 +448,53 @@ public sealed partial class ContractModelTests
         var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
 
         Assert.Equal(read, codec is not null);
+    }
+
+    // The mirror: a record's input that accepts null on a required field matters where generated code writes the record.
+    // A value read alone that is itself a stream's value is written, so it has no codec; a method's value is only
+    // decoded, so it has one, and a record's field is read for its wire definition only. A method's argument that itself
+    // accepts null on a required value is only decoded too. Where the value is a member's own, the full read agrees. A
+    // positional property that accepts or may return null is the same: generated code reads it only where it writes.
+    [Theory]
+    [InlineData("IOahuState<Item> Value { get; }", "Value", false)]
+    [InlineData("IOahuEvents<Item> Value { get; }", "Value", false)]
+    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
+    [InlineData("void Submit(Item Value);", "Submit", true)]
+    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true)]
+    [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
+    [InlineData("void Submit([System.Diagnostics.CodeAnalysis.AllowNull] string Value);", "Submit", true)]
+    [InlineData("void Submit(string Value);", "Submit", true)]
+    [InlineData("IOahuState<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
+    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
+    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
+    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
+    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
+    public void A_value_read_alone_has_no_codec_where_it_is_written_with_an_input_that_accepts_null(
+        string member, string name, bool read, string field = "[System.Diagnostics.CodeAnalysis.AllowNull] string Name")
+    {
+        var compilation = Compile($$"""
+            #nullable enable
+            using AdamE.Oahu;
+
+            namespace Alone;
+
+            [OahuContract]
+            public interface IScreen { {{member}} }
+
+            public sealed record Outer(Item Inner);
+            public sealed record Item({{field}});
+            """);
+        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
+        ISymbol use = name == "Outer.Inner"
+            ? compilation.GetTypeByMetadataName("Alone.Outer")!.InstanceConstructors.Single(constructor => constructor.Parameters.Length == 1 &&
+                constructor.Parameters[0].Name == "Inner").Parameters[0]
+            : contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
+
+        var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(read, codec is not null);
+        if (name != "Outer.Inner")
+            Assert.Equal(read, Build(compilation, "Alone.IScreen").Model is not null);
     }
 
     // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,
@@ -592,11 +655,11 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 (ContractRules.TypeNames, "Shown",
-                    "Contract IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
+                    "Contract Names.IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
                     "ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
                     "generated module: rename the type or the interface."),
                 (ContractRules.TypeNames, "Shown",
-                    "Contract IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
+                    "Contract Names.IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
                     "letter case and underscores. Native code names a type by its name alone: rename one."),
             ],
             problems.Select(problem => (problem.Rule, problem.Symbol.Name, problem.Message)));

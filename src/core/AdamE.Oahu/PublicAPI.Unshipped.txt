@@ -35,6 +35,7 @@ AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuLoop
 AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
 AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
+AdamE.Oahu.Hosting.OahuLoop.IsDisposed.get -> bool
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>
@@ -276,10 +277,15 @@ static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, 
 static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, System.Func<T1, T2, T3, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, T4, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, AdamE.Oahu.IOahuState<T4>! fourth, System.Func<T1, T2, T3, T4, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Func<System.Action!, System.IDisposable!>! listen) -> AdamE.Oahu.IOahuState<T>!
 static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
 static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
 static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
+AdamE.Oahu.Hosting.OahuContractLookupAttribute
+AdamE.Oahu.Hosting.OahuContractLookupAttribute.OahuContractLookupAttribute() -> void
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
 abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.get -> string!
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.init -> void
 static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!

@@ -229,9 +229,13 @@ internal sealed class ContractValues
             reference.GetSyntax(cancellationToken) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null });
     }
 
-    internal bool IsContract(INamedTypeSymbol type) =>
-        type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
-            SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
+    internal bool IsContract(INamedTypeSymbol type) => ContractAttributes(type).Any();
+
+    /// <summary>The attributes that make the type a contract: those of an interface that bind to Oahu's.</summary>
+    internal IEnumerable<AttributeData> ContractAttributes(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Interface
+            ? type.GetAttributes().Where(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute))
+            : [];
 
     /// <summary>
     /// The type as generated C# names it: global:: or an extern alias written with @, then its namespaces, containing

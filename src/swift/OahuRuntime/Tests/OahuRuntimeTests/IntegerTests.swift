@@ -25,13 +25,13 @@ struct IntegerTests {
     }
 
     @Test func codecsShareOneCursorAcrossFields() throws {
-        var writer = OahuWriter()
-        writer.writeVarUInt(300)
-        try writer.writeCount(0)
-        writer.writeVarUInt(.max)
-        try writer.writeCount(Int(Int32.max))
-
-        try writer.withUnsafeBytes { buffer in
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeVarUInt(300)
+            try writer.writeCount(0)
+            writer.writeVarUInt(.max)
+            try writer.writeCount(Int(Int32.max))
+        }
+        try message.withUnsafeBytes { buffer in
             var reader = OahuReader(buffer)
             #expect(try reader.readVarUInt() == 300)
             #expect(try reader.readCount() == 0)
@@ -79,12 +79,15 @@ struct IntegerTests {
         }
     }
 
-    @Test func invalidCountsAppendNothing() {
-        var writer = OahuWriter()
-        writer.writeVarUInt(1)
-        #expect(throws: OahuWriteError.negativeCount) { try writer.writeCount(.min) }
-        #expect(throws: OahuWriteError.countTooLarge) { try writer.writeCount(Int(Int32.max) + 1) }
-        #expect(throws: OahuWriteError.countTooLarge) { try writer.writeCount(.max) }
-        #expect(writer.withUnsafeBytes { Array($0) } == [1])
+    @Test func invalidCountsAreRefusedAndTheFirstRefusalStopsTheMessage() {
+        let encoded = Result { () throws(OahuWriteError) in
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                writer.writeVarUInt(1)
+                #expect(throws: OahuWriteError.negativeCount) { try writer.writeCount(.min) }
+                #expect(throws: OahuWriteError.countTooLarge) { try writer.writeCount(Int(Int32.max) + 1) }
+                #expect(throws: OahuWriteError.countTooLarge) { try writer.writeCount(.max) }
+            }
+        }
+        #expect(throws: OahuWriteError.negativeCount) { try encoded.get() }
     }
 }

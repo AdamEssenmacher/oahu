@@ -1833,6 +1833,217 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void An_observer_disposed_by_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        // The new subscriber's value is compared with the one before, and that comparison disposes the only other
+        // observer. The state is not left unused: the new subscriber is about to be added.
+        count.Set(2);
+        hook.Action = firstSubscription.Dispose;
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_watcher_released_by_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var above = OahuState.Derive(hooked, value => value.Number * 10);
+        var aboveObserver = new RecordingObserver<int>();
+        var observer = new RecordingObserver<Hooked>();
+        var aboveSubscription = above.Subscribe(aboveObserver);
+
+        // The comparison releases the only state over this one, which was all that used it.
+        count.Set(2);
+        hook.Action = aboveSubscription.Dispose;
+        using var subscription = hooked.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([10], aboveObserver.Values);
+        Assert.Equal([2, 3], Numbers(observer));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_observer_disposed_while_a_state_that_keeps_nothing_computes_a_new_subscribers_value_leaves_its_inputs_watched()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+
+        // Over a state that is not Oahu's own, this state keeps nothing: the subscriber's value is a fresh
+        // evaluation, and the comparison runs in the kept input below it.
+        var combined = OahuState.Derive(input, hooked, (x, y) => (x * 100) + y.Number);
+        var first = new RecordingObserver<int>();
+        var second = new RecordingObserver<int>();
+        var firstSubscription = combined.Subscribe(first);
+        host.Dispatcher.RunPosted();
+
+        count.Set(2);
+        hook.Action = firstSubscription.Dispose;
+        using var secondSubscription = combined.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+        input.SetAndDeliver(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([101], first.Values);
+        Assert.Equal([102, 103, 203], second.Values);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_change_made_by_a_new_subscribers_comparison_after_it_left_the_state_unused_reaches_the_subscriber()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var above = OahuState.Derive(hooked, value => value.Number * 10);
+        var aboveObserver = new RecordingObserver<int>();
+        var observer = new RecordingObserver<Hooked>();
+        var aboveSubscription = above.Subscribe(aboveObserver);
+
+        // This state has no observer of its own, so the change before the subscribe queued only the state over it.
+        // The change made in the comparison comes after the subscriber's value was computed, and is delivered later.
+        count.Set(2);
+        hook.Action = () =>
+        {
+            aboveSubscription.Dispose();
+            count.Set(3);
+        };
+        using var subscription = hooked.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([10], aboveObserver.Values);
+        Assert.Equal([2, 3], Numbers(observer));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_subscribe_made_by_a_new_subscribers_comparison_after_it_disposed_the_other_observer_is_followed_too()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var third = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+        IDisposable? thirdSubscription = null;
+
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            thirdSubscription = hooked.Subscribe(third);
+        };
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Equal([2, 3], Numbers(third));
+        Assert.Empty(host.Sink.Faults);
+
+        // Each subscriber keeps the inputs watched until it leaves.
+        thirdSubscription!.Dispose();
+        Assert.Equal(1, count.WatcherCount);
+        secondSubscription.Dispose();
+        Assert.Equal(0, count.WatcherCount);
+    }
+
+    [Fact]
+    public void A_subscribe_made_and_left_inside_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var third = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        // The inner subscribe finishes, and its observer leaves, while the outer one is still computing its value:
+        // the outer subscriber still counts.
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            hooked.Subscribe(third).Dispose();
+        };
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Equal([2], Numbers(third));
+        Assert.Equal(1, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_new_subscribers_comparison_that_disposes_the_other_observer_and_throws_leaves_nothing_watched()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            throw new InvalidOperationException("Equals threw.");
+        };
+        var thrown = Assert.Throws<InvalidOperationException>(() => hooked.Subscribe(second));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal("Equals threw.", thrown.Message);
+        Assert.Equal([1], Numbers(first));
+        Assert.Empty(second.Values);
+        Assert.Equal(0, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_set_made_on_a_thread_with_no_loop_before_the_source_is_bound_is_seen_by_the_next_read()
     {
         var count = new StateSource<int>(1);
@@ -2352,28 +2563,52 @@ public sealed class DerivedStateTests
     [InlineData(true, 1024)]
     public void A_graph_too_deep_for_its_values_throws_where_it_would_overflow_the_stack(bool handWritten, int stackKb)
     {
-        // 256 levels that each hold a 4 KiB value, the largest allowed, need more than either stack, however a platform
-        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first
-        // thing checked.
+        // 256 levels that each hold a 4 KiB value, the largest allowed. Whether a read of them fits on a thread is not
+        // fixed: optimised code can take much less stack for a level than the value's size, and a thread can be given
+        // more stack than it asked for. What is promised is that a read never overflows the stack: it returns the
+        // value, or throws where it would overflow and keeps nothing. A stack overflow here would end the test run, so
+        // reaching the assertions is the first thing checked.
         OnThread(stackKb, () =>
         {
             using var host = new LoopHarness();
-            var source = new StateSource<Huge>(default);
-            var written = new HandWrittenState<Huge>(default);
+            var source = new StateSource<Huge>(Huge.Of(1));
+            var written = new HandWrittenState<Huge>(Huge.Of(1));
             IOahuState<Huge> last = handWritten ? written : source;
             for (var level = 0; level < 256; level++)
                 last = OahuState.Derive(last, static value => value);
 
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            ReadsOrRunsOutOfStack(last, 1.0);
 
-            // It keeps nothing from the read that failed, and fails the same way again.
-            source.Set(Huge.Of(1));
-            written.Value = Huge.Of(1);
-            var thrown = Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            // Where the runtime's check already fails, the read is refused before it goes a level deeper, however
+            // little stack a level takes, and so is a subscribe, which computes the value to replay. Each keeps
+            // nothing, and leaves nothing subscribed or watched.
+            source.Set(Huge.Of(2));
+            written.Value = Huge.Of(2);
+            var thrown = Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => _ = last.Current));
             Assert.Contains("ran out of stack", thrown.Message, StringComparison.Ordinal);
+            var refused = new RecordingObserver<Huge>();
+            Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => last.Subscribe(refused)));
+            Assert.Empty(refused.Values);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Equal(0, written.Observers);
 
-            // A subscribe computes the value to replay, fails the same way, and leaves nothing subscribed or watched.
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Subscribe(new RecordingObserver<Huge>()));
+            // So a read with the thread's stack gives the new value or runs out again, and a subscribe that runs out
+            // leaves nothing subscribed or watched either.
+            ReadsOrRunsOutOfStack(last, 2.0);
+            var observer = new RecordingObserver<Huge>();
+            IDisposable? subscription = null;
+            var failure = Record.Exception(() => subscription = last.Subscribe(observer));
+            if (failure is null)
+            {
+                Assert.Equal(2.0, Assert.Single(observer.Values)[0]);
+                subscription!.Dispose();
+            }
+            else
+            {
+                Assert.IsType<InsufficientExecutionStackException>(failure);
+                Assert.Empty(observer.Values);
+            }
+
             Assert.Equal(0, source.WatcherCount);
             Assert.Equal(0, written.Observers);
             Assert.Empty(host.Sink.Faults);
@@ -2426,18 +2661,52 @@ public sealed class DerivedStateTests
         bool handWritten, int stackKb)
     {
         // The most a level can carry: four inputs and a result that are all structs of the largest size, with the
-        // deep input read last, so that the other three are on the stack as the read goes a level deeper.
+        // deep input read last, so that the other three are on the stack as the read goes a level deeper. As with one
+        // input, whether a read fits is not fixed, and what is promised is that it never overflows the stack.
         OnThread(stackKb, () =>
         {
             IOahuState<Huge> Leaf() =>
-                handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
+                handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
 
             var last = Leaf();
             for (var level = 0; level < StateWatch.MaxDepth; level++)
                 last = OahuState.Derive(Leaf(), Leaf(), Leaf(), last, static (a, b, c, deep) => deep);
 
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            // Before anything is kept: where the runtime's check already fails, the read is refused.
+            Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => _ = last.Current));
+            ReadsOrRunsOutOfStack(last, 1.0);
         });
+    }
+
+    // Reads with the stack the thread has. Whether a deep graph of large values fits depends on how much stack a
+    // level takes, which differs between platforms and with how the runtime compiled the code, and on the stack the
+    // thread was given, which can be more than it asked for: on Linux a thread can reuse a stack left by one that
+    // ended, up to four times the size asked for. So the read returns the value or runs out of stack.
+    private static void ReadsOrRunsOutOfStack(IOahuState<Huge> state, double expected)
+    {
+        var value = default(Huge);
+        var failed = Record.Exception(() => value = state.Current);
+        if (failed is null)
+            Assert.Equal(expected, value[0]);
+        else
+            Assert.Contains(
+                "ran out of stack",
+                Assert.IsType<InsufficientExecutionStackException>(failed).Message,
+                StringComparison.Ordinal);
+    }
+
+    // Runs the action from the first frame at which the runtime's check fails, and returns what it threw. A read or a
+    // subscribe started there is refused before it goes a level deeper, however little stack a level takes and
+    // whatever stack the thread was given.
+    private static Exception? WhereStackRunsLow(Action action)
+    {
+        Span<byte> padding = stackalloc byte[1024];
+        padding[0] = 1;
+        var thrown = System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? WhereStackRunsLow(action)
+            : Record.Exception(action);
+        GC.KeepAlive(padding[0]);
+        return thrown;
     }
 
     [Theory]
@@ -2596,40 +2865,47 @@ public sealed class DerivedStateTests
                 Span<byte> padding = stackalloc byte[2048];
                 padding[depth % padding.Length] = 1;
                 var value = source.Current + 1;
+
+                // Only the subscribe may be refused for want of stack, and then it delivers and watches nothing.
+                var observer = new RecordingObserver<int>();
+                IDisposable subscription;
                 try
                 {
-                    var observer = new RecordingObserver<int>();
-                    var subscription = last.Subscribe(observer);
-                    try
-                    {
-                        // The change is delivered here, from this depth, before the subscription is released.
-                        source.Set(value);
-                        host.Dispatcher.RunPosted();
-                    }
-                    finally
-                    {
-                        subscription.Dispose();
-                    }
-
-                    // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
-                    if (host.Sink.Faults.Count > 0)
-                    {
-                        AssertOutOfStack(host.Sink.Faults);
-                        outcomes.Add("fault");
-                        return;
-                    }
-
-                    Assert.Equal(value + 256, observer.Values[^1]);
-                    outcomes.Add("worked");
+                    subscription = last.Subscribe(observer);
                 }
                 catch (InsufficientExecutionStackException)
                 {
+                    Assert.Empty(observer.Values);
+                    Assert.Equal(0, source.WatcherCount);
                     outcomes.Add(nameof(InsufficientExecutionStackException));
                     return;
                 }
 
-                if (depth < 400)
-                    UseFromDeeper(depth + 1);
+                try
+                {
+                    // The change is delivered here, from this depth, before the subscription is released.
+                    source.Set(value);
+                    host.Dispatcher.RunPosted();
+                }
+                finally
+                {
+                    subscription.Dispose();
+                }
+
+                // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
+                if (host.Sink.Faults.Count > 0)
+                {
+                    AssertOutOfStack(host.Sink.Faults);
+                    outcomes.Add("fault");
+                    return;
+                }
+
+                Assert.Equal(value + 256, observer.Values[^1]);
+                outcomes.Add("worked");
+
+                // Until the stack runs low, however much the thread was given: a subscribe from a frame where the
+                // runtime's check fails is refused before it goes a level deeper.
+                UseFromDeeper(depth + 1);
                 GC.KeepAlive(padding[0]);
             }
         });
@@ -2850,16 +3126,17 @@ public sealed class DerivedStateTests
         });
     }
 
-    // A depth whose watch cannot fit a 512 KiB stack, whatever code the runtime compiles for it and wherever the
-    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: a derived
-    // state's WatchInputs calls the next level's through its WatchInput delegate, StateWatch.Attach and
-    // IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be inlined. A call that
-    // makes another takes at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000
-    // bytes, and the whole stack is 524,288.
+    // A depth whose watch cannot fit the stack of a thread that asked for 512 KiB, whatever code the runtime compiles
+    // for it and wherever the runtime stops calling the stack safe. Watching a level is at least one call that is
+    // really made: a derived state's WatchInputs calls the next level's through its WatchInput delegate,
+    // StateWatch.Attach and IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be
+    // inlined. A call that makes another takes at least 16 bytes of stack on a 64-bit platform. So 160,000 levels
+    // take at least 2,560,000 bytes. The thread can be given more stack than it asked for: on Linux it can reuse a
+    // stack left by a thread that ended, of up to four times the size asked for, which is 2,097,152 bytes.
     //
     // It is not a depth that was measured to be enough. 2,000 levels were, and fitted once the runtime had compiled
     // the watch a second time: a level took 496 bytes as first compiled and 193 after, where it was measured.
-    private const int TooDeepFor512Kb = 50_000;
+    private const int TooDeepFor512Kb = 160_000;
 
     // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
     // the depth count again, so that the chain can be deeper than the limit.
@@ -3221,6 +3498,34 @@ public sealed class DerivedStateTests
             Throws || other is { Throws: true }
                 ? throw new InvalidOperationException("Equals threw.")
                 : other is not null && Number == other.Number;
+
+        public override int GetHashCode() => Number;
+    }
+
+    private static int[] Numbers(RecordingObserver<Hooked> observer) =>
+        observer.Values.Select(static value => value.Number).ToArray();
+
+    /// <summary>An action that runs once, the next time a <see cref="Hooked"/> is compared.</summary>
+    private sealed class OnceHook
+    {
+        public Action? Action { get; set; }
+
+        public void Run()
+        {
+            var action = Action;
+            Action = null;
+            action?.Invoke();
+        }
+    }
+
+    /// <summary>A value whose <see cref="Equals(Hooked?)"/> first runs its hook's action, if it has one.</summary>
+    private sealed record Hooked(int Number, OnceHook Hook)
+    {
+        public bool Equals(Hooked? other)
+        {
+            Hook.Run();
+            return other is not null && Number == other.Number;
+        }
 
         public override int GetHashCode() => Number;
     }

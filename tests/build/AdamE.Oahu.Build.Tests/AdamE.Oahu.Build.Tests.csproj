@@ -4,14 +4,62 @@
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
+        <PreserveCompilationReferences>true</PreserveCompilationReferences>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="xunit.v3" />
     </ItemGroup>
 
+    <!--
+        The stamp reader's tests compile contracts with the compiler and Oahu's own generator, as an app's build does,
+        and read the assemblies they emit. AdamE.Oahu.Build itself uses neither.
+    -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <ProjectReference Include="..\..\..\src\analyzers\AdamE.Oahu.Analyzers\AdamE.Oahu.Analyzers.csproj" />
+        <ProjectReference Include="..\..\..\src\core\AdamE.Oahu\AdamE.Oahu.csproj" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\build\AdamE.Oahu.Build\AdamE.Oahu.Build.csproj" />
+    </ItemGroup>
+
+    <!--
+        AdamE.Oahu.Build's own sources, which a test reads from beside the test assembly, so that the built and the
+        published tests do not depend on where the checkout was. The build replaces its copy each time, so a file removed
+        from the project does not stay in it. Publish copies them as its own files, and its incremental clean deletes a
+        file it published before and no longer publishes.
+    -->
+    <PropertyGroup>
+        <BuildProjectDirectory>$(MSBuildThisFileDirectory)../../../src/build/AdamE.Oahu.Build/</BuildProjectDirectory>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <BuildProjectSource Include="$(BuildProjectDirectory)**/*.cs" Exclude="$(BuildProjectDirectory)bin/**;$(BuildProjectDirectory)obj/**">
+            <RelativePath>BuildProject/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </BuildProjectSource>
+    </ItemGroup>
+
+    <Target Name="CopyBuildProjectSources" AfterTargets="CopyFilesToOutputDirectory">
+        <RemoveDir Directories="$(OutDir)BuildProject" />
+        <Copy SourceFiles="@(BuildProjectSource)" DestinationFiles="@(BuildProjectSource->'$(OutDir)%(RelativePath)')" />
+        <ItemGroup>
+            <FileWrites Include="$(OutDir)BuildProject/**" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PublishBuildProjectSources" AfterTargets="ComputeResolvedFilesToPublishList">
+        <ItemGroup>
+            <ResolvedFileToPublish Include="@(BuildProjectSource)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- The analyzer's tests' signature texts and the contract model's vectors, which this project reads the same way. -->
+    <ItemGroup>
+        <Compile Include="../../analyzers/AdamE.Oahu.Analyzers.Tests/SignatureTexts.cs" Link="Shared/%(Filename)%(Extension)" />
+        <None Include="../../conformance/contract-model/**/*" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>

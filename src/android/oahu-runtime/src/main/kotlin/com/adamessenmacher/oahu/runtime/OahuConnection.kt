@@ -17,10 +17,12 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     // A native preview has no managed host to keep the exporter alive.
     private var preview = host as? OahuPreviewPort
     // A null handler reserves the stream until the port confirms detach by returning.
-    private val subscriptions = linkedMapOf<Int, Subscription<*>?>()
+    private val subscriptions = linkedMapOf<Int, Subscription<*, *>?>()
     private val detaching = mutableSetOf<Int>()
     private var closing = false
     private val faulted = AtomicBoolean()
+    private val queue = ArrayDeque<Pending>()
+    private var applying = false
     @Volatile private var closed = false
 
     val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
@@ -31,16 +33,23 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     /** One callback per occurrence, including consecutive equal events. */
     fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
-        openSubscription(stream, read, hasReplay = null) { value, _ -> apply(value) }
+        openSubscription(stream, read, { it }, requiresReplay = false) { value, _ -> apply(value) }
     }
 
-    /** A current-value stream must still own its registration and have a value when the port returns. */
-    fun <T> openSubscription(
+    /**
+     * Installs the handler and subscribes. [accept] runs inside the sink call that delivered the message,
+     * after the whole message decoded, and may refuse it by throwing. [apply] runs once no other message
+     * is being applied, in arrival order, and only while this subscription is still current.
+     * A stream with [requiresReplay] must receive a message during the port's subscribe, or the
+     * connection faults.
+     */
+    fun <T, A> openSubscription(
         stream: Int,
         read: (OahuReader) -> T,
-        hasReplay: (() -> Boolean)?,
+        accept: (T) -> A,
+        requiresReplay: Boolean,
         finish: () -> Unit = {},
-        apply: (T, isActive: () -> Boolean) -> Unit,
+        apply: (A, isActive: () -> Boolean) -> Unit,
     ) {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
@@ -50,7 +59,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
 
         // Replay can call back into any member, end this subscription or close the screen.
-        val subscription = Subscription(stream, read, apply, finish)
+        val subscription = Subscription(stream, read, accept, apply, finish)
         subscriptions[stream] = subscription
         try {
             host.subscribe(stream)
@@ -59,20 +68,27 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
                 subscriptions.remove(stream)
                 subscription.finish()
             }
-            if (hasReplay != null && subscriptions[stream] == null) closeAfterFailedOpen(failure)
+            if (requiresReplay && subscriptions[stream] == null) closeAfterFailedOpen(failure)
             throw failure
         }
 
-        if (hasReplay == null) return
+        if (!requiresReplay) return
         val current = subscriptions[stream]
         val reason = when {
             isClosed -> "The screen closed during replay."
             current == null -> "The subscription ended during replay."
             current !== subscription -> error("Stream $stream was replaced during replay.")
-            hasReplay() -> return
-            else -> "No current value arrived during subscribe."
+            subscription.received -> return
+            else -> null
         }
-        closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
+        if (reason != null) closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
+
+        // The port broke the contract. A host ends the process inside the report; a test port can return.
+        val message = "Stream $stream received no current value during subscribe."
+        subscriptions.remove(stream)
+        subscription.finish()
+        fault(host, message)
+        throw IllegalStateException(message)
     }
 
     private fun closeAfterFailedOpen(failure: Throwable): Nothing {
@@ -157,31 +173,64 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             return
         }
         try {
-            subscription.deliver(OahuReader(message))
+            // The buffer is only valid during this call, so decode and check the message now.
+            queue.addLast(subscription.decode(OahuReader(message)))
         } catch (failure: Throwable) {
-            // Only inspect messages produced by the runtime. A custom Throwable can run code in getMessage().
-            val detail = when (failure) {
-                is OahuFormatException -> failure.message
-                is BatchRejection -> failure.message
-                is OahuCodecMisuse -> failure.message
-                else -> failure.javaClass.name
+            fault(host, "Stream $stream failed during delivery: ${describe(failure)}")
+            return
+        }
+        // A message that arrives while another is being applied waits for it, in arrival order.
+        if (applying) return
+        applying = true
+        var taken = 0
+        try {
+            while (!isClosed) {
+                val next = queue.removeFirstOrNull() ?: break
+                // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
+                if (++taken > MAX_APPLIES_PER_DRAIN) {
+                    fault(host, "Stream ${next.stream} exceeded the limit of 1,000,000 messages applied in one delivery.")
+                    break
+                }
+                try {
+                    next.apply()
+                } catch (failure: Throwable) {
+                    fault(host, "Stream ${next.stream} failed during delivery: ${describe(failure)}")
+                }
             }
-            fault(host, "Stream $stream failed during delivery: $detail")
+        } finally {
+            applying = false
+            queue.clear()
         }
     }
 
-    private inner class Subscription<T>(
+    // Only inspect messages produced by the runtime. A custom Throwable can run code in getMessage().
+    private fun describe(failure: Throwable) = when (failure) {
+        is OahuFormatException -> failure.message
+        is BatchRejection -> failure.message
+        is OahuCodecMisuse -> failure.message
+        else -> failure.javaClass.name
+    }
+
+    /** A decoded message waiting for the messages that arrived before it. */
+    private class Pending(val stream: Int, val apply: () -> Unit)
+
+    private inner class Subscription<T, A>(
         val stream: Int,
         val read: (OahuReader) -> T,
-        val apply: (T, isActive: () -> Boolean) -> Unit,
+        val accept: (T) -> A,
+        val apply: (A, isActive: () -> Boolean) -> Unit,
         val finish: () -> Unit,
     ) {
         val isActive = { !isClosed && subscriptions[stream] === this }
+        var received = false
 
-        fun deliver(reader: OahuReader) {
+        fun decode(reader: OahuReader): Pending {
             val value = read(reader)
             reader.expectEnd()
-            if (isActive()) apply(value, isActive)
+            val accepted = accept(value)
+            received = true
+            // Dropped if the stream ends or the screen closes before its turn.
+            return Pending(stream) { if (isActive()) apply(accepted, isActive) }
         }
     }
 
@@ -235,5 +284,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         if (!isClosed) port.get()?.let { fault(it, message) }
         // If the test port returns, still keep this thread out of the connection's state.
         throw IllegalStateException(message)
+    }
+
+    private companion object {
+        // The managed loop's limit on observer deliveries in one turn.
+        const val MAX_APPLIES_PER_DRAIN = 1_000_000
     }
 }
