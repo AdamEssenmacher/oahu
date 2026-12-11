@@ -951,6 +951,191 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.False(Directory.Exists(Out));
     }
 
+    // A file the marker lists that cannot be read, which its delete does not need: the run does not throw, the file
+    // keeps its file entry for want of a hash, and its delete is tried as any other (review raf:62a63e51fa).
+    [Fact]
+    public void A_listed_file_that_cannot_be_read_is_deleted_without_a_hash()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
+        if (!MakeUnreadable(Path.Combine(Out, "Old.swift")))
+            return;
+
+        var check = Check(Out, "swift", [Source("A.swift", "a\n")], []);
+        Assert.Empty(check.Diagnostics);
+        Assert.Contains(new FolderChange(FolderChangeKind.Stale, "Old.swift"), check.Changes);
+        var result = Write(Out, "swift", [Source("A.swift", "a\n")], []);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.False(File.Exists(Path.Combine(Out, "Old.swift")));
+        Assert.True(Check(Out, "swift", [Source("A.swift", "a\n")], []).IsCurrent);
+    }
+
+    // The sequence of review raf:dcd5983e99: a run stops once its first marker says a stale file is the tool's by its
+    // hash; the file then cannot be read. The tool cannot tell, so it keeps the entry, leaves the file and says so;
+    // once the file can be read again, the next run deletes it.
+    [Fact]
+    public void A_stale_file_that_cannot_be_read_keeps_its_entry_until_it_can()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
+        Stopped([Source("A.swift", "a\n")], after: ".oahu-generated");
+        var old = Path.Combine(Out, "Old.swift");
+        if (!MakeUnreadable(old))
+            return;
+
+        foreach (var result in new[] { Write(Out, "swift", [Source("A.swift", "a\n")], []), Check(Out, "swift", [Source("A.swift", "a\n")], []) })
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+            Assert.StartsWith($"The swift output Old.swift in {Out} cannot be read, so the tool cannot tell whether it wrote it: ", diagnostic.Message, StringComparison.Ordinal);
+        }
+
+        Assert.True(File.Exists(old));
+        Assert.Contains($"stale {Sha("o\n")} Old.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+
+        MakeReadable(old);
+        Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n")], []).Diagnostics);
+        Assert.False(File.Exists(old));
+    }
+
+    // A file at a pending path that cannot be read: the tool cannot tell whether it wrote it, so it is neither deleted
+    // nor written over, planned or not, and its entry is kept.
+    [Fact]
+    public void A_pending_file_that_cannot_be_read_is_left_planned_or_not()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Stopped([Source("A.swift", "a\n"), Source("B.swift", "b\n")], after: "B.swift");
+        if (!MakeUnreadable(Path.Combine(Out, "B.swift")))
+            return;
+
+        foreach (var plan in new[] { new[] { Source("A.swift", "a\n") }, [Source("A.swift", "a\n"), Source("B.swift", "b, new\n")] })
+        {
+            foreach (var result in new[] { Write(Out, "swift", plan, []), Check(Out, "swift", plan, []) })
+            {
+                Assert.Equal(NativeRules.FileSystemFailure, Assert.Single(result.Diagnostics).Id);
+                Assert.DoesNotContain(result.Changes, change => change.Path == "B.swift");
+            }
+
+            Assert.True(File.Exists(Path.Combine(Out, "B.swift")));
+            Assert.Contains($"pending {Sha("b\n")} B.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+        }
+
+        MakeReadable(Path.Combine(Out, "B.swift"));
+        Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+    }
+
+    // A planned file the marker lists that cannot be read: a write puts the new bytes over it by a rename, which needs
+    // no read; a check cannot tell whether it is current, and says so.
+    [Fact]
+    public void A_planned_listed_file_that_cannot_be_read_is_written_over_and_not_current()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        if (!MakeUnreadable(Path.Combine(Out, "A.swift")))
+            return;
+
+        var check = Check(Out, "swift", [Source("A.swift", "a\n")], []);
+        Assert.StartsWith($"The swift output A.swift in {Out} cannot be read, so the check cannot tell whether it is current: ",
+            Assert.Single(check.Diagnostics).Message, StringComparison.Ordinal);
+        Assert.False(check.IsCurrent);
+
+        Assert.Empty(Write(Out, "swift", [Source("A.swift", "a, new\n")], []).Diagnostics);
+        Assert.Equal("a, new\n", File.ReadAllText(Path.Combine(Out, "A.swift")));
+    }
+
+    // A folder in the folder that cannot be listed: the tool cannot tell what in it is its own, so nothing in it is
+    // deleted or written, its entries are kept, and the rest is done; once it can be listed, the next run finishes.
+    [Fact]
+    public void A_folder_that_cannot_be_listed_is_left_and_the_rest_is_done()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Models/Old.swift", "o\n"), Source("Models/Row.swift", "r\n")], []);
+        var models = Path.Combine(Out, "Models");
+        if (!MakeUnreadable(models))
+            return;
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("B.swift", "b\n"), Source("Models/Row.swift", "r, new\n")];
+
+        Assert.StartsWith($"The swift output folder Models in {Out} cannot be listed, ", Assert.Single(Check(Out, "swift", plan, []).Diagnostics).Message, StringComparison.Ordinal);
+        var result = Write(Out, "swift", plan, []);
+
+        Assert.StartsWith($"The swift output folder Models in {Out} cannot be listed, ", Assert.Single(result.Diagnostics).Message, StringComparison.Ordinal);
+        Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+        Assert.Contains("file Models/Old.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+
+        MakeReadable(models);
+        Assert.Equal("r\n", File.ReadAllText(Path.Combine(models, "Row.swift")));
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+        Assert.False(File.Exists(Path.Combine(models, "Old.swift")));
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
+    // Git attributes that cannot be read: the tool cannot tell whether they are its own, so they are left, and no
+    // planned file is written.
+    [Fact]
+    public void Git_attributes_that_cannot_be_read_stop_the_planned_files()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        if (!MakeUnreadable(Path.Combine(Out, ".gitattributes")))
+            return;
+
+        foreach (var result in new[] { Write(Out, "swift", [Source("A.swift", "a, new\n")], []), Check(Out, "swift", [Source("A.swift", "a, new\n")], []) })
+        {
+            Assert.StartsWith($"The swift output .gitattributes in {Out} cannot be read, ", Assert.Single(result.Diagnostics).Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal("a\n", File.ReadAllText(Path.Combine(Out, "A.swift")));
+    }
+
+    // A marker that cannot be read: the tool cannot tell what in the folder is its own, and touches nothing.
+    [Fact]
+    public void A_marker_that_cannot_be_read_touches_nothing()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        var before = Snapshot(Out);
+        if (!MakeUnreadable(Path.Combine(Out, ".oahu-generated")))
+            return;
+
+        foreach (var result in new[] { Write(Out, "swift", [Source("A.swift", "a, new\n")], []), Check(Out, "swift", [Source("A.swift", "a, new\n")], []) })
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+            Assert.StartsWith($"The output folder {Out} has a .oahu-generated that cannot be read", diagnostic.Message, StringComparison.Ordinal);
+        }
+
+        MakeReadable(Path.Combine(Out, ".oahu-generated"));
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    private static void MakeReadable(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    // Makes the file or folder unreadable, as mode 000 on Unix; false, and the test skipped, on Windows, or when this
+    // user reads it anyway, as root does.
+    private static bool MakeUnreadable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("A file or folder is made unreadable by its Unix mode.");
+            return false;
+        }
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            if (Directory.Exists(path))
+                _ = Directory.GetFileSystemEntries(path);
+            else
+                _ = File.ReadAllBytes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        Assert.Skip("This user reads what its mode forbids, as root does.");
+        return false;
+    }
+
     // Writes the plan, and stops the run once the given path is changed on the disk, as a crash or a cancellation would.
     private void Stopped(OutputFile[] plan, string after)
     {
