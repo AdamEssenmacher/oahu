@@ -271,8 +271,20 @@ jobs:
           for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
               with ZipFile(package) as archive:
                   (manifest,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
-                  package_id = ElementTree.fromstring(archive.read(manifest)).findtext("{*}metadata/{*}id")
+                  nuspec = ElementTree.fromstring(archive.read(manifest))
+                  package_id = nuspec.findtext("{*}metadata/{*}id")
                   missing_ids.discard(package_id)
+                  # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
+                  if package_id == "AdamE.Oahu.Testing":
+                      core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
+                      if not core:
+                          errors.append(f"No AdamE.Oahu dependency in {package.name}")
+                      for dependency in core:
+                          if "exclude" in dependency.attrib or dependency.get("include", "All").lower() != "all":
+                              errors.append(
+                                  f"The AdamE.Oahu dependency in {package.name} restricts its assets "
+                                  f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
+                                  "so a test project may lose the core's analyzer, generator and build props")
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
                   if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
