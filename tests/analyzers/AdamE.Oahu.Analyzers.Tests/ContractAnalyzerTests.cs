@@ -106,6 +106,7 @@ public sealed class ContractAnalyzerTests
                     _ = test.Mount(screen);
                     _ = test.Mount(viewModel: screen);
                     _ = test.Mount(screen, owned);
+                    _ = test?.Mount(screen);
                     _ = test.Mount<IScreen>(screen);
                     _ = test.Mount<Screen>(screen);
                     _ = test.Mount<IScreen>(screen, owned);
@@ -122,10 +123,10 @@ public sealed class ContractAnalyzerTests
             """));
         Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Severity == DiagnosticSeverity.Error);
         var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(3, diagnostics.Length);
+        Assert.Equal(4, diagnostics.Length);
         var tree = Assert.Single(compilation.SyntaxTrees);
         var calls = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().Take(3);
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().Take(4);
         Assert.Equal(calls.Select(call => call.Expression.GetLastToken().SpanStart),
             diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan.Start).Order());
         Assert.All(diagnostics, diagnostic =>
@@ -160,20 +161,22 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "inferred =");
     }
 
-    // Without the test loop's assembly, the analyzer reads Create alone, and a Mount of the project's own is not a lookup.
+    // Without the test loop's assembly, the analyzer reads Create alone. A test loop the project declares itself, with
+    // the full name and the Mount of the real one, is not the test loop.
     [Fact]
     public async Task Without_the_test_loop_only_create_is_read()
     {
         var compilation = Compiled("""
+            using System;
             using AdamE.Oahu.Hosting;
             namespace AdamE.Oahu.Testing
             {
-                public sealed class TestLoop { public T Mount<T>(T value) => value; }
+                public sealed class OahuTestLoop { public T Mount<T>(T viewModel, IDisposable? owned = null) => viewModel; }
             }
             public class Screen { }
             public static class Host
             {
-                public static void Test(AdamE.Oahu.Testing.TestLoop test, Screen screen)
+                public static void Test(AdamE.Oahu.Testing.OahuTestLoop test, Screen screen)
                 {
                     _ = test.Mount(screen);
                     _ = OahuExporter.Create(screen);
@@ -181,6 +184,41 @@ public sealed class ContractAnalyzerTests
             }
             """);
         await AssertLookupWarnings(compilation, "Create(screen)");
+    }
+
+    // The test loop is found in the referenced assembly of its name, here one a test compiles. Of its Mount methods,
+    // only one that takes the view model first, typed as its type parameter, is a lookup.
+    [Fact]
+    public async Task Only_a_mount_that_takes_the_view_model_first_is_read()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var testing = Compile("AdamE.Oahu.Testing", [CSharpSyntaxTree.ParseText("""
+            using System;
+            namespace AdamE.Oahu.Testing
+            {
+                public sealed class OahuTestLoop
+                {
+                    public T Mount<T>(T viewModel, IDisposable? owned = null) => viewModel;
+                    public T Mount<T>(int id, T viewModel) => viewModel;
+                    public T Mount<T>(T[] viewModels) => viewModels[0];
+                }
+            }
+            """, cancellationToken: cancellationToken)]);
+        Assert.DoesNotContain(testing.GetDiagnostics(cancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var host = Compiled("""
+            using AdamE.Oahu.Testing;
+            public class Screen { }
+            public static class Host
+            {
+                public static void Test(OahuTestLoop test, Screen screen)
+                {
+                    _ = test.Mount(screen);
+                    _ = test.Mount(1, screen);
+                    _ = test.Mount(new[] { screen });
+                }
+            }
+            """).AddReferences(testing.ToMetadataReference());
+        await AssertLookupWarnings(host, "Mount(screen)");
     }
 
     [Fact]

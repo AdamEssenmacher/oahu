@@ -372,8 +372,9 @@ public sealed class OahuTestLoop : IDisposable
     /// </remarks>
     /// <typeparam name="TContract">
     /// The contract whose registered exporter the mount's screen uses. Inferred from the view model, it is the view
-    /// model's class. OAHU100 warns at build time of an inferred class that has no exporter registration, unless the
-    /// class names a type parameter of the calling code.
+    /// model's class. In a project that references the <c>AdamE.Oahu</c> package itself, OAHU100 warns at build time of
+    /// an inferred class that has no exporter registration, unless the class names a type parameter of the calling
+    /// code. The testing package does not bring the analyzer.
     /// </typeparam>
     /// <param name="viewModel">The child view model the mount's exporter exposes.</param>
     /// <param name="owned">An optional resource for the child, disposed last when the mount closes.</param>
