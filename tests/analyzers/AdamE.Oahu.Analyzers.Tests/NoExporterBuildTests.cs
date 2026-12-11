@@ -63,6 +63,13 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         }
         """;
 
+    private const string Detail = "namespace App;\npublic sealed record Detail(int N);";
+
+    // The page's contract with its problem fixed, and a class of the app's that takes its exporter's name.
+    private static readonly string Fixed = Contract.Replace("int Count();", "void Count();", StringComparison.Ordinal);
+
+    private const string TakesTheName = "\npublic sealed class ScreenExporter { }\n";
+
     private const string DeclaresTheExporter = """
         namespace App;
 
@@ -196,6 +203,40 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         Assert.All(build.Errors.Where(other => other.Id == "CS0246"), missing => Assert.Contains("'ScreenExporter'", missing.Message));
     }
 
+    // A class of the app's that takes the exporter's name: no exporter is written, so the app's code names that class,
+    // and no declaration has an error. The build prints the analyzer's error, the generator's, which quotes it, and the
+    // compiler's at the call that no constructor of that class takes.
+    [Fact]
+    public async Task With_the_exporters_name_taken_the_build_prints_OAHU053_and_the_generators_error_that_quotes_it()
+    {
+        var build = await builds.Of("name taken");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS1729", "OAHU053", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        var error = Assert.Single(build.Errors, error => error.Id == NoExporter.Id);
+        Assert.Equal((6, 18), (error.Line, error.Column));
+        Assert.StartsWith(
+            "No exporter is generated for contract App.IScreen, and its name, ScreenExporter, is the project's class App.ScreenExporter: " +
+            "code that names the exporter names that instead, and that is the cause of each compiler error there. The contract has 1 " +
+            "problem. Problem: OAHU053 on interface App.IScreen at ",
+            error.Message);
+        var analyzers = Assert.Single(build.Errors, error => error.Id == "OAHU053");
+        Assert.Equal(("Contract.cs", 6, 18), (Path.GetFileName(analyzers.File), analyzers.Line, analyzers.Column));
+        Assert.EndsWith(analyzers.Message, error.Message, StringComparison.Ordinal);
+    }
+
+    // A class another generator writes in its ordinary output is one Oahu's generator does not see: the exporter is
+    // written beside it, and the compiler's CS0101 is in a generated file. That is an error in a declaration, so the
+    // build stops before it prints the analyzer's OAHU053, which an editor shows.
+    [Fact]
+    public async Task With_the_exporters_name_taken_by_another_generator_the_build_prints_the_compilers_error_alone()
+    {
+        var build = await builds.Of("name taken by another generator");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0101"], build.Errors.Select(error => error.Id).Distinct());
+    }
+
     /// <summary>One error line of a build's output.</summary>
     public sealed record Error(string File, int Line, int Column, string Id, string Message);
 
@@ -218,8 +259,11 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                 "pragma",
                 Contract.Replace("[OahuContract]", $"#pragma warning disable {NoExporter.Id}\n[OahuContract]", StringComparison.Ordinal),
                 HeldInAField),
-            ["fixed"] = Run("fixed", Contract.Replace("int Count();", "void Count();", StringComparison.Ordinal), HeldInAField),
-            ["other generator"] = Run("other-generator", UsesAnotherGeneratorsType, DeclaresTheExporter, OtherGenerator(), []),
+            ["fixed"] = Run("fixed", Fixed, HeldInAField),
+            ["other generator"] = Run("other-generator", UsesAnotherGeneratorsType, DeclaresTheExporter, OtherGenerator("Detail", Detail), []),
+            ["name taken"] = Run("name-taken", Fixed, HeldInAField + TakesTheName),
+            ["name taken by another generator"] = Run(
+                "name-taken-by-another-generator", Fixed, HeldInAField, OtherGenerator("Taker", "namespace App;\n" + TakesTheName), []),
         });
 
         public Task<Build> Of(string name) => _builds.Value[name];
@@ -239,29 +283,30 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         private Task<Build> Run(string name, string contract, string app, params string[] properties) =>
             Run(name, contract, app, null, properties);
 
-        // Another package's generator, which writes Detail in its ordinary output, built for the compiler to load.
-        private string OtherGenerator()
+        // Another package's generator, which writes the source given in its ordinary output, built for the compiler to
+        // load.
+        private string OtherGenerator(string name, string written)
         {
-            const string source = """
+            var source = $$"""
                 using Microsoft.CodeAnalysis;
 
                 [Generator]
-                public sealed class DetailWriter : IIncrementalGenerator
+                public sealed class {{name}}Writer : IIncrementalGenerator
                 {
                     public void Initialize(IncrementalGeneratorInitializationContext context) =>
                         context.RegisterSourceOutput(context.CompilationProvider, static (output, _) =>
-                            output.AddSource("Detail.g.cs", "namespace App;\npublic sealed record Detail(int N);"));
+                            output.AddSource("{{name}}.g.cs", {{SymbolDisplay.FormatLiteral(written, quote: true)}}));
                 }
                 """;
             var generator = CSharpCompilation.Create(
-                "DetailWriter",
+                name + "Writer",
                 [CSharpSyntaxTree.ParseText(source)],
                 [
                     .. Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "refs"), "*.dll").Select(path => MetadataReference.CreateFromFile(path)),
                     MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
                 ],
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            var path = Path.Combine(_directory.FullName, "DetailWriter.dll");
+            var path = Path.Combine(_directory.FullName, name + "Writer.dll");
             var emitted = generator.Emit(path);
             Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
             return path;

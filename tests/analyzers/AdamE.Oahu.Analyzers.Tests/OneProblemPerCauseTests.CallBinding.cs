@@ -966,29 +966,24 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
-    // A record the project declares was built against nothing: what lost the type is what an assembly of a type its
-    // call passes was built against, and the compiler's words name neither. Two records whose calls pass types of two
-    // assemblies, each built against a project that has lost a type of that name, are a cause each: fixing one project
-    // leaves the other.
+    // A record the project declares was built against nothing, and the compiler's words for CS7068 do not say which type
+    // its call could not find: each record whose call cannot bind is a cause. Two records whose calls lost types of two
+    // dependencies are two, and fixing one dependency leaves the other.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_type_two_projects_have_lost_is_a_cause_for_each_assembly_a_declared_record_s_call_passes(bool compiled)
+    public async Task A_type_two_projects_have_lost_is_a_cause_for_each_declared_record(bool compiled)
     {
         const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
             "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }\n" +
             "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
         var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
         var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
-        var a = compiled ? Library("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA)
-            : Project("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
-        var b = compiled ? Library("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB)
-            : Project("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
-        var lostA = Project("DetailA", "public interface IOther { }");
-        var lostB = Project("DetailB", "public interface IOther { }");
+        var a = Declared(compiled, "ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
+        var b = Declared(compiled, "ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
         var complete = Generated.Run(Compile(Head + contract, a, b, builtA, builtB));
-        var both = Compile(Head + contract, a, b, lostA, lostB);
-        var one = Compile(Head + contract, a, b, builtA, lostB);
+        var both = Compile(Head + contract, a, b, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"));
+        var one = Compile(Head + contract, a, b, builtA, Project("DetailB", "public interface IOther { }"));
 
         Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Empty(Errors(both));
@@ -997,37 +992,69 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(both).Files);
     }
 
-    // Two records the project declares whose calls pass types of one assembly, built against a project that has lost
-    // the type, are one cause, as two referenced records of one assembly are: one version of that project fixes both.
-    // A field of the core library's type, or of a type the project declares, passes nothing that could have lost it.
+    // Two declared records whose calls fail for one lost type are a cause each: each names a call that fails, and one
+    // version of the dependency fixes both. Whatever the records reach the lost type through, and whatever else their
+    // calls pass, the record is the cause.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_type_one_project_has_lost_is_one_cause_for_two_declared_records(bool compiled)
+    [InlineData("one assembly's two types", true)]
+    [InlineData("one assembly's two types", false)]
+    [InlineData("one base of the project's two types", true)]
+    [InlineData("one base of the project's two types", false)]
+    [InlineData("one interface of a third assembly", true)]
+    [InlineData("one interface of a third assembly", false)]
+    [InlineData("one type, and a healthy enum of another assembly", true)]
+    [InlineData("one type, and a healthy enum of another assembly", false)]
+    [InlineData("one type, and a type of a lost interface passed as itself", true)]
+    [InlineData("one type, and a type of a lost interface passed as itself", false)]
+    public async Task A_type_one_dependency_lost_is_a_cause_for_each_declared_record(string what, bool compiled)
     {
-        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
-            "public enum Note { A }\n" +
-            "public sealed record Keeper(Other E, int N, Note M) { public Keeper(System.IDisposable x, int n, Note m) : this(E: new Other(0), N: n, M: m) { } }\n" +
-            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
-        const string types = "public sealed record Entry(int N) : IDetail; public sealed record Other(int N) : IDetail;";
-        var built = Library("Detail", "public interface IDetail { }");
-        var values = compiled ? Library("Values", types, built) : Project("Values", types, built);
-        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
-        var complete = Generated.Run(Compile(Head + contract, values, built));
+        var built = Library("Detail", "public interface IDetail { } public interface IExtra { }");
+        var lost = Project("Detail", "public interface IOther { }");
+        var (contract, references) = what switch
+        {
+            "one assembly's two types" => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public enum Note { A }\n" +
+                "public sealed record Keeper(Other E, int N, Note M) { public Keeper(System.IDisposable x, int n, Note m) : this(E: new Other(0), N: n, M: m) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail; public sealed record Other(int N) : IDetail;", built) }),
+            "one base of the project's two types" => (
+                "public sealed record InnerA(int N) : BaseS(N); public sealed record InnerB(int N) : BaseS(N);\n" +
+                "public sealed record Holder(InnerA E) { public Holder(System.IDisposable x) : this(E: new InnerA(0)) { } }\n" +
+                "public sealed record Keeper(InnerB E) { public Keeper(System.IDisposable x) : this(E: new InnerB(0)) { } }",
+                new[] { Declared(compiled, "Shared", "public record BaseS(int N) : IDetail;", built) }),
+            "one interface of a third assembly" => ThroughSharedInterface(compiled, built),
+            "one type, and a healthy enum of another assembly" => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public sealed record Keeper(Entry E, Flag F) { public Keeper(System.IDisposable x, Flag f) : this(E: new Entry(0), F: f) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail;", built), Library("Flags", "public enum Flag { A }") }),
+            _ => (
+                "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+                "public sealed record Keeper(Entry E, ExtraEntry X) { public Keeper(System.IDisposable x, ExtraEntry e) : this(E: new Entry(0), X: e) { } }",
+                new[] { Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail; public sealed record ExtraEntry(int N) : IExtra;", built) }),
+        };
+        var compilation = Compile(Head + contract + "\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            [.. references, lost]);
 
-        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
-        Assert.Empty(Generated.Run(compilation).Files);
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
     }
 
-    // A type a declared record's call passes can reach a lost type through the base of a type the project declares:
-    // the walk reads the project's own types too. Two such types, each reaching a type a different dependency lost, are
-    // a cause each, though the compiler's words are the same.
+    private static (string, MetadataReference[]) ThroughSharedInterface(bool compiled, MetadataReference built)
+    {
+        var shared = Declared(compiled, "Shared", "public interface IShared : IDetail { }", built);
+        return (
+            "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }",
+            [Declared(compiled, "ValuesA", "public sealed record EntryA(int N) : IShared;", shared, built),
+                Declared(compiled, "ValuesB", "public sealed record EntryB(int N) : IShared;", shared, built), shared]);
+    }
+
+    // Two declared records on bases of two dependencies' types, both lost: a cause each, and restoring one dependency
+    // leaves the other's. A record that derives from another is refused once its types can be read, but not before.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_type_lost_through_a_declared_type_s_base_is_a_cause_for_each_dependency(bool compiled)
+    public async Task A_type_lost_through_a_declared_type_s_base_is_a_cause_for_each_record(bool compiled)
     {
         const string contract = "public sealed record InnerA(int N) : BaseA(N); public sealed record InnerB(int N) : BaseB(N);\n" +
             "public sealed record Holder(InnerA E) { public Holder(System.IDisposable x) : this(E: new InnerA(0)) { } }\n" +
@@ -1037,74 +1064,36 @@ public sealed partial class OneProblemPerCauseTests
         var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
         var a = Declared(compiled, "ValuesA", "public record BaseA(int N) : N.IDetail;", builtA);
         var b = Declared(compiled, "ValuesB", "public record BaseB(int N) : N.IDetail;", builtB);
-        var lostA = Project("DetailA", "public interface IOther { }");
         var lostB = Project("DetailB", "public interface IOther { }");
-        var both = Compile(Head + contract, a, b, lostA, lostB);
+        var both = Compile(Head + contract, a, b, Project("DetailA", "public interface IOther { }"), lostB);
 
         Assert.Empty(Errors(both));
         Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
         Assert.Equal(["OAHU045 second"], await Diagnostics(Compile(Head + contract, a, b, builtA, lostB)));
     }
 
-    // Two types the project declares on one base of a third assembly, which lost its interface, are one cause: one
-    // version of the dependency fixes both calls.
+    // A record whose call reaches a lost type of one dependency, and another record whose call reaches that one and a
+    // lost type of another: a cause each, one per record, and restoring the second dependency leaves both.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Two_declared_types_on_one_base_that_lost_a_type_are_one_cause(bool compiled)
-    {
-        const string contract = "public sealed record InnerA(int N) : BaseS(N); public sealed record InnerB(int N) : BaseS(N);\n" +
-            "public sealed record Holder(InnerA E) { public Holder(System.IDisposable x) : this(E: new InnerA(0)) { } }\n" +
-            "public sealed record Keeper(InnerB E) { public Keeper(System.IDisposable x) : this(E: new InnerB(0)) { } }\n" +
-            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
-        var built = Library("Detail", "public interface IDetail { }");
-        var shared = Declared(compiled, "Shared", "public record BaseS(int N) : IDetail;", built);
-        var compilation = Compile(Head + contract, shared, Project("Detail", "public interface IOther { }"));
-
-        Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
-    }
-
-    // Types of two assemblies that reach one lost type through one interface of a third are one cause: one version of
-    // the dependency that lost it fixes both calls.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_type_two_assemblies_reach_through_one_interface_is_one_cause(bool compiled)
+    public async Task A_record_reaching_another_record_s_lost_type_and_more_is_its_own_cause(bool compiled)
     {
         const string contract = "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
-            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }\n" +
+            "public sealed record Keeper(EntryA E, EntryB F) { public Keeper(System.IDisposable x, EntryB f) : this(E: new EntryA(0), F: f) { } }\n" +
             "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
-        var built = Library("Detail", "public interface IDetail { }");
-        var shared = Declared(compiled, "Shared", "public interface IShared : IDetail { }", built);
-        var a = Declared(compiled, "ValuesA", "public sealed record EntryA(int N) : IShared;", shared, built);
-        var b = Declared(compiled, "ValuesB", "public sealed record EntryB(int N) : IShared;", shared, built);
-        var compilation = Compile(Head + contract, a, b, shared, Project("Detail", "public interface IOther { }"));
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace B { public interface IDetail { } }");
+        var values = Declared(compiled, "Values",
+            "public sealed record EntryA(int N) : A.IDetail; public sealed record EntryB(int N) : B.IDetail;", builtA, builtB);
+        var lostA = Project("DetailA", "public interface IOther { }");
 
-        Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(Compile(Head + contract, values, lostA, Project("DetailB", "public interface IOther { }"))));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(Compile(Head + contract, values, lostA, builtB)));
     }
 
-    // A healthy argument of another assembly reaches no lost type and adds nothing to the cause: two calls that pass
-    // one type, which lost its interface, are one cause though one of them also passes an enum of another assembly.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_healthy_argument_of_another_assembly_leaves_one_cause(bool compiled)
-    {
-        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
-            "public sealed record Keeper(Entry E, Flag F) { public Keeper(System.IDisposable x, Flag f) : this(E: new Entry(0), F: f) { } }\n" +
-            "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
-        var built = Library("Detail", "public interface IDetail { }");
-        var values = Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail;", built);
-        var compilation = Compile(Head + contract, values, Library("Flags", "public enum Flag { A }"), Project("Detail", "public interface IOther { }"));
-
-        Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
-    }
-
-    // One assembly's two types, each with an interface of another dependency, both lost: two causes, though the calls
-    // pass types of one assembly. Restoring one dependency leaves the other's.
+    // One assembly's two types, each with an interface of another dependency, both lost: two records, two causes.
+    // Restoring one dependency leaves the other's.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1125,6 +1114,44 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
         Assert.Equal(["OAHU045 second"], await Diagnostics(Compile(Head + contract, values, builtA, lostB)));
         Assert.Equal(["OAHU045 first"], await Diagnostics(Compile(Head + contract, values, lostA, builtB)));
+    }
+
+    // One record whose call reaches two lost types of two dependencies is one cause: the message has the compiler's
+    // first, and fixing it shows the compiler's next.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_reaching_two_lost_types_is_one_cause(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace B { public interface IDetail { } }");
+        var values = Declared(compiled, "Values", "public sealed record Entry(int N) : A.IDetail, B.IDetail;", builtA, builtB);
+        var compilation = Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+    }
+
+    // A type with an interface that expands without end, each base a new constructed type, beside a lost interface:
+    // the cause is the record's, read from no walk of the types, and the analysis completes.
+    [Theory(Timeout = 30_000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_expanding_generic_interface_beside_a_lost_one_is_one_cause(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Declared(compiled, "Values", "public interface IBridge<T> { } public interface IGrow<T> : IBridge<IGrow<IGrow<T>>> { }\n" +
+            "public sealed record Entry(int N) : IDetail, IGrow<int>;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
     }
 
     private static MetadataReference Declared(bool compiled, string name, string types, params MetadataReference[] more) =>

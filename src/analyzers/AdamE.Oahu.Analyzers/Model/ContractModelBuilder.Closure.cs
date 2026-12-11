@@ -20,12 +20,12 @@ internal sealed partial class ContractModelBuilder
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
-    /// exporter's call that builds the record Where, which is then Type and Writer too, and, for a record the
-    /// compilation declares, Lost: the types its call passes that the compiler could not find.
+    /// exporter's call that builds the record Where, which is then Type and Writer too, and Declared where the
+    /// compilation declares that record.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
         ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
-        Diagnostic? Call = null, string? Lost = null);
+        Diagnostic? Call = null, bool Declared = false);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -168,13 +168,14 @@ internal sealed partial class ContractModelBuilder
     // cause of the project whose own build says it, the record's own first, and only where none says it the record's
     // project's. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
     // CS7068's, which name none: there the record's assembly tells two apart, as what it was built against is what lost
-    // the type. A record the compilation declares was built against nothing, and there the types the compiler could not
-    // find among those its call passes tell two apart: one cause for each such type, which one dependency's fix supplies.
+    // the type. A record the compilation declares was built against nothing, and which type its call could not find the
+    // compiler does not say: the record is the cause, one for each record whose call cannot bind, so no failing call
+    // goes unreported.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, Compilation[] broken) =>
         entry.Call?.Id == "CS0246" && broken.Length > 0
             ? (broken[0].Assembly.Identity.ToString(), broken[0].SourceModule.Name, null)
-            : entry is { Lost: { } lost, Call.Id: "CS7068" }
-            ? (entry.Call.Id, entry.Call.GetMessage(CultureInfo.InvariantCulture), lost)
+            : entry is { Declared: true, Call.Id: "CS7068" }
+            ? (entry.Call.Id, entry.Call.GetMessage(CultureInfo.InvariantCulture), "record " + Definition(entry.Type))
             : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
             : entry.Call is { } call
@@ -200,36 +201,6 @@ internal sealed partial class ContractModelBuilder
     {
         var all = names.ToArray();
         return all.Length == 1 ? all[0] : string.Join(", ", all.Take(all.Length - 1)) + " and " + all[all.Length - 1];
-    }
-
-    // The types the compiler could not find among those a call passes for the parameters given, each by its definition:
-    // what the call's CS7068 is of, though the compiler's words do not say which. The walk reads each type's parts, its
-    // base and its interfaces, through the project's own types too, as the compiler reads them to convert an argument.
-    // With none found, the compiler met what the symbols do not show, and the record stands for the cause: a cause
-    // reported twice is better than one not reported.
-    private static string Lost(INamedTypeSymbol record, IEnumerable<IParameterSymbol> parameters)
-    {
-        var lost = new SortedSet<string>(StringComparer.Ordinal);
-        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        var pending = new Stack<ITypeSymbol>(parameters.Select(parameter => parameter.Type));
-        while (pending.Count > 0)
-        {
-            var type = pending.Pop();
-            if (!seen.Add(type))
-                continue;
-            if (type is IErrorTypeSymbol)
-            {
-                lost.Add(Definition(type).ToString());
-                continue;
-            }
-
-            foreach (var part in TypeParts(type).Concat(type.Interfaces))
-                pending.Push(part);
-            if (type.BaseType is { } baseType)
-                pending.Push(baseType);
-        }
-
-        return lost.Count > 0 ? string.Join("; ", lost) : "record " + Definition(record);
     }
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.

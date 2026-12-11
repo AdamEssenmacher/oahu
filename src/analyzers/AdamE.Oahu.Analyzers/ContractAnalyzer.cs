@@ -173,6 +173,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ExporterNameRule = new(
+        ContractRules.ExporterName, "No other type or namespace has a contract's exporter's full name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -227,6 +230,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         MinimumWireDepthRule,
         UnseenContractRule,
         ConvertedFieldRule,
+        ExporterNameRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -307,6 +311,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // base either gives the union its case, or brings this problem back without the nested type to rest on.
             foreach (var problem in problems.Where(problem => problem.Unbound.IsEmpty))
                 Add(contract, problem);
+            if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
+                CopiedExporter(contract, options, cancellationToken) is { } copied)
+            {
+                // No exporter was written, so there is nothing of one to compare.
+                Add(contract, copied);
+                model = null;
+            }
             if (model is not null)
             {
                 foreach (var problem in ExporterOmissions(contract, model, types, values, exporterSignature, options, cancellationToken))
@@ -345,8 +356,31 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message));
         }
+    }
+
+    // A class that looks like the exporter, of one declaration, is the one Oahu's generator wrote only where it is in
+    // the file the generator writes it in, by that file's path, and that file is not the project's source. One anywhere
+    // else came from somewhere the generator read: the project's source, as a generated file copied into it or one the
+    // compiler wrote to disk and the project then compiles, or another generator's post-initialization output. Neither
+    // the copy's own record of what the generator read, which is the one it was copied from, nor the files the
+    // generator reads now, which the analyzer cannot list, tells this: where the class is does. The generator, which
+    // read it, took it for a type of the exporter's name and wrote no exporter, so the names are asked as the generator
+    // asks them, with no exporter written. A copy in another generator's ordinary output is one the generator did not
+    // read: it wrote the exporter beside it, and the compiler made one class of the two, which is not of one declaration.
+    private static ModelProblem? CopiedExporter(INamedTypeSymbol contract, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    {
+        var exporter = ContractModelBuilder.ExporterNameMembers(contract).OfType<INamedTypeSymbol>()
+            .FirstOrDefault(type => type.DeclaringSyntaxReferences.Length == 1 && ExporterEmitter.IsExporter(type));
+        if (exporter is null)
+            return null;
+
+        var tree = exporter.DeclaringSyntaxReferences[0].SyntaxTree;
+        if (ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options))
+            return null;
+
+        return ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellationToken));
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
@@ -381,10 +415,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
-            !type.IsFileLocal &&
-            type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-            type.GetAttributes().Any(GeneratedByOahu));
+        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(ExporterEmitter.IsExporter);
         if (exporter is null)
             yield break;
 
@@ -752,18 +783,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
     // that argument through Values and throws if asked for its scalar Value.
-    private static bool GeneratedByOahu(AttributeData attribute)
-    {
-        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
-            return false;
-
-        var arguments = attribute.ConstructorArguments;
-        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
-            arguments = arguments[0].Values;
-
-        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
-    }
-
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
     private static INamedTypeSymbol Owner(ISymbol symbol, INamedTypeSymbol contract)
     {
