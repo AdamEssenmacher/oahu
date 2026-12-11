@@ -354,9 +354,13 @@ struct PreviewPortTests {
 
     // MARK: The port's own faults
 
-    @Test func aSecondConnectionIsAFault() {
+    @Test func aSecondConnectionIsItsOwnFaultAndTheFirstScreenGoesOn() {
         let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
         let first = OahuConnection(previewPort: port)
+        let opened = first.openIntState(0)
+        var changes: [Int32] = []
+        opened.onChange { changes.append($0) }
         let second = OahuConnection(previewPort: port)
         let report = "A preview port belongs to one screen, and it is already connected."
         #expect(port.reportedFault == report)
@@ -364,6 +368,12 @@ struct PreviewPortTests {
         // The screen that connected second broke the rule, so it is the one stopped, once.
         #expect(!first.isClosed)
         #expect(second.isClosed)
+        // The port still serves the first screen.
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(2) }
+        first.run(3) { writer throws(OahuWriteError) in writer.writeInt(4) }
+        #expect(changes == [2])
+        #expect(port.calls == [OahuPreviewCall(member: 3, argument: [8])])
+        #expect(log.all == ["stop \(report)"])
     }
 
     @Test(arguments: [
