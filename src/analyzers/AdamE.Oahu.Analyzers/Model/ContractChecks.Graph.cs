@@ -228,6 +228,7 @@ internal static partial class ContractChecks
         var open = new Stack<int>();
         var walk = new Stack<(int Node, IEnumerator<int> Next)>();
         var components = new List<IReadOnlyList<int>>();
+        var members = new List<int>();
         var entered = 0;
         foreach (var root in roots)
         {
@@ -262,7 +263,6 @@ internal static partial class ContractChecks
 
                 // The node is the first entered of its component, and the nodes entered after it and still open are
                 // the rest.
-                var members = new List<int>();
                 int member;
                 do
                 {
@@ -272,7 +272,8 @@ internal static partial class ContractChecks
                 }
                 while (member != node);
 
-                components.Add(members);
+                components.Add(members.ToArray());
+                members.Clear();
             }
         }
 
