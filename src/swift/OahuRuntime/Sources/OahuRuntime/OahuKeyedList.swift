@@ -100,8 +100,12 @@ extension OahuConnection {
 /// read at once but checked only once every earlier batch has been read and checked: by the decode of the earliest,
 /// when its read finishes, still inside that delivery. A rule it breaks is reported there, and none of it or of the
 /// batches after it is applied.
+///
+/// App-owned values (rows, through a list or a batch's operations) are let go only once the projection is
+/// consistent, so a row's deinitializer that calls back in, to end the stream, close the screen, reopen the list or
+/// run a member that delivers another batch, finds it in a state it can work with.
 @MainActor
-private final class ListProjection<Row: OahuKeyedRow> {
+final class ListProjection<Row: OahuKeyedRow> {
     /// One batch: its operations once read, and its rows once checked.
     final class Batch {
         var operations: [ListOp<Row>]?
@@ -111,10 +115,15 @@ private final class ListProjection<Row: OahuKeyedRow> {
     // The rows after every batch checked so far, which the next batch is checked against. Nil until the replay is
     // checked. Held until a newer batch is checked or the stream ends; every earlier list is the model's alone.
     private var list: OahuKeyedList<Row>?
-    // Batches that have arrived and are not checked yet, in arrival order.
-    private var waiting: [Batch] = []
+    // Batches that have arrived, in arrival order, from `head` on not checked yet. Checked ones are nil, and dropped
+    // in bulk, so draining many batches moves each slot a bounded number of times.
+    private var waiting: [Batch?] = []
+    private var head = 0
     private var checking = false
     private var ended = false
+
+    /// The length of the queue's storage, checked slots included, for tests of its compaction.
+    var waitingStorageCount: Int { waiting.count }
 
     func arrive() -> Batch {
         let batch = Batch()
@@ -124,28 +133,48 @@ private final class ListProjection<Row: OahuKeyedRow> {
 
     /// Checks, in arrival order, each waiting batch that has been read, up to the first still being read.
     func check() throws(BatchRejection) {
-        // A row's key getter that delivers another batch leaves it to this loop.
+        // A batch that a deinitializer or a row's key getter delivers meanwhile is left to this loop.
         guard !checking, !ended else { return }
         checking = true
         defer { checking = false }
-        while let batch = waiting.first, let operations = batch.operations {
+        while !ended, head < waiting.count, let batch = waiting[head], let operations = batch.operations {
+            // Refused, the batch stays where it is and the connection stops; nothing was let go.
             let next = try applyBatch(operations, to: list)
             // A row's key getter may have ended the stream, which let go of every batch.
             guard !ended else { return }
-            // Only an accepted batch moves the projection; a refused one stops the connection.
+            // The displaced list and the operations are let go only after the queue is consistent again: either
+            // may hold the last reference to a row whose deinitializer calls back in.
+            let displaced = list
             list = next
             batch.list = next
             batch.operations = nil
-            waiting.removeFirst()
+            waiting[head] = nil
+            head += 1
+            if head == waiting.count {
+                waiting.removeAll(keepingCapacity: true)
+                head = 0
+            } else if head >= minCompaction, head * 2 >= waiting.count {
+                // Checked slots hold nothing, so dropping them runs no deinitializer.
+                waiting.removeFirst(head)
+                head = 0
+            }
+            withExtendedLifetime((displaced, operations)) {}
         }
     }
 
+    /// Lets go of every list and batch, once the projection is ended and empty, so a deinitializer that calls back
+    /// in finds it so.
     func end() {
+        let dropped = (list, waiting)
         ended = true
         list = nil
         waiting = []
+        head = 0
+        withExtendedLifetime(dropped) {}
     }
 }
+
+private let minCompaction = 1_024
 
 /// A batch operation that broke a rule. The message gives positions, counts and the rule, never a key or a row.
 struct BatchRejection: Error {
