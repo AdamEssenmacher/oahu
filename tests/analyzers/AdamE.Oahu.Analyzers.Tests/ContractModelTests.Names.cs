@@ -9,30 +9,48 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed partial class ContractModelTests
 {
-    // The one row of LeftToTheBuilder whose rule of names a model cannot see: a case with the name of a field of its
-    // union. A model keeps a union's fields as its cases', so which are the union's own is not known.
-    private const string CaseNamedAsAUnionsField = "a case of a row with the name of its key";
-
     [Fact]
     public void The_sample_breaks_no_rule_of_names() =>
         Assert.Empty(NameFindings(Sample));
 
-    // A row of OAHU022 or OAHU042 breaks that rule once, but for the one a model cannot see, and a row of any other rule
-    // breaks none of them.
+    // A row of OAHU022 or OAHU042 breaks that rule once, a case named as its keyed union's Key among them, and a row of
+    // any other rule breaks none of them.
     [Theory]
     [MemberData(nameof(LeftToTheBuilder))]
     public void A_text_left_to_the_builder_breaks_the_rule_of_names_it_is_left_for_once(
         string rule, string what, string from, string to, string sourceFrom, string sourceTo)
     {
-        _ = (sourceFrom, sourceTo); // The row's change to the sample as C#, which the builder refuses.
+        _ = (what, sourceFrom, sourceTo); // The row's name, and its change to the sample as C#, which the builder refuses.
         var index = Sample.IndexOf(from, StringComparison.Ordinal);
 
         var findings = NameFindings(Sample.Remove(index, from.Length).Insert(index, to));
 
-        if (rule is ContractRules.TypeNames or ContractRules.CaseNames && what != CaseNamedAsAUnionsField)
+        if (rule is ContractRules.TypeNames or ContractRules.CaseNames)
             Assert.Equal([rule], findings.Select(finding => finding.Finding.Rule));
         else
             Assert.Empty(findings);
+    }
+
+    // A keyed union's Key, the field every case has named Key, is the union's own: a case with its name has the name of
+    // a field of its union. Another field every case has is not known to be the union's, and a case with its name is
+    // left to the builder.
+    [Theory]
+    [InlineData("keyed union {K_EY {Key: string}, Card {Key: string}}", "K_EY")]
+    [InlineData("keyed union {Card {kEY: string, Tag: string}, T_AG {kEY: string, Tag: string}}", "")]
+    [InlineData("union {K_EY {Key: string}, Card {Key: string}}", "")]
+    public void A_case_named_as_its_keyed_unions_Key_has_the_name_of_a_field_of_its_union(string union, string found)
+    {
+        var text = Sample.Replace("keyed record {Key: string, Tags: list<string?>?}", union, StringComparison.Ordinal);
+        Assert.NotEqual(Sample, text);
+        var (model, problem) = ContractSignature.Parse(text);
+        Assert.Null(problem);
+
+        var findings = ContractChecks.CheckNames(model!);
+
+        var row = model!.Types.Select((type, index) => (type.Name, index)).Single(type => type.Name == "Row").index;
+        Assert.Equal(
+            found.Length == 0 ? [] : [(new ContractChecks.ShapePlace(Type: row), ContractChecks.NameProblem.UnionsFieldName, found)],
+            findings.Select(finding => (finding.Place, finding.Finding.Problem, model.Types[row].Cases[finding.Finding.At].Name)));
     }
 
     [Theory]

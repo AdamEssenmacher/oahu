@@ -224,8 +224,8 @@ internal static partial class ContractChecks
 
     // A union's own fields, which a model does not keep, as the fields every case has: each name, compared as C# binds
     // names, that every case has a field of, in the first case's order, a string never null only when it is one in
-    // every case. A union with no case has none. Its one use: a keyed union's own fields in CheckShape, where a row's
-    // key is, and where a case's field that is the union's is not read again.
+    // every case. A union with no case has none. Its uses: a keyed union's own fields in CheckShape, where a row's key
+    // is, and where a case's field that is the union's is not read again; and a keyed union's Key in CheckNames.
     private static IEnumerable<RowField> FieldsEveryCaseHas(NamedTypeModel union)
     {
         if (union.Cases.Length == 0)
@@ -254,10 +254,11 @@ internal static partial class ContractChecks
     /// types' names, as the C# builder reports them.
     /// </summary>
     /// <remarks>
-    /// A model keeps a union's fields as each case's, and not the union's own, so a case with the name of a field of its
-    /// union, which the builder reports, is not found here: which fields are the union's is not known, and a field
-    /// every case has need not be one. A contract the builder refuses for it has no signature, so a model read from one
-    /// does not have it.
+    /// A model keeps a union's fields as each case's, and not the union's own. A keyed union's Key is its own: it is the
+    /// first field every case has named Key, compared as C# binds names, as <see cref="CheckShape"/> reads the row, and
+    /// a case with its name is found here. A union's other own fields are not known, since a field every case has need
+    /// not be one, so a case with the name of one of them, which the builder reports, is not found here. A contract the
+    /// builder refuses for it has no signature, so a model read from one does not have it.
     /// </remarks>
     internal static ImmutableArray<ModelNameFinding> CheckNames(ContractModel model)
     {
@@ -267,7 +268,10 @@ internal static partial class ContractChecks
             var type = model.Types[index];
             if (type.Kind == NamedKind.Union)
             {
-                findings.AddRange(CaseNames(type.Name, [], [.. type.Cases.Select(@case => @case.Name)])
+                string[] key = type.IsKeyed && FieldsEveryCaseHas(type).FirstOrDefault(field => ContractNames.Same(field.Name, "Key")) is { } own
+                    ? [own.Name]
+                    : [];
+                findings.AddRange(CaseNames(type.Name, key, [.. type.Cases.Select(@case => @case.Name)])
                     .Select(finding => new ModelNameFinding(new ShapePlace(Type: index), finding)));
             }
         }
