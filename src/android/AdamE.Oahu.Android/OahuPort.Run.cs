@@ -13,7 +13,11 @@ public partial interface IOahuPort
 
 internal partial class IOahuPortInvoker
 {
-    private static readonly _JniMarshal_PPIL_V RunHandler = NativeRun;
+    // The generator emits a delegate type only for a signature its own bindings use, so this one is declared here.
+    [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)]
+    private delegate void RunCallback(IntPtr env, IntPtr self, int member, IntPtr buffer);
+
+    private static readonly RunCallback RunHandler = NativeRun;
 
     private static Delegate GetRunHandler() => RunHandler;
 
