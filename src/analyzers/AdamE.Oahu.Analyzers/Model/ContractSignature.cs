@@ -31,6 +31,11 @@ internal static partial class ContractSignature
     internal const int Version = 1;
 
     /// <summary>The start of the reason a signature of another version is refused, which names that version next.</summary>
+    /// <remarks>
+    /// <see cref="SignatureProblem.IsOtherVersion"/> depends on this being the start of that one message and of no
+    /// other: every other refusal of the first line starts with <c>At column</c>, and every refusal of a later line is
+    /// on a line after the first. A new refusal must not start with these words.
+    /// </remarks>
     internal const string OtherVersion = "The signature is of version ";
 
     /// <summary>The word before <c>record</c> or <c>union</c> in the line of a type that is a row.</summary>
