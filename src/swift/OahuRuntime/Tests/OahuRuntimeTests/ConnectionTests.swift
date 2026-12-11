@@ -459,6 +459,21 @@ struct ConnectionTests {
         #expect(released == nil)
     }
 
+    @Test func aBurstReceivedDuringOneApplyAppliesInOrder() {
+        var values: [Int32] = []
+        connection.open(
+            stream: 2, requiresReplay: false,
+            handler: StreamHandler(decode: { reader throws(StreamDecodeFailure) in
+                let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
+                return { values.append(value) }
+            }))
+        connection.openInts(1, log: log) { [port] _ in
+            for value in 0..<Int32(20_000) { port.sendInt(2, value) }
+        }
+        port.sendInt(1, 1)
+        #expect(values == Array(0..<Int32(20_000)))
+    }
+
     @Test func aFinishingStepThatReopensItsStreamDuringCloseIsAnOpenAfterClose() {
         connection.open(
             stream: 1, requiresReplay: false,

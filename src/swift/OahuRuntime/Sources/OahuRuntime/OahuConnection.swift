@@ -17,7 +17,9 @@ public final class OahuConnection: NSObject, OahuSink {
     private var order: [Int32] = []
     // Messages in arrival order. Each takes its slot before it is decoded, so one delivered by a decoder applies
     // after the message being decoded.
-    private var pending: [Slot] = []
+    // Slots before `head` have been taken; the queue compacts when a drain ends.
+    private var pending: [Slot?] = []
+    private var head = 0
     private var applying = false
     private var closed = false
 
@@ -191,12 +193,16 @@ public final class OahuConnection: NSObject, OahuSink {
     /// stack; the delivery decoding that message applies the queue when its decode returns.
     private func applyPending() {
         applying = true
-        defer { applying = false }
-        while let slot = pending.first {
+        defer {
+            applying = false
+            compactPending()
+        }
+        while head < pending.count, let slot = pending[head] {
             guard !faultLine.isFaulted else { return clearPending() }
             // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
             guard slot.apply != nil || slot.isAbandoned else { return }
-            pending.removeFirst()
+            pending[head] = nil
+            head += 1
             // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
             // was reopened, or whose screen closed since the message arrived.
             guard slot.registration.isLive, let apply = slot.apply else { continue }
@@ -204,8 +210,19 @@ public final class OahuConnection: NSObject, OahuSink {
         }
     }
 
+    // Drops the taken slots once they are at least half the queue, so each slot is moved a bounded number of times.
+    private func compactPending() {
+        if head == pending.count {
+            clearPending()
+        } else if head * 2 >= pending.count {
+            pending.removeFirst(head)
+            head = 0
+        }
+    }
+
     private func clearPending() {
         pending.removeAll()
+        head = 0
     }
 
     private func remove(_ registration: Registration) {
