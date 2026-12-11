@@ -39,8 +39,11 @@ import Foundation
 /// breaks a batch rule or a value the wire format refuses, goes through the connection's fault path once the port
 /// is connected, so the connection is stopped too, and is reported and stops the same way. A preview writer, row key
 /// or member reader that calls the port, through any method but ``reportFault(_:)``, is a fault, and nothing it
-/// wrote is used. A second screen connecting is a fault of that screen, which is stopped; the first is not. After a
-/// fault the port does nothing more.
+/// wrote is used. After a fault of its screen the port does nothing more.
+///
+/// A second screen connecting is that screen's fault: its connection is stopped, and the rejection is kept in
+/// ``reportedFault`` if it is the first report, but the port goes on serving the screen it belongs to. A screen's
+/// fault reaches the port only through its own connection, so no other connection's state changes with it.
 ///
 /// Something the preview gave the port, such as a row, a row codec or a member handler, is released only when the
 /// call that displaced it returns, after its delivery, so a deinitializer that calls the port finds it consistent.
@@ -73,7 +76,9 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         super.init()
     }
 
-    /// The first fault reported to the port, by the connection or by the port itself, or nil if there has been none.
+    /// The first fault reported to the port, or nil if there has been none: one of its screen's, whether its
+    /// connection or the port found it, or the rejection of a second screen that tried to connect, which stops that
+    /// screen and leaves the port serving its own.
     nonisolated public var reportedFault: String? { fault.message }
 
     /// Each member the screen ran, in order, with its argument bytes, whether or not a handler answered it.
@@ -230,8 +235,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     public func connect(_ sink: OahuSink) {
         guard enter("connecting a screen") else { return }
         guard !connected else {
-            // The screen connecting is the one that broke the rule, so its connection is the one stopped.
-            return fail("A preview port belongs to one screen, and it is already connected.", through: sink)
+            // The screen connecting broke the rule, so it alone is stopped. The port records the rejection itself, as
+            // not its own screen's fault, and the rejected connection is stopped without reporting to the port, so
+            // no report is ambiguous: every report that reaches `reportFault` is its own screen's.
+            let message = "A preview port belongs to one screen, and it is already connected."
+            fault.report(message, ownScreen: false)
+            if let connection = sink as? OahuConnection { return connection.stopRefusedByPreviewPort(message) }
+            return stop(message)
         }
         connected = true
         self.sink = sink
@@ -266,32 +276,36 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         history.append(OahuPreviewCall(member: member, argument: argument))
         guard let handler = members[member] else { return }
         var reader = OahuReader(argument)
-        let decoded = runningPreviewCode("member \(member)'s reader") {
-            Result { () throws(OahuFormatError) -> @MainActor (OahuPreviewPort) -> Void in
-                let perform = try handler.decode(&reader)
+        // The decoded argument leaves the guarded reader before anything can release it, on every path: an argument
+        // whose deinitializer calls the port is not code inside the reader.
+        var perform: (@MainActor (OahuPreviewPort) -> Void)?
+        let failure = runningPreviewCode("member \(member)'s reader") { () -> OahuFormatError? in
+            do throws(OahuFormatError) {
+                perform = try handler.decode(&reader)
                 try reader.ensureEnd()
-                return perform
+                return nil
+            } catch {
+                return error
             }
         }
+        // The handler and its argument go only when this call returns, even if `perform` replaced the handler.
+        defer { withExtendedLifetime((handler, perform)) {} }
         // A reader that called the port has faulted it; the member then does nothing.
         guard !isFaulted else { return }
-        switch decoded {
-        case .success(let perform):
-            perform(self)
-            // The handler and its argument go only now, even if `perform` replaced the handler.
-            withExtendedLifetime((handler, perform)) {}
-        case .failure(let error):
-            fail("Member \(member) has an argument that does not decode: \(error.reason) at byte \(error.offset).")
+        if let failure {
+            return fail("Member \(member) has an argument that does not decode: \(failure.reason) at byte \(failure.offset).")
         }
+        perform?(self)
     }
 
     nonisolated public func reportFault(_ message: String) {
-        fault.record(message)
+        fault.report(message)
     }
 
     // MARK: Delivery
 
-    private var isFaulted: Bool { fault.message != nil }
+    // Whether the port's own screen has faulted. A rejected second screen's fault does not count.
+    private var isFaulted: Bool { fault.isTerminal }
 
     /// Whether a call may go on: not after a fault, and not from inside preview code the port is running.
     private func enter(_ action: String) -> Bool {
@@ -338,10 +352,10 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
 
     /// Raises a fault the port found. Through a connection, it goes through the connection's fault path, so the
     /// connection is latched, its queue dropped and this port told through ``reportFault(_:)``, and its stop runs
-    /// once. With no connection, the port records it and stops itself. `through` is the screen's sink by default.
-    private func fail(_ message: String, through screen: OahuSink? = nil) {
-        if let connection = (screen ?? sink) as? OahuConnection { return connection.raisePreviewFault(message) }
-        guard fault.record(message) else { return }
+    /// once. With no connection, the port records it and stops itself.
+    private func fail(_ message: String) {
+        if let connection = sink as? OahuConnection { return connection.raisePreviewFault(message) }
+        guard fault.report(message) else { return }
         stop(message)
     }
 
@@ -418,19 +432,25 @@ private func replayOperations<Row>(_ rows: [Row]) -> [ListOp<Row>] {
     [.clear] + rows.enumerated().map { .insert(index: $0.offset, item: $0.element) }
 }
 
-/// The first fault, which the connection may report from another thread.
+/// The faults reported to the port, which the connection may report from another thread: the first of any kind, and
+/// whether the port's own screen has faulted.
 private final class PreviewFault: @unchecked Sendable {
     private let lock = NSLock()
     private var first: String?
+    private var terminal = false
 
     var message: String? { lock.withLock { first } }
 
-    /// Keeps `message` if it is the first, and says whether it was.
+    var isTerminal: Bool { lock.withLock { terminal } }
+
+    /// Keeps `message` if it is the first report and, if it is `ownScreen`'s, makes the port's screen faulted. Says
+    /// whether this report did so. Whose fault it is comes with the report, so nothing shared marks it.
     @discardableResult
-    func record(_ message: String) -> Bool {
+    func report(_ message: String, ownScreen: Bool = true) -> Bool {
         lock.withLock {
-            guard first == nil else { return false }
-            first = message
+            if first == nil { first = message }
+            guard ownScreen, !terminal else { return false }
+            terminal = true
             return true
         }
     }

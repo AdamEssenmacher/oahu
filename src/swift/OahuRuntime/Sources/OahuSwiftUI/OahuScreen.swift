@@ -67,7 +67,11 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
 
     private func closeOnMain() {
         guard let finish else { return }
+        // The screen's state is final before any of the app's values goes: a deinitializer they run may call back into
+        // this screen or the registry. The content and the close action are let go only after the close action ran.
         self.finish = nil
+        let dropped = content
+        content = nil
         if let id = mountID {
             mountID = nil
             // The host normally unregisters when the close is requested, before it closes the handle; then the ID is
@@ -76,11 +80,13 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
         }
         #if os(iOS)
         // The host may keep the controller after close. Its root view is replaced, so it holds the model no longer.
-        hosting?.rootView = AnyView(EmptyView())
+        let controller = hosting
         hosting = nil
+        controller?.rootView = AnyView(EmptyView())
+        withExtendedLifetime((dropped, controller)) { finish() }
+        #else
+        withExtendedLifetime(dropped) { finish() }
         #endif
-        content = nil
-        finish()
     }
 
     /// Gives the content to the mount registry under `id`. A screen is presented once.
