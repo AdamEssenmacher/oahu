@@ -275,9 +275,11 @@ public static class OahuState
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Values.</b> <see cref="IOahuState{T}.Current"/> calls <paramref name="read"/> each time it is read, on the
-    /// thread that reads it. A delivery calls it once, and a subscribe once for the replay. Keep it cheap, and make it
-    /// only read.
+    /// <b>Values.</b> <see cref="IOahuState{T}.Current"/> calls <paramref name="read"/> each time it is read on its
+    /// own, on the thread that reads it. Reads nested in one outermost read of a derived state over it, on one thread,
+    /// share one call of <paramref name="read"/> for each version of the state, and the value it gave is let go when
+    /// that outermost read ends; a read on another thread makes its own call. A delivery calls it once, and a
+    /// subscribe once for the replay. Keep it cheap, and make it only read.
     /// </para>
     /// <para>
     /// <b>Signals.</b> A signal is to this state what <see cref="StateSource{T}.Set"/> is to a state source. It reads
