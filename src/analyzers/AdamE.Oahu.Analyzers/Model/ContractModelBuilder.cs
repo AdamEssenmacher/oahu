@@ -1286,7 +1286,8 @@ internal sealed partial class ContractModelBuilder
 
     // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the union's nested types
     // the verdict may rest on named, and what makes one a case, which holds whatever its base is: a mistyped name, or
-    // one another generator declares. Only the union's own nested types count: a union that cannot be built because
+    // one another generator declares, which is no error in the build, so the message says only what Oahu's generator
+    // cannot do. Only the union's own nested types count: a union that cannot be built because
     // one it holds has such a type is reported as any other, beside the compiler's error. Only the first few are named,
     // and the rest counted, so a message stays short however many the union has.
     private void UnionProblem(string rule, INamedTypeSymbol union, string message)
@@ -1305,7 +1306,7 @@ internal sealed partial class ContractModelBuilder
             var names = one ? each[0] : string.Join(", ", each.Take(each.Count - 1)) + ", and " + each[each.Count - 1];
             // The comma closes the last name's clause of what it derives from; a count has none.
             message += $" {names}{(more > 0 ? "" : ",")} {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: " +
-                $"{(one ? "its base is a compiler error" : "their bases are compiler errors")} here. A nested record is a case once its " +
+                $"Oahu's generator cannot resolve {(one ? "its base" : "their bases")}. A nested record is a case once its " +
                 "base names the union in source or in a generator's post-initialization output, which Oahu's generator sees.";
         }
 

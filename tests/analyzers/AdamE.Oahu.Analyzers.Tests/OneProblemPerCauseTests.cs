@@ -833,51 +833,51 @@ public sealed partial class OneProblemPerCauseTests
     // The analyzer sees the build with every generator's output, where the base is the compiler's error, and that is the
     // one cause: it reports nothing, in the contract's compilation or in the generator's output.
     [Theory]
-    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030", "Shape.Circle, which derives from System.Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Ap.Shape, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030", "Shape.Circle, which derives from Shape<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap<int>(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Other.Hidden(N); }\npublic class Other { private record Hidden(int N); }", "CS0122", "OAHU030", "Shape.Circle, which derives from Other.Hidden, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape { public sealed class Circle : Shap { } }", "CS0246", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle<T>, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030", "Shape.Circle, which derives from System.Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Ap.Shape, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030", "Shape.Circle, which derives from Shape<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap<int>(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Other.Hidden(N); }\npublic class Other { private record Hidden(int N); }", "CS0122", "OAHU030", "Shape.Circle, which derives from Other.Hidden, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed class Circle : Shap { } }", "CS0246", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle<T>, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030",
-        "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record Circle(int R) : Shap; public sealed record Square(int S) : Ap.Shape; }", "CS0246", "OAHU030",
-        "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; }", "CS0246", "OAHU030",
-        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, and Shape.C, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, and Shape.C, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; }", "CS0246", "OAHU030",
-        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 1 more nested type are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 1 more nested type are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; public sealed record E(int N) : Shap; }", "CS0246", "OAHU030",
-        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 2 more nested types are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 2 more nested types are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed partial record Circle(int R); public sealed partial record Circle : Shape<int>; }", "CS0308", "OAHU030",
-        "Shape.Circle, which derives from Shape<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.Circle, which derives from Shape<int>, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed partial record End : System.IDisposable { public void Dispose() { } } public sealed partial record End : Missing; }", "CS0246", "OAHU030",
-        "Shape.End, which derives from Missing, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Missing, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed partial record End : IMissing { } public sealed partial record End : Shap; }", "CS0246", "OAHU030",
-        "Shape.End, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed partial record End : Shap; public sealed partial record End : IMissing { } }", "CS0246", "OAHU030",
-        "Shape.End, which derives from IMissing, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from IMissing, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public record A : B; public record B : A; }", "CS0146", "OAHU030",
-        "Shape.A, which derives from B, and Shape.B, which derives from A, are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.A, which derives from B, and Shape.B, which derives from A, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape { public partial record End : System.IDisposable { public void Dispose() { } public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146", "OAHU030",
-        "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public partial record End : Other.Shap { } public partial record End : Shap; }\npublic class Other { public interface Shap { } }", "CS0246", "OAHU030",
-        "Shape.End, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public record End : Shape.End.Inner, IMissing { public record Inner; } }", "CS0146,CS0246", "OAHU030",
-        "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public partial record End : IMissing { public record Inner; } public partial record End : Shape.End.Inner; }", "CS0146,CS0246", "OAHU030",
-        "Shape.End, which derives from Shape.End.Inner, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "Shape.End, which derives from Shape.End.Inner, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
-        "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
+        "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: Oahu's generator cannot resolve their bases." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
-        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record Loop(Holder Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +
         "public sealed record Holder(Shape Inner) { public sealed record Junk(int N) : Shap; }",
-        "CS0246", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "CS0246", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(Shape In) : Shap(0); }",
-        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: Oahu's generator cannot resolve its base." + MadeACase)]
     public async Task A_union_with_no_case_that_ends_it_beside_a_nested_type_whose_base_cannot_be_found_is_the_compiler_s_error_and_the_generator_names_it(
         string types, string errors, string rule, string named)
     {
@@ -907,8 +907,8 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Contains("Union A has no case that can be built: each holds a value that cannot be built, through A1.Held. No value of it could " +
             "ever be sent. Add a case that ends it, or make a field on the way nullable or a list. Problem 2 of 2: OAHU034 on record App.B at ", text,
             StringComparison.Ordinal);
-        Assert.EndsWith(" or make a field on the way nullable or a list. B.Square, which derives from Shap, is not read as a case: its base is a " +
-            "compiler error here." + MadeACase, text, StringComparison.Ordinal);
+        Assert.EndsWith(" or make a field on the way nullable or a list. B.Square, which derives from Shap, is not read as a case: Oahu's " +
+            "generator cannot resolve its base." + MadeACase, text, StringComparison.Ordinal);
     }
 
     // Only a union's own nested types leave its verdict to the compiler. Another union that cannot be built, one that
@@ -964,7 +964,7 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
-        Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: its base is a compiler error here.", text, StringComparison.Ordinal);
+        Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: Oahu's generator cannot resolve its base.", text, StringComparison.Ordinal);
     }
 
     // A union with no case beside a nested type whose base binds is reported as main reports it, with no type named:

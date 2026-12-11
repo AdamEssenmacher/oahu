@@ -201,7 +201,7 @@ public sealed class OtherGeneratorTests
             Assert.Empty(oahu.GeneratedSources);
             var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
             Assert.Contains("Problem: OAHU034 on record App.Shape ", text, StringComparison.Ordinal);
-            Assert.Contains(" Shape.End, which derives from RootAlias, is not read as a case: its base is a compiler error here. A nested " +
+            Assert.Contains(" Shape.End, which derives from RootAlias, is not read as a case: Oahu's generator cannot resolve its base. A nested " +
                 "record is a case once its base names the union in source or in a generator's post-initialization output, which " +
                 "Oahu's generator sees.", text, StringComparison.Ordinal);
             return;
@@ -237,7 +237,7 @@ public sealed class OtherGeneratorTests
             (await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(error => error.Id));
         var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains($" Problem: {rule} on record App.Shape at ", text, StringComparison.Ordinal);
-        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: its base is a compiler error here. A nested " +
+        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: Oahu's generator cannot resolve its base. A nested " +
             "record is a case once its base names the union in source or in a generator's post-initialization output, which Oahu's " +
             "generator sees.", text, StringComparison.Ordinal);
     }
