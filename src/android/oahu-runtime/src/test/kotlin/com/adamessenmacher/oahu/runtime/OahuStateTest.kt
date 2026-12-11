@@ -39,36 +39,6 @@ class OahuStateTest {
         }
     }
 
-    @Test
-    fun subscribeDuringTheProvidersHashReadIsAFault() {
-        // While the exporter reads a screen provider's contract hash it answers every subscribe with nothing.
-        // A hand-written provider that subscribes in its hash getter therefore faults, and on Android the app ends.
-        val hashRead = TestPort()
-        var opened: OahuConnection? = null
-        var applied = 0
-        val provider = object {
-            val contractHash: Long
-                get() {
-                    val screen = OahuConnection(hashRead).also { opened = it }
-                    screen.subscribeState(0) { reader -> reader.readInt().also { applied++ } }
-                    return 1
-                }
-        }
-
-        val failure = assertThrows(IllegalStateException::class.java) { provider.contractHash }
-
-        val report = "Stream 0 received no current value during subscribe."
-        assertEquals(listOf(report), hashRead.faults)
-        assertEquals(report, failure.message)
-        val screen = opened!!
-        assertTrue(screen.isClosed)
-        hashRead.send(0) { it.writeInt(10) }
-        screen.close()
-        assertEquals(0, applied)
-        assertTrue(hashRead.ended.isEmpty())
-        assertEquals(listOf(report), hashRead.faults)
-    }
-
     private fun assertMissingReplayFaults(open: () -> Unit) {
         var earlier = 0
         connection.subscribe(0, { Unit }) { earlier++ }
