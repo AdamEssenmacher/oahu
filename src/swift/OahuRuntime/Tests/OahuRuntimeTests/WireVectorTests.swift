@@ -574,7 +574,6 @@ extension OahuWriteError {
         case .insufficientStack: "insufficient-stack"
         case .unfinishedList: "unfinished-list"
         case .listCountMismatch: "list-count-mismatch"
-        case .foreignWriter: "foreign-writer"
         case .countTooLarge: "count-too-large"
         case .intOverflow: "int-overflow"
         case .instantOutOfRange: "instant-range"
