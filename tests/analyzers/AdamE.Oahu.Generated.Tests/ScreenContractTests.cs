@@ -170,9 +170,11 @@ public sealed class ScreenContractTests
             Assert.Empty(registry);
             closed.Add(handle);
         }
+        // The registry never issues an ID again, even after a removal.
+        var lastId = 0L;
         long Register(RecordingSink handle)
         {
-            var key = registry.Count + 1L;
+            var key = ++lastId;
             registry.Add(key, handle);
             return key;
         }

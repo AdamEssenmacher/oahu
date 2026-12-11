@@ -196,12 +196,12 @@ public sealed class MountTests
 
         parent.Show(mount);
         host.Dispatcher.RunPosted();
-        Assert.Equal([0L, 5L], parentProvider.Values);
+        Assert.Equal([null, 5L], parentProvider.Values);
 
         parentExporter.Run(0, []);
 
         // The member's change reached the parent's screen before the call returned; the child's close waits.
-        Assert.Equal([0L, 5L, 0L], parentProvider.Values);
+        Assert.Equal([null, 5L, null], parentProvider.Values);
         Assert.Equal(OahuMountState.Closing, parent.ChildState);
         Assert.Empty(log);
         host.Dispatcher.RunPosted();
@@ -342,7 +342,8 @@ public sealed class MountTests
     {
         private OahuMount? _child;
 
-        public StateSource<long> Child { get; } = new(0);
+        // A contract that may have no child carries a nullable long: no mount ID is zero.
+        public StateSource<long?> Child { get; } = new(null);
 
         public OahuMountState? ChildState => _child?.State;
 
@@ -355,7 +356,7 @@ public sealed class MountTests
         public void Hide()
         {
             _child?.Dispose();
-            Child.Set(0);
+            Child.Set(null);
         }
     }
 
@@ -368,7 +369,7 @@ public sealed class MountTests
     {
         public ulong ContractHash => 1;
 
-        public List<long> Values { get; } = [];
+        public List<long?> Values { get; } = [];
 
         Provider IOahuScreenProvider<Provider>.CreateScreen(OahuExporter exporter)
         {
@@ -379,16 +380,21 @@ public sealed class MountTests
         public void Receive(int stream, ReadOnlySpan<byte> message)
         {
             var reader = new OahuReader(message);
-            Values.Add(reader.ReadLong());
+            Values.Add(reader.ReadPresence() ? reader.ReadLong() : null);
         }
     }
 
-    private sealed class Exporter(IOahuState<long>? child = null) : OahuExporter("Screen", 1)
+    private sealed class Exporter(IOahuState<long?>? child = null) : OahuExporter("Screen", 1)
     {
         public Action Action { get; set; } = () => { };
 
         protected override IDisposable OpenStream(int stream) =>
-            Forward(stream, child ?? new StateSource<long>(0), static (writer, value) => writer.WriteLong(value));
+            Forward(stream, child ?? new StateSource<long?>(null), static (writer, value) =>
+            {
+                writer.WritePresence(value.HasValue);
+                if (value is { } id)
+                    writer.WriteLong(id);
+            });
 
         protected override void CallMember(int member, ReadOnlySpan<byte> argument) => Call(argument, Action);
     }
