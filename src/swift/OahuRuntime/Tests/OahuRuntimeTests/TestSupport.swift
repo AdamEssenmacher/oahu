@@ -34,3 +34,13 @@ func onThread<T: Sendable>(stackSize: Int, _ body: @escaping @Sendable () throws
     guard let result = outcome.result else { preconditionFailure("The thread finished without a result.") }
     return try result.get()
 }
+
+/// What `ensureEnd()` throws for the reader, if anything.
+func endFailure(_ reader: OahuReader) -> OahuFormatError? {
+    do throws(OahuFormatError) {
+        try reader.ensureEnd()
+        return nil
+    } catch {
+        return error
+    }
+}

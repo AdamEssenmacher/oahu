@@ -8,9 +8,9 @@ import com.adamessenmacher.oahu.runtime.subscribeKeyedList
 import java.nio.Buffer
 import java.nio.ByteBuffer
 
-/** Called from the Android smoke activity through its own test-only binding. */
+/** Called from the Android smoke activity by JNI name. */
 public object BridgeProbe {
-    /** A Kotlin implementation that managed code can call through the public binding. */
+    /** A Kotlin implementation that managed code can call through the binding. */
     @JvmStatic
     public fun forwardingPort(port: OahuPort): OahuPort = object : OahuPort by port {}
 
