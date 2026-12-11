@@ -104,6 +104,38 @@ public sealed class OahuTestLoopFailureTests
         Assert.Equal(2, Assert.IsType<AggregateException>(thrown.InnerException).InnerExceptions.Count);
     }
 
+    // Finish takes the failures before it builds what it throws, so building it must not read the UI culture.
+    [Fact]
+    public void Finish_throws_both_failures_in_order_when_the_UI_culture_name_cannot_be_read() =>
+        OnItsOwnThread(() =>
+        {
+            var test = new OahuTestLoop();
+            var screen = new Screen();
+            test.Run(() => screen.Run(Fails));
+            test.Run(() => screen.Run(Fails));
+
+            Exception? thrown;
+            var previous = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = new UnreadableUICulture();
+            try
+            {
+                thrown = Record.Exception(test.Finish);
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = previous;
+            }
+
+            var error = Assert.IsType<InvalidOperationException>(thrown);
+            Assert.StartsWith("The test loop finished with 2 failure(s)", error.Message);
+            var reported = Assert.IsType<AggregateException>(error.InnerException).InnerExceptions;
+            Assert.Collection(reported,
+                first => Assert.Equal("Save broke.", first.Message),
+                second => Assert.Equal("Save broke.", second.Message));
+            Assert.NotSame(reported[0], reported[1]);
+            Assert.Empty(test.TakeFailures());
+        });
+
     [Fact]
     public void Finish_throws_the_first_fault_before_a_failure()
     {

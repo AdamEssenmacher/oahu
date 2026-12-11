@@ -252,6 +252,8 @@ public sealed class OahuTestLoop : IDisposable
         if (!_faultThrown && Loop.GetFirstFault() is { } first)
             throw first;
 
+        // The failures are taken before the exception is built, so every message is given: an aggregate's default
+        // message reads the UI culture, and if that threw, the taken failures would be lost.
         var failures = TakeFailures();
         if (failures.Count > 0)
         {
@@ -259,7 +261,9 @@ public sealed class OahuTestLoop : IDisposable
                 $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
                 "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
                 "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
-                failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                failures.Count == 1
+                    ? failures[0]
+                    : new AggregateException("The test loop finished with several untaken failures.", failures));
         }
 
         if (left)
