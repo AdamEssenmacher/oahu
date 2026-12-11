@@ -756,6 +756,66 @@ public sealed class NotificationStateTests
         return new WeakReference(value);
     }
 
+    [Fact]
+    public void A_subscribe_whose_read_disposes_the_last_other_subscription_keeps_the_state_listening()
+    {
+        using var host = new LoopHarness();
+        var notifier = new Notifier<int>(1);
+        IDisposable? first = null;
+        var state = OahuState.FromNotification(
+            () =>
+            {
+                first?.Dispose();
+                first = null;
+                return notifier.Value;
+            },
+            notifier.Listen);
+        first = state.Subscribe(new RecordingObserver<int>());
+        var observer = new RecordingObserver<int>();
+
+        using var second = state.Subscribe(observer);
+        notifier.Change(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(1, notifier.Listens);
+        Assert.Equal(0, notifier.Stops);
+        Assert.Equal([1, 2], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_signal_during_a_subscribes_read_is_delivered_to_the_new_observer()
+    {
+        using var host = new LoopHarness();
+        var value = 1;
+        Action? signal = null;
+        var state = OahuState.FromNotification(
+            () =>
+            {
+                var read = value;
+                if (signal is not null && value == 1)
+                {
+                    // The other system changes as the replay reads, and says so.
+                    value = 2;
+                    signal();
+                }
+
+                return read;
+            },
+            action =>
+            {
+                signal = action;
+                return new Stop(() => signal = null);
+            });
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = state.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1, 2], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // k diamonds over the input: each is two states over the one below and one over those two, so the value doubles.
     private static IOahuState<int> Diamonds(IOahuState<int> input, int count, int[] computes)
     {
@@ -934,7 +994,7 @@ public sealed class NotificationStateTests
             return Throws ? throw new ReadFailed() : Value;
         }
 
-        private IDisposable Listen(Action signal)
+        public IDisposable Listen(Action signal)
         {
             Listens++;
             LastAction = signal;

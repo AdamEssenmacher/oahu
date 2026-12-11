@@ -79,6 +79,9 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     // returned. A subscribe from that code is refused, as a derived state refuses one while it switches its inputs.
     private bool _switching;
 
+    // The loop's thread only. Subscribes that have started and not yet added their observer.
+    private int _subscribing;
+
     internal NotificationState(Func<T> read, Func<Action, IDisposable> listen)
     {
         _read = read;
@@ -125,20 +128,32 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         var loop = Bind();
         stream?.CheckLoop(loop);
         CheckThreadAndIdle(loop);
-        if (Listen() is { } refusal)
-            ExceptionDispatchInfo.Throw(refusal);
 
-        // The listener is released after the handler has ended, as a derived state releases its inputs.
+        // From here until the observer is added, the subscribe counts as a user: read runs the app's code, which can
+        // dispose the state's last other subscription or signal, and neither may stop the listening this subscribe
+        // needs or leave its observer without the delivery of that signal.
         T value;
         ExceptionDispatchInfo? failed = null;
+        _subscribing++;
         try
         {
-            value = _read();
+            if (Listen() is { } refusal)
+                ExceptionDispatchInfo.Throw(refusal);
+
+            // The listener is released after the handler has ended, as a derived state releases its inputs.
+            try
+            {
+                value = _read();
+            }
+            catch (Exception failure)
+            {
+                failed = ExceptionDispatchInfo.Capture(failure);
+                value = default!;
+            }
         }
-        catch (Exception failure)
+        finally
         {
-            failed = ExceptionDispatchInfo.Capture(failure);
-            value = default!;
+            _subscribing--;
         }
 
         if (failed is not null)
@@ -285,7 +300,7 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         StateWatch.NoteChange();
 
         // As a state source's set does.
-        if (!_queued && _observers.Live > 0)
+        if (!_queued && (_observers.Live > 0 || _subscribing > 0))
         {
             _queued = true;
             loop.Enqueue(this, _watchers);
@@ -317,7 +332,8 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     // have StateWatch.Release release it, or hand it to the loop there that asked.
     private IDisposable?[]? TakeListenerIfUnused()
     {
-        if (_observers.Live > 0 || _watchers is { Count: > 0 } || _switching || _registration is not { } registration)
+        if (_observers.Live > 0 || _subscribing > 0 || _watchers is { Count: > 0 } || _switching ||
+            _registration is not { } registration)
             return null;
 
         // From now on no signal of this registration changes anything, even one its own disposal sends.
