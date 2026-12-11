@@ -42,6 +42,14 @@ final class Carried<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
+extension Task where Failure == Never {
+    /// The task's result. Cancelling the waiting test, as its time limit does, cancels the task, so a collector that
+    /// never ends fails the test instead of hanging the run.
+    var result: Success {
+        get async { await withTaskCancellationHandler { await value } onCancel: { cancel() } }
+    }
+}
+
 extension OahuEvents {
     /// Starts a collector now and reads it on a new task until the stream ends, calling `received` on the main actor
     /// with each occurrence. The task runs on the main actor, or on no actor when `detached` is true.
@@ -79,7 +87,9 @@ extension OahuEvents {
     }
 }
 
+// A read that waits for an occurrence that never comes fails the test instead of hanging the run.
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct EventsTests {
     let log = ConnectionLog()
     let port: ConnectionPort
@@ -115,7 +125,7 @@ struct EventsTests {
         send(1)
         port.onUnsubscribe = { [port] stream in port.sendInt(stream, 2) }
         connection.unsubscribe(1)
-        #expect(await collector.value == [1])
+        #expect(await collector.result == [1])
         var later = events.makeAsyncIterator()
         #expect(await later.next() == nil)
         #expect(log.faults.isEmpty)
@@ -129,7 +139,7 @@ struct EventsTests {
         let first = events.collect()
         await parked.reach(1)
         first.cancel()
-        #expect(await first.value == [])
+        #expect(await first.result == [])
         send(1)
         #expect(events.buffered == [])
         #expect(events.held == nil)
@@ -187,7 +197,7 @@ struct EventsTests {
         }
         #expect(log.faults == ["fault Stream 1 received a message that does not decode: leftoverBytes at byte 1."])
         if closes { connection.close() } else { connection.unsubscribe(1) }
-        #expect(await collector.value == [4])
+        #expect(await collector.result == [4])
         var later = events.makeAsyncIterator()
         #expect(await later.next() == nil)
         #expect(!log.all.contains { $0.hasPrefix("unsubscribe") })
@@ -223,8 +233,8 @@ struct EventsTests {
         let second = events.collect()
         await parked.reach(2)
         send(42)
-        #expect(await first.value == [42])
-        #expect(await second.value == [42])
+        #expect(await first.result == [42])
+        #expect(await second.result == [42])
         var later = events.makeAsyncIterator()
         #expect(await later.next() == nil)
     }
@@ -245,8 +255,8 @@ struct EventsTests {
         send(1)
         await sent.reach(1)
         connection.unsubscribe(1)
-        #expect(await first.value == [1, 2])
-        #expect(await second.value == [1, 2])
+        #expect(await first.result == [1, 2])
+        #expect(await second.result == [1, 2])
     }
 
     @Test func anOccurrenceSentInsideARunThatACollectorMakesReachesEveryCollector() async {
@@ -265,8 +275,8 @@ struct EventsTests {
         send(1)
         await ran.reach(1)
         connection.close()
-        #expect(await first.value == [1, 100])
-        #expect(await second.value == [1, 100])
+        #expect(await first.result == [1, 100])
+        #expect(await second.result == [1, 100])
         #expect(log.all.contains("run 9 []"))
     }
 
@@ -279,8 +289,8 @@ struct EventsTests {
         await parked.reach(2)
         for value: Int32 in 1...10 { send(value) }
         connection.close()
-        #expect(await first.value == Array(1...10))
-        #expect(await second.value == Array(1...10))
+        #expect(await first.result == Array(1...10))
+        #expect(await second.result == Array(1...10))
     }
 
     @Test func aCollectorOnAnotherTaskWaitsAndResumes() async {
@@ -294,7 +304,7 @@ struct EventsTests {
         }
         await parked.reach(4)
         connection.unsubscribe(1)
-        #expect(await collector.value == [1, 2, 3])
+        #expect(await collector.result == [1, 2, 3])
     }
 
     @Test(arguments: [64, 65])
@@ -342,7 +352,7 @@ struct EventsTests {
         send(2)
         await parked.reach(2)
         if closes { connection.close() } else { connection.unsubscribe(1) }
-        #expect(await waiting.value == [1, 2])
+        #expect(await waiting.result == [1, 2])
         #expect(await events.next(&holding, count: 3) == [1, 2])
         #expect(await holding.next() == nil)
         #expect(events.buffered == [])
@@ -360,7 +370,7 @@ struct EventsTests {
         await parked.reach(2)
         #expect(events.buffered == [0, 1])
         waiting.cancel()
-        #expect(await waiting.value == [1])
+        #expect(await waiting.result == [1])
         #expect(events.buffered == [1])
 
         // A collector holding occurrences ends at its next read once its task is cancelled, and frees what it holds.
@@ -369,7 +379,7 @@ struct EventsTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return await carried.value.next()
         }
-        #expect(await cancelled.value == nil)
+        #expect(await cancelled.result == nil)
         #expect(events.buffered == [])
         send(2)
         #expect(events.buffered == [])

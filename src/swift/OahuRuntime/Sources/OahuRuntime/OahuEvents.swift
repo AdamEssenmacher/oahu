@@ -42,6 +42,9 @@ let eventCapacity = 64
 ///
 /// Iterators may run on any task. An iterator is one collector: do not use it, or a copy of it, from two tasks at once.
 public final class OahuEvents<Element: Sendable>: AsyncSequence, @unchecked Sendable {
+    // Not an AsyncStream per collector: the hand-off of the startup buffer and the set of collectors would still need
+    // this lock, and a stream's own buffer and waiting state could not be seen, so tests could not check that a
+    // cancelled collector frees its buffer or wait for a collector to start waiting.
     // Guards everything below. Nothing is called while it is held: continuations resume after it is released.
     private let lock = NSLock()
     // Occurrences kept for the first collector; nil once it has come, or once the stream ended.
