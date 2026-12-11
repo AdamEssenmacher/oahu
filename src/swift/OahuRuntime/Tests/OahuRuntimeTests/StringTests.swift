@@ -4,12 +4,12 @@ import Testing
 struct StringTests {
     @Test func stringsBetweenFieldsPreserveTheirUTF8() throws {
         let values = ["", "\u{feff}a\0b", "\u{e9}", "e\u{301}", "😀"]
-        var writer = OahuWriter()
-        writer.writeBool(true)
-        for text in values { try writer.writeString(text) }
-        writer.writeLong(-65)
-
-        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeBool(true)
+            for text in values { try writer.writeString(text) }
+            writer.writeLong(-65)
+        }
+        try message.withUnsafeBytes { buffer in
             var reader = OahuReader(buffer)
             #expect(try reader.readBool())
             for expected in values {
@@ -25,9 +25,10 @@ struct StringTests {
     func multibyteTextCrossesTheThreeByteLengthBoundary(_ length: Int) throws {
         let text = String(repeating: "é", count: length / 2) + (length.isMultiple(of: 2) ? "" : "x")
         let prefix: [UInt8] = length == 16_383 ? [0xff, 0x7f] : [0x80, 0x80, 1]
-        var writer = OahuWriter()
-        try writer.writeString(text)
-        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeString(text)
+        }
+        try message.withUnsafeBytes { buffer in
             #expect(buffer.starts(with: prefix))
             #expect(buffer.dropFirst(prefix.count).elementsEqual(text.utf8))
             var reader = OahuReader(buffer)

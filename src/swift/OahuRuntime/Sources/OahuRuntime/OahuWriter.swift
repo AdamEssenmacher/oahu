@@ -236,11 +236,4 @@ public struct OahuWriter {
             throw refuse(error)
         }
     }
-
-    /// Lends the written bytes to the caller for the duration of the closure. After any refused write, even one
-    /// the codec caught, throws that refusal instead, so a partly written value is never lent.
-    public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) -> Result) throws(OahuWriteError) -> Result {
-        if let failure { throw failure }
-        return bytes.withUnsafeBytes(body)
-    }
 }

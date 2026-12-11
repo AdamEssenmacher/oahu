@@ -5,14 +5,14 @@ struct PrimitiveTests {
     @Test(arguments: 0..<8)
     func doubleBetweenFieldsPreservesAllBits(at offset: Int) throws {
         let bits: UInt64 = 0xfff8_0000_0000_0123
-        var writer = OahuWriter()
-        for _ in 0..<offset { writer.writeBool(true) }
-        writer.writeDouble(Double(bitPattern: bits))
-        writer.writeInt(.min)
-        writer.writeLong(.max)
-        writer.writeBool(false)
-
-        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            for _ in 0..<offset { writer.writeBool(true) }
+            writer.writeDouble(Double(bitPattern: bits))
+            writer.writeInt(.min)
+            writer.writeLong(.max)
+            writer.writeBool(false)
+        }
+        try message.withUnsafeBytes { buffer in
             var reader = OahuReader(buffer)
             for _ in 0..<offset { #expect(try reader.readBool()) }
             #expect(try reader.readDouble().bitPattern == bits)
@@ -26,12 +26,13 @@ struct PrimitiveTests {
     @Test func colorsBetweenFieldsKeepAllFourComponents() throws {
         let opaque = OahuColor(red: 0x12, green: 0x34, blue: 0x56)
         let transparent = OahuColor(red: 0xff, green: 0xff, blue: 0xff, alpha: 0)
-        var writer = OahuWriter()
-        writer.writeBool(true)
-        writer.writeColor(opaque)
-        writer.writeColor(transparent)
-        writer.writeInt(-65)
-        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeBool(true)
+            writer.writeColor(opaque)
+            writer.writeColor(transparent)
+            writer.writeInt(-65)
+        }
+        try message.withUnsafeBytes { buffer in
             #expect(buffer.elementsEqual([1, 0x12, 0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0, 0x81, 1]))
             var reader = OahuReader(buffer)
             #expect(try reader.readBool())
@@ -45,14 +46,15 @@ struct PrimitiveTests {
     @Test func nullableColorsBetweenFields() throws {
         let transparentBlack = OahuColor(red: 0, green: 0, blue: 0, alpha: 0)
         let colors: [OahuColor?] = [nil, transparentBlack, nil]
-        var writer = OahuWriter()
-        writer.writeBool(true)
-        for color in colors {
-            writer.writePresence(color != nil)
-            if let color { writer.writeColor(color) }
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeBool(true)
+            for color in colors {
+                writer.writePresence(color != nil)
+                if let color { writer.writeColor(color) }
+            }
+            writer.writeInt(-65)
         }
-        writer.writeInt(-65)
-        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { bytes in
+        try message.withUnsafeBytes { bytes in
             #expect(bytes.elementsEqual([1, 0, 1, 0, 0, 0, 0, 0, 0x81, 1]))
             var reader = OahuReader(bytes)
             #expect(try reader.readBool())
@@ -111,23 +113,19 @@ struct PrimitiveTests {
 
     @Test(arguments: [Int32.min, -65, -1, 0, 64, Int32.max])
     func swiftIntAndBothSignedWidthsAgree(_ value: Int32) throws {
-        var narrow = OahuWriter()
-        narrow.writeInt(value)
-        var native = OahuWriter()
-        try native.writeInt(exactly: Int(value))
-        var wide = OahuWriter()
-        wide.writeLong(Int64(value))
-
-        let expected = try narrow.withUnsafeBytes { Array($0) }
-        #expect(try native.withUnsafeBytes { Array($0) } == expected)
-        #expect(try wide.withUnsafeBytes { Array($0) } == expected)
+        let expected = try OahuWriter.encode { writer throws(OahuWriteError) in writer.writeInt(value) }
+        #expect(try OahuWriter.encode { writer throws(OahuWriteError) in try writer.writeInt(exactly: Int(value)) } == expected)
+        #expect(try OahuWriter.encode { writer throws(OahuWriteError) in writer.writeLong(Int64(value)) } == expected)
     }
 
     @Test(arguments: [Int.min, Int(Int32.min) - 1, Int(Int32.max) + 1, Int.max])
     func outOfRangeSwiftIntIsRefusedAndStopsTheMessage(_ value: Int) {
-        var writer = OahuWriter()
-        writer.writeBool(true)
-        #expect(throws: OahuWriteError.intOverflow) { try writer.writeInt(exactly: value) }
-        #expect(throws: OahuWriteError.intOverflow) { try writer.withUnsafeBytes { Array($0) } }
+        let encoded = Result { () throws(OahuWriteError) in
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                writer.writeBool(true)
+                #expect(throws: OahuWriteError.intOverflow) { try writer.writeInt(exactly: value) }
+            }
+        }
+        #expect(throws: OahuWriteError.intOverflow) { try encoded.get() }
     }
 }

@@ -100,13 +100,13 @@ struct BatchTests {
         (.move(from: 0, to: -1), .negativeCount),
     ])
     fileprivate func refusesAnOperationBeforeItsRowCodecRuns(_ operation: ListOp<Row>, _ refusal: OahuWriteError) {
-        var writer = OahuWriter()
         #expect(throws: refusal) {
-            try writer.writeBatch([.clear, operation], key: \.key) { _, _ throws(OahuWriteError) in
-                Issue.record("The row codec must not run.")
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch([.clear, operation], key: \.key) { _, _ throws(OahuWriteError) in
+                    Issue.record("The row codec must not run.")
+                }
             }
         }
-        #expect(throws: refusal) { try writer.withUnsafeBytes { Array($0) } }
         #expect(throws: refusal) {
             try OahuWriter.encode { writer throws(OahuWriteError) in
                 try? writer.writeBatch([operation], key: \.key, writeRow)
@@ -115,10 +115,10 @@ struct BatchTests {
     }
 
     @Test func refusesAnEmptyBatch() {
-        var writer = OahuWriter()
         #expect(throws: OahuWriteError.emptyBatch) {
-            try writer.writeBatch([ListOp<Row>](), key: \.key, writeRow)
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch([ListOp<Row>](), key: \.key, writeRow)
+            }
         }
-        #expect(throws: OahuWriteError.emptyBatch) { try writer.withUnsafeBytes { Array($0) } }
     }
 }

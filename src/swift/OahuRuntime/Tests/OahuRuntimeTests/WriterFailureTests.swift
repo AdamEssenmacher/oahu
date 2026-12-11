@@ -53,15 +53,15 @@ struct WriterFailureTests {
     }
 
     @Test func aRefusalPropagatesThroughEveryEnclosingValue() {
-        var writer = OahuWriter()
         #expect(throws: OahuWriteError.instantOutOfRange) {
-            try writer.nested { writer throws(OahuWriteError) in
-                try writer.writeNullable([Date(timeIntervalSinceReferenceDate: 1e12)]) { writer, dates throws(OahuWriteError) in
-                    try writer.writeList(dates) { writer, date throws(OahuWriteError) in try writer.writeInstant(date) }
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                // The presence byte and the list's count are written before the refusal, and encode returns neither.
+                try? writer.nested { writer throws(OahuWriteError) in
+                    try writer.writeNullable([Date(timeIntervalSinceReferenceDate: 1e12)]) { writer, dates throws(OahuWriteError) in
+                        try writer.writeList(dates) { writer, date throws(OahuWriteError) in try writer.writeInstant(date) }
+                    }
                 }
             }
         }
-        // The presence byte and the list's count were written, but the writer no longer lends them.
-        #expect(throws: OahuWriteError.instantOutOfRange) { try writer.withUnsafeBytes { Array($0) } }
     }
 }
