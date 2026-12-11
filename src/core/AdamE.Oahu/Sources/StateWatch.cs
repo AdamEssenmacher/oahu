@@ -432,8 +432,9 @@ internal static class StateWatch
     /// stack for every level, and a stack overflow ends the process and cannot be caught. A graph
     /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
     /// frames: a Debug build, another processor, the functions' own locals. It does not make a graph safe whatever
-    /// its values are: a level's frames grow with the size of a struct value, and 256 levels of 1 KiB structs
-    /// need more than a 1 MiB stack. <see cref="EnsureStack"/> is what keeps that from ending the process.
+    /// its values are: a level's frames grow with the size of a struct value, by how much depending on the platform
+    /// and on how the runtime compiled the code, so a graph inside the limit can need more stack than its thread
+    /// has. <see cref="EnsureStack"/> is what keeps that from ending the process.
     /// </summary>
     internal const int MaxDepth = 256;
 
