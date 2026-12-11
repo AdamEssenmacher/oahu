@@ -25,23 +25,7 @@ CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `B
 
 ### Exporter registration after publishing
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. CI does not build the iOS variant: check it by hand with the commands below until the iOS host milestone adds a simulator job.
-
-On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
-
-```sh
-probe=tests/analyzers/RegistrationProbe
-dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64 &&
-    xcrun simctl install booted "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" &&
-    xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 2>&1 |
-        grep -F 'PASS registered ItemViewModel'
-```
-
-To compile the NativeAOT build for an iOS device without signing or packaging an IPA, run this separately.
-
-```sh
-dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
-```
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. The `Run the registration probe on an iOS simulator` job builds the fully trimmed iOS simulator variant, runs it on a simulator of its own, and compiles the NativeAOT build for an iOS device without signing. It runs on `main` and on a pull request that changes what it builds or runs, and is not one of the required checks; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
 
 For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. The log wait ends when the probe reports success, when Android reports an uncaught exception in the probe's process, or after 30 seconds. The check succeeds only when it sees the success marker.
 

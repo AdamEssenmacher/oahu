@@ -42,7 +42,16 @@ internal static class Program
 #if IOS
         Console.WriteLine($"Running registration on iOS {UIKit.UIDevice.CurrentDevice.SystemVersion}.");
 #endif
-        Run();
+        try
+        {
+            Run();
+        }
+        catch (Exception failure)
+        {
+            // The iOS simulator runner reads the console and ends at a FAIL line. The exit code still reports it.
+            Console.WriteLine("FAIL " + failure);
+            throw;
+        }
         Console.WriteLine("PASS registered ItemViewModel");
     }
 #endif
