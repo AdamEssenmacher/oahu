@@ -54,13 +54,30 @@ public struct OahuWriter: ~Copyable {
     // list opened after it is open. Otherwise `nextItem` refuses the message, `.unfinishedList`, and ends the
     // cursor's list.
     //
-    // A callback scope (list item, batch row, nullable value) runs one level deeper than it began, at `level + 1`:
-    // - on return, it must find `openLists == level + 1`, or it refuses the message with `.unfinishedList`: a cursor
-    //   opened inside it and left open, or an outer cursor gone on with. A list item or batch row must also have
-    //   written a byte, or the process stops, but only when no refusal is recorded: then the refusal is thrown.
-    // - on a throw, the error is recorded as the refusal first, and the level is set back as it unwinds.
-    // A nullable value or record may write nothing. A codec that puts another writer in place of its own is outside
-    // these checks.
+    // Every scope must exit with the open lists it entered with. A callback scope (list item, batch row, nullable
+    // value) runs at `level + 1`, one list level deeper than it began; a record or union value (`nested`) runs one
+    // depth deeper. Each way out:
+    //
+    //   way out                            callback scope                record or union value
+    //   returns, lists as it found them    back to `level`               back to its depth
+    //   returns with a list still open,    refuses `.unfinishedList`     refuses `.unfinishedList`
+    //     or after an outer cursor went on
+    //   throws, lists as it found them     records the error; back to    records the error; back to its depth
+    //                                      `level`
+    //   throws with a list still open      records the error; back to    records the error; back to its depth
+    //                                      `level`                       and lists
+    //   left on another writer             outside the checks            refuses `.unfinishedList`
+    //
+    // Only the first refusal is kept, so the first cause is the one `encode` throws. A list item or batch row that
+    // returns must also have written a byte, or the process stops, but only when no refusal is recorded: then the
+    // refusal is thrown. A nullable value or record may write nothing.
+    //
+    // So no cursor outlives the scope it was opened in, and `openLists + depth` names one open cursor. Until a refusal
+    // is recorded, the open scopes and cursor lists form a stack whose height is `openLists + depth`: each opens on
+    // top; a cursor goes on or ends only while its scope is `height - 1`, so only from the top; and a scope that exits
+    // with the count it entered with has nothing above it, since nothing below it can end while it is above. A
+    // cursor's scope is its place in that stack, which no other open cursor shares. A codec that puts another writer
+    // in place of its own is outside these checks.
     private var failure: OahuWriteError?
     private var depth = 0
     private var openLists = 0
@@ -418,24 +435,28 @@ public struct OahuWriter: ~Copyable {
     /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
     /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, is refused before
     /// any of its bytes. A value that `write` leaves on a writer other than this one refuses that writer's message,
-    /// `.unfinishedList`.
+    /// `.unfinishedList`, and so does a value that returns with a list open that was not open when it began.
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
         let entry = depth
+        let lists = openLists
         try enterNested(at: entry)
         do throws(OahuWriteError) {
             try write(&self)
         } catch {
             depth = entry
+            openLists = lists
             throw refuse(error)
         }
-        try leaveNested(at: entry)
+        try leaveNested(at: entry, lists: lists)
     }
 
-    // Sets the depth back to where the value began, after checking that the writer in place is the one that entered
-    // it: a codec that put another writer in place inside the value refuses that writer's message, `.unfinishedList`.
-    private mutating func leaveNested(at entry: Int) throws(OahuWriteError) {
-        guard depth == entry + 1 else {
+    // Sets the depth and the lists back to where the value began, after checking that the writer in place is the one
+    // that entered it and that the value left the lists as it found them: a codec that put another writer in place
+    // inside the value, or left a list open in it, refuses the message, `.unfinishedList`.
+    private mutating func leaveNested(at entry: Int, lists: Int) throws(OahuWriteError) {
+        guard depth == entry + 1, openLists == lists else {
             depth = entry
+            openLists = lists
             throw refuse(.unfinishedList)
         }
         depth = entry

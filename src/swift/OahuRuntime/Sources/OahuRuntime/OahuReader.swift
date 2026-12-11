@@ -89,14 +89,29 @@ public struct OahuReader: ~Copyable {
     // innermost scope: not inside a list item, batch row, nullable value or record begun after it, and not while a
     // list opened after it is open. Otherwise `nextItem` sets the mark and ends the cursor's list.
     //
-    // A callback scope (list item, batch row, nullable value) runs one level deeper than it began, at `level + 1`:
-    // - on return, it must find `openLists == level + 1`, or it sets the mark: a cursor opened inside it and left
-    //   open, or an outer cursor gone on with. A list item or batch row must also have read a byte, or the process
-    //   stops, but only when the mark is not set: a misuse is reported, not stopped on.
-    // - on a throw, the same check runs as the error unwinds, so a codec that catches the error and goes on finds
-    //   the level as it was, unless the callback left a list open or misused one, which keeps the mark.
-    // A nullable value or record may read nothing. A codec that puts another reader in place of its own is outside
-    // these checks.
+    // Every scope must exit with the open lists it entered with. A callback scope (list item, batch row, nullable
+    // value) runs at `level + 1`, one list level deeper than it began; a record or union value (`nested`) runs one
+    // depth deeper. Each way out:
+    //
+    //   way out                            callback scope                record or union value
+    //   returns, lists as it found them    back to `level`               back to its depth
+    //   returns with a list still open,    sets the mark                 sets the mark
+    //     or after an outer cursor went on
+    //   throws, lists as it found them     back to `level`               back to its depth
+    //   throws with a list still open      sets the mark                 sets the mark, back to its depth
+    //   left on another reader             outside the checks            sets the mark, throws `.unfinishedList`
+    //
+    // A thrown error goes on in every case, even when the mark is set, so the first cause is reported; a codec that catches it and
+    // goes on finds the level as it was, or the mark, which `ensureEnd` reports. A list item or batch row that
+    // returns must also have read a byte, or the process stops, but only when the mark is not set: a misuse is
+    // reported, not stopped on. A nullable value or record may read nothing.
+    //
+    // So no cursor outlives the scope it was opened in, and `openLists + depth` names one open cursor. Until the mark
+    // is set, the open scopes and cursor lists form a stack whose height is `openLists + depth`: each opens on top; a
+    // cursor goes on or ends only while its scope is `height - 1`, so only from the top; and a scope that exits with
+    // the count it entered with has nothing above it, since nothing below it can end while it is above. A cursor's
+    // scope is its place in that stack, which no other open cursor shares. A codec that puts another reader in place
+    // of its own is outside these checks.
     private var depth = 0
     private var openLists = 0
     private var stack = StackFloor()
@@ -434,19 +449,24 @@ public struct OahuReader: ~Copyable {
     /// Reads one record or union value with `read`, one nesting level deeper. A record with no fields counts too.
     /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, throws at its first
     /// byte before `read` runs. A value that `read` leaves on a reader other than this one throws `.unfinishedList`.
+    /// A value left with a list open that was not open when it began, by a return or a throw, is a misuse that
+    /// `ensureEnd()` rejects with `.unfinishedList`.
     public mutating func nested<Value>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Value
     ) throws(OahuFormatError) -> Value {
         let entry = depth
+        let lists = openLists
         try enterNested(at: entry)
         let value: Value
         do throws(OahuFormatError) {
             value = try read(&self)
         } catch {
             depth = entry
+            if openLists != lists { openLists = misusedList }
             throw error
         }
         try leaveNested(at: entry)
+        if openLists != lists { openLists = misusedList }
         return value
     }
 

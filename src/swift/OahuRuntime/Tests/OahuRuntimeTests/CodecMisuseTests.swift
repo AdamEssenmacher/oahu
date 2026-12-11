@@ -414,6 +414,117 @@ struct CodecMisuseTests {
         }
     }
 
+    // A record or union value is a scope a cursor cannot outlive. Review raf:908d6498d3: cursor A, opened inside a
+    // record and kept, and cursor B, opened after it, had the same scope number, 1, so A went on and ended while B
+    // was open, and B then went on inside a later record. Every list ended, so nothing was reported.
+    @Test func aCursorOpenedInsideARecordAndUsedAfterItIsRejected() throws {
+        // A of one int, B of one: the counts, then 1 and 3.
+        var reader = OahuReader([1, 1, 2, 6])
+        var held: OahuReader.ListCursor?
+        try reader.nested { reader throws(OahuFormatError) in held = try reader.readListCount() }
+        var a = held.take()!
+        var b = try reader.readListCount()
+        while reader.nextItem(&a) { _ = try reader.readInt() }
+        try reader.nested { reader throws(OahuFormatError) in
+            while reader.nextItem(&b) { _ = try reader.readInt() }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func aCursorOpenedInsideARecordAndUsedAfterItIsRefused() {
+        // Without the check the message was written: [1, 1, 2, 6].
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var held: OahuWriter.ListCursor<[Int32]>?
+                try? writer.nested { writer throws(OahuWriteError) in held = try writer.writeListCount([1]) }
+                var a = held.take()!
+                var b = try writer.writeListCount([Int32(3)])
+                while let value = writer.nextItem(&a) { writer.writeInt(value) }
+                try? writer.nested { writer throws(OahuWriteError) in
+                    while let value = writer.nextItem(&b) { writer.writeInt(value) }
+                }
+            }
+        }
+    }
+
+    // Review raf:3efb4200e9: a list opened in one record and finished in the next record at the same depth. The
+    // first record left the open lists one higher, so the second found the cursor's scope number again.
+    @Test func aListOpenedInOneRecordAndFinishedInTheNextIsRejected() throws {
+        var reader = OahuReader([1, 84])
+        var held: OahuReader.ListCursor?
+        try reader.nested { reader throws(OahuFormatError) in held = try reader.readListCount() }
+        var list = held.take()!
+        try reader.nested { reader throws(OahuFormatError) in
+            while reader.nextItem(&list) { _ = try reader.readInt() }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func aListOpenedInOneRecordAndFinishedInTheNextIsRefused() {
+        // Without the check the message was written: [1, 84].
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var held: OahuWriter.ListCursor<[Int32]>?
+                try? writer.nested { writer throws(OahuWriteError) in held = try writer.writeListCount([42]) }
+                var list = held.take()!
+                try? writer.nested { writer throws(OahuWriteError) in
+                    while let value = writer.nextItem(&list) { writer.writeInt(value) }
+                }
+            }
+        }
+    }
+
+    // A record that throws with a list open: the thrown error goes on, as the first cause, and a codec that catches
+    // it and goes on has its message rejected or refused for the list, as for a callback scope.
+    @Test func aRecordThatThrowsWithAListOpenReportsTheErrorAndThenTheList() throws {
+        // A record holding a cursor list of one item, read as a boolean, and then the int 1.
+        var reader = OahuReader([1, 2, 2])
+        let thrown = #expect(throws: OahuFormatError.self) {
+            try reader.nested { reader throws(OahuFormatError) in
+                var list = try reader.readListCount()
+                while reader.nextItem(&list) { _ = try reader.readBool() }
+            }
+        }
+        #expect(thrown?.reason == .invalidBool)
+        _ = try reader.readInt()
+        _ = try reader.readInt()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.nested { writer throws(OahuWriteError) in
+                    var list = try writer.writeListCount([Int32(1)])
+                    while writer.nextItem(&list) != nil { try writer.writeCount(-1) }
+                }
+                writer.writeInt(1)
+            }
+        }
+    }
+
+    // Inside a closure list's item, a record holding a cursor list run to its end.
+    @Test func aCursorListFinishedInARecordInsideAClosureListsItemIsLegal() throws {
+        let lists: [[Int32]] = [[1, 2], [3]]
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeList(lists) { writer, items throws(OahuWriteError) in
+                try writer.nested { writer throws(OahuWriteError) in
+                    var inner = try writer.writeListCount(items)
+                    while let item = writer.nextItem(&inner) { writer.writeInt(item) }
+                }
+            }
+        }
+        #expect(bytes == [2, 2, 2, 4, 1, 6])
+        var reader = OahuReader(bytes)
+        let read = try reader.readList { reader throws(OahuFormatError) in
+            try reader.nested { reader throws(OahuFormatError) in
+                var items: [Int32] = []
+                var inner = try reader.readListCount()
+                while reader.nextItem(&inner) { items.append(try reader.readInt()) }
+                return items
+            }
+        }
+        try reader.ensureEnd()
+        #expect(read == lists)
+    }
+
     // Lists of either form inside the other's items, each run to its end, are read and written as they are.
     @Test func listsOfEitherFormNestInsideTheOthersItems() throws {
         let lists: [[Int32]] = [[1, 2], [3]]
