@@ -102,11 +102,9 @@ public sealed class OahuTestLoopCultureTests
                 message);
         });
 
-    // The runtime makes the exception for a task cancelled without one, with a message from its own text. Whatever
-    // the culture throws then, even a cancellation, is not the task's.
+    // The runtime makes the exception for a task cancelled without one, with a message from its own text.
     [Theory]
     [InlineData(nameof(FormatException))]
-    [InlineData(nameof(OperationCanceledException))]
     [InlineData(nameof(InvalidOperationException))]
     public void A_task_cancelled_without_an_exception_throws_TaskCanceledException_when_the_UI_culture_name_throws(
         string kind) =>
@@ -116,12 +114,9 @@ public sealed class OahuTestLoopCultureTests
             var reads = new List<Exception>();
             var culture = new UnreadableUICulture(() =>
             {
-                Exception read = kind switch
-                {
-                    nameof(FormatException) => new FormatException("The UI culture's name was read."),
-                    nameof(OperationCanceledException) => new OperationCanceledException("The UI culture's name was read."),
-                    _ => new InvalidOperationException("The UI culture's name was read."),
-                };
+                Exception read = kind == nameof(FormatException)
+                    ? new FormatException("The UI culture's name was read.")
+                    : new InvalidOperationException("The UI culture's name was read.");
                 reads.Add(read);
                 return read;
             });
@@ -142,7 +137,53 @@ public sealed class OahuTestLoopCultureTests
 
             var cancelled = Assert.IsType<TaskCanceledException>(thrown);
             Assert.Equal("A task was canceled.", message);
-            Assert.Same(reads[0], cancelled.InnerException);
+            Assert.Same(Assert.Single(reads), cancelled.InnerException);
+            test.Finish();
+        });
+
+    // The documented limit: a cancellation the culture throws cannot be told from the task's own, and is thrown as it
+    // is.
+    [Fact]
+    public void A_cancellation_the_UI_culture_throws_for_a_task_cancelled_without_an_exception_is_thrown_as_it_is() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            var reads = new List<Exception>();
+            var culture = new UnreadableUICulture(() =>
+            {
+                var read = new OperationCanceledException("The UI culture's name was read.");
+                reads.Add(read);
+                return read;
+            });
+
+            var thrown = Under(culture, () => test.Run(() => Task.FromCanceled(new CancellationToken(canceled: true))));
+
+            Assert.Same(Assert.Single(reads), thrown);
+            test.Finish();
+        });
+
+    // The task's own cancellation leaves the run as a plain await throws it: its frames, then the run's.
+    [Fact]
+    public void A_task_cancelled_by_an_exception_throws_it_with_the_stack_trace_of_a_plain_await() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            var plain = Assert.IsType<OperationCanceledException>(
+                Record.Exception(() => CancelledByItsOwnException().GetAwaiter().GetResult()));
+            // Up to the method that threw: what follows is where each was awaited.
+            var plainLines = Lines(plain.StackTrace);
+            var expected = plainLines[..(Array.FindIndex(plainLines,
+                line => line.Contains(nameof(CancelledByItsOwnException), StringComparison.Ordinal)) + 1)];
+            Assert.NotEmpty(expected);
+
+            var thrown = Assert.IsType<OperationCanceledException>(
+                Record.Exception(() => test.Run(CancelledByItsOwnException)));
+
+            var lines = Lines(thrown.StackTrace);
+            Assert.Equal(expected, lines[..expected.Length]);
+            Assert.Contains("OahuTestLoop.<>c__DisplayClass", lines[expected.Length], StringComparison.Ordinal);
+            Assert.Contains("<Run>b__", lines[expected.Length], StringComparison.Ordinal);
+            Assert.Contains("OahuTestLoop.InRun(", lines[expected.Length + 1], StringComparison.Ordinal);
             test.Finish();
         });
 
@@ -211,6 +252,15 @@ public sealed class OahuTestLoopCultureTests
             test.Dispose();
             pending.SetResult();
         });
+
+    private static async Task CancelledByItsOwnException()
+    {
+        await Task.CompletedTask;
+        new CancellationToken(canceled: true).ThrowIfCancellationRequested();
+    }
+
+    private static string[] Lines(string? stackTrace) =>
+        (stackTrace ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     // Runs action with the culture or UI culture made unreadable, and returns what it threw, unread.
     private static Exception? Under(string culture, Action action) =>

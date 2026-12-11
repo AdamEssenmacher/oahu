@@ -210,46 +210,22 @@ public sealed class OahuTestLoop : IDisposable
                 stopWaiting.Cancel();
             }
 
-            ThrowWhatItThrew(task);
+            // A task cancelled without an exception has one made for it as it is awaited, with the runtime's default
+            // message, which reads the UI culture. If that throws, the run throws a cancellation with its own message
+            // in its place, with what the culture threw inside. A culture that throws an OperationCanceledException
+            // cannot be told from the task's own cancellation, and is thrown as it is: nothing public asks a cancelled
+            // task whether it holds an exception of its own, and awaiting it a second time to find out rewrites the
+            // stack trace of the exception it holds. Decided in the filter, so that what the task holds leaves with
+            // the stack trace it has from this await alone.
+            try
+            {
+                task.GetAwaiter().GetResult();
+            }
+            catch (Exception thrown) when (task.IsCanceled && thrown is not OperationCanceledException)
+            {
+                throw new TaskCanceledException("A task was canceled.", thrown);
+            }
         });
-    }
-
-    // A task cancelled without an exception has one made for it as it is awaited, with the runtime's default message,
-    // which reads the UI culture. If that throws, the run throws a cancellation with its own message in its place,
-    // with what the culture threw inside, whatever its type.
-    private static void ThrowWhatItThrew(Task task)
-    {
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception thrown) when (task.IsCanceled && !IsTheTasksCancellation(task, thrown))
-        {
-            throw new TaskCanceledException("A task was canceled.", thrown);
-        }
-    }
-
-    // What awaiting a cancelled task threw is its cancellation if it is the one the runtime made for it, which names
-    // the task, or the task's own, which every await throws as the same object. Anything else was thrown while the
-    // runtime made one, by the UI culture. A culture that throws one cancellation object at every read is taken for
-    // the task's own.
-    private static bool IsTheTasksCancellation(Task task, Exception thrown)
-    {
-        if (thrown is TaskCanceledException made && ReferenceEquals(made.Task, task))
-            return true;
-        if (thrown is not OperationCanceledException)
-            return false;
-
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception again)
-        {
-            return ReferenceEquals(again, thrown);
-        }
-
-        return false;
     }
 
     /// <summary>
