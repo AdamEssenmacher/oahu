@@ -25,10 +25,10 @@ internal sealed class UnreadableCulture() : CultureInfo(string.Empty)
 /// A UI culture whose name throws once it is in use, as the test's UI culture can. The runtime reads the UI culture's
 /// name when it looks up the text of one of its own messages.
 /// </summary>
-internal sealed class UnreadableUICulture() : CultureInfo(string.Empty)
+internal sealed class UnreadableUICulture(Func<Exception>? reading = null) : CultureInfo(string.Empty)
 {
-    // The runtime reads Name while installing the culture. Only throw once it is in use.
+    // The runtime reads Name while installing the culture. Only throw once it is in use, a new exception at each read.
     public override string Name => ReferenceEquals(CurrentUICulture, this)
-        ? throw new FormatException("The UI culture's name was read.")
+        ? throw reading?.Invoke() ?? new FormatException("The UI culture's name was read.")
         : base.Name;
 }

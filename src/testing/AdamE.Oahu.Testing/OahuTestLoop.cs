@@ -45,7 +45,7 @@ public sealed class OahuTestLoop : IDisposable
     // Given to every AggregateException built here. Its default message reads the thread's UI culture, which is the
     // test's and can throw. Every default message of the runtime's does, so each exception built here has its own
     // message, and none has a part that the runtime adds to Message from its own text as Message is read, except an
-    // argument exception's parameter name.
+    // argument exception's parameter name and an ArgumentOutOfRangeException's "Actual value was" line.
     private const string AggregateMessage = "The test loop recorded multiple exceptions.";
 
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
@@ -216,17 +216,40 @@ public sealed class OahuTestLoop : IDisposable
 
     // A task cancelled without an exception has one made for it as it is awaited, with the runtime's default message,
     // which reads the UI culture. If that throws, the run throws a cancellation with its own message in its place,
-    // with what the culture threw inside.
+    // with what the culture threw inside, whatever its type.
     private static void ThrowWhatItThrew(Task task)
     {
         try
         {
             task.GetAwaiter().GetResult();
         }
-        catch (Exception unreadable) when (task.IsCanceled && unreadable is not OperationCanceledException)
+        catch (Exception thrown) when (task.IsCanceled && !IsTheTasksCancellation(task, thrown))
         {
-            throw new TaskCanceledException("A task was canceled.", unreadable);
+            throw new TaskCanceledException("A task was canceled.", thrown);
         }
+    }
+
+    // What awaiting a cancelled task threw is its cancellation if it is the one the runtime made for it, which names
+    // the task, or the task's own, which every await throws as the same object. Anything else was thrown while the
+    // runtime made one, by the UI culture. A culture that throws one cancellation object at every read is taken for
+    // the task's own.
+    private static bool IsTheTasksCancellation(Task task, Exception thrown)
+    {
+        if (thrown is TaskCanceledException made && ReferenceEquals(made.Task, task))
+            return true;
+        if (thrown is not OperationCanceledException)
+            return false;
+
+        try
+        {
+            task.GetAwaiter().GetResult();
+        }
+        catch (Exception again)
+        {
+            return ReferenceEquals(again, thrown);
+        }
+
+        return false;
     }
 
     /// <summary>

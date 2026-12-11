@@ -102,15 +102,32 @@ public sealed class OahuTestLoopCultureTests
                 message);
         });
 
-    // The runtime makes the exception for a task cancelled without one, with a message from its own text.
-    [Fact]
-    public void A_task_cancelled_without_an_exception_throws_TaskCanceledException_when_the_UI_culture_name_cannot_be_read() =>
+    // The runtime makes the exception for a task cancelled without one, with a message from its own text. Whatever
+    // the culture throws then, even a cancellation, is not the task's.
+    [Theory]
+    [InlineData(nameof(FormatException))]
+    [InlineData(nameof(OperationCanceledException))]
+    [InlineData(nameof(InvalidOperationException))]
+    public void A_task_cancelled_without_an_exception_throws_TaskCanceledException_when_the_UI_culture_name_throws(
+        string kind) =>
         OnItsOwnThread(() =>
         {
             using var test = new OahuTestLoop();
+            var reads = new List<Exception>();
+            var culture = new UnreadableUICulture(() =>
+            {
+                Exception read = kind switch
+                {
+                    nameof(FormatException) => new FormatException("The UI culture's name was read."),
+                    nameof(OperationCanceledException) => new OperationCanceledException("The UI culture's name was read."),
+                    _ => new InvalidOperationException("The UI culture's name was read."),
+                };
+                reads.Add(read);
+                return read;
+            });
 
             string? message = null;
-            var thrown = Under(UICulture, () =>
+            var thrown = Under(culture, () =>
             {
                 try
                 {
@@ -125,7 +142,26 @@ public sealed class OahuTestLoopCultureTests
 
             var cancelled = Assert.IsType<TaskCanceledException>(thrown);
             Assert.Equal("A task was canceled.", message);
-            Assert.Equal("The UI culture's name was read.", Assert.IsType<FormatException>(cancelled.InnerException).Message);
+            Assert.Same(reads[0], cancelled.InnerException);
+            test.Finish();
+        });
+
+    // As on main: the runtime's own exception, which names the task and its token.
+    [Fact]
+    public void A_task_cancelled_without_an_exception_throws_the_runtimes_TaskCanceledException_under_a_readable_culture() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            using var source = new CancellationTokenSource();
+            source.Cancel();
+            var canceled = Task.FromCanceled(source.Token);
+
+            var thrown = Record.Exception(() => test.Run(() => canceled));
+
+            var cancelled = Assert.IsType<TaskCanceledException>(thrown);
+            Assert.Same(canceled, cancelled.Task);
+            Assert.Equal(source.Token, cancelled.CancellationToken);
+            Assert.Null(cancelled.InnerException);
             test.Finish();
         });
 
@@ -177,14 +213,18 @@ public sealed class OahuTestLoopCultureTests
         });
 
     // Runs action with the culture or UI culture made unreadable, and returns what it threw, unread.
-    private static Exception? Under(string culture, Action action)
+    private static Exception? Under(string culture, Action action) =>
+        culture == UICulture ? Under(new UnreadableUICulture(), action) : Under(new UnreadableCulture(), action);
+
+    // Runs action with an unreadable UI culture or culture installed, and returns what it threw, unread.
+    private static Exception? Under(CultureInfo culture, Action action)
     {
         var previousUICulture = CultureInfo.CurrentUICulture;
         var previousCulture = CultureInfo.CurrentCulture;
-        if (culture == UICulture)
-            CultureInfo.CurrentUICulture = new UnreadableUICulture();
+        if (culture is UnreadableUICulture)
+            CultureInfo.CurrentUICulture = culture;
         else
-            CultureInfo.CurrentCulture = new UnreadableCulture();
+            CultureInfo.CurrentCulture = culture;
         try
         {
             action();
