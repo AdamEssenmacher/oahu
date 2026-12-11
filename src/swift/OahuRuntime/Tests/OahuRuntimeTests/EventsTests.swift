@@ -422,4 +422,88 @@ struct EventsTests {
         #expect(weakEvents == nil)
         _ = kept
     }
+
+    @Test func aFaultDuringTheSubscribeGivesAnEndedStream() async {
+        port.replay = { [port] stream in
+            port.sendInt(stream, 1)
+            port.send(stream) { writer in
+                writer.writeInt(2)
+                writer.writeBool(true)
+            }
+        }
+        let events = connection.openIntEvents(1)
+        #expect(log.faults == ["fault Stream 1 received a message that does not decode: leftoverBytes at byte 1."])
+        // What arrived during the subscribe is discarded, and an iteration ends at once rather than wait for close.
+        #expect(events.held == nil)
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+    }
+
+    @Test func aMainActorCollectorRunsOnlyAfterTheSinkCallReturns() async {
+        port.replay = { [port] stream in if stream == 1 { port.sendInt(1, 0) } }
+        let state = connection.openState(1) { reader throws(OahuFormatError) in try reader.readInt() }
+        let events = connection.openIntEvents(2)
+        state.onChange { [port, log] value in
+            log.add("state \(value)")
+            guard value == 1 else { return }
+            port.sendInt(2, 42)
+            port.sendInt(1, 2)
+        }
+        let parked = Tally()
+        events.onPark { parked.add() }
+        let collector = events.collect { [log] value in log.add("collected \(value)") }
+        await parked.reach(1)
+        port.sendInt(1, 1)
+        log.add("returned")
+        await parked.reach(2)
+        connection.close()
+        #expect(await collector.result == [42])
+        #expect(log.all.filter { !$0.hasPrefix("subscribe") && !$0.hasPrefix("unsubscribe") }.suffix(4) == [
+            "state 1", "state 2", "returned", "collected 42",
+        ])
+    }
+
+    /// A collector may see the model with changes that came after the occurrence, but never without one before it.
+    @Test(arguments: [false, true])
+    func aCollectorNeverSeesTheModelBeforeAChangeThatPrecededTheOccurrence(_ detached: Bool) async {
+        final class Model: @unchecked Sendable { var value: Int32 = -1 }
+        let model = Model()
+        port.replay = { [port] stream in if stream == 1 { port.sendInt(1, 0) } }
+        let state = connection.openState(1) { reader throws(OahuFormatError) in try reader.readInt() }
+        model.value = state.initial
+        state.onChange { model.value = $0 }
+        let events = connection.openIntEvents(2)
+        let parked = Tally()
+        events.onPark { parked.add() }
+        let seen = Carried<[Int32]>([])
+        let collector = events.collect(detached: detached) { _ in seen.value.append(model.value) }
+        await parked.reach(1)
+        port.sendInt(1, 5)
+        port.sendInt(2, 42)
+        port.sendInt(1, 6)
+        await parked.reach(2)
+        connection.close()
+        #expect(await collector.result == [42])
+        #expect(seen.value.count == 1)
+        #expect(seen.value.allSatisfy { $0 == 5 || $0 == 6 })
+    }
+
+    #if compiler(>=6.2)
+    @Test func oneIteratorUsedByTwoTasksAtOnceTraps() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            let events = OahuEvents<Int32>()
+            let parked = Tally()
+            events.onPark { parked.add() }
+            let first = Carried(events.makeAsyncIterator())
+            let second = Carried(first.value)
+            Task.detached { _ = await first.value.next() }
+            await parked.reach(1)
+            _ = await second.value.next()
+            StderrPort.write("returned\n")
+        }
+        let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(output.contains("An OahuEvents iterator was used by two tasks at once."))
+        #expect(!output.contains("returned"))
+    }
+    #endif
 }
