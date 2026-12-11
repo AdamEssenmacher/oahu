@@ -980,6 +980,45 @@ public sealed class ValueGraphTests
         OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // An identity's empty culture is written Culture=neutral, and no other culture reads so: the compiler takes the
+    // culture neutral, in any case, for the empty one, whether a source declares it or the metadata of a referenced
+    // assembly carries it, here written into an assembly built with the culture qqqqqqq of the same length.
+    [Theory]
+    [InlineData("neutral")]
+    [InlineData("Neutral")]
+    [InlineData("NEUTRAL")]
+    public void A_culture_named_neutral_is_the_empty_culture(string culture)
+    {
+        var declared = CSharpCompilation.Create("Lib",
+            [CSharpSyntaxTree.ParseText($"[assembly: System.Reflection.AssemblyCulture(\"{culture}\")]", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Equal("", declared.Assembly.Identity.CultureName);
+
+        var built = CSharpCompilation.Create("Lib",
+            [CSharpSyntaxTree.ParseText("[assembly: System.Reflection.AssemblyCulture(\"qqqqqqq\")]", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        Assert.True(built.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var image = stream.ToArray();
+        var at = image.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes("qqqqqqq\0"));
+        Assert.True(at >= 0);
+
+        // The bytes written are the culture the reader reads: another culture of that length is read as written.
+        Assert.Equal("abcdefg", Read("abcdefg"));
+        Assert.Equal("", Read(culture));
+
+        string Read(string written)
+        {
+            var patched = image.ToArray();
+            System.Text.Encoding.UTF8.GetBytes(written).CopyTo(patched, at);
+            var reference = MetadataReference.CreateFromImage(patched);
+            var reader = CSharpCompilation.Create("Reader", [], [.. ValueDeclarationTests.References, reference]);
+            return Assert.IsAssignableFrom<IAssemblySymbol>(reader.GetAssemblyOrModuleSymbol(reference)).Identity.CultureName;
+        }
+    }
+
     // A strong-name public key, as a signed assembly carries it: the signature and hash algorithms, RSA's, and the RSA
     // public key of 1024 bits, with the exponent 65537 and a fixed modulus, so that the key's token is the same each run.
     // An assembly signed publicly with it carries the key and no signature, which the compiler needs nothing else for.

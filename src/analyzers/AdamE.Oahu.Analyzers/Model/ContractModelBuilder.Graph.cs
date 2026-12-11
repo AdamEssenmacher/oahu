@@ -428,6 +428,7 @@ internal sealed partial class ContractModelBuilder
         // identity's parts, so that nothing in them is checked again.
         static string Identity(AssemblyIdentity identity)
         {
+            // The compiler reads the culture neutral, in any case, as the empty one, from source and metadata alike.
             var culture = identity.CultureName.Length == 0 ? "neutral" : Quoted(identity.CultureName);
             var token = identity.PublicKeyToken.IsDefaultOrEmpty
                 ? "null"
