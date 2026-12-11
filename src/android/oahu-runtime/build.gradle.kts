@@ -299,15 +299,15 @@ tasks.register<Jar>("jniSmokeJar") {
 }
 
 /**
- * Compiles a model written as generated code against the runtime JAR, as a module outside the runtime does: once as
- * written, which must succeed, and once without its `@file:OptIn(OahuGeneratedApi::class)` line, which must fail
- * with only the opt-in error. So a hand-written screen that calls the connection cannot compile.
+ * Compiles code written as generated code against the runtime as a Gradle consumer of its API sees it: a sample model
+ * and its test. Once as written, which must succeed, and once with every `@file:OptIn(OahuGeneratedApi::class)` line
+ * taken out, which must fail with only the opt-in error, at each marked name the files use. So a hand-written screen
+ * that calls the connection, the codecs, the list operations or the preview port's codec members cannot compile.
  */
 abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Classpath abstract val compiler: ConfigurableFileCollection
     @get:Classpath abstract val classpath: ConfigurableFileCollection
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val model: RegularFileProperty
-    @get:InputFiles @get:PathSensitive(PathSensitivity.NONE) abstract val callers: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val sources: ConfigurableFileCollection
     @get:Input abstract val optInLine: Property<String>
     @get:Input abstract val optInMessage: Property<String>
     @get:Input abstract val markedNames: SetProperty<String>
@@ -319,38 +319,41 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
         work.deleteRecursively()
         work.mkdirs()
 
-        val opted = compile(work.resolve("opted-in"), listOf(model.get().asFile) + callers.files)
+        val opted = compile(work.resolve("opted-in"), sources.files.toList())
         if (opted.first != 0) {
-            throw GradleException("The model and its test did not compile against the runtime JAR:\n${opted.second}")
+            throw GradleException("The samples did not compile against the runtime's API:\n${opted.second}")
         }
 
-        val source = model.get().asFile.readText()
-        val stripped = source.replace(optInLine.get() + "\n", "")
-        check(stripped != source) { "The model has no line '${optInLine.get()}'." }
-        val withoutOptIn = work.resolve("without-opt-in/src/${model.get().asFile.name}")
-        withoutOptIn.parentFile.mkdirs()
-        withoutOptIn.writeText(stripped)
-        val (exit, output) = compile(work.resolve("without-opt-in"), listOf(withoutOptIn))
+        val stripped = sources.files.associate { file ->
+            val text = file.readText()
+            val without = text.replace(optInLine.get() + "\n", "")
+            check(without != text) { "${file.name} has no line '${optInLine.get()}'." }
+            file.name to without
+        }
+        val directory = work.resolve("without-opt-in/src")
+        directory.mkdirs()
+        val copies = stripped.map { (name, text) -> directory.resolve(name).apply { writeText(text) } }
+        val (exit, output) = compile(work.resolve("without-opt-in"), copies)
         val errors = output.lines().filter { ": error: " in it }
         if (exit == 0 || errors.isEmpty() || errors.any { optInMessage.get() !in it }) {
             throw GradleException(
-                "Without the opt-in, the model must fail to compile with only the opt-in error. Exit $exit:\n$output"
+                "Without the opt-in, the samples must fail to compile with only the opt-in error. Exit $exit:\n$output"
             )
         }
-        // The name at each error's line and column. Every marked declaration the model uses must be refused.
-        val lines = stripped.lines()
-        val refused = errors.mapNotNull { Regex(""":(\d+):(\d+): error: """).find(it) }.map { match ->
-            val (line, column) = match.destructured
-            lines[line.toInt() - 1].drop(column.toInt() - 1).takeWhile { it.isLetterOrDigit() || it == '_' }
+        // The name at each error's file, line and column. Every marked declaration the samples use must be refused.
+        val refused = errors.mapNotNull { Regex("""([^/\\]+\.kt):(\d+):(\d+): error: """).find(it) }.map { match ->
+            val (name, line, column) = match.destructured
+            val text = stripped[name] ?: throw GradleException("An error names an unknown file: ${match.value}")
+            text.lines()[line.toInt() - 1].drop(column.toInt() - 1).takeWhile { it.isLetterOrDigit() || it == '_' }
         }.toSet()
         val missing = markedNames.get() - refused
         if (missing.isNotEmpty()) {
-            throw GradleException("Without the opt-in, the model still used $missing. It was refused only at $refused.")
+            throw GradleException("Without the opt-in, the samples still used $missing. They were refused only at $refused.")
         }
-        logger.lifecycle("Without the opt-in, the model fails with ${errors.size} opt-in errors and no others, at $refused.")
+        logger.lifecycle("Without the opt-in, the samples fail with ${errors.size} opt-in errors and no others, at $refused.")
     }
 
-    private fun compile(directory: File, sources: List<File>): Pair<Int, String> {
+    private fun compile(directory: File, files: List<File>): Pair<Int, String> {
         val output = ByteArrayOutputStream()
         val result = exec.javaexec {
             isIgnoreExitValue = true
@@ -358,7 +361,7 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
             mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
             args("-no-stdlib", "-no-reflect", "-jvm-target", "17", "-module-name", "outside-the-runtime")
             args("-classpath", this@GeneratedApiOptInCheck.classpath.asPath, "-d", directory.resolve("classes").absolutePath)
-            args(sources.map { it.absolutePath })
+            args(files.map { it.absolutePath })
             standardOutput = output
             errorOutput = output
         }
@@ -366,20 +369,39 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
     }
 }
 
+// What a module that depends on the runtime compiles against: the runtime's API variant, so its JAR and its api
+// dependencies only. The samples' own test library is declared beside it.
+val optInCheckClasspath = configurations.create("optInCheckClasspath") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes {
+        val compile = configurations.compileClasspath.get().attributes
+        for (key in compile.keySet()) {
+            @Suppress("UNCHECKED_CAST")
+            attribute(key as Attribute<Any>, compile.getAttribute(key)!!)
+        }
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+    }
+}
+
+dependencies {
+    optInCheckClasspath(project(":oahu-runtime"))
+    optInCheckClasspath(libs.junit)
+}
+
 val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedApiOptInCheck") {
     group = "verification"
     description = "Check that only code that opts in to OahuGeneratedApi can call the connection from another module."
     compiler.from(kotlinCompiler)
-    classpath.from(tasks.jar.flatMap { it.archiveFile }, configurations.testRuntimeClasspath)
+    classpath.from(optInCheckClasspath)
     val samples = layout.projectDirectory.dir("src/test/kotlin/com/example/generated")
-    model.set(samples.file("SampleModel.kt"))
-    callers.from(samples.file("SampleModelTest.kt"))
+    sources.from(samples.file("SampleModel.kt"), samples.file("SampleModelTest.kt"))
     optInLine.set("@file:OptIn(OahuGeneratedApi::class)")
     optInMessage.set("Oahu runtime API is for generated code and may change without notice.")
     markedNames.set(
         listOf(
             "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
-            "OahuReader", "OahuWriter",
+            "OahuReader", "OahuWriter", "ListOp", "setState", "setList", "publish", "onMethod", "onEdit",
         )
     )
     workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))
