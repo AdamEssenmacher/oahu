@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Android;
 using AdamE.Oahu.Hosting;
+using Android.Content;
 using Android.OS;
 
 namespace AdamE.Oahu;
@@ -57,6 +59,119 @@ public static class OahuScreens
     {
         ArgumentNullException.ThrowIfNull(options);
         Start(options);
+    }
+
+    /// <summary>Shows a view model's screen in an Android view, for the app to place.</summary>
+    /// <remarks>
+    /// <para>
+    /// Call on the main thread. It calls <see cref="Initialize()"/> first, so only an app that uses Oahu before its
+    /// first screen calls that itself. It creates the exporter registered for <typeparamref name="TContract"/>, finds
+    /// the contract's generated Kotlin screen provider by its class name,
+    /// <c>com.adamessenmacher.oahu.screens.</c><i>Name</i><c>ScreenProvider</c> for the contract's native name, checks
+    /// that both were generated from the same contract, and has the provider connect a screen to the view model.
+    /// </para>
+    /// <para>
+    /// The contract is <typeparamref name="TContract"/>, so name it when the view model's type is a class:
+    /// <c>CreateContainer&lt;IMyViewModel&gt;(activity, viewModel)</c>.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="context">The context the screen's view is built with, such as the activity that shows it.</param>
+    /// <param name="viewModel">The view model.</param>
+    /// <returns>The container, whose <see cref="OahuContainer.View"/> the app places. Dispose it to close the screen.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="viewModel"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no screen
+    /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
+    /// generated from another version of the contract. Another exception is one the native provider threw.
+    /// </exception>
+    public static OahuContainer CreateContainer<[OahuContractLookup] TContract>(Context context, TContract viewModel)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(viewModel);
+        CheckMainThread();
+        return Contain(context, viewModel, null);
+    }
+
+    /// <summary>
+    /// Shows a view model's screen in an Android view, for the app to place, and disposes
+    /// <paramref name="owned"/> once the screen has closed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As <see cref="CreateContainer{TContract}(Context, TContract)"/>. <paramref name="owned"/> is something that
+    /// lives as long as the screen, such as the view model itself or its scope. Disposing the container disposes it
+    /// last, after the native screen has closed and the exporter is disposed.
+    /// </para>
+    /// <para>
+    /// If an argument is null or the caller is not on the main thread, this throws and leaves
+    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's: if creating the screen
+    /// fails, the host disposes it before the exception reaches the caller. If disposing it throws then, that is
+    /// reported to <see cref="OahuHostOptions.OnFailure"/> and the creation's exception is thrown.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="context">The context the screen's view is built with, such as the activity that shows it.</param>
+    /// <param name="viewModel">The view model.</param>
+    /// <param name="owned">Disposed after the screen closes, or when creating it fails.</param>
+    /// <returns>The container, whose <see cref="OahuContainer.View"/> the app places. Dispose it to close the screen.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="context"/>, <paramref name="viewModel"/> or <paramref name="owned"/> is null.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no screen
+    /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
+    /// generated from another version of the contract. Another exception is one the native provider threw.
+    /// </exception>
+    public static OahuContainer CreateContainer<[OahuContractLookup] TContract>(Context context, TContract viewModel,
+        IDisposable owned) where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(owned);
+        CheckMainThread();
+        return Contain(context, viewModel, owned);
+    }
+
+    private static OahuContainer Contain<TContract>(Context context, TContract viewModel, IDisposable? owned)
+        where TContract : class
+    {
+        OahuScreen<AndroidScreen> screen;
+        try
+        {
+            Initialize();
+            screen = AndroidScreen.Open(context, viewModel, owned);
+        }
+        catch
+        {
+            DisposeAfterFailure(owned);
+            throw;
+        }
+
+        // The owner has owned now. If the view cannot be read, the core closes the screen, which disposes it.
+        var view = screen.CreateContainer(static screen => screen.View, static _ => { });
+        return new OahuContainer(screen, view);
+    }
+
+    private static void DisposeAfterFailure(IDisposable? owned)
+    {
+        try
+        {
+            owned?.Dispose();
+        }
+        catch (Exception failure) when (s_host is { } host)
+        {
+            // As the core reports what an owner's resource throws as it closes. Without a loop it is thrown.
+            host.ReportCleanupFailure(failure);
+        }
+    }
+
+    private static void CheckMainThread([CallerMemberName] string caller = "")
+    {
+        // A JNI call, which is fine here: this is not a hot path, and the dispatcher's own check uses no JNI.
+        if (Looper.MainLooper?.IsCurrentThread != true)
+            throw new InvalidOperationException($"OahuScreens.{caller} must be called on the Android main thread.");
     }
 
     private static void Start(OahuHostOptions? options)
