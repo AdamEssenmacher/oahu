@@ -1141,13 +1141,18 @@ internal sealed partial class ContractModelBuilder
             var first = group.First();
             if (group.Key == nativeKey)
             {
-                // A type of a referenced assembly can have the contract's full name: the contract is then named in full,
-                // and each with its assembly.
+                // The contract is named by its name alone, or in full where that would read as the type does: where its
+                // name is the type's full name, or its full name is, as a type of a referenced assembly's can be. Where the
+                // full names are one, each is named with its assembly too.
                 reachedFrom ??= ReachedFrom();
+                var full = _contract.ToDisplayString();
+                var shown = first.ToDisplayString();
                 var own = new AssemblyLabels([_contract, first], type => type.ToDisplayString(), _contract.ContainingAssembly);
-                var contract = own.Has(_contract) ? $"{own.Named(_contract.ToDisplayString(), _contract)}," : _contract.Name;
+                var contract = own.Has(_contract) ? $"{own.Named(full, _contract)},"
+                    : _contract.Name == shown || full == shown ? full
+                    : _contract.Name;
                 Problem(ContractRules.TypeNames, reachedFrom[first],
-                    $"Contract {contract} uses the type {own.Named(first.ToDisplayString(), first)}, whose name is the contract's native " +
+                    $"Contract {contract} uses the type {own.Named(shown, first)}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }
