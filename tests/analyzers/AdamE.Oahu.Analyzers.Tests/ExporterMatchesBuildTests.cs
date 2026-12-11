@@ -531,6 +531,25 @@ public sealed class ExporterMatchesBuildTests
             Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // A generated exporter copied into the project's source is a class of the exporter's name that the generator reads,
+    // so it writes no exporter. The copy is no exporter to compare with the contract: the name taken is the one cause,
+    // also where the copy's contract is refused.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_copied_exporter_in_project_source_is_reported_as_the_name_taken_and_not_compared(bool clashing)
+    {
+        var contract = Contract("IOahuState<int> Count { get; }");
+        var copy = Generated.Run(contract).Files.Single().Text;
+        var run = await Run([contract, copy],
+            clashing ? new Writes(Usings + "namespace Other { [OahuContract] public interface IScreen { void Go(); } }") : null);
+        Assert.Equal("", run.Exporter);
+        Assert.Contains(ContractRules.ExporterName, run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.DoesNotContain(ContractRules.UnseenParts, run.Analyzer.Select(diagnostic => diagnostic.Id));
+        if (!clashing)
+            Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
     // A field that another generator's part adds names an exporter the generator never read there: no type was bound
     // that the exporter took, so the rule's own error is the cause, as for any rule a late part breaks.
     [Fact]
@@ -606,16 +625,17 @@ public sealed class ExporterMatchesBuildTests
             StringComparison.Ordinal);
     }
 
-    // A type of the project's with the exporter's name that the contract uses is the compiler's error in the generated
-    // file. The builder leaves the contract to the compiler, with no rule of its own broken: nothing is said beside it.
+    // A type of the project's with the exporter's name that the contract uses takes the exporter's name, a rule of its
+    // own: the generator writes no exporter, so there is none to compare.
     [Fact]
-    public async Task An_exporter_for_a_contract_the_compiler_refuses_is_not_reported()
+    public async Task A_project_type_of_the_exporters_name_leaves_no_exporter_to_compare()
     {
         var run = Generated.Run(Usings + "namespace A { [OahuContract] public interface IScreen { IOahuState<ScreenExporter> At { get; } } }",
             "namespace A { public sealed record ScreenExporter(int X); }");
-        Assert.Single(run.Files);
-        Assert.Contains("CS0101", run.Output.GetDiagnostics(TestContext.Current.CancellationToken).Select(diagnostic => diagnostic.Id));
-        Assert.Empty(await Analyze(run.Output, run.Input.SyntaxTrees));
+        Assert.Empty(run.Files);
+        var found = (await Analyze(run.Output, run.Input.SyntaxTrees)).Select(diagnostic => diagnostic.Id).ToArray();
+        Assert.Contains(ContractRules.ExporterName, found);
+        Assert.DoesNotContain(ContractRules.UnseenParts, found);
     }
 
     // The analyzer compares the exporter of each contract with the generator's: an equal text needs no compilation of
@@ -778,7 +798,7 @@ internal static class ExporterPurity
     });
 
     private static bool Names(ITypeSymbol? type) =>
-        type is INamedTypeSymbol named && (ExporterMatch.IsExporter(named) || named.TypeArguments.Any(Names));
+        type is INamedTypeSymbol named && (ExporterEmitter.IsExporter(named) || named.TypeArguments.Any(Names));
 
     /// <summary>Runs Oahu's generator alone on the compilation, and checks each exporter it writes.</summary>
     public static void Check(Compilation inputs)

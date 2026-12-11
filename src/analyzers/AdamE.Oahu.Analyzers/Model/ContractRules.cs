@@ -62,6 +62,7 @@ internal static class ContractRules
     internal const string MinimumWireDepth = "OAHU050";
     internal const string UnseenContract = "OAHU051";
     internal const string ConvertedField = "OAHU052";
+    internal const string ExporterName = "OAHU053";
 }
 
 /// <summary>

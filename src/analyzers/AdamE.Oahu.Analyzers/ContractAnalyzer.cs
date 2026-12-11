@@ -129,7 +129,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is a row", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
-        ContractRules.NullableReferenceTypes, "A contract's and its values' reference types have nullable annotations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NullableReferenceTypes, "A contract's reference values declare their wire nullability", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AsciiNamesRule = new(
         ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -172,6 +172,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ExporterNameRule = new(
+        ContractRules.ExporterName, "No other type or namespace has a contract's exporter's full name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
@@ -227,6 +230,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         MinimumWireDepthRule,
         UnseenContractRule,
         ConvertedFieldRule,
+        ExporterNameRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -308,7 +312,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // base either gives the union its case, or brings this problem back without the nested type to rest on.
             foreach (var problem in problems.Where(problem => problem.Unbound.IsEmpty))
                 Add(contract, problem);
-            var exporter = ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name));
+            var copiedReported = false;
+            if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
+                CopiedExporter(contract, options, cancellationToken) is { } copied)
+            {
+                // No exporter was written, so there is nothing of one to compare: the class of its name is the copy.
+                Add(contract, copied);
+                model = null;
+                copiedReported = true;
+            }
+            var exporter = copiedReported ? null : ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name));
             var explained = false;
             // Whether the generator's inputs as they are now give the exporter in the build: asked at most once.
             var current = exporter is null ? null : new System.Lazy<bool>(() => exporterSignature.IsCurrentExporter(contract, exporter,
@@ -380,7 +393,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message));
         }
     }
 
@@ -453,6 +466,29 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
         return null;
+    }
+
+    // A class that looks like the exporter, of one declaration, is the one Oahu's generator wrote only where it is in
+    // the file the generator writes it in, by that file's path, and that file is not the project's source. One anywhere
+    // else came from somewhere the generator read: the project's source, as a generated file copied into it or one the
+    // compiler wrote to disk and the project then compiles, or another generator's post-initialization output. Neither
+    // the copy's own record of what the generator read, which is the one it was copied from, nor the files the
+    // generator reads now, which the analyzer cannot list, tells this: where the class is does. The generator, which
+    // read it, took it for a type of the exporter's name and wrote no exporter, so the names are asked as the generator
+    // asks them, with no exporter written. A copy in another generator's ordinary output is one the generator did not
+    // read: it wrote the exporter beside it, and the compiler made one class of the two, which is not of one declaration.
+    private static ModelProblem? CopiedExporter(INamedTypeSymbol contract, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    {
+        var exporter = ContractModelBuilder.ExporterNameMembers(contract).OfType<INamedTypeSymbol>()
+            .FirstOrDefault(type => type.DeclaringSyntaxReferences.Length == 1 && ExporterEmitter.IsExporter(type));
+        if (exporter is null)
+            return null;
+
+        var tree = exporter.DeclaringSyntaxReferences[0].SyntaxTree;
+        if (ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options))
+            return null;
+
+        return ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellationToken));
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type

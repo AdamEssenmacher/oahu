@@ -480,6 +480,249 @@ public sealed class ValueDeclarationTests
         Assert.StartsWith($"Referenced.Item.Count, in Values: Field Item.Count {expected}.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task Conflicting_nullability_on_positional_fields_is_reported_through_a_reference(Referenced how)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public abstract record Choice([property: MaybeNull] string Name)
+            {
+                public sealed record One(string Name, [AllowNull] string Text) : Choice(Name);
+            }
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Choice> Value { get; } }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU038 Value", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Field Choice.Name may return null", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Parameter One.Text accepts null", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_required_positional_property_that_accepts_and_may_return_null_reports_both_directions()
+    {
+        var diagnostics = await Diagnostics("""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Item> State { get; } }
+
+            public sealed record Item([property: AllowNull, MaybeNull] string Name);
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU038 Name", Described(diagnostic));
+        Assert.Equal(
+            "Field Item.Name accepts and may return null, but its wire type has no ?. " +
+            "Declare a nullable type to carry null, or remove the nullability attribute.",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("[AllowNull] string Name", "[property: MaybeNull] string Text", true)]
+    [InlineData("[AllowNull] string? Name", "[property: MaybeNull] string? Text", false)]
+    [InlineData("[MaybeNull] string Name", "[property: MaybeNull] int Text", false)]
+    public async Task Only_a_conflict_with_wire_nullability_withholds_the_exporter(string argument, string field, bool conflict)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<Item> State { get; }
+                void Submit({{argument}});
+            }
+            public sealed record Item({{field}});
+            """;
+        var diagnostics = await Diagnostics(source);
+        var run = Generated.Run(source);
+        if (conflict)
+        {
+            Assert.Equal(["OAHU038 Name", "OAHU038 Text"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+            Assert.Empty(run.Files);
+            Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+            Assert.Empty(run.Diagnostics);
+            Assert.Single(run.Files);
+        }
+    }
+
+    // A value whose type is refused is unknown as a whole: its nullability attribute is not reported beside the type.
+    [Theory]
+    [InlineData("[AllowNull] object Name", "string Text", "OAHU019 Name")]
+    [InlineData("[AllowNull] string[] Name", "string Text", "OAHU019 Name")]
+    [InlineData("[AllowNull] Box<string> Name", "string Text", "OAHU023 Box")]
+    [InlineData("string Name", "[AllowNull] object Text", "OAHU019 Text")]
+    [InlineData("string Name", "[property: MaybeNull] string[] Text", "OAHU019 Text")]
+    [InlineData("string Name", "[property: AllowNull, MaybeNull] Choice.One Text", "OAHU020 Text")]
+    public async Task A_nullability_attribute_on_a_value_of_a_refused_type_is_not_reported(string argument, string field, string expected)
+    {
+        var diagnostics = await Diagnostics($$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<Item> State { get; }
+                void Submit({{argument}});
+            }
+            public sealed record Item({{field}});
+            public sealed record Box<T>(T Value);
+            public abstract record Choice { public sealed record One() : Choice; }
+            """);
+
+        Assert.Equal(expected, Described(Assert.Single(diagnostics)));
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_nullability_attribute_on_a_referenced_field_of_a_refused_type_is_not_reported(Referenced how)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public abstract record Choice([AllowNull] object Tag)
+            {
+                public sealed record One(object Tag, [AllowNull] string[] Names, [property: MaybeNull] object More) : Choice(Tag);
+            }
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Choice> Value { get; } }
+            """, values);
+
+        Assert.NotEmpty(diagnostics);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU019", diagnostic.Id));
+    }
+
+    // A positional parameter refused for its modifier is unknown as a whole: neither its nullability attribute nor its
+    // property's is reported beside the modifier.
+    [Theory]
+    [InlineData("[AllowNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull] ref readonly string Name", "OAHU028 Name")]
+    [InlineData("[property: AllowNull] in string Name", "OAHU028 Name")]
+    [InlineData("[property: MaybeNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull][property: AllowNull, MaybeNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull] in string Key", "OAHU028 Key")]
+    public async Task A_nullability_attribute_on_a_positional_parameter_refused_for_its_modifier_is_not_reported(
+        string field, string expected)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { IOahuState<Item> State { get; } }
+            public sealed record Item({{field}}){{(field.EndsWith("Key", StringComparison.Ordinal) ? " : IOahuKeyed" : "")}};
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        Assert.Equal(expected, Described(Assert.Single(await Diagnostics(source))));
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_nullability_attribute_on_a_referenced_parameter_refused_for_its_modifier_is_not_reported(Referenced how)
+    {
+        var values = Library("""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public sealed record Item([AllowNull] in string Name, [property: MaybeNull] in string Text);
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Item> Value { get; } }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028", diagnostic.Id));
+    }
+
+    // The property of a row's Key follows its parameter: with the parameter refused for its modifier, neither a row's
+    // own Key property nor the one a keyed case inherits from its union is read.
+    [Theory]
+    [InlineData("public sealed record Row([property: AllowNull, MaybeNull] in string Key) : IOahuKeyed;")]
+    [InlineData("public abstract record Row([property: AllowNull, MaybeNull] in string Key) : IOahuKeyed " +
+        "{ public sealed record One(string Key) : Row(Key); }")]
+    [InlineData("public abstract record Row([property: AllowNull, MaybeNull] in string Key) " +
+        "{ public sealed record One(string Key) : Row(Key), IOahuKeyed; }")]
+    public async Task A_nullability_attribute_on_a_row_key_refused_for_its_modifier_is_not_reported(string row)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { IOahuState<Row> State { get; } }
+            {{row}}
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        Assert.Equal("OAHU028 Key", Described(Assert.Single(await Diagnostics(source))));
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject, false)]
+    [InlineData(Referenced.AsProject, true)]
+    [InlineData(Referenced.AsAssembly, false)]
+    [InlineData(Referenced.AsAssembly, true)]
+    [InlineData(Referenced.AsReferenceAssembly, false)]
+    [InlineData(Referenced.AsReferenceAssembly, true)]
+    public async Task A_vararg_overload_of_a_referenced_standalone_record_does_not_supply_field_attributes(
+        Referenced how, bool primaryAllowsNull)
+    {
+        // Emit the vararg overload first. Its fixed parameters match the primary constructor's, but an ordinary
+        // positional call cannot bind to the overload without an __arglist argument, so its attributes are not the
+        // fields'. An ordinary constructor still takes the fields.
+        var values = Library($$"""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+
+            public sealed partial record Item
+            {
+                public Item({{(primaryAllowsNull ? "" : "[AllowNull] ")}}string Name, __arglist) : this(Name ?? "") { }
+            }
+
+            public sealed partial record Item({{(primaryAllowsNull ? "[AllowNull] " : "")}}string Name);
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Referenced.Item> Item { get; } }
+            """, values);
+
+        if (primaryAllowsNull)
+        {
+            var diagnostic = Assert.Single(diagnostics);
+            Assert.Equal("OAHU038 Item", Described(diagnostic));
+            Assert.Contains("Parameter Item.Name accepts null", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
     // A referenced row's key accepts only non-null strings, as a row in source does. A compiled assembly keeps [AllowNull]
     // of the positional Key on the constructor's parameter, not on the out parameter of Deconstruct, and keeps the
     // property's [MaybeNull] and [AllowNull] on the property.
@@ -515,6 +758,39 @@ public sealed class ValueDeclarationTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal("OAHU037 Items", Described(diagnostic));
         Assert.Contains($"{expected} A row's key is a string, never null.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A union whose keyed case passes its own Key to the union's holds a row's key, so [AllowNull] on the union's Key
+    // parameter is a row's problem, OAHU037, as it is for the union's Key property, and not OAHU038. A compiled assembly
+    // keeps the attribute on the union's protected constructor.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_referenced_union_key_parameter_of_a_keyed_case_that_accepts_null_is_a_row_problem(Referenced how)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public abstract record Choice([System.Diagnostics.CodeAnalysis.AllowNull] string Key)
+            {
+                public sealed record One(string Key, int Count) : Choice(Key), AdamE.Oahu.IOahuKeyed;
+            }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Choice> Choice { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU037 Choice", Described(diagnostic));
+        Assert.Contains("Choice's Key parameter accepts null. A row's key is a string, never null.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A compiled assembly does not tell an auto-property an author declared for a positional parameter from the one the

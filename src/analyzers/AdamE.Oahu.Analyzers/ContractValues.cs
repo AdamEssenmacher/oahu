@@ -126,6 +126,12 @@ internal sealed class ContractValues
                 return IsContract(type);
             });
 
+    /// <summary>
+    /// Whether the compilation can have the exporters Oahu's generator wrote, as the analyzer's has: false in the
+    /// generator's own input, which never has them.
+    /// </summary>
+    internal bool ExportersWritten { get; private init; }
+
     internal INamedTypeSymbol? State { get; }
 
     internal INamedTypeSymbol? Editable { get; }
@@ -148,7 +154,12 @@ internal sealed class ContractValues
 
     internal INamedTypeSymbol? TimeSpan { get; }
 
-    internal static ContractValues? Create(Compilation compilation)
+    /// <summary>
+    /// The compilation's values, or null when it does not reference the core. A compilation the analyzer reads, or one
+    /// made from it, has the exporters Oahu's generator wrote. The generator's own input has none, and neither has the
+    /// analyzer's copy of that input: each says so, and nothing there that looks like an exporter is taken for one.
+    /// </summary>
+    internal static ContractValues? Create(Compilation compilation, bool exportersWritten = true)
     {
         var core = compilation.AssemblyName == "AdamE.Oahu" ? compilation.Assembly :
             compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == "AdamE.Oahu");
@@ -158,7 +169,7 @@ internal sealed class ContractValues
             return null;
         }
 
-        return new ContractValues(attribute, list, core, compilation);
+        return new ContractValues(attribute, list, core, compilation) { ExportersWritten = exportersWritten };
     }
 
     /// <summary>
@@ -289,8 +300,8 @@ internal sealed class ContractValues
             // whether a contract has one depends on the names read here, and this way the analyzer and the generator
             // read them alike. Where the project already declares the full name, there is none here: the analyzer's
             // compilation has the generated exporter, and the name binds to it as to a class here; and a type or
-            // namespace of the project's own is the compiler's error in the generated file, which a class here, of
-            // another kind than a struct, a record or a namespace, would turn into two symbols of one name.
+            // namespace of the project's own takes the exporter's name, OAHU053, so no exporter is written beside it,
+            // and the name binds to the project's own, as it does without a class here.
             var exporters = string.Concat(contracts.Where(contract => !Declared(contract)).Select(contract =>
                 ContractModelBuilder.Namespace(contract) is { Length: > 0 } space
                     ? $"namespace {space} {{ class {Exporter(contract)} {{ }} }}\n"
@@ -347,12 +358,9 @@ internal sealed class ContractValues
         private static string Exporter(INamedTypeSymbol contract) =>
             NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name));
 
-        // Whether the project declares a namespace, or a type the generated file would see, with the full name of the
-        // contract's exporter. A contract's namespace is its assembly's, and holds the project's own members alone. A
-        // generic type's name has its arity, and a file-local type is seen in its own file alone.
-        private static bool Declared(INamedTypeSymbol contract) =>
-            contract.ContainingNamespace.GetMembers(Exporter(contract))
-                .Any(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false });
+        // Whether the contract's assembly, in its source or a linked module, declares a namespace, or a type the
+        // generated file would see, with the full name of the contract's exporter, as OAHU053 reads it.
+        private static bool Declared(INamedTypeSymbol contract) => ContractModelBuilder.ExporterNameMembers(contract).Any();
 
         // The assembly's type of the given one's namespaces, containing types and metadata name, which one assembly
         // declares once at most. The metadata name carries the arity, and a file-local type's is its own, though its

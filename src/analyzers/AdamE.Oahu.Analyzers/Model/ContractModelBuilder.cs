@@ -21,7 +21,12 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// of the contract itself. Each use is found when it is asked for, so a problem costs the same however deep in the
 /// contract's types it is.
 /// </param>
-internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
+/// <param name="Also">
+/// Other places in the compilation that the problem is about, which a diagnostic shows beside its own: none for most
+/// problems.
+/// </param>
+internal sealed record ModelProblem(
+    string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses, ImmutableArray<Location> Also = default)
 {
     /// <summary>
     /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
@@ -139,6 +144,12 @@ internal sealed partial class ContractModelBuilder
     // is reported before that reason, as a field's is.
     private readonly List<ValueTypeModel> _decoded = [];
 
+    // The types refused as values, and the nullability attributes met on a required reference value, each with the
+    // value's type. A refused type is unknown as a whole, so an attribute on a value of one is not reported. A record's
+    // attributes are met before its fields' types are read, so they are reported once every value is read.
+    private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
+    private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message)> _nullabilityConflicts = [];
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
@@ -193,8 +204,11 @@ internal sealed partial class ContractModelBuilder
         var model = builder.Read(contract);
         if (builder._unfound.Count > 0)
         {
+            // A type that cannot be found leaves the contract's other problems unread, as they may depend on it. Its
+            // exporter's name taken depends on nothing it uses, and is kept.
             var (problems, names, writers) = builder.Unknown(values);
-            return (null, problems, ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
+            return (null, [.. builder._problems.Where(problem => problem.Rule == ContractRules.ExporterName), .. problems],
+                ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
         }
 
         var reachedFrom = builder.ReachedFrom();
@@ -223,8 +237,11 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
         var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
-        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
-            builder.CodecDefinitions() is not { } definitions)
+        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type)
+            return null;
+
+        builder.ReportNullabilityConflicts();
+        if (builder.CodecDefinitions() is not { } definitions)
             return null;
         return (type, definitions);
     }
@@ -393,6 +410,8 @@ internal sealed partial class ContractModelBuilder
             _ => Enumerable.Empty<(ISymbol, ITypeSymbol)>(),
         }));
 
+        ReportNullabilityConflicts();
+
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
         CheckAcrossTypes();
@@ -495,7 +514,116 @@ internal sealed partial class ContractModelBuilder
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
         }
+
+        if (ExporterNameProblem(contract, ExporterNameTakers(contract, _values.ExportersWritten, _cancellationToken)) is { } taken)
+            _problems.Add(taken);
     }
+
+    /// <summary>
+    /// The problem that what is given takes the contract's exporter's name, as <see cref="ExporterNameTakers"/> finds
+    /// them, or null when nothing does. It names the first, and shows each that is declared in source.
+    /// </summary>
+    internal static ModelProblem? ExporterNameProblem(INamedTypeSymbol contract, ImmutableArray<(ISymbol Taker, Location At)> takers)
+    {
+        if (takers.IsEmpty)
+            return null;
+
+        var (taker, at) = takers[0];
+        var exporter = Exporter(contract);
+        var where = at.IsInSource ? $"at {NoExporter.Place(at)}" : $"in its module {ModuleOf(taker, at)}";
+        return new ModelProblem(ContractRules.ExporterName, contract,
+            $"Contract {contract.ToDisplayString()}'s exporter is {exporter}, and the project declares the " +
+            $"{NoExporter.Kind(taker)} {exporter} as well, {where}. The app constructs the exporter " +
+            $"by that name, so the generator does not choose another: rename the {NoExporter.Kind(taker)} or the interface.",
+            [], [.. takers.Select(each => each.At).Where(location => location.IsInSource)]);
+    }
+
+    /// <summary>
+    /// The exporter's full name: the contract's namespace, then its native name and <c>Exporter</c>, as
+    /// <c>App.ScreenExporter</c>.
+    /// </summary>
+    internal static string Exporter(INamedTypeSymbol contract) =>
+        Namespace(contract) is { Length: > 0 } space
+            ? $"{space}.{NoExporter.Exporter(NativeName(contract.Name))}"
+            : NoExporter.Exporter(NativeName(contract.Name));
+
+    /// <summary>
+    /// What takes the contract's exporter's full name in the contract's assembly, each with a place it is declared, in
+    /// the order of those places, those in source first, then those of a module linked into the assembly, by the
+    /// module's name: a namespace of that name, or a type of it that the exporter's file sees, one with no
+    /// type parameters that is not file-local. Where the compilation can have the exporters the generator wrote, as the
+    /// analyzer's has, the exporter as the generator writes it is not one of them. The generator's own input has no
+    /// exporter, so there a class that looks like one, as a generated file copied into source, takes the name. The
+    /// exporter is a class that is not partial, so any of these is the compiler's error, CS0101 or CS0260, beside it, whatever
+    /// another generator adds, and the generator writes no exporter there. A type or namespace of a referenced assembly
+    /// is not the assembly's: the exporter hides it, which is no error. The generator does not
+    /// see a declaration that another generator writes in its ordinary output. The analyzer does, beside the exporter
+    /// the generator wrote: the compiler makes one class of the two, with two declarations, and the place given is the
+    /// one that is not in the exporter's file.
+    /// </summary>
+    internal static ImmutableArray<(ISymbol Taker, Location At)> ExporterNameTakers(
+        INamedTypeSymbol contract, bool exportersWritten, CancellationToken cancellationToken)
+    {
+        var own = OwnFile(contract);
+        var takers = new List<(ISymbol Taker, Location At)>();
+        foreach (var member in ExporterNameMembers(contract))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (exportersWritten && member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
+                continue;
+
+            // A member of the assembly's namespace is declared in its source or in a linked module, whose place is in
+            // metadata. Of a namespace in both, the place in source is given.
+            var places = member.Locations;
+            takers.Add((member, places.FirstOrDefault(location => location.SourceTree is { } tree && !IsOwnFile(tree, own)) ?? places[0]));
+        }
+
+        return
+        [
+            .. takers.OrderBy(taker => taker.At.IsInSource ? 0 : 1)
+                .ThenBy(taker => taker.At.SourceTree?.FilePath ?? ModuleOf(taker.Taker, taker.At), StringComparer.Ordinal)
+                .ThenBy(taker => taker.At.SourceSpan.Start),
+        ];
+    }
+
+    /// <summary>
+    /// What the contract's assembly declares with the full name of the contract's exporter, which the exporter's file
+    /// would see beside it: a namespace of that name, or a type of it with no type parameters that is not file-local,
+    /// the exporter itself among them where it is written. A generic type's name has its arity, and a file-local type
+    /// is seen in its own file alone. The contract's namespace is read as its assembly has it, across the assembly's
+    /// modules: the source module's alone does not have what a linked module declares. A type or namespace of a
+    /// referenced assembly is not the assembly's.
+    /// </summary>
+    internal static IEnumerable<ISymbol> ExporterNameMembers(INamedTypeSymbol contract)
+    {
+        var spaces = new Stack<string>();
+        for (var space = contract.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
+            spaces.Push(space.Name);
+        INamespaceSymbol? assembly = contract.ContainingAssembly.GlobalNamespace;
+        while (assembly is not null && spaces.Count > 0)
+        {
+            var part = spaces.Pop();
+            assembly = assembly.GetNamespaceMembers().FirstOrDefault(each => each.Name == part);
+        }
+
+        return assembly?.GetMembers(NoExporter.Exporter(NativeName(contract.Name)))
+            .Where(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ?? [];
+    }
+
+    /// <summary>
+    /// The end of the path of the file Oahu's generator writes the contract's exporter in: its generator's name and the
+    /// file's name, as the compiler names a generated file.
+    /// </summary>
+    internal static string OwnFile(INamedTypeSymbol contract) =>
+        "/" + typeof(ExporterGenerator).FullName + "/" + NoExporter.Exporter(NativeName(contract.Name)) + ".g.cs";
+
+    /// <summary>Whether the file's path ends as the one Oahu's generator writes the exporter in.</summary>
+    internal static bool IsOwnFile(SyntaxTree tree, string own) =>
+        tree.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal);
+
+    // The name of the module that declares what has no place in source: its place's module, which a namespace in
+    // more than one module has as well.
+    private static string ModuleOf(ISymbol symbol, Location at) => at.MetadataModule?.Name ?? symbol.ContainingModule?.Name ?? "";
 
     // Whether the type and every type it is nested in are public or internal, and not file-local.
     private static bool IsAccessible(INamedTypeSymbol type)
@@ -698,6 +826,26 @@ internal sealed partial class ContractModelBuilder
         HasMaybeNull(property.GetAttributes()) ||
         (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
 
+    private static bool AcceptsNull(IPropertySymbol property) =>
+        HasAllowNull(property.GetAttributes()) ||
+        (property.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes()));
+
+    private static bool RequiredReference(ITypeSymbol type) =>
+        type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.NotAnnotated;
+
+    // Called once every value is read, by whatever then asks whether there is a problem.
+    private void ReportNullabilityConflicts()
+    {
+        foreach (var (type, symbol, message) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
+            Problem(ContractRules.NullableReferenceTypes, symbol, message);
+        _nullabilityConflicts.Clear();
+    }
+
+    // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
+    private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>
+        _nullabilityConflicts.Add((type, symbol,
+            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute."));
+
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
 
@@ -742,34 +890,31 @@ internal sealed partial class ContractModelBuilder
         // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is always
         // the compilation's own. No rule of names reads a token's name, which native code never sees, so this is what
         // withholds the model from a method whose one token keeps every other rule. Beside a second token it is left to
-        // the compiler all the same, and OAHU014 is reported once, on the method.
+        // the compiler all the same, and the count of tokens is reported on the method.
         foreach (var unnamed in tokens.Where(token => token.Name.Length == 0))
             LeaveToCompiler(unnamed);
 
-        string? tokenProblem = null;
-        ISymbol tokenProblemOn = method;
+        // Each cause is reported, in one build: none of them reads another. Several tokens are a problem of the method.
+        // A void method that takes a token is one problem, on its token, or on the method when it takes several. A token
+        // that a value follows, or that has a default value, is a problem of that token, each once. A token that only
+        // another token follows is not before a value: that it is not last is the count's problem, and reported as that.
         if (tokens.Length > 1)
+            TokenProblem(method, "takes more than one token");
+
+        foreach (var token in tokens)
         {
-            tokenProblem = "takes more than one token";
-        }
-        else if (tokens.Length == 1)
-        {
-            var token = tokens[0];
-            tokenProblemOn = token;
-            if (!SymbolEqualityComparer.Default.Equals(token, parameters[parameters.Length - 1]))
-                tokenProblem = "takes its token before its value";
-            else if (method.ReturnsVoid)
-                tokenProblem = "returns void and takes a token: its work is over when it returns, so there is nothing to cancel";
-            else if (token.HasExplicitDefaultValue || token.IsOptional)
-                tokenProblem = "gives its token a default value";
+            if (parameters.Skip(token.Ordinal + 1).Any(parameter => !Is(parameter.Type, _values.CancellationToken)))
+                TokenProblem(token, "takes its token before its value");
         }
 
-        if (tokenProblem is not null)
+        if (method.ReturnsVoid && tokens.Length > 0)
+            TokenProblem(tokens.Length == 1 ? tokens[0] : method,
+                "returns void and takes a token: its work is over when it returns, so there is nothing to cancel");
+
+        foreach (var token in tokens)
         {
-            Problem(ContractRules.Token, tokenProblemOn,
-                $"Method {method.Name} {tokenProblem}. A Task method may take one CancellationToken, as its last parameter, " +
-                "with no default value.");
-            kept = false;
+            if (token.HasExplicitDefaultValue || token.IsOptional)
+                TokenProblem(token, "gives its token a default value");
         }
 
         if (method.IsVararg)
@@ -796,6 +941,12 @@ internal sealed partial class ContractModelBuilder
         {
             if (!IsTypeParameter(parameter.Type))
                 CheckName(parameter, "Parameter");
+
+            // A parameter refused for its modifier is unknown to the checks that read it: its nullability is not read.
+            // Nor is that of one whose type is refused, which is known once the type is read, below.
+            if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
+                RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
+                ConflictingNullability(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "accepts");
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
@@ -826,6 +977,14 @@ internal sealed partial class ContractModelBuilder
         {
             members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
                 tokens.Length == 1));
+        }
+
+        void TokenProblem(ISymbol on, string problem)
+        {
+            Problem(ContractRules.Token, on,
+                $"Method {method.Name} {problem}. A Task method may take one CancellationToken, as its last parameter, " +
+                "with no default value.");
+            kept = false;
         }
     }
 
@@ -903,7 +1062,9 @@ internal sealed partial class ContractModelBuilder
 
         Meet(type, where);
         var value = ReadValue(type, where, unitAllowed, 0, out var named);
-        if (value is not null && named is not null)
+        if (value is null)
+            _refusedValues.Add(type);
+        else if (named is not null)
             _bindings.Add(value, new BoundValue(named, where, _unfound.Count));
         return value;
     }

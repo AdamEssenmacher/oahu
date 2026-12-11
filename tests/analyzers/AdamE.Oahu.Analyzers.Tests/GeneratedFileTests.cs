@@ -9,7 +9,8 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// <summary>
 /// What a generated file promises: it compiles with nothing reported in it whenever the project's own code compiles
 /// and keeps the contract rules, whatever the app names its types, namespaces and aliases, and whatever attributes it
-/// puts on the things the file names. The three things outside the promise are pinned at the end.
+/// puts on the things the file names. The two things outside the promise are pinned at the end. A type or a namespace
+/// that takes the exporter's name is the contract's problem, OAHU053, and no file is written, as ExporterNameTests shows.
 /// </summary>
 /// <remarks>
 /// The file keeps the promise two ways. It turns its warnings off, so a warning about something of the app's is not
@@ -322,30 +323,5 @@ public sealed class GeneratedFileTests
 
         Assert.Single(run.Files);
         Assert.Equal(expected.Split(' '), ids);
-    }
-
-    // The app constructs the exporter by its name, so the generator cannot choose another when the name is taken. A
-    // value named through the name is named as the project's code names it, whatever kind of type or namespace has it,
-    // and the file is the compiler's error, not a contract with no exporter.
-    [Theory]
-    [InlineData("namespace A { public sealed record ScreenExporter(int X); }", "void Go();")]
-    [InlineData("namespace A.ScreenExporter { public sealed class Inner { } }", "void Go();")]
-    [InlineData("namespace A { public readonly record struct ScreenExporter(int X); }", "IOahuState<ScreenExporter> At { get; }")]
-    [InlineData("namespace A { public sealed record ScreenExporter(int X); }", "IOahuState<ScreenExporter> At { get; }")]
-    [InlineData("namespace A { public struct ScreenExporter { public sealed record Point(int X); } }", "IOahuState<ScreenExporter.Point> At { get; }")]
-    [InlineData("namespace A.ScreenExporter { public sealed record Point(int X); }", "IOahuState<ScreenExporter.Point> At { get; }")]
-    public void A_type_or_a_namespace_with_the_exporters_name_is_the_compilers_error(string taken, string member)
-    {
-        var compilation = GeneratorCompilations.Create(
-            ExporterGeneratorTests.Usings + $"namespace A {{ [OahuContract] public interface IScreen {{ {member} }} }}", taken);
-        var built = ContractModelBuilder.BuildWithTypes(
-            compilation.GetTypeByMetadataName("A.IScreen")!, ContractValues.Create(compilation)!, recordCaseCandidates: true, TestContext.Current.CancellationToken);
-        Assert.Empty(built.Problems);
-        var run = Generated.Run(compilation);
-
-        var ids = run.InGenerated().Select(diagnostic => diagnostic.Id).Distinct().ToArray();
-
-        Assert.Single(run.Files);
-        Assert.Equal(["CS0101"], ids);
     }
 }

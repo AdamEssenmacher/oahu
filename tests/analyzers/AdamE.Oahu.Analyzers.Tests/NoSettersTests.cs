@@ -114,7 +114,8 @@ public sealed class NoSettersTests
             }
             """, cancellationToken: token);
 
-        Assert.Equal("", await Described(Compile("Source", contract, propertyTarget)));
+        var conflicts = attribute is "AllowNull" or "MaybeNull";
+        Assert.Equal(conflicts ? "OAHU038 Name" : "", await Described(Compile("Source", contract, propertyTarget)));
         Assert.Equal("OAHU002 Name, OAHU025 Name", await Described(Compile("Source", contract, accessorTarget)));
 
         // Both declarations emit the annotation on the same accessor parameter or return value.
@@ -122,8 +123,8 @@ public sealed class NoSettersTests
         foreach (var value in new[] { propertyTarget, accessorTarget })
         {
             var library = Compile("Library", value);
-            Assert.Equal("", await Described(consumer.AddReferences(EmitAssembly(library))));
-            Assert.Equal("", await Described(consumer.AddReferences(EmitAssembly(library, referenceOnly: false))));
+            Assert.Equal(conflicts ? "OAHU038 Current" : "", await Described(consumer.AddReferences(EmitAssembly(library))));
+            Assert.Equal(conflicts ? "OAHU038 Current" : "", await Described(consumer.AddReferences(EmitAssembly(library, referenceOnly: false))));
         }
     }
 

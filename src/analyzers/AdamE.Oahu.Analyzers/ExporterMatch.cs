@@ -22,13 +22,7 @@ internal static class ExporterMatch
     /// name is another, which can be file-local, in a file of its own, beside the exporter.
     /// </remarks>
     internal static INamedTypeSymbol? Find(INamedTypeSymbol contract, string nativeName) =>
-        contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(nativeName), 0).FirstOrDefault(IsExporter);
-
-    /// <summary>Whether the type is an exporter Oahu's generator wrote.</summary>
-    internal static bool IsExporter(INamedTypeSymbol type) =>
-        !type.IsFileLocal &&
-        type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-        type.GetAttributes().Any(GeneratedByOahu);
+        contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(nativeName), 0).FirstOrDefault(ExporterEmitter.IsExporter);
 
     /// <summary>
     /// Where a type of the build has one of Oahu's exporters, the type the generator's inputs bound at the same place,
@@ -43,7 +37,7 @@ internal static class ExporterMatch
     {
         if (built is not INamedTypeSymbol named || former is not INamedTypeSymbol before)
             return null;
-        if (IsExporter(named))
+        if (ExporterEmitter.IsExporter(named))
         {
             // The inputs never have the exporter, so the type they bound is another unless it is a type of the same
             // assembly and full name: a referenced type of the exporter's full name is another type.
@@ -96,7 +90,7 @@ internal static class ExporterMatch
     internal static (string Exporter, string Built)? FirstDifference(
         INamedTypeSymbol exporter, ContractModel model, CancellationToken cancellationToken)
     {
-        if (exporter.GetAttributes().FirstOrDefault(GeneratedByOahu)?.ApplicationSyntaxReference?.SyntaxTree is not { } tree)
+        if (exporter.GetAttributes().FirstOrDefault(ExporterEmitter.GeneratedByOahu)?.ApplicationSyntaxReference?.SyntaxTree is not { } tree)
             return null;
 
         var written = tree.GetText(cancellationToken).ToString();
@@ -136,19 +130,5 @@ internal static class ExporterMatch
             line < lines.Length ? shown(lines[line]) : "(end of file)";
 
         static string Escaped(string line) => line.Replace("\r", "\\r").Replace("\t", "\\t");
-    }
-
-    // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
-    // that argument through Values and throws if asked for its scalar Value.
-    private static bool GeneratedByOahu(AttributeData attribute)
-    {
-        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
-            return false;
-
-        var arguments = attribute.ConstructorArguments;
-        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
-            arguments = arguments[0].Values;
-
-        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
     }
 }

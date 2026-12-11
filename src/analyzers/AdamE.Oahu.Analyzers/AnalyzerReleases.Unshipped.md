@@ -39,7 +39,7 @@ OAHU034 | Contracts | Error | A union a contract uses has no case that can be bu
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, has a Key that accepts or may return null, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
-OAHU038 | Contracts | Error | A reference type of a contract or of a value it uses has no nullable annotation.
+OAHU038 | Contracts | Error | A contract reference value lacks a nullable annotation or has a flow attribute that permits null on a required value.
 OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
 OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.
@@ -54,5 +54,6 @@ OAHU049 | Contracts | Error | A union case resolved after generation is missing 
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
 OAHU052 | Contracts | Warning | An unseen global alias makes a field writer use a user-defined conversion between wire-equivalent types.
+OAHU053 | Contracts | Error | A type or a namespace other than the generated exporter has a contract's exporter's full name.
 OAHU100 | Hosting | Warning | Exporter lookup inferred an unregistered class instead of a contract interface.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
