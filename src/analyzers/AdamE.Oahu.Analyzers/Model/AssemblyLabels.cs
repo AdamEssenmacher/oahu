@@ -15,20 +15,26 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// name, or by its whole identity, with its version, culture and key, where another of them is of an assembly of that
 /// name too, as two versions of one signed assembly are. Where two of those identities are one, as the project's own
 /// assembly and a reference of the same identity have, the project's is named as this project's assembly and the
-/// other as the referenced assembly. Only the types the message names count. Types of one assembly that read alike,
+/// other as the referenced assembly. Only the symbols given count. Types of one assembly that read alike,
 /// as file-local types of one full name in two files do, are named as they are: their assembly would read alike too.
 /// </summary>
 internal sealed class AssemblyLabels
 {
-    private readonly Dictionary<INamedTypeSymbol, string> _labels = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ISymbol, string> _labels = new(SymbolEqualityComparer.Default);
 
     /// <summary>
     /// The labels of the types a message names, each named by the text <paramref name="named"/> gives, in the
     /// compilation whose own assembly is <paramref name="own"/>.
     /// </summary>
     internal AssemblyLabels(IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, string> named, IAssemblySymbol own)
+        : this((IEnumerable<ISymbol>)types, symbol => named((INamedTypeSymbol)symbol), own)
     {
-        var distinct = types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+    }
+
+    // The labels of any symbols, such as a field a problem is of, each named by the text named gives.
+    private AssemblyLabels(IEnumerable<ISymbol> types, Func<ISymbol, string> named, IAssemblySymbol own)
+    {
+        var distinct = types.Distinct<ISymbol>(SymbolEqualityComparer.Default);
         foreach (var alike in distinct.GroupBy(named, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
         {
             if (alike.Select(type => type.ContainingAssembly).Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default).Count() < 2)
@@ -52,30 +58,23 @@ internal sealed class AssemblyLabels
     }
 
     /// <summary>
-    /// The names a message shows for the contracts and types it names, in the order given: each by its full display
-    /// name, and each of two or more that have one display name followed by its assembly, as this class says. Every
-    /// contract and type the message shows is given, the contract whose problem it is included, so that no two of them
-    /// read alike for want of one left out.
+    /// The labels of any symbols a message names, such as the fields problems are of, each named by the text
+    /// <paramref name="named"/> gives, as for types.
     /// </summary>
-    /// <param name="own">The compilation's own assembly.</param>
-    /// <param name="symbols">Every contract and type the message shows.</param>
-    internal static ShownName[] Show(IAssemblySymbol own, params INamedTypeSymbol[] symbols)
-    {
-        var labels = new AssemblyLabels(symbols, symbol => symbol.ToDisplayString(), own);
-        return [.. symbols.Select(symbol => new ShownName(labels.Named(symbol.ToDisplayString(), symbol), labels.Has(symbol)))];
-    }
+    internal static AssemblyLabels OfSymbols(IEnumerable<ISymbol> symbols, Func<ISymbol, string> named, IAssemblySymbol own) =>
+        new(symbols, named, own);
 
     /// <summary>Whether the message names any type with its assembly.</summary>
     internal bool Any => _labels.Count > 0;
 
     /// <summary>Whether the message names the type with its assembly.</summary>
-    internal bool Has(INamedTypeSymbol type) => _labels.ContainsKey(type);
+    internal bool Has(ISymbol type) => _labels.ContainsKey(type);
 
     /// <summary>
     /// The text that names the type, or something of it such as a field, followed by the type's assembly where the
     /// message names the type with it.
     /// </summary>
-    internal string Named(string text, INamedTypeSymbol type) =>
+    internal string Named(string text, ISymbol type) =>
         _labels.TryGetValue(type, out var assembly) ? In(text, assembly) : text;
 
     /// <summary>A text that names something, followed by the label of its assembly, as in <c>R.Next, in Library</c>.</summary>
@@ -142,4 +141,31 @@ internal readonly record struct ShownName(string Name, bool WithAssembly)
     /// assembly, so that the assembly is set off by commas, as in <c>Lib.R, in Contracts, and Lib.R, in Other</c>.
     /// </summary>
     internal string Closed => WithAssembly ? $"{Name}," : Name;
+}
+
+/// <summary>
+/// The messages of one rule's diagnostics that name contracts and types, written together, so that a contract or type
+/// is named alike in every one of them: in full, and followed by its assembly where another of the same display name is
+/// shown by any of them, as <see cref="AssemblyLabels"/> says. A message is added with every contract and type it shows,
+/// the contract whose problem it is included, and written once all are added.
+/// </summary>
+/// <typeparam name="T">What each message is for, such as the symbol its problem is on.</typeparam>
+internal sealed class ShownMessages<T>
+{
+    private readonly List<(T For, INamedTypeSymbol[] Shown, Func<ShownName[], string> Write)> _messages = [];
+
+    /// <summary>Adds a message, written from the names of <paramref name="shown"/>, in that order.</summary>
+    internal void Add(T @for, INamedTypeSymbol[] shown, Func<ShownName[], string> write) => _messages.Add((@for, shown, write));
+
+    /// <summary>Each message added, in order, with the names of every contract and type the messages show.</summary>
+    /// <param name="own">The compilation's own assembly.</param>
+    internal IEnumerable<(T For, string Message)> Written(IAssemblySymbol own)
+    {
+        var labels = new AssemblyLabels(_messages.SelectMany(message => message.Shown), symbol => symbol.ToDisplayString(), own);
+        foreach (var (@for, shown, write) in _messages)
+        {
+            yield return (@for, write([.. shown.Select(symbol =>
+                new ShownName(labels.Named(symbol.ToDisplayString(), symbol), labels.Has(symbol)))]));
+        }
+    }
 }
