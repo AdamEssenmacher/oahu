@@ -16,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.autoSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -457,7 +459,8 @@ class MountSavedStateTest {
         mountUnder(parent, ui.runOnIdle { OahuMounts.register(screen) }, "detail")
         ui.onNodeWithText("plain").assertExists()
         ui.runOnIdle {
-            parent.performSave()
+            // A state holder with nothing to save saves no map at all.
+            assertTrue(parent.performSave().values.flatten().none { it is Map<*, *> })
             screen.close()
         }
     }
@@ -538,4 +541,68 @@ class MountSavedStateTest {
     fun anEditSurvivesRecreationBehindTwoReplacementsThatDoNotConsumeIt() {
         checkEditSurvivesReplacementsThatDoNotConsumeIt(loadingScreens = 2)
     }
+
+    // Two values under one saveable key: the loop's iterations share a composite key hash. With
+    // saveNothing, the screen consumes one value and its provider saves nothing.
+    private fun pair(label: String, saveNothing: Boolean = false) = OahuComposeScreen(ui.activity, {}) {
+        repeat(if (saveNothing) 1 else 2) { index ->
+            val value = rememberSaveable(saver = if (saveNothing) SavesNothing else autoSaver()) { "$label $index" }
+            BasicText(value)
+        }
+    }
+
+    @Test
+    fun aValueLeftUnderAKeyWhoseProviderSavesNothingSurvivesRecreation() {
+        val first = pair("first")
+        val nothing = pair("nothing", saveNothing = true)
+        var id by mutableLongStateOf(ui.runOnIdle { OahuMounts.register(first) })
+        // Compose the mount at the same position after recreation.
+        fun showCurrent() {
+            val root = ComposeView(ui.activity)
+            root.id = android.R.id.text1
+            root.setContent { OahuMount(id, "detail-1") }
+            ui.activity.setContentView(root)
+        }
+        ui.runOnIdle { showCurrent() }
+        ui.onNodeWithText("first 1").assertExists()
+        ui.runOnIdle { id = OahuMounts.register(nothing) }
+        ui.onNodeWithText("first 0").assertExists()
+
+        ui.activityRule.scenario.recreate()
+        val third = ui.runOnIdle {
+            first.close()
+            nothing.close()
+            pair("third").also {
+                id = OahuMounts.register(it)
+                showCurrent()
+            }
+        }
+        ui.onNodeWithText("first 1").assertExists()
+        ui.onNodeWithText("third 1").assertExists()
+        ui.runOnIdle { third.close() }
+    }
+
+    @Test
+    fun aMountedScreenCanUnregisterASaveableEntryTwice() {
+        var registry: SaveableStateRegistry? = null
+        val screen = OahuComposeScreen(ui.activity, {}) {
+            registry = LocalSaveableStateRegistry.current
+            BasicText("screen")
+        }
+        mountUnder(SaveableStateRegistry(null) { true }, ui.runOnIdle { OahuMounts.register(screen) }, "detail")
+        ui.onNodeWithText("screen").assertExists()
+        ui.runOnIdle {
+            val mounted = checkNotNull(registry)
+            val first = mounted.registerProvider("draft") { "first" }
+            val second = mounted.registerProvider("draft") { "second" }
+            first.unregister()
+            first.unregister()
+            assertEquals(mapOf("draft" to listOf("second")), mounted.performSave().filterKeys { it == "draft" })
+            second.unregister()
+            assertTrue("draft" !in mounted.performSave())
+            screen.close()
+        }
+    }
 }
+
+private val SavesNothing = Saver<String, String>(save = { null }, restore = { it })
