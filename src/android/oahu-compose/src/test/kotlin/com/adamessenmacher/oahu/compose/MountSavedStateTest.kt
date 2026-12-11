@@ -107,7 +107,11 @@ class MountSavedStateTest {
         ui.runOnIdle { replacement.close() }
     }
 
-    private fun checkMountUnder(canBeSaved: (Any) -> Boolean, destinationKey: Any?) {
+    private fun checkMountUnder(
+        canBeSaved: (Any) -> Boolean,
+        destinationKey: Any?,
+        expectSavedContent: Boolean,
+    ) {
         val screen = counter("screen")
         val id = ui.runOnIdle { OahuMounts.register(screen) }
         val registry = SaveableStateRegistry(null, canBeSaved)
@@ -119,32 +123,48 @@ class MountSavedStateTest {
         ui.onNodeWithText("screen 0").performClick()
         ui.onNodeWithText("screen 1").assertExists()
         ui.runOnIdle {
-            // Saving must not meet a value the parent refuses.
-            registry.performSave()
-            screen.close()
+            val savedValues = registry.performSave().values.flatten()
+            assertEquals(expectSavedContent, savedValues.any { it is Map<*, *> })
         }
+        ui.onNodeWithText("screen 1").assertExists()
+        ui.runOnIdle { screen.close() }
     }
 
     @Test
     fun defaultKeyRendersUnderAParentThatRefusesUuids() {
-        checkMountUnder({ it !is UUID }, destinationKey = null)
+        checkMountUnder({ it !is UUID }, destinationKey = null, expectSavedContent = true)
     }
 
     @Test
     fun unsupportedDestinationKeyRendersUnderAParentThatRefusesUuids() {
         data class Entry(val id: Int)
-        checkMountUnder({ it !is UUID && it !is Entry }, destinationKey = Entry(1))
+        checkMountUnder({ it !is UUID && it !is Entry }, destinationKey = Entry(1), expectSavedContent = true)
     }
 
     @Test
     fun defaultKeyRendersUnderAParentThatSavesNothing() {
-        checkMountUnder({ false }, destinationKey = null)
+        checkMountUnder({ false }, destinationKey = null, expectSavedContent = false)
     }
 
     @Test
     fun unsupportedDestinationKeyRendersUnderAParentThatSavesNothing() {
         data class Entry(val id: Int)
-        checkMountUnder({ false }, destinationKey = Entry(1))
+        checkMountUnder({ false }, destinationKey = Entry(1), expectSavedContent = false)
+    }
+
+    @Test
+    fun defaultMountRendersUnderAParentThatOnlySavesStrings() {
+        checkMountUnder({ it is String }, destinationKey = null, expectSavedContent = false)
+    }
+
+    @Test
+    fun explicitStringMountRendersUnderAParentThatOnlySavesStrings() {
+        checkMountUnder({ it is String }, destinationKey = "detail", expectSavedContent = false)
+    }
+
+    @Test
+    fun mountKeepsEditsWhenTheParentRefusesThePopulatedStateMap() {
+        checkMountUnder({ it !is Map<*, *> || it.isEmpty() }, destinationKey = "detail", expectSavedContent = false)
     }
 
     @Test
