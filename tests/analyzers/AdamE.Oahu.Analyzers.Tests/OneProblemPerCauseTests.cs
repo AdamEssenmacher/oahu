@@ -908,9 +908,10 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A union that rests on more than one such union, or on its own nested type and another union's, names each: the
-    // names found for what it holds are joined, not taken from one of them.
+    // names found for what it holds are joined, not taken from one of them, in the order of their unions' full names,
+    // whatever order its fields hold them in.
     [Theory]
-    [InlineData("public abstract record A { public sealed record Loop(A Inner) : A; public sealed record Both(B Held, C Other) : A; }\n" +
+    [InlineData("public abstract record A { public sealed record Loop(A Inner) : A; public sealed record Both(C Other, B Held) : A; }\n" +
         "public abstract record B { public sealed record Again(B Inner) : B; public sealed record End(int N) : Shap; }\n" +
         "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", 3,
         "B.End, which derives from Shap, and C.End, which derives from Shap, are not read as cases: their bases are compiler errors here.")]
@@ -929,6 +930,21 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Contains($" The contract has {problems} problems.", text, StringComparison.Ordinal);
         Assert.Matches("OAHU034 on record App\\.A at [^:]*: Union A has no case that can be built: [^:]*?\\. No value of it could ever be sent\\. " +
             "Add a case that ends it, or make a field on the way nullable or a list\\. " + System.Text.RegularExpressions.Regex.Escape(named), text);
+    }
+
+    // A record that holds itself is reported on its own, and the rest is judged as if it were fixed, here too: a union
+    // whose one ending case holds such a record and a union with a nested type whose base cannot be found is left to
+    // the compiler's error, beside the record's own problem.
+    [Fact]
+    public async Task A_union_that_fixing_a_base_and_a_record_s_cycle_would_build_is_the_compiler_s_error()
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(A value); }\n" +
+            "public abstract record A { public sealed record Loop(A Inner) : A; public sealed record Both(B Held, R Rec) : A; }\n" +
+            "public abstract record B { public sealed record Again(B Inner) : B; public sealed record End(int N) : Shap; }\n" +
+            "public sealed record R(int N, R Next);");
+
+        Assert.Equal(["CS0246"], Errors(compilation));
+        Assert.Equal(["OAHU035 R"], await Diagnostics(compilation));
     }
 
     // A union that cannot be built rests only on the unions it reaches through what cannot be built, and only on their
