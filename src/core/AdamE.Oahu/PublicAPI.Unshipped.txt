@@ -283,4 +283,6 @@ static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumNa
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
 abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.get -> string!
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.init -> void
 static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
