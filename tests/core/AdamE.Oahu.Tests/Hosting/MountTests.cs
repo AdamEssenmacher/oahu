@@ -405,6 +405,41 @@ public sealed class MountTests
             || failure is AggregateException aggregate && aggregate.InnerExceptions.Contains(fault));
     }
 
+    // Removal is called once. An entry the throwing callback left in the registry still resolves after the request
+    // and after the close, as Oahu does not call the callback again.
+    [Fact]
+    public void An_entry_a_throwing_removal_leaves_in_place_still_resolves_and_is_not_removed_again()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registry = new Registry();
+        var removal = new FormatException();
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        var mount = screen.RegisterMount(handle =>
+        {
+            registry.Add(5, handle);
+            return 5;
+        }, id =>
+        {
+            log.Add($"unregister {id}");
+            throw removal;
+        });
+        exporter.Action = mount.Dispose;
+
+        exporter.Run(0, []);
+        log.Add(registry.Lookup(5));
+        host.Dispatcher.RunPosted();
+        log.Add(registry.Lookup(5));
+        mount.Dispose();
+
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(["unregister 5", "lookup 5 found", "native", "owned", "lookup 5 found"], log);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(removal, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // Outside any native call the close runs in the request, as it always has: the removal sees the screen Closed,
     // and its failure reaches the sink before Dispose returns.
     [Theory]

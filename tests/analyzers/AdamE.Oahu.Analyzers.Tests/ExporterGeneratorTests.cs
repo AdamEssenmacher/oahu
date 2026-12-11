@@ -243,7 +243,8 @@ public sealed class ExporterGeneratorTests
 
     // Records and cases whose readers keep their fields aside: those of a type that cannot contain itself, and those
     // of one that can, directly, through another record, a nullable field, a list, its own case or another union's,
-    // as a record struct, as a keyed list's row, and with more than eight fields.
+    // as a record struct, as a keyed list's row, and with more than eight fields. A case of a union that contains
+    // itself through another case cannot reach the union itself.
     internal const string KeptFields = """
         #nullable enable
         namespace App.Screens
@@ -297,6 +298,7 @@ public sealed class ExporterGeneratorTests
             {
                 public sealed record Group(Point At, global::AdamE.Oahu.OahuList<Shape> Items) : Shape;
                 public sealed record Empty : Shape;
+                public sealed record Dot(Point At) : Shape;
             }
 
             public sealed record Holder(Point At, Tree Tree);
@@ -369,6 +371,7 @@ public sealed class ExporterGeneratorTests
             ("Fields_Outer", true),
             ("Fields_MaybeA", true),
             ("CaseFields_Shape_0", true),
+            ("CaseFields_Shape_2", false),
             ("Fields_Holder", true),
             ("Fields_Branch", true),
             ("Fields_WideNine", true),
@@ -391,6 +394,180 @@ public sealed class ExporterGeneratorTests
                 onTheHeap != method.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining),
                 $"{name} {(onTheHeap ? "is" : "is not")} kept out of its caller's frame.");
         }
+    }
+
+    // The call that builds a referenced record with another constructor is bound in a reader of its own, which
+    // declares only the record's direct field codecs. Where it keeps the record's fields is decided from the whole
+    // contract, as in the exporter, including types nested deeper than its fields.
+    [Fact]
+    public void A_referenced_record_whose_call_is_bound_on_its_own_keeps_its_exporter()
+    {
+        const string shared = """
+            #nullable enable
+            namespace Shared
+            {
+                public readonly record struct Spot(int X, int Y);
+
+                public sealed record Entry(Spot At, Bundle In)
+                {
+                    public Entry(int x) : this(new Spot(x, x), new Bundle(default)) { }
+                }
+
+                public sealed record Bundle(global::AdamE.Oahu.OahuList<Item> Items);
+
+                public sealed record Item(int X);
+            }
+            """;
+        const string contract = """
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IEntries
+                {
+                    void Take(global::Shared.Entry entry);
+                }
+            }
+            """;
+        using var image = new MemoryStream();
+        Assert.True(GeneratorCompilations.Compile(shared).WithAssemblyName("Shared")
+            .Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+
+        var run = Generated.Run(
+            GeneratorCompilations.Create(contract).AddReferences(MetadataReference.CreateFromImage(image.ToArray())));
+
+        Assert.Equal(["EntriesExporter.g.cs"], run.Files.Select(file => file.HintName));
+        run.AssertCompilesClean();
+    }
+
+    // The components of the contract's graph are found only for a reader that keeps fields aside, and once for all of
+    // them: an exporter that only sends its records reads none, and one that takes them finds the components once.
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void The_types_that_reach_themselves_are_found_once_and_only_for_a_reader(bool takes, int finds)
+    {
+        var source = $$"""
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IChain
+                {
+                    global::AdamE.Oahu.IOahuState<First> Head { get; }
+                    {{(takes ? "void Take(First first);" : "")}}
+                }
+
+                public readonly record struct Spot(int X, int Y);
+
+                public sealed record First(Spot At, Second? Next);
+
+                public sealed record Second(Spot At, First? Back);
+            }
+            """;
+        var compilation = GeneratorCompilations.Compile(source);
+        var contract = compilation.GetTypeByMetadataName("App.Screens.IChain")!;
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+
+        var found = 0;
+        var text = ExporterEmitter.Emit(model!, types =>
+        {
+            found++;
+            return CodecUsage.Components(types);
+        });
+
+        Assert.Equal(finds, found);
+        Assert.Equal(takes, text.Contains("Fields_First", StringComparison.Ordinal));
+        Assert.Equal(ExporterEmitter.Emit(model!), text);
+    }
+
+    // The components are found among the types the exporter reads: a long chain of records it only sends is not
+    // walked for them, and the text is the one the components of the whole contract give.
+    [Fact]
+    public void The_types_that_reach_themselves_are_found_among_the_types_read()
+    {
+        var chain = string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(i =>
+            $"public sealed record Link{i}(Spot At, {(i < 199 ? $"Link{i + 1}?" : "int")} Next);"));
+        var source = $$"""
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IChain
+                {
+                    global::AdamE.Oahu.IOahuState<Link0> Head { get; }
+                    void Take(Pair pair);
+                }
+
+                public readonly record struct Spot(int X, int Y);
+
+                public sealed record Pair(Spot At, Pair? Next);
+
+                {{chain}}
+            }
+            """;
+        var compilation = GeneratorCompilations.Compile(source);
+        var contract = compilation.GetTypeByMetadataName("App.Screens.IChain")!;
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+
+        var given = new List<string>();
+        var text = ExporterEmitter.Emit(model!, types =>
+        {
+            var list = types.ToList();
+            given.AddRange(list.Select(type => type.Name));
+            return CodecUsage.Components(list);
+        });
+
+        Assert.Equal(["Pair", "Spot"], given.Order(StringComparer.Ordinal));
+        Assert.Contains("Fields_Pair", text, StringComparison.Ordinal);
+        Assert.Contains("WriteLink199", text, StringComparison.Ordinal);
+        Assert.Equal(ExporterEmitter.Emit(model!, _ => CodecUsage.Components(model!.Types)), text);
+        Assert.Equal(ExporterEmitter.Emit(model!), text);
+    }
+
+    // The components of the contract's graph are found in one pass: one more record in a chain, or in a ring, costs
+    // one more lookup of a declaration, however long the chain is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_types_that_reach_themselves_are_found_in_one_pass(bool ring)
+    {
+        (Dictionary<string, int> Components, int Lookups) Find(int count)
+        {
+            var spot = new NamedTypeModel(NamedKind.Record, "Spot", ImmutableArray.Create(
+                new FieldModel("X", new ValueTypeModel(ValueKind.Int, false))), [], [], false, "global::Spot", true);
+            var types = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal) { ["Spot"] = spot };
+            for (var i = 0; i < count; i++)
+            {
+                var next = i + 1 < count ? $"Link{i + 1}" : ring ? "Link0" : null;
+                var fields = ImmutableArray.Create(new FieldModel("At", new ValueTypeModel(ValueKind.Named, false, Name: "Spot")));
+                if (next is not null)
+                    fields = fields.Add(new FieldModel("Next", new ValueTypeModel(ValueKind.Named, true, Name: next)));
+                types[$"Link{i}"] = new NamedTypeModel(NamedKind.Record, $"Link{i}", fields, [], [], false, $"global::Link{i}", false);
+            }
+
+            var lookups = 0;
+            var components = CodecUsage.Components(types.Values, name =>
+            {
+                lookups++;
+                return types.TryGetValue(name, out var type) ? type : null;
+            });
+            return (components, lookups);
+        }
+
+        var (shorter, shorterLookups) = Find(500);
+        var (longer, longerLookups) = Find(1000);
+
+        Assert.Equal(500, longerLookups - shorterLookups);
+        Assert.Equal(1001, longer.Count);
+        Assert.Equal(ring ? 2 : 1001, longer.Values.Distinct().Count());
+        Assert.Equal(ring ? 2 : 501, shorter.Values.Distinct().Count());
+        Assert.NotEqual(longer["Spot"], longer["Link0"]);
+        Assert.Equal(ring, longer["Link0"] == longer["Link999"]);
     }
 
     // Types of the app's own with the names generated code would otherwise reach for.

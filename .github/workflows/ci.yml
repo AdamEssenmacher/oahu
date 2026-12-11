@@ -79,6 +79,7 @@ jobs:
           global-json-file: global.json
 
       - name: Install the Android workload and SDK dependencies
+        id: workload
         run: |
           dotnet workload restore "$SMOKE_PROJECT"
           dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
@@ -87,17 +88,41 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64
 
       - name: Build the x86-64 smoke APK
+        id: smoke-apk
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64
 
+      # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
+      # installed, also after a failed smoke build, so that neither failure hides the other.
+      - name: Publish the x86-64 registration probe with full trimming
+        id: probe-apk
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish tests/analyzers/RegistrationProbe -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -p:ProbePlatform=-android -r android-x64 -p:AndroidPackageFormats=apk
+
       - name: Enable KVM for the emulator
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm
 
-      - name: Run the smoke activity on Android API 28
+      # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
+      # the first line that fails: a failed smoke run must not keep the probe from running.
+      - name: Run the smoke activity and the registration probe on Android API 28
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          SMOKE_APK_BUILT: ${{ steps.smoke-apk.outcome }}
+          PROBE_APK_BUILT: ${{ steps.probe-apk.outcome }}
         with:
           api-level: 28
           arch: x86_64
-          script: bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk
+          script: >-
+            status=0;
+            if [ "$SMOKE_APK_BUILT" = success ]; then
+            bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            fi;
+            if [ "$PROBE_APK_BUILT" = success ]; then
+            bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
+            com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
+            fi;
+            exit $status
 
   build:
     name: Build and test (${{ matrix.name }})
