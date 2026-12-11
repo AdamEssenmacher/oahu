@@ -296,6 +296,14 @@ public sealed class OahuLoop : IDisposable
         };
     }
 
+    /// <summary>Whether <see cref="Dispose"/> has disposed this loop. Any thread.</summary>
+    /// <remarks>
+    /// A loop that is only stopped or faulted is not disposed: it is still its thread's loop until it is disposed. A
+    /// disposed loop is no longer its thread's loop, so the thread may have another, and work given to the disposed one
+    /// is dropped. It stays disposed.
+    /// </remarks>
+    public bool IsDisposed => Is(Disposed);
+
     /// <summary>Whether <paramref name="fault"/> was returned by this loop's <see cref="GetFirstFault"/>. Any thread.</summary>
     public bool IsFirstFaultDiagnostic(OahuFaultException? fault) =>
         ReferenceEquals(fault?.DiagnosticOrigin, _diagnosticOrigin);

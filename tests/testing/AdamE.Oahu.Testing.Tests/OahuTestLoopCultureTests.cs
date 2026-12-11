@@ -239,8 +239,8 @@ public sealed class OahuTestLoopCultureTests
 
             Assert.IsType<ObjectDisposedException>(thrown);
             Assert.Equal(
-                "The test loop's loop was disposed directly, so it is no longer the thread's loop. Mount and " +
-                "RunAsNativeCall are refused, as they would reach the thread's other loop, if it has one.",
+                "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
+                "reach the thread's other loop, if it has one.",
                 message);
             second?.Finish();
         });

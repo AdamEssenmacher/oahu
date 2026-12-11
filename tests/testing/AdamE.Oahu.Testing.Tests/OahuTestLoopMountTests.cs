@@ -726,18 +726,43 @@ public sealed class OahuTestLoopMountTests
         Assert.False(ran);
     }
 
-    // The probe that asks whether Loop is in force leaves nothing on it.
-    [Fact]
-    public void Asking_whether_the_loop_is_in_force_leaves_no_work_failure_or_fault()
+    // The check that refuses a stale test loop asks nothing of the thread's other loop, even from that loop's value
+    // code, where any call into an exporter is a fault.
+    [Theory]
+    [InlineData("RunAsNativeCall")]
+    [InlineData("Mount")]
+    public void A_stale_test_loop_called_from_a_replacement_loops_value_code_touches_nothing_of_that_loop(string call)
     {
-        using var test = new OahuTestLoop();
+        using var stale = new OahuTestLoop();
+        stale.Loop.Dispose();
+        var host = new BareHost();
+        using var replacement = new OahuLoop(host, host, host);
+        var child = new Child();
+        using var exporter = new ChildExporter(child);
+        // What a call with a reader that calls nothing asks of the dispatcher, once the first call has passed.
+        exporter.Run(Child.ReadsThroughCallback, []);
+        var before = host.Asked;
+        exporter.Run(Child.ReadsThroughCallback, []);
+        var perCall = host.Asked - before;
+        var ran = false;
+        Exception? refused = null;
+        child.Reading = () => refused = Record.Exception(() =>
+        {
+            if (call == "RunAsNativeCall")
+                stale.RunAsNativeCall(() => ran = true);
+            else
+                stale.Mount<IChild>(new Child());
+        });
 
-        test.RunAsNativeCall(() => { });
-        test.Mount<IChild>(new Child()).Dispose();
+        var asked = host.Asked;
+        exporter.Run(Child.ReadsThroughCallback, []);
 
-        Assert.Empty(test.TakeFailures());
-        Assert.Null(test.Loop.GetFirstFault());
-        test.Finish();
+        Assert.Empty(host.Failures);
+        Assert.Null(replacement.GetFirstFault());
+        Assert.Equal(0, host.Posts);
+        Assert.Equal(perCall, host.Asked - asked);
+        Assert.False(ran);
+        Assert.Equal(NotInForceMessage, Assert.IsType<ObjectDisposedException>(refused).Message);
     }
 
     // A test loop whose Loop was disposed directly, and whose thread then got another test loop, is superseded.
@@ -928,8 +953,8 @@ public sealed class OahuTestLoopMountTests
     private const string SupersededMessage = NotInForceMessage;
 
     private const string NotInForceMessage =
-        "The test loop's loop was disposed directly, so it is no longer the thread's loop. Mount and RunAsNativeCall " +
-        "are refused, as they would reach the thread's other loop, if it has one.";
+        "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would reach the " +
+        "thread's other loop, if it has one.";
 
     /// <summary>
     /// Requests the mount's close inside a native call whose action throws, so the run leaves the queued close in place.
@@ -999,9 +1024,18 @@ public sealed class OahuTestLoopMountTests
 
         public int Posts { get; private set; }
 
+        public int Asked { get; private set; }
+
         public List<Exception> Failures { get; } = [];
 
-        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+        public bool IsOnThread
+        {
+            get
+            {
+                Asked++;
+                return ReferenceEquals(Thread.CurrentThread, _thread);
+            }
+        }
 
         public bool TryPost(Action action)
         {

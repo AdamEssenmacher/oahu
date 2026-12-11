@@ -1,4 +1,15 @@
 #nullable enable
+AdamE.Oahu.EditableSource<T>
+AdamE.Oahu.EditableSource<T>.Current.get -> T
+AdamE.Oahu.EditableSource<T>.Edit(T value) -> void
+AdamE.Oahu.EditableSource<T>.EditableSource(T initial, System.Func<T, T, T>? accept = null) -> void
+AdamE.Oahu.EditableSource<T>.Set(T value) -> void
+AdamE.Oahu.EditableSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
+AdamE.Oahu.EventSource<T>
+AdamE.Oahu.EventSource<T>.EventSource() -> void
+AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void
+AdamE.Oahu.EventSource<T>.Publish(T occurrence) -> void
+AdamE.Oahu.EventSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
 AdamE.Oahu.Hosting.IOahuDispatcher
 AdamE.Oahu.Hosting.IOahuDispatcher.IsOnThread.get -> bool
 AdamE.Oahu.Hosting.IOahuDispatcher.TryPost(System.Action! action) -> bool
@@ -12,8 +23,8 @@ AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
 AdamE.Oahu.Hosting.OahuExporter.Call(System.ReadOnlySpan<byte> argument, System.Action! method) -> void
-AdamE.Oahu.Hosting.OahuExporter.CallEdit<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, int stream, AdamE.Oahu.IOahuEditable<T>! editable) -> void
 AdamE.Oahu.Hosting.OahuExporter.Call<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Action<T>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallEdit<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, int stream, AdamE.Oahu.IOahuEditable<T>! editable) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
@@ -32,9 +43,12 @@ AdamE.Oahu.Hosting.OahuExporter.ReportFault(string! message, System.Exception! c
 AdamE.Oahu.Hosting.OahuExporter.Run(int member, System.ReadOnlySpan<byte> argument) -> void
 AdamE.Oahu.Hosting.OahuExporter.Subscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
+AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
 AdamE.Oahu.Hosting.OahuLoop
 AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
 AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
+AdamE.Oahu.Hosting.OahuLoop.IsDisposed.get -> bool
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>
@@ -42,11 +56,6 @@ AdamE.Oahu.Hosting.OahuScreen<TScreen>.CreateContainer<TController>(System.Func<
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Handle.get -> TScreen!
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.RegisterMount(System.Func<TScreen!, long>! register, System.Action<long>! unregister) -> AdamE.Oahu.OahuMount!
-AdamE.Oahu.EventSource<T>
-AdamE.Oahu.EventSource<T>.EventSource() -> void
-AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void
-AdamE.Oahu.EventSource<T>.Publish(T occurrence) -> void
-AdamE.Oahu.EventSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
 AdamE.Oahu.IOahuEditable<T>
 AdamE.Oahu.IOahuEditable<T>.Edit(T value) -> void
 AdamE.Oahu.IOahuEvents<T>
@@ -58,6 +67,13 @@ AdamE.Oahu.IOahuState<T>
 AdamE.Oahu.IOahuState<T>.Current.get -> T
 AdamE.Oahu.IOahuStateAdapter<T>
 AdamE.Oahu.IOahuStateAdapter<T>.BackingState.get -> AdamE.Oahu.IOahuState<T>!
+AdamE.Oahu.KeyedListSource<T>
+AdamE.Oahu.KeyedListSource<T>.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
+AdamE.Oahu.KeyedListSource<T>.IndexOf(string! key) -> int
+AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
+AdamE.Oahu.KeyedListSource<T>.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
+AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!
 AdamE.Oahu.ListOp<T>
 AdamE.Oahu.ListOp<T>.Clear
 AdamE.Oahu.ListOp<T>.Clear.Clear() -> void
@@ -126,6 +142,7 @@ AdamE.Oahu.OahuMountState
 AdamE.Oahu.OahuMountState.Closed = 2 -> AdamE.Oahu.OahuMountState
 AdamE.Oahu.OahuMountState.Closing = 1 -> AdamE.Oahu.OahuMountState
 AdamE.Oahu.OahuMountState.Open = 0 -> AdamE.Oahu.OahuMountState
+AdamE.Oahu.OahuState
 AdamE.Oahu.OahuUnit
 AdamE.Oahu.OahuUnit.Equals(AdamE.Oahu.OahuUnit other) -> bool
 AdamE.Oahu.OahuUnit.OahuUnit() -> void
@@ -137,6 +154,8 @@ AdamE.Oahu.StateSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDi
 AdamE.Oahu.Wire.OahuFormat
 AdamE.Oahu.Wire.OahuFormatException
 AdamE.Oahu.Wire.OahuFormatException.Offset.get -> int
+AdamE.Oahu.Wire.OahuReadFunc<T>
+AdamE.Oahu.Wire.OahuReadInto<T>
 AdamE.Oahu.Wire.OahuReader
 AdamE.Oahu.Wire.OahuReader.EnsureEnd() -> void
 AdamE.Oahu.Wire.OahuReader.EnterNested() -> void
@@ -160,14 +179,12 @@ AdamE.Oahu.Wire.OahuReader.ReadPresence() -> bool
 AdamE.Oahu.Wire.OahuReader.ReadString() -> string!
 AdamE.Oahu.Wire.OahuReader.ReadVarUInt() -> ulong
 AdamE.Oahu.Wire.OahuReader.Remaining.get -> int
-AdamE.Oahu.Wire.OahuReadFunc<T>
-AdamE.Oahu.Wire.OahuReadInto<T>
 AdamE.Oahu.Wire.OahuWriter
-AdamE.Oahu.Wire.OahuWriter.OahuWriter() -> void
-AdamE.Oahu.Wire.OahuWriter.OahuWriter(int initialCapacity) -> void
 AdamE.Oahu.Wire.OahuWriter.EnterNested() -> void
 AdamE.Oahu.Wire.OahuWriter.ExitNested() -> void
 AdamE.Oahu.Wire.OahuWriter.GetCompletedSpan() -> System.ReadOnlySpan<byte>
+AdamE.Oahu.Wire.OahuWriter.OahuWriter() -> void
+AdamE.Oahu.Wire.OahuWriter.OahuWriter(int initialCapacity) -> void
 AdamE.Oahu.Wire.OahuWriter.Reset() -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBatch<T>(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBool(bool value) -> void
@@ -188,6 +205,7 @@ AdamE.Oahu.Wire.OahuWriter.WrittenCount.get -> int
 AdamE.Oahu.Wire.OahuWriter.WrittenSpan.get -> System.ReadOnlySpan<byte>
 abstract AdamE.Oahu.Hosting.OahuExporter.CallMember(int member, System.ReadOnlySpan<byte> argument) -> void
 abstract AdamE.Oahu.Hosting.OahuExporter.OpenStream(int stream) -> System.IDisposable?
+abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
 abstract AdamE.Oahu.ListOp<T>.<Clone>$() -> AdamE.Oahu.ListOp<T>!
 const AdamE.Oahu.Wire.OahuFormat.MaxNestingDepth = 64 -> int
 override AdamE.Oahu.ListOp<T>.Clear.<Clone>$() -> AdamE.Oahu.ListOp<T>.Clear!
@@ -216,10 +234,10 @@ override AdamE.Oahu.ListOp<T>.ToString() -> string!
 override AdamE.Oahu.OahuColor.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuColor.GetHashCode() -> int
 override AdamE.Oahu.OahuColor.ToString() -> string!
+override AdamE.Oahu.OahuFaultException.StackTrace.get -> string?
 override AdamE.Oahu.OahuList<T>.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuList<T>.GetHashCode() -> int
 override AdamE.Oahu.OahuList<T>.ToString() -> string!
-override AdamE.Oahu.OahuFaultException.StackTrace.get -> string?
 override AdamE.Oahu.OahuUnit.GetHashCode() -> int
 override AdamE.Oahu.OahuUnit.ToString() -> string!
 override sealed AdamE.Oahu.ListOp<T>.Clear.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
@@ -227,6 +245,7 @@ override sealed AdamE.Oahu.ListOp<T>.Insert.Equals(AdamE.Oahu.ListOp<T>? other) 
 override sealed AdamE.Oahu.ListOp<T>.Move.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 override sealed AdamE.Oahu.ListOp<T>.Remove.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 override sealed AdamE.Oahu.ListOp<T>.Replace.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
+static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
 static AdamE.Oahu.Hosting.OahuLoop.EndProcess(System.Exception! cause) -> void
 static AdamE.Oahu.ListOp<T>.Clear.operator !=(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Clear.operator ==(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
@@ -234,12 +253,12 @@ static AdamE.Oahu.ListOp<T>.Insert.operator !=(AdamE.Oahu.ListOp<T>.Insert? left
 static AdamE.Oahu.ListOp<T>.Insert.operator ==(AdamE.Oahu.ListOp<T>.Insert? left, AdamE.Oahu.ListOp<T>.Insert? right) -> bool
 static AdamE.Oahu.ListOp<T>.Move.operator !=(AdamE.Oahu.ListOp<T>.Move? left, AdamE.Oahu.ListOp<T>.Move? right) -> bool
 static AdamE.Oahu.ListOp<T>.Move.operator ==(AdamE.Oahu.ListOp<T>.Move? left, AdamE.Oahu.ListOp<T>.Move? right) -> bool
-static AdamE.Oahu.ListOp<T>.operator !=(AdamE.Oahu.ListOp<T>? left, AdamE.Oahu.ListOp<T>? right) -> bool
-static AdamE.Oahu.ListOp<T>.operator ==(AdamE.Oahu.ListOp<T>? left, AdamE.Oahu.ListOp<T>? right) -> bool
 static AdamE.Oahu.ListOp<T>.Remove.operator !=(AdamE.Oahu.ListOp<T>.Remove? left, AdamE.Oahu.ListOp<T>.Remove? right) -> bool
 static AdamE.Oahu.ListOp<T>.Remove.operator ==(AdamE.Oahu.ListOp<T>.Remove? left, AdamE.Oahu.ListOp<T>.Remove? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator !=(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
+static AdamE.Oahu.ListOp<T>.operator !=(AdamE.Oahu.ListOp<T>? left, AdamE.Oahu.ListOp<T>? right) -> bool
+static AdamE.Oahu.ListOp<T>.operator ==(AdamE.Oahu.ListOp<T>? left, AdamE.Oahu.ListOp<T>? right) -> bool
 static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuList.Create<T>(params System.ReadOnlySpan<T> items) -> AdamE.Oahu.OahuList<T>
@@ -249,37 +268,19 @@ static AdamE.Oahu.OahuList.ToOahuList<T>(this System.ReadOnlySpan<T> items) -> A
 static AdamE.Oahu.OahuList<T>.Empty.get -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList<T>.operator !=(AdamE.Oahu.OahuList<T> left, AdamE.Oahu.OahuList<T> right) -> bool
 static AdamE.Oahu.OahuList<T>.operator ==(AdamE.Oahu.OahuList<T> left, AdamE.Oahu.OahuList<T> right) -> bool
+static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, System.Func<T, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.Derive<T1, T2, T3, T4, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, AdamE.Oahu.IOahuState<T4>! fourth, System.Func<T1, T2, T3, T4, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.Derive<T1, T2, T3, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, System.Func<T1, T2, T3, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuUnit.Value.get -> AdamE.Oahu.OahuUnit
 static AdamE.Oahu.OahuUnit.operator !=(AdamE.Oahu.OahuUnit left, AdamE.Oahu.OahuUnit right) -> bool
 static AdamE.Oahu.OahuUnit.operator ==(AdamE.Oahu.OahuUnit left, AdamE.Oahu.OahuUnit right) -> bool
+static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
+static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
+static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
 virtual AdamE.Oahu.ListOp<T>.EqualityContract.get -> System.Type!
 virtual AdamE.Oahu.ListOp<T>.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 virtual AdamE.Oahu.ListOp<T>.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual AdamE.Oahu.Wire.OahuReadFunc<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader) -> T
 virtual AdamE.Oahu.Wire.OahuReadInto<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader, out T value) -> void
 ~override AdamE.Oahu.OahuUnit.Equals(object obj) -> bool
-AdamE.Oahu.EditableSource<T>
-AdamE.Oahu.EditableSource<T>.Current.get -> T
-AdamE.Oahu.EditableSource<T>.Edit(T value) -> void
-AdamE.Oahu.EditableSource<T>.EditableSource(T initial, System.Func<T, T, T>? accept = null) -> void
-AdamE.Oahu.EditableSource<T>.Set(T value) -> void
-AdamE.Oahu.EditableSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
-AdamE.Oahu.KeyedListSource<T>
-AdamE.Oahu.KeyedListSource<T>.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
-AdamE.Oahu.KeyedListSource<T>.IndexOf(string! key) -> int
-AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
-AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
-AdamE.Oahu.KeyedListSource<T>.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
-AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!
-AdamE.Oahu.OahuState
-static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, System.Func<T, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
-static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
-static AdamE.Oahu.OahuState.Derive<T1, T2, T3, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, System.Func<T1, T2, T3, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
-static AdamE.Oahu.OahuState.Derive<T1, T2, T3, T4, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, AdamE.Oahu.IOahuState<T4>! fourth, System.Func<T1, T2, T3, T4, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
-static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
-static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
-static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
-AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
-AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
-abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
-static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
