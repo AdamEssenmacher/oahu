@@ -503,17 +503,34 @@ jobs:
           xcodebuild -version
 
       # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
-      # simulator, so this creates an iPhone on it.
+      # simulator, so this creates an iPhone on it. Right after the Xcode switch the download can fail with "Unable
+      # to connect to simulator", as CoreSimulatorService is not up yet: simctl starts it, and a failed download is
+      # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows.
       - name: Download the iOS ${{ matrix.download }} simulator runtime
         if: matrix.download != ''
         env:
           VERSION: ${{ matrix.download }}
         run: |
+          xcrun simctl list runtimes
           start=$SECONDS
-          if ! xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" -architectureVariant arm64; then
-            echo "::error::Downloading the iOS $VERSION simulator runtime failed."
+          downloaded=false
+          for attempt in 1 2 3; do
+            if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" -architectureVariant arm64 \
+              > "$RUNNER_TEMP/download.log" 2>&1; then
+              downloaded=true
+              break
+            fi
+            echo "::group::Attempt $attempt failed: xcodebuild's output"
+            cat "$RUNNER_TEMP/download.log"
+            echo "::endgroup::"
+            sleep 15
+          done
+          if [ "$downloaded" != true ]; then
+            echo "::error::Downloading the iOS $VERSION simulator runtime failed three times; the output is above."
+            xcrun simctl runtime list || true
             exit 1
           fi
+          cat "$RUNNER_TEMP/download.log"
           echo "Downloaded in $((SECONDS - start)) s."
           runtime=$(xcrun simctl list runtimes --json | python3 -c '
           import json, os, sys
