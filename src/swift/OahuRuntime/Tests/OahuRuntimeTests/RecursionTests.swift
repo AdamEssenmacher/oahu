@@ -1,3 +1,4 @@
+import Darwin
 import OahuRuntime
 import Testing
 
@@ -196,19 +197,28 @@ private enum Codec: CaseIterable, Sendable {
 }
 
 // The codecs recurse on the call stack. Measured from the top of the thread's stack at entry to the 64th Node of
-// chain(64), the closure codec has used 349 KiB to write and 337 KiB to read unoptimized, and 173 KiB and 117 KiB
-// optimized; the inline codec 141 KiB and 116 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
+// chain(64), the closure codec has used 349 KiB to write and 345 KiB to read unoptimized, and 173 KiB and 117 KiB
+// optimized; the inline codec 141 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
 // default stack of a secondary thread on Apple platforms, holds either codec in either direction and build with
-// more than the reader's and writer's 64 KiB reserve left, so the tests of the deepest Node run on a thread of
-// exactly that size and check what they found on the test's own thread.
+// more than the reader's and writer's 64 KiB reserve left, so the tests of the deepest Node run on a thread asked
+// for that size and check what they found on the test's own thread. A Thread reports 12 KiB more than it asked for,
+// 524 KiB here.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
     try onThread(stackSize: guaranteedStack, body)
 }
 
-// 16 KiB above the reserve: too little for 64 levels of either codec in either build, which need at least 30 KiB.
-private let smallStack = 80 << 10
+// A Thread asked for 68 KiB reports 80 KiB, 16 KiB above the reserve: too little for 64 levels of either codec in
+// either build, which take at least 29 KiB. The tests check the size the thread reports against that.
+private let smallStack = 68 << 10
+private let smallestNeed = 29 << 10
+private let reserve = 64 << 10
+
+/// The stack the current thread reports.
+private func reportedStack() -> Int {
+    pthread_get_stacksize_np(pthread_self())
+}
 
 /// The bytes of `levels` Nodes, each the only item of the one before, built without recursion.
 private func chainBytes(_ levels: Int32) throws -> [UInt8] {
@@ -241,12 +251,9 @@ private final class Deepest: Sendable {
 
 // Lets a reader cross to another thread and back, which the reader allows between its calls.
 private final class Handoff: @unchecked Sendable {
-    var reader: OahuReader
+    var reader: OahuReader?
     var error: OahuFormatError?
-
-    init(_ reader: OahuReader) {
-        self.reader = reader
-    }
+    var stack = 0
 }
 
 struct RecursionTests {
@@ -273,9 +280,11 @@ struct RecursionTests {
     @Test(arguments: Codec.allCases)
     private func readingDeeperThanTheStackAllowsIsRejectedWhereARecordStarts(_ codec: Codec) throws {
         let bytes = try chainBytes(64)
-        let failure = try onThread(stackSize: smallStack) {
-            rejection(bytes) { reader throws(OahuFormatError) in _ = try codec.read(&reader) }.map { ($0.error, $0.remaining) }
+        let (failure, stack) = try onThread(stackSize: smallStack) {
+            (rejection(bytes) { reader throws(OahuFormatError) in _ = try codec.read(&reader) }.map { ($0.error, $0.remaining) },
+             reportedStack())
         }
+        #expect(stack - reserve < smallestNeed)
         let (error, remaining) = try #require(failure)
         #expect(error.reason == .insufficientStack)
         // Some records were read before the floor, and the reader stays at the start of the one it rejected.
@@ -290,7 +299,7 @@ struct RecursionTests {
         // Its closure, which the thread may release after the test has moved on, holds the Node unowned, so the
         // test's own thread frees it.
         let deepest = Deepest()
-        let (refusal, encoded) = try onThread(stackSize: smallStack) { [unowned deepest] in
+        let (refusal, encoded, stack) = try onThread(stackSize: smallStack) { [unowned deepest] in
             let node = deepest.node
             var writer = OahuWriter()
             var refusal: OahuWriteError?
@@ -302,35 +311,43 @@ struct RecursionTests {
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in try? codec.write(&writer, node) }
             }
-            return (refusal, encoded)
+            return (refusal, encoded, reportedStack())
         }
         withExtendedLifetime(deepest) {}
+        #expect(stack - reserve < smallestNeed)
         #expect(refusal == .insufficientStack)
         #expect(throws: OahuWriteError.insufficientStack) { try encoded.get() }
     }
 
     @Test func aReaderMovedToAnotherThreadInsideAValueChecksThatThreadsStack() throws {
         // A record with no fields around chain(63): the outer record is read on a large stack and the chain on a
-        // small one, by the same reader.
+        // small one, by the same reader. A floor kept from the large stack would let the chain overflow the small
+        // one, or reject the chain's first record, depending on where the two stacks lie.
         let bytes = try chainBytes(63)
-        let failure = try onGuaranteedStack {
-            rejection(bytes) { reader throws(OahuFormatError) in
+        let (failure, stack) = try onGuaranteedStack {
+            let handoff = Handoff()
+            let failure = rejection(bytes) { reader throws(OahuFormatError) in
                 try reader.nested { reader throws(OahuFormatError) in
-                    let handoff = Handoff(reader)
+                    handoff.reader = reader
                     try? onThread(stackSize: smallStack) {
+                        handoff.stack = reportedStack()
                         do throws(OahuFormatError) {
-                            _ = try readNodeInline(&handoff.reader)
+                            _ = try readNodeInline(&handoff.reader!)
                         } catch {
                             handoff.error = error
                         }
                     }
-                    reader = handoff.reader
+                    reader = handoff.reader!
                     if let error = handoff.error { throw error }
                 }
             }.map { ($0.error, $0.remaining) }
+            return (failure, handoff.stack)
         }
+        #expect(stack - reserve < smallestNeed)
         let (error, remaining) = try #require(failure)
         #expect(error.reason == .insufficientStack)
+        // The small thread read records before its own floor stopped it.
+        #expect(error.offset > 0)
         #expect(try chainStarts(63).contains(error.offset))
         #expect(remaining == bytes.count - error.offset)
     }

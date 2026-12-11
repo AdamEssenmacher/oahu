@@ -11,6 +11,15 @@ private func endFailure(_ reader: OahuReader) -> OahuFormatError? {
     }
 }
 
+/// A collection whose `count` says one number and whose iteration gives another.
+private struct MiscountedCollection: Collection {
+    let count: Int
+    let endIndex: Int
+    var startIndex: Int { 0 }
+    subscript(position: Int) -> Int32 { Int32(position) }
+    func index(after index: Int) -> Int { index + 1 }
+}
+
 struct CompositeTests {
     @Test func typedCodecsComposeListAndNullableFields() throws {
         let values: [String?] = ["first", nil, "", "last"]
@@ -180,6 +189,49 @@ struct CompositeTests {
         }
     }
 
+    @Test func aListThatEndedIsNotEndedAgain() throws {
+        // The second nil from the empty list must not close the unfinished first list.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var first = try writer.writeListCount([1, 2] as [Int32])
+                if let item = writer.nextItem(&first) { writer.writeInt(item) }
+                var empty = try writer.writeListCount([Int32]())
+                _ = writer.nextItem(&empty)
+                _ = writer.nextItem(&empty)
+            }
+        }
+        var reader = OahuReader([2, 2, 4, 0])
+        var first = try reader.readListCount()
+        _ = reader.nextItem(&first)
+        _ = try reader.readInt()
+        _ = try reader.readInt()
+        var empty = try reader.readListCount()
+        _ = reader.nextItem(&empty)
+        _ = reader.nextItem(&empty)
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test(arguments: [(1, 3), (3, 1), (2, 0)])
+    func aCollectionWhoseIterationDisagreesWithItsCountIsRefused(_ count: Int, _ iterated: Int) throws {
+        let items = MiscountedCollection(count: count, endIndex: iterated)
+        #expect(throws: OahuWriteError.listCountMismatch) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount(items)
+                while let item = writer.nextItem(&list) { writer.writeInt(item) }
+            }
+        }
+        #expect(throws: OahuWriteError.listCountMismatch) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeList(items) { writer, item in writer.writeInt(item) }
+            }
+        }
+        // A count that agrees is written as before.
+        let agreeing = MiscountedCollection(count: iterated, endIndex: iterated)
+        #expect(try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeList(agreeing) { writer, item in writer.writeInt(item) }
+        } == [UInt8(iterated)] + (0..<iterated).map { UInt8($0 * 2) })
+    }
+
     @Test func theClosureFormNeedsNoLoopOfItsOwn() throws {
         let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
             try writer.writeList([[1, 2], []] as [[Int32]]) { writer, items throws(OahuWriteError) in
@@ -234,6 +286,11 @@ struct CompositeTests {
             if nested.nextItem(&inner) { _ = try nested.readInt() }
         }
         #expect(endFailure(nested)?.reason == .unfinishedList)
+        // An empty list never looped over.
+        var empty = OahuReader([0])
+        _ = try empty.readListCount()
+        #expect(endFailure(empty)?.reason == .unfinishedList)
+        #expect(endFailure(empty)?.offset == 1)
         #expect(endFailure(nested)?.offset == 3)
     }
 
@@ -317,6 +374,36 @@ struct CompositeTests {
             var list = try reader.readListCount()
             _ = reader.nextItem(&list)
             _ = reader.nextItem(&list)
+        }
+    }
+
+    @Test func aCursorUsedWithAnotherReaderOrWriterStopsTheProcess() async {
+        await #expect(processExitsWith: .failure) {
+            var first = OahuReader([1, 0])
+            var other = OahuReader([1, 0])
+            var list = try first.readListCount()
+            _ = try other.readListCount()
+            _ = other.nextItem(&list)
+        }
+        // Before the other has made a list of its own.
+        await #expect(processExitsWith: .failure) {
+            var first = OahuReader([0])
+            var other = OahuReader([])
+            var list = try first.readListCount()
+            _ = other.nextItem(&list)
+        }
+        await #expect(processExitsWith: .failure) {
+            var first = OahuWriter()
+            var other = OahuWriter()
+            var list = try first.writeListCount([Int32]())
+            _ = try other.writeListCount([Int32]())
+            _ = other.nextItem(&list)
+        }
+        await #expect(processExitsWith: .failure) {
+            var first = OahuWriter()
+            var other = OahuWriter()
+            var list = try first.writeListCount([Int32]())
+            _ = other.nextItem(&list)
         }
     }
 

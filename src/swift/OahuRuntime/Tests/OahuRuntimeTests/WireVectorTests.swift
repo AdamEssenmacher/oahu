@@ -567,6 +567,7 @@ extension OahuWriteError {
         // Swift refusals, not rules of the format, so no vector names them: a vector that gets one fails.
         case .insufficientStack: "insufficient-stack"
         case .unfinishedList: "unfinished-list"
+        case .listCountMismatch: "list-count-mismatch"
         case .countTooLarge: "count-too-large"
         case .intOverflow: "int-overflow"
         case .instantOutOfRange: "instant-range"

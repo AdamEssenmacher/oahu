@@ -21,6 +21,8 @@ public enum OahuWriteError: Error, Equatable {
     /// A list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end, so the message could
     /// hold fewer items than the list's count.
     case unfinishedList
+    /// A collection iterated more or fewer items than its `count`, which had already been written.
+    case listCountMismatch
 }
 
 /// Builds one message by appending values in wire order.
@@ -32,6 +34,8 @@ public struct OahuWriter {
     private var failure: OahuWriteError?
     // Lists from writeListCount whose nextItem has not yet reported the end.
     private var openLists = 0
+    // Marks this writer's cursors, so that one cannot close a list of another writer. Zero until the first list.
+    private var listOwner: UInt32 = 0
 
     /// Starts an empty message.
     public init() {}
@@ -188,12 +192,16 @@ public struct OahuWriter {
         }
     }
 
-    /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`.
-    public struct ListCursor<Items: Collection> {
+    /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
+    /// list has one cursor, and it belongs to the writer that made it.
+    public struct ListCursor<Items: Collection>: ~Copyable {
         fileprivate var iterator: Items.Iterator
-        fileprivate var started = false
-        fileprivate var ended = false
-        fileprivate var itemStart = 0
+        // Where the item handed out last began, or -1 before the first.
+        fileprivate var itemStart = -1
+        // The items the count promised and not yet handed out, or -1 once `nextItem` has reported the end.
+        // A count fits in 31 bits, so the cursor is as large as it would be without its owner.
+        fileprivate var remaining: Int32
+        fileprivate let owner: UInt32
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -202,22 +210,29 @@ public struct OahuWriter {
     /// what they refuse, so the loop needs no `do`/`catch` for `encode` to refuse the message. Run the loop until
     /// `nextItem(_:)` returns nil: `encode` refuses a message with a list left before then, `.unfinishedList`.
     public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
-        try writeCount(items.count)
+        let count = items.count
+        try writeCount(count)
+        if listOwner == 0 { listOwner = ListOwner.next() }
         openLists += 1
-        return ListCursor(iterator: items.makeIterator())
+        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: listOwner)
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
-    /// An item that wrote no bytes is a codec fault and stops the process, as in `writeList`.
+    /// An item that wrote no bytes, and a cursor from another writer, are codec faults and stop the process.
+    /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
+    /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
-        guard !list.ended else { return nil }
-        precondition(!list.started || bytes.count > list.itemStart, "A list item must occupy at least one byte.")
-        guard let item = list.iterator.next() else {
-            list.ended = true
+        precondition(list.owner == listOwner, "A list cursor was used with a writer other than the one that made it.")
+        guard list.remaining >= 0 else { return nil }
+        precondition(list.itemStart < 0 || bytes.count > list.itemStart, "A list item must occupy at least one byte.")
+        let item = list.iterator.next()
+        guard let item, list.remaining > 0 else {
+            if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
+            list.remaining = -1
             openLists -= 1
             return nil
         }
-        list.started = true
+        list.remaining -= 1
         list.itemStart = bytes.count
         return item
     }

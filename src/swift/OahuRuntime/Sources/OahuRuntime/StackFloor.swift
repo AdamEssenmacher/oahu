@@ -7,26 +7,36 @@ import Darwin
 /// deep, room on a 512 KiB thread in every build.
 let stackReserve = 64 << 10
 
-/// Where the current thread's stack would leave less than `stackReserve`, kept for the thread it was found on.
+/// Where a thread's stack would leave less than `stackReserve`.
 struct StackFloor {
-    private var thread: pthread_t?
-    private var floor: UInt = 0
+    // The thread the outermost value was entered on, and its stack's top and floor. That value's own frame stays on
+    // the thread until the value ends, so the thread cannot end, and its identity cannot pass to a new thread, before
+    // then. A reader or writer copied out of a value outlives that frame; for it, the top is compared too.
+    private var outerThread: pthread_t?
+    private var outerTop: UInt = 0
+    private var outerFloor: UInt = 0
 
     /// Whether the current thread has more than `stackReserve` left. `outermost` means that no value of the reader
-    /// or writer is entered, so the thread that found the floor may have ended and another may reuse its identity:
-    /// the floor is found again. Inside a value, its thread is still running, so an equal `pthread_self()` is the
-    /// same thread, and an unequal one, from a codec that ran part of the value on another thread, finds it again.
+    /// or writer is entered, so the floor is found for the current thread and kept for the value. Inside the value,
+    /// the floor kept is used on that same thread, and on any other the floor is found again and not kept.
     @inline(__always)
     mutating func hasRoom(outermost: Bool) -> Bool {
-        let current = pthread_self()
-        if outermost || thread != current {
-            let top = UInt(bitPattern: pthread_get_stackaddr_np(current))
-            let size = UInt(pthread_get_stacksize_np(current))
-            // A stack smaller than the reserve has no room at all.
-            floor = size > UInt(stackReserve) ? top - size + UInt(stackReserve) : top
-            thread = current
-        }
         var marker: UInt8 = 0
-        return withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) } > floor
+        let position = withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
+        let current = pthread_self()
+        if outermost {
+            (outerTop, outerFloor) = Self.bounds(of: current)
+            outerThread = current
+        } else if current != outerThread || position >= outerTop {
+            return position > Self.bounds(of: current).floor
+        }
+        return position > outerFloor
+    }
+
+    private static func bounds(of thread: pthread_t) -> (top: UInt, floor: UInt) {
+        let top = UInt(bitPattern: pthread_get_stackaddr_np(thread))
+        let size = UInt(pthread_get_stacksize_np(thread))
+        // A stack smaller than the reserve has no room at all.
+        return (top, size > UInt(stackReserve) ? top - size + UInt(stackReserve) : top)
     }
 }

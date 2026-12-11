@@ -68,6 +68,8 @@ public struct OahuReader {
     private var stack = StackFloor()
     // Lists from readListCount whose nextItem has not yet reported the end.
     private var openLists = 0
+    // Marks this reader's cursors, so that one cannot close a list of another reader. Zero until the first list.
+    private var listOwner: UInt32 = 0
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -268,12 +270,15 @@ public struct OahuReader {
         return items
     }
 
-    /// The items of a list that a codec reads in its own loop, from `readListCount()`.
-    public struct ListCursor {
+    /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one
+    /// list has one cursor, and it belongs to the reader that made it.
+    public struct ListCursor: ~Copyable {
         /// The number of items, at most the number of bytes after the count.
         public let count: Int
-        // The items begun, or one more than `count` once `nextItem` has reported the end.
-        fileprivate var started = 0
+        // The items begun, or one more than `count` once `nextItem` has reported the end. A count fits in 31 bits,
+        // so this and the owner share a word, and the cursor is as large as it would be without its owner.
+        fileprivate var started: UInt32 = 0
+        fileprivate let owner: UInt32
         fileprivate var itemStart = 0
     }
 
@@ -282,17 +287,20 @@ public struct OahuReader {
     /// `while reader.nextItem(&list) { items.append(try readItem(&reader)) }`. Run the loop until `nextItem(_:)`
     /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
-        let list = ListCursor(count: try readSequenceCount(isBatch: false))
+        let count = try readSequenceCount(isBatch: false)
+        if listOwner == 0 { listOwner = ListOwner.next() }
         openLists += 1
-        return list
+        return ListCursor(count: count, owner: listOwner)
     }
 
     /// Checks that the item before read at least one byte, then returns whether another item follows.
     /// An item that read no bytes is a codec fault and stops the process, as in `readList`.
+    /// A cursor from another reader is a codec fault and stops the process.
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
-        guard list.started <= list.count else { return false }
+        precondition(list.owner == listOwner, "A list cursor was used with a reader other than the one that made it.")
+        guard Int(list.started) <= list.count else { return false }
         precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
-        guard list.started < list.count else {
+        guard Int(list.started) < list.count else {
             list.started += 1
             openLists -= 1
             return false
