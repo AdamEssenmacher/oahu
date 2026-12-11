@@ -37,9 +37,13 @@ internal static partial class ContractChecks
     /// <param name="Nodes">The records and unions.</param>
     /// <param name="Required">
     /// The node of each value that must have some representation, a whole stream's value, a keyed list's row or a
-    /// method's argument, that is a record or union and is not nullable, in the caller's order.
+    /// method's argument, that is a record or union and is not nullable, in the caller's order. An entry may be
+    /// <see cref="Nothing"/>, a value with no node: it is skipped, and the other entries keep their indexes as uses.
     /// </param>
-    /// <param name="ListItems">The node each list's item holds, or <see cref="Nothing"/>, for each list the contract's values have, in the caller's order.</param>
+    /// <param name="ListItems">
+    /// The node each list's item holds, or <see cref="Nothing"/>, which is skipped, for each list the contract's values
+    /// have, in the caller's order.
+    /// </param>
     internal sealed record ValueGraph(ImmutableArray<GraphNode> Nodes, ImmutableArray<int> Required, ImmutableArray<int> ListItems);
 
     /// <summary>A record or union.</summary>

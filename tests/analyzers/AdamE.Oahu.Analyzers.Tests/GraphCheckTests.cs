@@ -123,6 +123,21 @@ public sealed class GraphCheckTests
             Assert.Empty(findings);
     }
 
+    // A required value with no node is skipped, and the others keep their indexes as uses.
+    [Fact]
+    public void A_required_value_with_no_node_is_skipped_and_the_others_keep_their_uses()
+    {
+        var nodes = Chain(MaxWireDepth + 1);
+
+        var findings = Check(Graph(nodes, required: [0, No, 0]));
+
+        Assert.Equal([(0, 0), (0, 2)], findings.Select(finding => (finding.Node, finding.Use)));
+        Assert.All(findings, finding => Assert.Equal((ContractRules.MinimumWireDepth, MaxWireDepth + 1), (finding.Rule, finding.Depth)));
+        Assert.Equal(
+            Check(Graph(nodes, required: [0, 0])).Select(finding => (finding.Rule, finding.Node, finding.Depth)),
+            findings.Select(finding => (finding.Rule, finding.Node, finding.Depth)));
+    }
+
     // A record on a cycle is taken at depth 1, however its cycle is fixed: a chain of 63 records that ends at one
     // holding itself is 64 levels, and one more record is too deep.
     [Theory]

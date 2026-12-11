@@ -42,13 +42,18 @@ internal sealed partial class ContractModelBuilder
         foreach (var type in types)
             nodes.Add(type, nodes.Count);
         var parts = types.Select(Parts).ToArray();
+        // A field's type is a record or union of the contract, which Held finds among the types read, so it has a node.
         int Node(INamedTypeSymbol? held) => held is null ? ContractChecks.Nothing : nodes[held];
+
+        // A required value or a list's item with no node is no use of the graph's, and the checks skip it.
+        int Use(INamedTypeSymbol? held) =>
+            held is not null && nodes.TryGetValue(held, out var node) ? node : ContractChecks.Nothing;
         var graph = new ContractChecks.ValueGraph(
             [.. types.Select((type, node) => new ContractChecks.GraphNode(type.IsAbstract,
                 !type.IsAbstract && _values.Unreadable(type, _cancellationToken) is not null,
                 [.. parts[node].Select(part => new ContractChecks.GraphPart([.. part.Fields.Select(field => Node(field.Type))]))]))],
-            [.. _requiredValues.Select(required => nodes[required.Type])],
-            [.. _lists.Select(list => Node(Held(list.Item)))]);
+            [.. _requiredValues.Select(required => Use(required.Type))],
+            [.. _lists.Select(list => Use(Held(list.Item)))]);
 
         // A set of records that hold each other is reported at the record of it whose full name comes first, so that
         // every contract that reaches the set names the same record. Two records of one full name, under extern
