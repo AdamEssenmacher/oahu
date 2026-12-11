@@ -23,7 +23,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _inputClashes = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Contract, string Inputs), ContractModel?> _inputModels = [];
+    private readonly Dictionary<(string Contract, string Inputs), (ContractModel? Model, ImmutableArray<ContractModelBuilder.TypeUse> Types)> _inputModels = [];
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -429,18 +429,29 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     // The contract's model as Oahu's generator reads it from its inputs as they are now: what it would write the exporter
     // from. Read once for each contract and snapshot.
-    internal ContractModel? InputModel(INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken)
+    internal ContractModel? InputModel(INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken) =>
+        InputView(contract, inputs, cancellationToken).Model;
+
+    // The model with the types it read, each as a symbol of the compilation of the generator's inputs.
+    internal (ContractModel? Model, ImmutableArray<ContractModelBuilder.TypeUse> Types) InputView(
+        INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken)
     {
         var key = (ExporterGenerator.MetadataName(contract), inputs);
-        if (!_inputModels.TryGetValue(key, out var model))
+        if (!_inputModels.TryGetValue(key, out var view))
         {
             var (previous, values) = InputsFor(inputs);
-            model = values is not null && previous.Assembly.GetTypeByMetadataName(key.Item1) is { } inputContract && values.IsContract(inputContract)
-                ? ContractModelBuilder.BuildWithTypes(inputContract, values, cancellationToken).Model
-                : null;
-            _inputModels.Add(key, model);
+            if (values is not null && previous.Assembly.GetTypeByMetadataName(key.Item1) is { } inputContract && values.IsContract(inputContract))
+            {
+                var read = ContractModelBuilder.BuildWithTypes(inputContract, values, cancellationToken);
+                view = (read.Model, read.Types);
+            }
+            else
+            {
+                view = (null, []);
+            }
+            _inputModels.Add(key, view);
         }
-        return model;
+        return view;
     }
 
     // Whether the contract's names clash with another contract's in the compilation of the generator's inputs, so that

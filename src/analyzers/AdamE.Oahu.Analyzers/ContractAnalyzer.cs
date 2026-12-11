@@ -673,7 +673,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var casesOnly = new HashSet<string>(System.StringComparer.Ordinal);
             var hasUnion = model.Types.Any(type => type.Kind == NamedKind.Union);
             var isCurrent = hasUnion && current.Value;
-            var view = hasUnion ? exporterSignature.InputModel(contract, inputs, cancellationToken) : null;
+            var (view, viewTypes) = hasUnion ? exporterSignature.InputView(contract, inputs, cancellationToken) : (null, []);
+            var inputAssembly = view is null ? null : exporterSignature.InputsFor(inputs).Compilation.Assembly;
             var owners = view is null || isCurrent ? comparison : new WireComparison(contract, view, model, cancellationToken);
             var atFileScope = contract.ContainingNamespace.IsGlobalNamespace;
             foreach (var now in view?.Types ?? [])
@@ -681,6 +682,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 var name = now.Name;
                 if (now.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union ||
                     now.QualifiedName != after.QualifiedName)
+                    continue;
+                var union = types.Select(use => use.Type).FirstOrDefault(type => type.Name == name &&
+                    values.QualifiedName(type, atFileScope, cancellationToken) == after.QualifiedName);
+                if (!SameDeclarer(viewTypes.Select(use => use.Type).FirstOrDefault(type => type.Name == name), inputAssembly, union, contract.ContainingAssembly))
                     continue;
                 var (lost, gained) = CaseDifference(now, after);
                 if (lost.Length == 0 && gained.Length == 0)
@@ -690,8 +695,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 {
                     casesOnly.Add(ContractSignature.Line(now));
                 }
-                var union = types.Select(use => use.Type).FirstOrDefault(type => type.Name == name &&
-                    values.QualifiedName(type, atFileScope, cancellationToken) == after.QualifiedName);
                 foreach (var member in owners.OwnersOf(name).DefaultIfEmpty())
                 {
                     explained = true;
@@ -734,6 +737,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "Regenerate after a source edit. If another generator changes the contract, move its declaration to project source or post-initialization output.",
                 [location]);
         }
+
+        // One union in two compilations: declared by the same assembly, which is each compilation's own or the same reference.
+        // The two compilations' own assemblies are different objects with one identity.
+        static bool SameDeclarer(INamedTypeSymbol? read, IAssemblySymbol? readOwn, INamedTypeSymbol? built, IAssemblySymbol builtOwn) =>
+            read is not null && built is not null &&
+            SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, readOwn) == SymbolEqualityComparer.Default.Equals(built.ContainingAssembly, builtOwn) &&
+            read.ContainingAssembly.Identity.Equals(built.ContainingAssembly.Identity);
 
         static (CaseModel[] Lost, CaseModel[] Gained) CaseDifference(NamedTypeModel read, NamedTypeModel built) => (
             read.Cases.Where(@case => !built.Cases.Any(other => other.Name == @case.Name)).ToArray(),

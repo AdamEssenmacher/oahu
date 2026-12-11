@@ -4726,6 +4726,28 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    // Another generator writes, in this project, a union with the qualified name of a referenced assembly's union, with
+    // other cases. The build reads the generated one: the replacement is reported, and no case, as the two are different
+    // unions with one name.
+    [Fact]
+    public async Task A_generated_union_that_replaces_a_referenced_one_with_its_name_reports_no_case()
+    {
+        var library = GeneratorCompilations.Create("namespace Lib; public abstract record Detail { public sealed record Old : Detail; }")
+            .WithAssemblyName("Library");
+        var run = await Run([Contract("IOahuState<Lib.Detail> Value { get; }")],
+            new Writes("namespace Lib; public abstract record Detail { public sealed record New : Detail; }"), library.ToMetadataReference());
+        Assert.Empty(run.Generator);
+        Assert.Equal(["CS0426"], run.Compiler);
+        Assert.Equal(["CS0436"], run.Output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Warning).Select(diagnostic => diagnostic.Id).Distinct());
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("The exporter of Screen was written for Lib.Detail from a referenced assembly, but the built contract uses the type " +
+            "of that name in this project. The wire definition at this use differs from the exporter's. Declare the type in source, or " +
+            "have its generator write it in post-initialization output so Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // Another generator's union of the same name in the contract's namespace replaces the one in source, and their cases
     // differ. Each case still derives from its own union: the replacement is what the generated-type diagnostic names,
     // and no case is reported.
