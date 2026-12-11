@@ -213,7 +213,7 @@ public sealed class NoExporterTests
                 var read = ContractValues.Create(run.Input)!;
                 foreach (var contract in contracts)
                 {
-                    var (model, problems, _, leftToCompiler, unfound) = ContractModelBuilder.BuildWithTypes(contract, read, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+                    var (model, problems, _, leftToCompiler, unfound) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
                     Assert.True(model is null && problems.IsEmpty && !leftToCompiler.IsEmpty && unfound.IsEmpty, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
                     left++;
                 }
@@ -258,7 +258,7 @@ public sealed class NoExporterTests
             // and quotes the first of them first, each as the analyzer reports it and where.
             var values = ContractValues.Create(run.Input);
             var clashes = values is null ? [] : ContractModelBuilder.NativeNameClashes(contracts.Select(contract =>
-                    (contract, ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken).Types)))
+                    (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types)))
                 .ToArray();
             Assert.Equal(
                 clashes.GroupBy(clash => ExporterGenerator.MetadataName(clash.Contract), StringComparer.Ordinal)
@@ -1176,7 +1176,7 @@ public sealed class NoExporterTests
             .AddReferences(ValueGraphTests.Emitted("Chain", "namespace L;\n" + chain));
         var values = ContractValues.Create(compilation)!;
         var contract = values.Contracts(TestContext.Current.CancellationToken).Single();
-        var problems = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken).Problems;
+        var problems = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Problems;
         Assert.True(problems.Length >= Length);
         var walked = 0;
         var counted = problems.Select(problem => problem with { Uses = Counted(problem.Uses) }).ToImmutableArray();
@@ -1224,7 +1224,7 @@ public sealed class NoExporterTests
             new ExporterGenerator(
                 (contract, values, cancellation) => contract.Name == "IBad"
                     ? throw new InvalidOperationException("The builder\r\n  broke.")
-                    : ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+                    : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1269,7 +1269,7 @@ public sealed class NoExporterTests
         Assert.Equal((NoExporter.Id, DiagnosticSeverity.Warning), (error.Id, error.Severity));
 
         static ExporterGenerator BadEmitter() => new(
-            (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+            (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
             model => model.NativeName == "Bad" ? throw new InvalidOperationException("The emitter\nbroke.") : ExporterEmitter.Emit(model));
     }
 
@@ -1278,7 +1278,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [], []) : ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1297,7 +1297,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], []) : ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1316,7 +1316,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], [.. unfound]) : ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], [.. unfound]) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1374,7 +1374,7 @@ public sealed class NoExporterTests
     public void A_cancelled_reading_or_writing_is_not_reported_as_a_contracts_error(bool reading)
     {
         var generator = new ExporterGenerator(
-            (contract, values, cancellation) => reading ? throw new OperationCanceledException() : ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation),
+            (contract, values, cancellation) => reading ? throw new OperationCanceledException() : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
             model => throw new OperationCanceledException());
         var compilation = GeneratorCompilations.Create(GoodAndBad);
         var driver = CSharpGeneratorDriver.Create(

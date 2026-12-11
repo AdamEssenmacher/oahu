@@ -17,6 +17,8 @@ import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader
 
+// A stream that fails to open closes the connection, which detaches the streams already open, so the model adds no
+// cleanup of its own.
 public class GreetingModel(port: OahuPort) {
     private val _connection = OahuConnection(port)
     private val _greeting: MutableState<String> = run {

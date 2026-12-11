@@ -30,6 +30,8 @@ internal class Cell<T>(var value: T)
 
 // state Count: int (0) · editable Title: string (1, edit member 0) · event Saved: string (2) · keyed list Tasks (3)
 // method Rename(prefix: string) (member 1)
+// Every stream opens in the constructor. If one fails to open, the connection closes and detaches the streams
+// already open before the exception leaves, so the model needs no cleanup of its own.
 public class SampleModel(port: OahuPort) {
     private val _connection = OahuConnection(port)
     private val _count: Cell<Int> = _state(0, OahuReader::readInt)

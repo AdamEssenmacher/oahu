@@ -81,9 +81,6 @@ public sealed partial class ContractModelTests
             ExternAliases = ImmutableArray.Create("Models"),
             ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
             ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
-            Types = model.Types.Select(type => type.Kind == NamedKind.Union
-                ? type with { CaseCandidates = ImmutableArray.Create(type.QualifiedName + ".Extra RootAlias") }
-                : type).ToImmutableArray(),
         };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
@@ -511,7 +508,6 @@ public sealed partial class ContractModelTests
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
         [ContractRules.ConvertedField] = "the conversion used by a generated field writer",
-        [ContractRules.UnseenCase] = "which nested records and base names the generator saw before a base bound to the union",
         [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
         [ContractRules.ExporterName] = "the other types and namespaces of the contract's assembly",
