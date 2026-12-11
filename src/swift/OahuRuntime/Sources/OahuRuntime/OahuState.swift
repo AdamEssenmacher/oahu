@@ -15,12 +15,24 @@ extension OahuConnection {
     public func openState<V>(
         _ stream: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> V
     ) -> OahuOpened<V> {
-        let target = StateTarget<V>(stream: stream)
+        openCurrent(stream) { reader throws(StreamDecodeFailure) in
+            try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+        }
+    }
+
+    /// Opens a stream that has a current value, a state or a keyed list, whose replay `decode` gives as the initial
+    /// value and each later message as a change. `finish` runs when the stream ends, after the target lets go of what
+    /// it holds.
+    func openCurrent<Value>(
+        _ stream: Int32, finish: @escaping @MainActor () -> Void = {},
+        decode: @escaping @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> Value
+    ) -> OahuOpened<Value> {
+        let target = StateTarget<Value>(stream: stream)
         open(
             stream: stream, requiresReplay: true,
             handler: StreamHandler(
                 decode: { reader throws(StreamDecodeFailure) in
-                    let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
+                    let value = try decode(&reader)
                     // The first message is the replay, the value the opener returns. Applying it changes nothing.
                     guard target.hasInitial else {
                         target.receiveInitial(value)
@@ -28,7 +40,10 @@ extension OahuConnection {
                     }
                     return { target.change(value) }
                 },
-                finish: { target.finish() }))
+                finish: {
+                    target.finish()
+                    finish()
+                }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
             fatalError("Stream \(stream) has no current value: the connection stopped on a fault while opening it.")
@@ -37,7 +52,7 @@ extension OahuConnection {
     }
 }
 
-/// A state's value when it was opened, and the way to hear of each later value.
+/// A state's or keyed list's value when it was opened, and the way to hear of each later value.
 public struct OahuOpened<Value> {
     /// The value the port replayed when the stream was opened.
     public let initial: Value
@@ -60,7 +75,8 @@ public struct OahuOpened<Value> {
     }
 }
 
-/// Where one state stream's values go: held until the model registers, then passed on.
+/// Where the values of one stream with a current value, a state or a keyed list, go: held until the model registers,
+/// then passed on.
 @MainActor
 final class StateTarget<Value> {
     let stream: Int32
