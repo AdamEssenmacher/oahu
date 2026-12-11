@@ -4,10 +4,12 @@ import androidx.compose.runtime.Composable
 import com.adamessenmacher.oahu.compose.OahuComposeScreen
 import com.adamessenmacher.oahu.compose.checkScreenThread
 import java.util.UUID
+import kotlin.random.Random
 
 /** Process-wide mount IDs for the Android host. Registration and removal run on the UI thread. */
 public object OahuMounts {
-    private var lastId = 0L
+    // Start each process at a random point so an ID kept from an earlier process resolves to no screen.
+    private var lastId = Random.nextLong(1L shl 62)
     private val entries = mutableMapOf<Long, Entry>()
 
     internal class Entry(val content: @Composable () -> Unit) {
