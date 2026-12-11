@@ -750,6 +750,12 @@ public sealed class ValueDeclarationTests
         "public Choice(string Name, int N, __arglist) : this(Name, N) { } }", "Choice")]
     [InlineData("public sealed record Choice(int N) { public Choice(string text, __arglist) : this(0) { } }", "Choice")]
     [InlineData("public sealed record Choice(int N) { private Choice(string text, __arglist) : this(0) { } }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string Name, int code, __arglist) : this(Name) { } " +
+        "public sealed record One(string Name) : Choice(Name, 42, __arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string other, __arglist) : this(other) { } " +
+        "public sealed record One(string Name) : Choice(Name + \"!\", __arglist()); }", "Choice")]
+    [InlineData("public sealed record Choice { private Choice(__arglist) { } }", "Choice")]
+    [InlineData("public sealed record Choice { public Choice(__arglist) { } }", "Choice")]
     public async Task A_constructor_with_a_variable_argument_list_is_refused(string declaration, string on)
     {
         var source = $$"""
@@ -802,6 +808,42 @@ public sealed class ValueDeclarationTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal("OAHU028 Value", Described(diagnostic));
         Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // An internal constructor is shown only to a contract whose assembly the record's names a friend.
+    [Theory]
+    [InlineData(Referenced.AsProject, true)]
+    [InlineData(Referenced.AsProject, false)]
+    [InlineData(Referenced.AsAssembly, true)]
+    [InlineData(Referenced.AsAssembly, false)]
+    [InlineData(Referenced.AsReferenceAssembly, true)]
+    [InlineData(Referenced.AsReferenceAssembly, false)]
+    public async Task An_internal_vararg_constructor_of_a_referenced_record_is_refused_with_friend_access(Referenced how, bool friend)
+    {
+        var values = Library($$"""
+            {{(friend ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts\")]" : "")}}
+            namespace Referenced;
+
+            public abstract record Choice()
+            {
+                internal Choice(int n, __arglist) : this() { }
+
+                public sealed record One() : Choice();
+            }
+
+            public sealed record Item(int N) { internal Item(string text, __arglist) : this(0) { } }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); void Keep(Referenced.Item Kept); }
+            """, values);
+
+        Assert.Equal(friend ? ["OAHU028 Kept", "OAHU028 Value"] : [], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.All(diagnostics, diagnostic =>
+            Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     public static TheoryData<Referenced, string, bool> ReferencedVarargConstructors

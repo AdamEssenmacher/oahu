@@ -438,10 +438,11 @@ internal sealed partial class ContractModelBuilder
         // Generated code builds a value through its constructors, a case's can pass __arglist on to its union's from its
         // parameter list or from a constructor of its own, and not every .NET runtime can make that call. Of a record the
         // compilation does not declare, the ones a compiled assembly shows. One so refused is unknown to the checks
-        // below: it still counts as taking the fields, so the record is not also said to have no constructor, and its
-        // priority is not read.
-        foreach (var constructor in record.InstanceConstructors.Where(constructor =>
-            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))))
+        // below: it counts as taking the fields where it has their signature, whatever its access, so the record is not
+        // also said to have no constructor, and its priority is not read.
+        var refused = record.InstanceConstructors.Where(constructor =>
+            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))).ToArray();
+        foreach (var constructor in refused)
         {
             Problem(ContractRules.OnePrimaryConstructor, constructor,
                 $"{record.Name} has the constructor {constructor.ToDisplayString()}, which takes a variable argument list. " +
@@ -450,7 +451,8 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            MatchesFieldParameters(constructor, positional) &&
+            (_values.IsAccessibleToGeneratedCode(constructor, _contract) || refused.Contains(constructor, SymbolEqualityComparer.Default))))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -692,6 +694,12 @@ internal sealed partial class ContractModelBuilder
 
             var arguments = declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault()?
                 .ArgumentList.Arguments;
+            // A call that passes __arglist binds to a constructor of the union that takes one, which is refused on that
+            // constructor: what the call passes it is not read.
+            if (arguments?.Any(argument => argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
+                literal.IsKind(SyntaxKind.ArgListExpression)) == true)
+                continue;
+
             // Each argument goes to the parameter its name says, or else to the one at its position, which is how C# binds
             // it: a positional argument after a named one out of its place does not compile. Each is the case's own
             // parameter of that name, so the order the case writes them in does not matter. The names are checked against
@@ -706,9 +714,7 @@ internal sealed partial class ContractModelBuilder
             {
                 foreach (var (argument, to) in passed)
                 {
-                    // An __arglist goes to a constructor of the union that takes one, which is reported on that constructor.
-                    if (to is "" || argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
-                        literal.IsKind(SyntaxKind.ArgListExpression))
+                    if (to is "")
                         continue;
                     if (to is null || !names.Contains(to))
                         extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";
