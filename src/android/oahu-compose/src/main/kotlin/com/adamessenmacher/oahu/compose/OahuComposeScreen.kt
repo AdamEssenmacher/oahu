@@ -6,6 +6,8 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import com.adamessenmacher.oahu.abi.OahuMounts
 import com.adamessenmacher.oahu.abi.OahuScreenHandle
 
@@ -24,6 +26,7 @@ public class OahuComposeScreen(
     private var container: ComposeView? = null
     private var owner: ContainerLifecycle? = null
     private var mountId: Long? = null
+    private var savedStateSlot: SavedStateSlot? = null
 
     override val view: View
         get() {
@@ -36,7 +39,12 @@ public class OahuComposeScreen(
             try {
                 view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(lifecycle))
                 // A host can retain the view after close. Read the content through its clearable owner.
-                view.setContent { draw?.invoke() }
+                view.setContent {
+                    if (savedStateSlot == null) {
+                        savedStateSlot = SavedStateSlot(LocalSavedStateRegistryOwner.current.savedStateRegistry, view.id)
+                    }
+                    draw?.invoke()
+                }
             } catch (failure: Throwable) {
                 lifecycle.close()
                 throw failure
@@ -66,22 +74,39 @@ public class OahuComposeScreen(
         mountId = null
         val view = container
         val lifecycle = owner
+        val slot = savedStateSlot
         container = null
         owner = null
+        savedStateSlot = null
         var failure: Throwable? = null
-        fun attempt(action: () -> Unit) {
+        fun attempt(action: () -> Unit): Boolean =
             try {
                 action()
+                true
             } catch (error: Throwable) {
                 val first = failure
                 if (first == null) failure = error else if (first !== error) first.addSuppressed(error)
+                false
             }
-        }
         if (id != null) attempt { OahuMounts.unregister(id) }
-        if (view != null) attempt(view::disposeComposition)
+        if (view != null && !attempt(view::disposeComposition) && slot != null) attempt(slot::release)
         if (lifecycle != null) attempt(lifecycle::close)
         attempt(finish)
         failure?.let { throw it }
+    }
+}
+
+/**
+ * The saved-state provider in the container's slot when its content first composes. Compose registers the provider
+ * under this key before the content runs, and its own disposal unregisters it unless an effect throws first.
+ */
+private class SavedStateSlot(private val registry: SavedStateRegistry, viewId: Int) {
+    private val key = "SaveableStateRegistry:$viewId"
+    private val provider = registry.getSavedStateProvider(key)
+
+    /** Free the slot for a replacement with the same ID, unless a different provider holds it now. */
+    fun release() {
+        if (provider != null && registry.getSavedStateProvider(key) === provider) registry.unregisterSavedStateProvider(key)
     }
 }
 
