@@ -8,31 +8,50 @@ extension OahuConnection {
     }
 }
 
-/// Counts what happened on any task, and lets a test wait, without sleeping, until a count is reached.
+/// Counts what happened on any task, and lets a test wait, without sleeping, until a count is reached. A wait ends
+/// when its task is cancelled, as a test's time limit cancels it, and then records an issue, so a count that is never
+/// reached fails the test instead of stalling the run.
 final class Tally: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var nextWait = 0
+    private var waiters: [Int: (target: Int, continuation: CheckedContinuation<Void, Never>)] = [:]
+    // Waits whose task was cancelled before they were registered.
+    private var abandoned: Set<Int> = []
 
     func add() {
         let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             count += 1
-            let ready = waiters.filter { $0.0 <= count }.map(\.1)
-            waiters.removeAll { $0.0 <= count }
-            return ready
+            let ready = waiters.filter { $0.value.target <= count }
+            for id in ready.keys { waiters[id] = nil }
+            return ready.values.map(\.continuation)
         }
         for waiter in ready { waiter.resume() }
     }
 
-    func reach(_ target: Int) async {
-        await withCheckedContinuation { continuation in
-            let reached = lock.withLock { () -> Bool in
-                guard count < target else { return true }
-                waiters.append((target, continuation))
-                return false
-            }
-            if reached { continuation.resume() }
+    func reach(_ target: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let id = lock.withLock { () -> Int in
+            defer { nextWait += 1 }
+            return nextWait
         }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock { () -> Bool in
+                    guard count < target, !abandoned.contains(id) else { return true }
+                    waiters[id] = (target, continuation)
+                    return false
+                }
+                if ready { continuation.resume() }
+            }
+        } onCancel: {
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                abandoned.insert(id)
+                return waiters.removeValue(forKey: id)?.continuation
+            }
+            waiter?.resume()
+        }
+        let reached = lock.withLock { count >= target }
+        if !reached { Issue.record("The count never reached \(target).", sourceLocation: sourceLocation) }
     }
 }
 
