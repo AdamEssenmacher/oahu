@@ -79,7 +79,10 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     // returned. A subscribe from that code is refused, as a derived state refuses one while it switches its inputs.
     private bool _switching;
 
-    // The loop's thread only. Subscribes that have started and not yet added their observer.
+    // The loop's thread only. Subscribes whose value is being read, each counted as an observer meanwhile, as a
+    // derived state counts its own: listening and reading run the app's code, which can dispose this state's last
+    // observer or signal. That is enough, as nothing of the app's runs between reading the value and adding the
+    // observer.
     private int _subscribing;
 
     internal NotificationState(Func<T> read, Func<Action, IDisposable> listen)
@@ -129,9 +132,6 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         stream?.CheckLoop(loop);
         CheckThreadAndIdle(loop);
 
-        // From here until the observer is added, the subscribe counts as a user: read runs the app's code, which can
-        // dispose the state's last other subscription or signal, and neither may stop the listening this subscribe
-        // needs or leave its observer without the delivery of that signal.
         T value;
         ExceptionDispatchInfo? failed = null;
         _subscribing++;
@@ -153,6 +153,7 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         }
         finally
         {
+            // No app code may be added between this and _observers.Add: it would run with the subscriber uncounted.
             _subscribing--;
         }
 
