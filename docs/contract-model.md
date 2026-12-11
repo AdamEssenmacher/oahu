@@ -144,7 +144,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU011` | A contract's member is public, internal or protected internal. |
 | `OAHU012` | A method returns `void` or a non-nullable `Task`. A `Task` return cannot be marked `[return: MaybeNull]`. |
 | `OAHU013` | A method takes one value at most. |
-| `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. A method taking several tokens receives one diagnostic on the method. |
+| `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. Each cause is a diagnostic of its own, and all are reported in one build: several tokens, once, on the method; a token on a `void` method, once, on the token, or on the method when it takes several; and a token that a value follows, or that has a default value, on that token. A token that only another token follows is one of several, and is not reported as before a value. |
 | `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
 | `OAHU016` | A method's value parameter is not optional. |
 | `OAHU017` | A method is not generic. |
