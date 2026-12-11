@@ -126,12 +126,15 @@ jobs:
           script: >-
             status=0;
             if [ "$SMOKE_APK_BUILT" = success ]; then
+            echo 'Debug smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
             fi;
             if [ "$SMOKE_RELEASE_APK_BUILT" = success ]; then
+            echo 'Release smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
             fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
+            echo 'Registration probe run';
             bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
             fi;
