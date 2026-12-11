@@ -60,17 +60,22 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-/// What the checks of one reader and every copy of it rely on, apart from the offset. A codec can save a copy of
-/// the reader and restore it, which brings back the copy's offset. The copies share this object from the reader's
-/// creation, so a restore cannot change the depth or the open lists, inside a record or a list or after it.
+/// What one reader and every copy of it share, apart from the offset. A codec can save a copy of the reader and
+/// restore it, which brings back the copy's offset. The copies share this object from the reader's creation, so a
+/// restore cannot change the depth, inside a record or after it, and a list cursor belongs to all of them.
+///
+/// The open lists are not here. A codec can read ahead on a copy and drop it, even by an error thrown out of a
+/// list's loop, and a cursor has no way to report that it was dropped, so a shared count would keep that list open
+/// for the reader the codec goes on with. Each copy counts the lists its own offset is inside instead.
 private final class ReaderScope {
     /// The number of record and union values entered and not yet left. Only `nested` changes it, and it sets it
     /// back to the value it found, so it is never below the depth of the `nested` calls on the stack.
     var depth = 0
-    /// The lists from `readListCount` whose end `nextItem` has not yet reported. Each cursor raises it once and
-    /// lowers it once, so a list left open stays counted whatever is restored.
-    var openLists = 0
 }
+
+// listsAtOffset once a list ended on a copy whose offset was not inside any list: far enough below zero that the
+// lists opened after it cannot bring the count back to zero.
+private let listEndedOutsideAList = Int.min / 2
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
 public struct OahuReader {
@@ -78,8 +83,8 @@ public struct OahuReader {
     private var offset = 0
     private let scope = ReaderScope()
     // The lists that the offset is inside: opened by readListCount and not yet ended. A copy that a codec restores
-    // brings it back with its offset, so it says whether the reader ends inside a list. It goes below zero when a
-    // list's count was taken back by a restore and its loop then ended.
+    // brings it back with its offset, so it says whether the reader ends inside a list. A list that ends where it
+    // is not above zero had its count taken back by a restore, and the count stays below zero from then on.
     private var listsAtOffset = 0
     // Saves time only: the floor checks that the kept stack holds the position, and finds it again otherwise, so a
     // copy that brings back an older cache is still checked against its own thread's stack.
@@ -303,8 +308,6 @@ public struct OahuReader {
     /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
         let count = try readSequenceCount(isBatch: false)
-        let scope = scope
-        scope.openLists += 1
         listsAtOffset += 1
         return ListCursor(count: count, owner: scope)
     }
@@ -319,8 +322,7 @@ public struct OahuReader {
         precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
         guard Int(list.started) < list.count else {
             list.started += 1
-            scope.openLists -= 1
-            listsAtOffset -= 1
+            listsAtOffset = listsAtOffset > 0 ? listsAtOffset - 1 : listEndedOutsideAList
             return false
         }
         list.started += 1
@@ -380,7 +382,7 @@ public struct OahuReader {
     public func ensureEnd() throws(OahuFormatError) {
         // The shared count holds every list opened, whatever was restored since; the reader's own holds the lists
         // its offset is in. Both must be closed.
-        guard scope.openLists == 0, listsAtOffset == 0 else {
+        guard listsAtOffset == 0 else {
             throw OahuFormatError(reason: .unfinishedList, offset: offset)
         }
         guard remaining == 0 else { throw OahuFormatError(reason: .leftoverBytes, offset: offset) }

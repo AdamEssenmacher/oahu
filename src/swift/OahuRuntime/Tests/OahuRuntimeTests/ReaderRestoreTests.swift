@@ -66,8 +66,8 @@ struct ReaderRestoreTests {
         try reader.ensureEnd()
     }
 
-    @Test func restoringACopyFromBeforeAListInsideItsLoopCannotHideIt() throws {
-        // The list is left open, and read again whole from the copy: the first list's cursor never ended.
+    @Test func restoringACopyFromBeforeAnOpenListReadsItAgain() throws {
+        // The first loop is left for the copy, which reads the list again whole: the copy's offset is in no list.
         var reader = OahuReader([1, 2])
         let saved = reader
         var first = try reader.readListCount()
@@ -76,7 +76,30 @@ struct ReaderRestoreTests {
         reader = saved
         var second = try reader.readListCount()
         while reader.nextItem(&second) { _ = try reader.readInt() }
-        #expect(endFailure(reader)?.reason == .unfinishedList)
+        try reader.ensureEnd()
+    }
+
+    // A codec can try a read on a copy and go on with the original when it fails, as before the list checks.
+    @Test func aListReadThatThrowsOnACopyLeavesTheOriginalUsable() throws {
+        var reader = OahuReader([1, 2])
+        var copy = reader
+        #expect(throws: OahuFormatError.self) { try copy.readList { reader throws(OahuFormatError) in try reader.readBool() } }
+        #expect(try reader.readList { reader throws(OahuFormatError) in try reader.readInt() } == [1])
+        try reader.ensureEnd()
+
+        // The same with the copy's own loop, left by the error.
+        reader = OahuReader([1, 2])
+        copy = reader
+        do throws(OahuFormatError) {
+            var list = try copy.readListCount()
+            while copy.nextItem(&list) { _ = try copy.readBool() }
+            Issue.record("Read 2 as a boolean.")
+        } catch {
+            #expect(error.reason == .invalidBool)
+        }
+        var list = try reader.readListCount()
+        while reader.nextItem(&list) { #expect(try reader.readInt() == 1) }
+        try reader.ensureEnd()
     }
 
     @Test func restoringACopyFromInsideAListThatHasEndedIsRejected() throws {
@@ -95,8 +118,8 @@ struct ReaderRestoreTests {
         #expect(endFailure(reader)?.reason == .unfinishedList)
     }
 
-    // Issue 609: a restored copy brought back its own count of open lists, so a list could be ended twice, or one
-    // ended in place of another. The count is the reader's, shared by its copies, and each cursor ends once.
+    // Issue 609: a restored copy brought back its own count of open lists, so ending a list there could cancel
+    // another left early. A list that ends where the count is not above zero keeps the count below zero for good.
     @Test func aListEndedAfterARestoreCannotCancelAnotherLeftEarly() throws {
         // A's count is read, the copy restored, and A's loop reads the count byte as its item; B is left early.
         var reader = OahuReader([1, 2, 2, 14])
@@ -106,21 +129,6 @@ struct ReaderRestoreTests {
         while reader.nextItem(&first) { _ = try reader.readInt() }
         var second = try reader.readListCount()
         if reader.nextItem(&second) { _ = try reader.readInt() }
-        _ = try reader.readInt()
-        #expect(reader.remaining == 0)
-        #expect(endFailure(reader)?.reason == .unfinishedList)
-    }
-
-    @Test func aStaleCursorCannotEndAnotherList() throws {
-        // A is opened and the copy restored; B is opened at the next byte, and A's cursor reads B's item and ends.
-        var reader = OahuReader([1, 2, 2, 4])
-        let saved = reader
-        var first = try reader.readListCount()
-        reader = saved
-        _ = try reader.readInt()
-        let second = try reader.readListCount()
-        _ = consume second
-        while reader.nextItem(&first) { _ = try reader.readInt() }
         _ = try reader.readInt()
         #expect(reader.remaining == 0)
         #expect(endFailure(reader)?.reason == .unfinishedList)

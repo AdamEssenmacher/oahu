@@ -257,6 +257,26 @@ struct WriterFailureTests {
         }
     }
 
+    // A closure that throws out of writeList, or an error thrown out of a codec's own loop, is the message's refusal:
+    // encode throws it, and no list is left open for the writer the codec goes on with.
+    @Test func aListLeftByAnErrorIsRefusedWithThatError() {
+        #expect(throws: OahuWriteError.intOverflow) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeList([Int.max]) { writer, item throws(OahuWriteError) in try writer.writeInt(exactly: item) }
+                writer.writeBool(true)
+            }
+        }
+        #expect(throws: OahuWriteError.intOverflow) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                do throws(OahuWriteError) {
+                    var list = try writer.writeListCount([Int.max])
+                    while let item = writer.nextItem(&list) { try writer.writeInt(exactly: item) }
+                } catch {}
+                writer.writeBool(true)
+            }
+        }
+    }
+
     @Test func restoringAShallowerCopyAtTheDepthLimitCannotGoDeeper() {
         let encoded = Result { () throws(OahuWriteError) in
             try OahuWriter.encode { writer throws(OahuWriteError) in
