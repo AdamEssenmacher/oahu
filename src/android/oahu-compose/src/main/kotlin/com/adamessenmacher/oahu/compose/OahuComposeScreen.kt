@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.R
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
@@ -40,6 +41,9 @@ public class OahuComposeScreen(
     /** The saved-state providers this container's compositions registered and may still hold. */
     private val slots = mutableListOf<OwnSlot>()
 
+    /** The number of providers kept, for tests. */
+    internal val ownSlotCount: Int get() = slots.size
+
     override val view: View
         get() {
             checkScreenThread()
@@ -54,9 +58,14 @@ public class OahuComposeScreen(
                 view.setContent {
                     val saveable = LocalSaveableStateRegistry.current
                     val host = LocalSavedStateRegistryOwner.current.savedStateRegistry
+                    // Compose keys a composition's provider by the parent of its owner view. Look for a provider
+                    // only when that parent is this container, not when another view draws its content.
+                    val composing = LocalView.current.parent === view
                     // Remembered before the screen's content, so it is remembered before any of the content's
                     // saveable values register, and finding the marker runs none of the screen's savers.
-                    remember(saveable, host) { saveable?.let { OwnSlotFinder(it, host, slotKey(view)) } }
+                    remember(saveable, host, composing) {
+                        saveable?.takeIf { composing }?.let { OwnSlotFinder(it, host, slotKey(view)) }
+                    }
                     draw?.invoke()
                 }
             } catch (failure: Throwable) {

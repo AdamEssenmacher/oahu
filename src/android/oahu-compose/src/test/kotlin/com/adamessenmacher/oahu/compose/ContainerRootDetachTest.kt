@@ -187,6 +187,33 @@ class ContainerRootDetachTest {
         }
     }
 
+    @Test
+    fun aLaterCompositionDropsTheRecordOfACleanlyDisposedOne() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            var compositions = 0
+            val handle = OahuComposeScreen(activity, {}) { remember { ++compositions } }
+            val view = handle.view
+            view.id = id
+            activity.setContentView(view)
+            idle()
+            assertEquals(1, handle.ownSlotCount)
+            // Detaching the activity content root ends the first composition cleanly. Reattaching starts a second.
+            val parent = view.parent as ViewGroup
+            parent.removeView(view)
+            idle()
+            parent.addView(view)
+            idle()
+            assertEquals(2, compositions)
+            assertEquals(1, handle.ownSlotCount)
+            handle.close()
+            assertEquals(0, handle.ownSlotCount)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     private class Counter(val handle: OahuComposeScreen, val value: MutableIntState)
 
     private fun counter(activity: ComponentActivity, initial: Int): Counter {
