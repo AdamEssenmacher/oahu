@@ -6,7 +6,8 @@ namespace AdamE.Oahu.Hosting;
 public abstract class OahuExporterRegistrationAttribute<TContract> : Attribute where TContract : class
 {
     /// <summary>
-    /// The contract's canonical signature, which the build reads from the compiled assembly. The core does not read it.
+    /// The contract's canonical signature, which the native code generator reads from the compiled assembly. The core
+    /// does not read it.
     /// </summary>
     public string Signature { get; init; } = "";
 
