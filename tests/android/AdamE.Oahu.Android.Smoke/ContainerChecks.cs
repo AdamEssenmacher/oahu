@@ -45,6 +45,12 @@ internal interface ISmokeConstructorThrows
     IOahuState<int> Count { get; }
 }
 
+[OahuContract]
+internal interface ISmokeStaticInitFails
+{
+    IOahuState<int> Count { get; }
+}
+
 /// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(Context, TContract, IDisposable)"/>.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after <see cref="HostLoopChecks.VerifyProcessLoopAsync"/>. Each view model
@@ -61,6 +67,7 @@ internal static class ContainerChecks
         VerifyHashMismatch(context);
         VerifyUnconstructedProvider(context);
         VerifyConstructorThrows(context);
+        VerifyStaticInitFails(context);
         VerifyThrowingProvider(context);
         VerifyThrowingOwnedIsReported(context, failures);
     }
@@ -208,6 +215,30 @@ internal static class ContainerChecks
         ExpectLog(log, "owned", "after a provider whose constructor threw");
     }
 
+    // A provider whose static initialization throws: the JVM reports the cause only the first time, so the host keeps
+    // the first failure. Two lookups in a row each say so, with that cause inside, in an exception of their own, and
+    // dispose their owned once.
+    private static void VerifyStaticInitFails(Context context)
+    {
+        Exception? previous = null;
+        foreach (var attempt in new[] { "first", "second" })
+        {
+            var log = new List<string>();
+            var owned = new Owned(log);
+            var failure = Catch(() => OahuScreens.CreateContainer<ISmokeStaticInitFails>(context, new Counter(log), owned));
+            if (failure is not InvalidOperationException ||
+                !failure.Message.Contains("Contract SmokeStaticInitFails", StringComparison.Ordinal) ||
+                !failure.Message.Contains("com.adamessenmacher.oahu.screens.SmokeStaticInitFailsScreenProvider", StringComparison.Ordinal) ||
+                !failure.Message.Contains("failed in its static initialization", StringComparison.Ordinal) ||
+                failure.InnerException is not Java.Lang.IllegalStateException ||
+                failure.InnerException.Message != "The smoke provider's static initialization failed on purpose." ||
+                ReferenceEquals(failure, previous))
+                throw new InvalidOperationException($"The {attempt} lookup of a provider whose class failed to initialize did not report its cause.", failure);
+            ExpectLog(log, "owned", $"after the {attempt} lookup of a provider whose class failed to initialize");
+            previous = failure;
+        }
+    }
+
     // A provider that throws reaches the caller as a managed exception. It left its stream open, so only the host's
     // disposal of the exporter ends it, before owned is disposed; and the port's peer is released.
     private static void VerifyThrowingProvider(Context context)
@@ -302,7 +333,7 @@ internal static class ContainerChecks
     }
 
     private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
-        ISmokeConstructorThrows
+        ISmokeConstructorThrows, ISmokeStaticInitFails
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }
