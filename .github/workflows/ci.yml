@@ -319,6 +319,32 @@ jobs:
           cat invalid.log
           grep -E 'Row\.cs\([^)]*\): error OAHU037:' invalid.log
 
+      # A test project may reference only the testing package, which must bring the core's analyzer and generator.
+      - name: Check the testing package brings the packed analyzer
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/testing-consumer"
+          dotnet new classlib --no-restore -f net11.0 -o "$consumer"
+          cd "$consumer"
+          dotnet add package AdamE.Oahu.Testing --version '*-*' --no-restore
+          dotnet restore --source "$packages" --packages "$consumer/packages"
+          cat > Mount.cs <<'CS'
+          using AdamE.Oahu;
+          using AdamE.Oahu.Testing;
+          [OahuContract]
+          public interface IScreen { IOahuState<int> Count { get; } }
+          public sealed class Unregistered;
+          public static class Probe
+          {
+              public static System.Type Exporter => typeof(ScreenExporter);
+              public static OahuMount Inferred(OahuTestLoop test) => test.Mount(new Unregistered());
+          }
+          CS
+          dotnet build -c Release --no-restore > build.log 2>&1 || { cat build.log; exit 1; }
+          cat build.log
+          grep -E 'Mount\.cs\([^)]*\): warning OAHU100:' build.log
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
