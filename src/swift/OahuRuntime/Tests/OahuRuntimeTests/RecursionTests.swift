@@ -89,11 +89,11 @@ private struct Tree: Equatable {
     }
 }
 
-// The codecs recurse on the call stack once for each record and each list around it. At entry to the 64th
-// level of chain(64), writing has used about 431 KiB of stack and reading about 425 KiB unoptimized, and
-// 172 KiB and 117 KiB optimized. 512 KiB, the default stack of a secondary thread on Apple platforms, holds
-// either direction in a debug or a release build, so the tests of the deepest Node run on a thread of exactly
-// that size and check what they found on the test's own thread.
+// The codecs recurse on the call stack once for each record and each list around it. For chain(64), the
+// deepest point of the thread's stack is about 469 KiB from its top when writing and 431 KiB when reading
+// unoptimized, and 174 KiB and 120 KiB optimized. 512 KiB, the default stack of a secondary thread on Apple
+// platforms, holds either direction in a debug or a release build, with 42 KiB to spare at least, so the tests
+// of the deepest Node run on a thread of exactly that size and check what they found on the test's own thread.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
