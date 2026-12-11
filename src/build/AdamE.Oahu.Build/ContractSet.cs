@@ -50,14 +50,17 @@ internal sealed record ContractSet(
     /// <remarks>
     /// <para>
     /// Each path is made absolute and read once, however often it is given. Two paths that hold one build of an
-    /// assembly, with one module version ID, as a copy of the file does, are one assembly: the first path's, and the
-    /// other's diagnostics, which are the same, are not given again.
+    /// assembly, as a copy of the file does, are one assembly: the first path's, and the other's diagnostics, which are
+    /// the same, are not given again. They are one build when they have one module version ID and read alike: the same
+    /// contracts, each with the same full name, assembly name and signature, and the same diagnostics but for the path
+    /// each names. A file changed after its build without a new module version ID, as by hand or by a tool that rewrites
+    /// it, reads otherwise, and is an assembly of its own.
     /// </para>
     /// <para>
     /// A contract is its full name and the name of the assembly that defines it. Two assemblies that register one
     /// contract with one signature, as an assembly and another build of it do, register one contract of the set. With
-    /// two signatures, the assemblies were built against different builds of the contract: that is
-    /// <see cref="NativeRules.SignaturesDiffer"/>, and the contract is not one of the set.
+    /// two signatures, the assemblies were built against different builds of the contract, or one was changed after its
+    /// build: that is <see cref="NativeRules.SignaturesDiffer"/>, and the contract is not one of the set.
     /// </para>
     /// <para>
     /// A signature the stamp reader reads keeps the grammar of signatures, and not always the other rules of
@@ -87,13 +90,20 @@ internal sealed record ContractSet(
         }
 
         var inputs = new List<AssemblyStamps>();
-        var builds = new HashSet<Guid>();
+        var builds = new Dictionary<Guid, List<AssemblyStamps>>();
         foreach (var path in distinct)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stamps = read(path);
-            if (stamps.Mvid is { } mvid && !builds.Add(mvid))
-                continue;
+            if (stamps.Mvid is { } mvid)
+            {
+                if (!builds.TryGetValue(mvid, out var build))
+                    builds.Add(mvid, build = []);
+                if (build.Any(kept => ReadAlike(kept, stamps)))
+                    continue;
+
+                build.Add(stamps);
+            }
 
             inputs.Add(stamps);
         }
@@ -132,7 +142,8 @@ internal sealed record ContractSet(
                 NativeSeverity.Error,
                 $"Contract {fullName}, of assembly {assembly}, is registered with {Count(signatures)} different signatures, by " +
                 $"{string.Join(", ", registrations.Select(registration => registration.Path))}, which were built from different " +
-                "versions of the contract. Build each of them from the same version, or give only one of them.",
+                "versions of the contract, or changed after they were built. Build each of them from the same version, or give " +
+                "only one of them.",
                 registrations[0].Path));
         }
 
@@ -195,6 +206,14 @@ internal sealed record ContractSet(
     // diagnostics after theirs. Until then no contract is compared with another here.
     private static IEnumerable<NativeDiagnostic> AcrossContracts(
         IReadOnlyList<SetContract> contracts, CancellationToken cancellationToken) => [];
+
+    // Whether two reads of one module version ID are of one build: the same contracts, by full name, assembly name,
+    // signature and the model read from it, and the same diagnostics, by ID, severity and message, whatever path each
+    // names.
+    private static bool ReadAlike(AssemblyStamps kept, AssemblyStamps other) =>
+        kept.Contracts == other.Contracts &&
+        kept.Diagnostics.Select(diagnostic => diagnostic with { Assembly = null })
+            .SequenceEqual(other.Diagnostics.Select(diagnostic => diagnostic with { Assembly = null }));
 
     // The path made absolute, or as given when it has no absolute form: the stamp reader reports that one as given.
     private static string Absolute(string path)

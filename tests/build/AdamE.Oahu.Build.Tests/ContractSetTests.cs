@@ -96,6 +96,35 @@ public sealed class ContractSetTests : IDisposable
         Assert.Equal(NativeRules.NoContracts, Assert.Single(set.Diagnostics).Id);
     }
 
+    // A copy of an assembly's file changed after its build, here in one character of its contract's signature, keeps
+    // the module version ID and reads otherwise: it is an assembly of its own, and the contract the two register with
+    // two signatures is OAHU208, naming both paths, whatever order they are given in.
+    [Fact]
+    public void A_copy_changed_after_its_build_is_not_the_same_build()
+    {
+        var original = _builds.Build("App.Contracts", [StampReaderTests.Screen, StampReaderTests.GenericLooking]).Path(reference: false);
+        var changed = CopyOf(original, "changed");
+        var image = File.ReadAllBytes(changed);
+        var text = "stream 0 state Title: string"u8.ToArray();
+        var at = image.AsSpan().IndexOf(text);
+        Assert.True(at >= 0, "The signature is in the image as UTF-8.");
+        Assert.Equal(-1, image.AsSpan(at + 1).IndexOf(text));
+        image[at + "stream 0 state Ti".Length] = (byte)'r';
+        File.WriteAllBytes(changed, image);
+        Assert.Equal(StampReader.Read(original).Mvid, StampReader.Read(changed).Mvid);
+        string[] paths = [.. new[] { original, changed }.Order(StringComparer.Ordinal)];
+
+        var set = ContractSet.Read([original, changed], TestContext.Current.CancellationToken);
+
+        Assert.Equal(set, ContractSet.Read([changed, original], TestContext.Current.CancellationToken));
+        Assert.Equal(paths, set.Assemblies);
+        Assert.Equal(["App.List1.IGrid2ViewModel"], set.Contracts.Select(contract => contract.Stamp.FullName));
+        Assert.Equal(paths, set.Contracts[0].RegisteredIn);
+        var diagnostic = Assert.Single(set.Diagnostics);
+        Assert.Equal((NativeRules.SignaturesDiffer, paths[0]), (diagnostic.Id, diagnostic.Assembly));
+        Assert.Contains($"by {paths[0]}, {paths[1]}, which", diagnostic.Message, StringComparison.Ordinal);
+    }
+
     // A contract registered by its own assembly and by another, from a copy of its exporter, with the same signature:
     // one contract, registered in both.
     [Fact]
@@ -132,8 +161,8 @@ public sealed class ContractSetTests : IDisposable
                 NativeRules.SignaturesDiffer,
                 NativeSeverity.Error,
                 $"Contract App.IScreenViewModel, of assembly App.Contracts, is registered with 2 different signatures, by {paths[0]}, " +
-                $"{paths[1]}, which were built from different versions of the contract. Build each of them from the same version, " +
-                "or give only one of them.",
+                $"{paths[1]}, which were built from different versions of the contract, or changed after they were built. Build each " +
+                "of them from the same version, or give only one of them.",
                 paths[0])],
             set.Diagnostics);
         Assert.True(set.HasErrors);

@@ -23,7 +23,8 @@ internal static class NativeRules
 
     /// <summary>
     /// Two assemblies register one contract, by its full name and the assembly that defines it, with different
-    /// signatures, as two builds against different builds of the contract's assembly do.
+    /// signatures, as two builds against different builds of the contract's assembly do, or a copy of an assembly
+    /// changed after its build.
     /// </summary>
     internal const string SignaturesDiffer = "OAHU208";
 }
