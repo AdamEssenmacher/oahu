@@ -4,8 +4,9 @@ import os
 extension OahuConnection {
     /// Opens an events stream. It has no replay: each message is one occurrence, equal values included.
     ///
-    /// `read` decodes one whole occurrence. The connection subscribes once, whenever the screen starts or stops
-    /// iterating. When the stream is unsubscribed or the screen closes, each iteration reads what it still holds and
+    /// `read` decodes one whole occurrence. The connection subscribes once, however often the screen starts or stops
+    /// iterating. Occurrences are buffered in the order they arrive, even when one arrives while another is being read.
+    /// When the stream is unsubscribed or the screen closes, each iteration reads what it still holds and
     /// then ends. If the connection has stopped on a fault, or the screen has closed, when the subscribe returns, which
     /// on a fault happens only where a test's stop returns, the stream is ended before it is returned: occurrences that
     /// arrived during the subscribe are discarded, and every iteration ends at once.
@@ -56,6 +57,8 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
     // this lock, and a stream's own buffer and waiting state could not be seen, so tests could not check that a
     // cancelled collector frees its buffer or wait for a collector to start waiting.
     // Nothing is called while the lock is held: continuations resume, and the test hook runs, after it is released.
+    // Nothing is released under it either: an occurrence may be an object whose deinit reads this stream, so every
+    // occurrence, buffer, continuation and closure the state lets go of is handed out of the lock and released there.
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     private struct State: Sendable {
@@ -76,8 +79,8 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
             guard !state.ended else { return nil }
             let id = state.nextID
             state.nextID += 1
-            state.collectors[id] = Collector(buffer: state.startup ?? [])
-            state.startup = nil
+            // The first collector takes the startup buffer itself, so nothing in it is released.
+            state.collectors[id] = Collector(buffer: state.startup.take() ?? [])
             return id
         }
         return Iterator(membership: id.map { Membership(events: self, id: $0) })
@@ -112,11 +115,12 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
     }
 
     func publish(_ value: Element) {
-        let waiting = state.withLock { state -> [CheckedContinuation<Element??, Never>] in
-            guard !state.ended else { return [] }
+        let (waiting, evicted) = state.withLock { state -> ([CheckedContinuation<Element??, Never>], [Element]) in
+            guard !state.ended else { return ([], []) }
+            var evicted: [Element] = []
             if state.startup != nil {
-                Self.append(value, to: &state.startup!)
-                return []
+                Self.append(value, to: &state.startup!, evicting: &evicted)
+                return ([], evicted)
             }
             var waiting: [CheckedContinuation<Element??, Never>] = []
             for id in state.collectors.keys {
@@ -124,28 +128,32 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
                     state.collectors[id]!.waiting = nil
                     waiting.append(continuation)
                 } else {
-                    Self.append(value, to: &state.collectors[id]!.buffer)
+                    Self.append(value, to: &state.collectors[id]!.buffer, evicting: &evicted)
                 }
             }
-            return waiting
+            return (waiting, evicted)
         }
+        // The replaced occurrences are released here, after the lock.
+        withExtendedLifetime(evicted) {}
         for continuation in waiting { continuation.resume(returning: .some(value)) }
     }
 
     func finish() {
-        let waiting = state.withLock { state -> [CheckedContinuation<Element??, Never>] in
+        let (waiting, discarded) = state.withLock { state -> ([CheckedContinuation<Element??, Never>], [Element]?) in
             state.ended = true
-            state.startup = nil
+            let discarded = state.startup.take()
             // A collector that is waiting holds nothing, so it ends now; the others end once they have read theirs.
             let waiting = state.collectors.compactMap { $0.value.waiting }
             state.collectors = state.collectors.filter { $0.value.waiting == nil }
-            return waiting
+            return (waiting, discarded)
         }
+        // The occurrences no first collector came for are released here, after the lock.
+        withExtendedLifetime(discarded) {}
         for continuation in waiting { continuation.resume(returning: .none) }
     }
 
-    private static func append(_ value: Element, to buffer: inout [Element]) {
-        if buffer.count == eventCapacity { buffer.removeFirst() }
+    private static func append(_ value: Element, to buffer: inout [Element], evicting evicted: inout [Element]) {
+        if buffer.count == eventCapacity { evicted.append(buffer.removeFirst()) }
         buffer.append(value)
     }
 
@@ -177,8 +185,9 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
 
     /// Removes the collector and its buffer, ending a wait it is in. Called again, it does nothing.
     private func leave(_ id: Int) {
-        let waiting = state.withLock { $0.collectors.removeValue(forKey: id)?.waiting }
-        waiting?.resume(returning: .none)
+        // The collector, with its buffer, is released here, after the lock.
+        let removed = state.withLock { $0.collectors.removeValue(forKey: id) }
+        removed?.waiting?.resume(returning: .none)
     }
 
     private enum WaitOutcome {
@@ -217,6 +226,10 @@ extension OahuEvents {
     var held: Int? { state.withLock { $0.startup?.count } }
 
     func onPark(_ parked: (@Sendable () -> Void)?) {
-        state.withLock { $0.parked = parked }
+        let replaced = state.withLock { state in
+            defer { state.parked = parked }
+            return state.parked
+        }
+        withExtendedLifetime(replaced) {}
     }
 }
