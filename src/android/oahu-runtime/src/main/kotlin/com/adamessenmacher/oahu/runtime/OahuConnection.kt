@@ -67,7 +67,7 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         } catch (failure: Throwable) {
             if (subscriptions[stream] === subscription) {
                 subscriptions.remove(stream)
-                subscription.finish()
+                failure.attempt { subscription.finish() }
             }
             if (requiresReplay && subscriptions[stream] == null) closeAfterFailedOpen(failure)
             throw failure
@@ -87,9 +87,9 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         // The port broke the contract. A host ends the process inside the report; a test port can return.
         val message = "Stream $stream received no current value during subscribe."
         subscriptions.remove(stream)
-        subscription.finish()
+        val ended = collect(null) { subscription.finish() }
         fault(host, message)
-        throw IllegalStateException(message)
+        throw IllegalStateException(message).also { failure -> ended?.let(failure::addSuppressed) }
     }
 
     private fun closeAfterFailedOpen(failure: Throwable): Nothing {
@@ -122,14 +122,19 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private fun detach(stream: Int, host: OahuPort?) {
         if (!detaching.add(stream)) return
         val subscription = subscriptions.put(stream, null)
-        try {
+        var failure = try {
             host?.unsubscribe(stream)
             subscriptions.remove(stream)
             if (closed && subscriptions.isEmpty()) port.clear()
+            null
+        } catch (detachFailure: Throwable) {
+            detachFailure
         } finally {
             detaching.remove(stream)
-            subscription?.finish?.invoke()
         }
+        // The subscription ends even if the port threw. Its callback's failure follows the port's.
+        if (subscription != null) failure = collect(failure) { subscription.finish() }
+        failure?.let { throw it }
     }
 
     /** Each proposal is a member call. Proposals are ignored once this subscription of [stream] ends. */
@@ -262,23 +267,33 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         var first: Throwable? = null
         closing = true
         try {
-            ending.forEach { it.finish() }
+            // Every subscription ends once, and every stream detaches, even if a callback throws.
+            for (subscription in ending) first = collect(first) { subscription.finish() }
             if (subscriptions.isEmpty() || host is OahuPreviewPort || faulted.get() || host == null) {
                 subscriptions.clear()
                 port.clear()
-                return
-            }
-            for (stream in subscriptions.keys.toList()) {
-                try {
-                    detach(stream, host)
-                } catch (failure: Throwable) {
-                    if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
-                }
+            } else {
+                for (stream in subscriptions.keys.toList()) first = collect(first) { detach(stream, host) }
             }
         } finally {
             closing = false
         }
         if (first != null) throw first
+    }
+
+    /** Runs [action] and returns the first failure, with any later one attached to it as suppressed. */
+    private inline fun collect(first: Throwable?, action: () -> Unit): Throwable? {
+        try {
+            action()
+        } catch (failure: Throwable) {
+            if (first == null) return failure
+            if (failure !== first) first.addSuppressed(failure)
+        }
+        return first
+    }
+
+    private inline fun Throwable.attempt(action: () -> Unit) {
+        collect(this, action)
     }
 
     private fun checkOwner() {
