@@ -374,7 +374,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("IMissing", "IMissing")]
     [InlineData("IMissing<int>", "IMissing<>")]
     [InlineData("Absent<int>.INested", "Absent<>")]
-    public async Task A_call_s_error_of_another_broken_project_is_that_project_s_cause(string missing, string said)
+    public async Task A_call_s_error_only_another_project_s_build_gives_is_its_own_cause(string missing, string said)
     {
         var detail = Library("Detail", DetailTypes);
         const string marker = " public class Marker { public Detail? Item => null; }";
@@ -444,6 +444,54 @@ public sealed partial class OneProblemPerCauseTests
             "name 'IMissing' could not be found (are you missing a using directive or an assembly reference?)" +
             SaidBy(decoyFirst ? "each of Decoy and Others" : "each of Others and Decoy"), (await Messages(compilation))[1]);
         Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // Two records of two projects whose calls each reach a type of their own dependency, each of which lost a type of
+    // one name: the same words, and two fixes. Each call's error is a cause of its record's assembly, at its use, as
+    // main has them; the hint names both dependencies, whose builds both give those words.
+    [Fact]
+    public async Task Calls_of_two_assemblies_records_with_the_same_words_are_a_cause_each()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        var othersA = Project("OthersA", "public interface IOutA<out T> { } public class ItemA : IMissing { }" + marker, true, detail);
+        var othersB = Project("OthersB", "public interface IOutB<out T> { } public class ItemB : IMissing { }" + marker, true, detail);
+        var valuesA = Project("ValuesA", "public sealed record EntryA(int N) : IOutA<ItemA>; public sealed record Holder(EntryA E) { " +
+            "public Holder(IOutA<System.IDisposable> e) : this(new EntryA(0)) { } }" + marker, true, othersA, detail);
+        var valuesB = Project("ValuesB", "public sealed record EntryB(int N) : IOutB<ItemB>; public sealed record Keeper(EntryB E) { " +
+            "public Keeper(IOutB<System.IDisposable> e) : this(new EntryB(0)) { } }" + marker, true, othersB, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            othersA, othersB, valuesA, valuesB);
+        const string words = " does not compile here: CS0246: The type or namespace name 'IMissing' could not be found (are you missing a " +
+            "using directive or an assembly reference?)";
+
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+        Assert.Equal(
+            [
+                "Holder, in ValuesA: The generated call that constructs Holder" + words + SaidBy("each of OthersA and OthersB"),
+                "Keeper, in ValuesB: The generated call that constructs Keeper" + words + SaidBy("each of OthersA and OthersB"),
+            ],
+            await Messages(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A project referenced twice, once globally and once through an extern alias, is one project: its build is named
+    // once.
+    [Fact]
+    public async Task A_project_two_references_name_is_named_once()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        var others = Project("Others", "public interface IOut<out T> { } public class Item : IMissing { }" + marker, true, detail);
+        var values = Project("Values", "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker, true, others, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            others, others.WithAliases(["Aliased"]), values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace " +
+            "name 'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + SaidBy("Others"),
+            await Message(compilation));
     }
 
     // A broken project the contract's project does not reference gives the call no CS0246: the call cannot read its

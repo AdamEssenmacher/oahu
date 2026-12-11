@@ -169,14 +169,15 @@ internal sealed partial class ContractModelBuilder
     // only such a project gives: one cause for a project, whatever the contract meets of it. Where the build of the
     // record's own project gives the same words, or no project's does, a call's CS0246 is the record's project's cause.
     // Where only other projects' builds give them, the words alone do not say that the call reads a type of theirs: the
-    // error is a cause of its own, by its words, which no project's cause can take. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
+    // error is a cause of its own, of the record's assembly's calls and the words, which no project's cause can take:
+    // a project's key has no third part, and this one has the code there. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
     // CS7068's, which name none: there the record's assembly tells two apart, as what it was built against is what lost
     // the type. A record the compilation declares was built against nothing, and which type its call could not find the
     // compiler does not say: the record is the cause, one for each record whose call cannot bind, whatever the
     // compiler's words, so no failing call goes unreported.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, bool saidElsewhere) =>
         entry.Call?.Id == "CS0246" && saidElsewhere
-            ? (entry.Call.Id, entry.Call.GetMessage(CultureInfo.InvariantCulture), null)
+            ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Call.GetMessage(CultureInfo.InvariantCulture), entry.Call.Id)
             : entry is { Declared: true, Call.Id: "CS7068" }
             ? (entry.Call.Id, null, "record " + Definition(entry.Type))
             : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
@@ -186,15 +187,20 @@ internal sealed partial class ContractModelBuilder
                 : Definition(entry.Type);
 
     // The projects the compilation references whose own build gives a CS0246 in the words given, in the order of the
-    // references. Each project's CS0246 words are read once, the first time a call gives that error. A project the
-    // compilation does not reference gives a call no CS0246: its types are CS0012's, which name it.
+    // references. Each project's CS0246 words are read once, the first time a call gives that error, and a project two
+    // references name, as one global and one through an extern alias, once, where it is first referenced. A project
+    // the compilation does not reference gives a call no CS0246: its types are CS0012's, which name it.
     private IAssemblySymbol[] Saying(Compilation compilation, string said)
     {
         if (_saying is null)
         {
             _saying = [];
+            var read = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default);
             foreach (var project in compilation.References.OfType<CompilationReference>().Select(reference => reference.Compilation))
             {
+                if (!read.Add(project.Assembly))
+                    continue;
+
                 foreach (var words in project.GetDeclarationDiagnostics(_cancellationToken)
                     .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id == "CS0246")
                     .Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Distinct())
