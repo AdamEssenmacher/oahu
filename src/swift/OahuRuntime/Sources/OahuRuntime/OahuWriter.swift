@@ -18,12 +18,20 @@ public enum OahuWriteError: Error, Equatable {
     case tooDeep
 }
 
+/// The first refusal of one `encode` call. A codec can catch a refusal after part of a composite value has been
+/// written, and can save a copy of the writer and restore it after the refusal. Every copy shares this storage,
+/// so the refusal survives the restore.
+private final class Refusal {
+    var first: OahuWriteError?
+}
+
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
     private var depth = 0
-    // A codec can catch a refusal after part of a composite value has been written.
-    private var failure: OahuWriteError?
+    private let refusal = Refusal()
+
+    private var failure: OahuWriteError? { refusal.first }
 
     /// Starts an empty message.
     public init() {}
@@ -34,17 +42,19 @@ public struct OahuWriter {
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
         var writer = OahuWriter()
+        // Read the refusal from this call's own storage, which a codec cannot replace.
+        let refusal = writer.refusal
         do throws(OahuWriteError) {
             try write(&writer)
         } catch {
-            throw writer.failure ?? error
+            throw refusal.first ?? error
         }
-        if let failure = writer.failure { throw failure }
+        if let failure = refusal.first { throw failure }
         return writer.bytes
     }
 
-    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
-        if failure == nil { failure = error }
+    private func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if refusal.first == nil { refusal.first = error }
         return error
     }
 

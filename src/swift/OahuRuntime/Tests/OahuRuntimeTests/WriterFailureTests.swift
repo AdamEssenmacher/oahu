@@ -61,6 +61,35 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func restoringACopyOfTheWriterKeepsTheRefusal() {
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                try? writer.writeCount(-1)
+                writer = saved
+                writer.writeBool(true)
+            }
+        }
+    }
+
+    @Test func swappingInAnotherCallsWriterKeepsTheRefusal() {
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeCount(-1)
+                _ = try? OahuWriter.encode { inner throws(OahuWriteError) in swap(&writer, &inner) }
+                writer.writeBool(true)
+            }
+        }
+    }
+
+    @Test func aRefusalInAnotherEncodeCallDoesNotRefuseThisMessage() throws {
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            _ = try? OahuWriter.encode { inner throws(OahuWriteError) in try inner.writeCount(-1) }
+            writer.writeBool(true)
+        }
+        #expect(bytes == [1])
+    }
+
     @Test func theFirstRefusalIsTheOneReported() {
         #expect(throws: OahuWriteError.tooDeep) {
             try OahuWriter.encode { writer throws(OahuWriteError) in
