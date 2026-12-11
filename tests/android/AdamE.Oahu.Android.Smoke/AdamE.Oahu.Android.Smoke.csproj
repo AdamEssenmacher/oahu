@@ -31,9 +31,9 @@
         <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
         <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
-        <!-- Per-run Gradle directories, one tree per configuration, so a clean of one configuration leaves another's
-             running build alone. -->
-        <KotlinProbeGradleRoot>$(BaseIntermediateOutputPath)$(Configuration)/kotlin-gradle/</KotlinProbeGradleRoot>
+        <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
+             nothing can delete a directory a running build of any configuration or runtime identifier uses. -->
+        <KotlinProbeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinProbeGradleRoot>
     </PropertyGroup>
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
@@ -74,12 +74,20 @@
          Gradle in the next build. The jar is touched so that it is newer than the input list whatever time Gradle gave
          it. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
-        <!-- A short name keeps Gradle's deepest paths under Windows' limit. A name that is already taken fails the run
-             before it writes anything, rather than share another run's directory, and the next run picks another. -->
+        <!-- A short name keeps Gradle's deepest paths under Windows' limit. The run reserves its directory with mkdir,
+             which fails if the directory exists, so two runs can never share one: a run whose name is taken, by a
+             live run or one that was killed, fails before it writes anything, and the next run picks another name.
+             The path reaches mkdir through the environment, so no shell or cmd.exe quoting applies to it. -->
         <PropertyGroup>
             <_KotlinProbeGradleCandidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinProbeGradleRoot)', $([System.Guid]::NewGuid().ToString('N').Substring(0, 8))))</_KotlinProbeGradleCandidate>
+            <_KotlinProbeMkdir Condition="'$(OS)' != 'Windows_NT'">mkdir "$OAHU_GRADLE_DIR"</_KotlinProbeMkdir>
+            <_KotlinProbeMkdir Condition="'$(OS)' == 'Windows_NT'">mkdir "%OAHU_GRADLE_DIR%"</_KotlinProbeMkdir>
         </PropertyGroup>
-        <Error Condition="Exists('$(_KotlinProbeGradleCandidate)')" Text="The Gradle directory '$(_KotlinProbeGradleCandidate)' already exists. Build again to use another." />
+        <MakeDir Directories="$(KotlinProbeGradleRoot)" />
+        <Exec Command="$(_KotlinProbeMkdir)" EnvironmentVariables="OAHU_GRADLE_DIR=$([MSBuild]::Escape('$(_KotlinProbeGradleCandidate)'))" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardErrorImportance="low">
+            <Output TaskParameter="ExitCode" PropertyName="_KotlinProbeGradleReserved" />
+        </Exec>
+        <Error Condition="'$(_KotlinProbeGradleReserved)' != '0'" Text="Could not create the Gradle directory '$(_KotlinProbeGradleCandidate)', which may already exist. Build again to use another name." />
         <PropertyGroup>
             <_KotlinProbeGradleDir>$(_KotlinProbeGradleCandidate)</_KotlinProbeGradleDir>
         </PropertyGroup>
@@ -100,19 +108,20 @@
             <_KotlinProbeProduced Include="@(_KotlinProbeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeStamp)" Lines="@(_KotlinProbeProduced)" Overwrite="true" />
-        <!-- The stamp is already written. A directory Gradle's daemon still holds open is only left for clean. -->
+        <!-- The stamp is already written. A directory Gradle's daemon still holds open is left, as a killed run's is. -->
         <RemoveDir Directories="$(_KotlinProbeGradleDir)" ContinueOnError="WarnAndContinue" />
         <OnError ExecuteTargets="RemoveKotlinProbeGradleDir" />
     </Target>
 
-    <!-- Removes the directory of a failed run, which no later build reads; a clean of the run's configuration
-         removes one this cannot. A run that failed on a taken name has none of its own. -->
+    <!-- Removes the directory of a failed run, which no later build reads. A run that failed to reserve a name has
+         none of its own. -->
     <Target Name="RemoveKotlinProbeGradleDir">
         <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
+    <!-- Clean leaves obj/kotlin-gradle: it cannot tell a killed run's directory from a running build's. Deleting obj
+         removes what killed runs left. -->
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
         <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
-        <RemoveDir Directories="$(KotlinProbeGradleRoot)" />
     </Target>
 </Project>
