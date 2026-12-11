@@ -376,8 +376,10 @@ internal sealed partial class ContractModelBuilder
     // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
     // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
     // identity, with its version, culture and key, when another of them is of an assembly of that name too, or when
-    // an assembly's name reads as the identity another is named with: then every one of them. The field of a step
-    // is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by semicolons.
+    // an assembly's name reads as the identity another is named with: then every one of them. An assembly's name or
+    // culture with any mark but a dot, underscore or hyphen is quoted, as in R, in "Other; R.Missing". The field of a
+    // step is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by
+    // semicolons.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
@@ -397,13 +399,13 @@ internal sealed partial class ContractModelBuilder
         {
             var labels = alike.Select(record => (Record: record, Label: alike.Count(other =>
                     other.ContainingAssembly.Name == record.ContainingAssembly.Name) > 1
-                ? record.ContainingAssembly.Identity.GetDisplayName()
-                : record.ContainingAssembly.Name)).ToArray();
+                ? Identity(record.ContainingAssembly.Identity)
+                : Quoted(record.ContainingAssembly.Name))).ToArray();
 
-            // An assembly's name can read as another's identity. Then every record of the group is named with its
+            // Labels as written are compared, and should two be alike, every record of the group is named with its
             // assembly's identity, which two assemblies never share.
             if (labels.Select(label => label.Label).Distinct(StringComparer.Ordinal).Count() < labels.Length)
-                labels = alike.Select(record => (record, record.ContainingAssembly.Identity.GetDisplayName())).ToArray();
+                labels = alike.Select(record => (record, Identity(record.ContainingAssembly.Identity))).ToArray();
             foreach (var (record, label) in labels)
                 assemblies.Add(record, label);
         }
@@ -422,6 +424,24 @@ internal sealed partial class ContractModelBuilder
         var way = string.Join(apart, first.Select(Step));
         return $"Record {Name(start)}{In(start)}{Closed(start)} holds itself through record fields alone: " +
             (whole ? way : $"{way}{apart}then {path.Count - Shown - 1} fields more{apart}then {Step(last)}");
+
+        // An assembly's identity as the compiler writes it, as in Lib, Version=1.0.0.0, Culture=neutral,
+        // PublicKeyToken=null, with its name and culture each quoted where it needs to be.
+        static string Identity(AssemblyIdentity identity)
+        {
+            var rest = new AssemblyIdentity("a", identity.Version, null, identity.HasPublicKey ? identity.PublicKey : identity.PublicKeyToken, identity.HasPublicKey,
+                identity.IsRetargetable, identity.ContentType).GetDisplayName().Substring(1);
+            var culture = identity.CultureName.Length == 0 ? "neutral" : Quoted(identity.CultureName);
+            return Quoted(identity.Name) + rest.Replace(", Culture=neutral,", $", Culture={culture},");
+        }
+
+        // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, with each
+        // quote and backslash in it after a backslash, so that no comma, semicolon or other mark in it reads as the
+        // message's own.
+        static string Quoted(string name) =>
+            name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-')
+                ? name
+                : $"\"{name.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
     }
 
     // A record's fields, or one case's.

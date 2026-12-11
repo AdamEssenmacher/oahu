@@ -771,10 +771,9 @@ public sealed class ValueGraphTests
     }
 
     // An assembly's name can read as another's identity: a third assembly is named as the first version of Lib reads.
-    // Named by its name, its R would read as that version's, so every R is named with its assembly's identity, and the
-    // third's identity, with its own version, culture and key, reads as no other.
+    // Its name has commas, so it is named in quotes, and its R reads as no other.
     [Fact]
-    public async Task Records_of_an_assembly_named_as_another_s_identity_are_all_named_with_their_identities()
+    public async Task An_assembly_named_as_another_s_identity_is_named_in_quotes()
     {
         var project = Emitted("Contracts", "namespace App { public sealed record X(int N); public sealed record Y(int N); " +
             "public sealed record Z(int N); }");
@@ -798,23 +797,132 @@ public sealed class ValueGraphTests
             "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, Culture=neutral, " +
             "PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, Culture=neutral, " +
             "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
-            "PublicKeyToken=65b97b136e6cba54, holds Z; Z.Next holds R, in Lib\\, Version\\=1.0.0.0\\, Culture\\=neutral\\, " +
-            "PublicKeyToken\\=65b97b136e6cba54, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null; R.Next, in Lib\\, " +
-            "Version\\=1.0.0.0\\, Culture\\=neutral\\, PublicKeyToken\\=65b97b136e6cba54, Version=0.0.0.0, Culture=neutral, " +
-            "PublicKeyToken=null, holds X. No value of it could ever be built. Make a field on the way nullable or a list, or " +
+            "PublicKeyToken=65b97b136e6cba54, holds Z; Z.Next holds R, in \"Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54\"; R.Next, in \"Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54\", holds X. No value of it could ever be built. Make a field on the way nullable or a list, or " +
             "hold a union with a case that ends it.",
             message);
         OwnersApart(message);
     }
 
-    // Each record of a shortest way back owns one step, so no two steps the message shows name their owners alike.
+    // Each record of a shortest way back owns one step, so no two steps the message shows name their owners alike. The
+    // steps are set apart by semicolons when a record is named with its assembly, and otherwise by commas; neither
+    // counts inside a quoted name.
     private static void OwnersApart(string message)
     {
-        var owners = message.Split(": ", 2)[1].Split(". No value")[0].Split("; ")
-            .Where(step => step.Contains(" holds ", StringComparison.Ordinal))
+        var way = message.Split(": ", 2)[1];
+        way = way[..Unquoted(way).IndexOf(". No value", StringComparison.Ordinal)];
+        var steps = new List<string>();
+        var separator = Unquoted(way).Contains("; ", StringComparison.Ordinal) ? "; " : ", ";
+        var masked = Unquoted(way);
+        var start = 0;
+        for (var at = masked.IndexOf(separator, StringComparison.Ordinal); at >= 0; at = masked.IndexOf(separator, start, StringComparison.Ordinal))
+        {
+            steps.Add(way[start..at]);
+            start = at + separator.Length;
+        }
+
+        steps.Add(way[start..]);
+        var owners = steps.Where(step => step.Contains(" holds ", StringComparison.Ordinal))
             .Select(step => step.Replace("then ", "", StringComparison.Ordinal).Split(" holds ")[0])
             .ToArray();
+        Assert.True(owners.Length > 1, message);
         Assert.Equal(owners.Length, owners.Distinct(StringComparer.Ordinal).Count());
+
+        // The message with each character of a quoted name, its quotes and backslashes included, as an x.
+        static string Unquoted(string text)
+        {
+            var masked = text.ToCharArray();
+            for (var i = 0; i < masked.Length; i++)
+            {
+                if (masked[i] != '"')
+                    continue;
+
+                masked[i] = 'x';
+                for (i++; i < masked.Length && masked[i] != '"'; i++)
+                {
+                    if (masked[i] == '\\')
+                        masked[i++] = 'x';
+                    masked[i] = 'x';
+                }
+
+                masked[i] = 'x';
+            }
+
+            return new string(masked);
+        }
+    }
+
+    // The check of the owners fails on a message whose steps name two owners alike, set apart by commas or semicolons,
+    // and not on one whose only semicolon is quoted.
+    [Fact]
+    public void The_check_of_the_owners_fails_on_owners_named_alike()
+    {
+        const string End = ". No value of it could ever be built.";
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => OwnersApart($"Record R holds itself through record fields alone: R.Next holds S, R.Next holds R{End}"));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in B; R.Next, in A, holds R, in A{End}"));
+        OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in \"B; R.Next, in A\"; " +
+            $"R.Next, in \"B; R.Next, in A\", holds R, in A{End}");
+    }
+
+    // An assembly whose name has a mark other than a dot, underscore or hyphen, as a comma, a semicolon or a quote, is
+    // named in double quotes, with a backslash before each quote in it, so that its name reads as one name and not as
+    // more of the message. A name cannot have a backslash: the compiler reports CS8203.
+    [Theory]
+    [InlineData("Other; R.Missing holds R", "\"Other; R.Missing holds R\"")]
+    [InlineData("Other\"B", "\"Other\\\"B\"")]
+    [InlineData("Other,B", "\"Other,B\"")]
+    public async Task An_assembly_whose_name_has_the_message_s_marks_is_named_in_quotes(string assembly, string named)
+    {
+        var project = Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
+        var other = Emitted(assembly, "extern alias contracts;\nnamespace Lib;\npublic sealed record R(contracts::Lib.R Back);",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(other::Lib.R Other); }\n" +
+            "[OahuContract] public interface IOne { IOahuState<global::Lib.R> Mine { get; } }",
+            other.WithAliases(["other"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in {named}; " +
+            $"R.Back, in {named}, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
+    }
+
+
+    // An identity's culture is quoted as its name is: two signed versions of Lib, the second of the culture x"y\z, hold
+    // each other through records of the project, and the second's culture is quoted, with a backslash before its quote
+    // and its backslash.
+    [Fact]
+    public async Task A_culture_with_a_quote_and_a_backslash_is_quoted_in_an_assembly_s_identity()
+    {
+        var project = Emitted("Contracts", "namespace App { public sealed record X(int N); public sealed record Y(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(App.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\n" +
+            "[assembly: System.Reflection.AssemblyCulture(@\"x\"\"y\\z\")]\nnamespace Lib { public sealed record R(App.X Next); }",
+            SigningKey, project);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "namespace App { public sealed record X(one::Lib.R Next); public sealed record Y(two::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<App.X> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            "Record X holds itself through record fields alone: X.Next holds R, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, Culture=\"x\\\"y\\\\z\", " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=\"x\\\"y\\\\z\", " +
+            "PublicKeyToken=65b97b136e6cba54, holds X. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
     }
 
     // A way back that is shortened names with their assemblies only the records of the steps it shows. In a ring of 18
