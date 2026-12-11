@@ -29,9 +29,10 @@ struct NavigationRoot: View {
 
 @MainActor
 struct NavigationTests {
-    // The outgoing destination's mount is unregistered as the pop starts, as when the view model closes the child.
-    // It must go on drawing its screen, including a change, until the exit ends and it leaves.
-    @Test func anOutgoingDestinationKeepsDrawingItsScreenDuringTheExit() async {
+    // The outgoing destination's mount is unregistered as the pop is requested, as when the view model closes the
+    // child. Once the pop's transition has started, the title changes: the outgoing screen must draw it before the
+    // transition completes, and leave only after that.
+    @Test func anOutgoingDestinationKeepsDrawingItsScreenDuringTheExit() async throws {
         let log = DrawLog()
         var preview: Greeting.Preview!
         let model = Greeting.preview(title: "A") { preview = $0 }
@@ -42,18 +43,25 @@ struct NavigationTests {
         await window.settle(for: 0.3)
         state.path = [id]
         #expect(await window.settle { log.last == "A" })
+        let navigation = try #require(window.findController(UINavigationController.self))
         // Let the push finish.
-        await window.settle(for: 1)
-        let before = log.events.count
+        #expect(await window.settle { navigation.transitionCoordinator == nil && navigation.viewControllers.count == 2 })
 
         OahuMounts.unregister(id)
         state.path = []
+        #expect(await window.settle { navigation.transitionCoordinator != nil }, "the pop's transition did not start")
+        let before = log.events.count
         preview.setTitle("B")
-        #expect(await window.settle(for: 3) { log.events.last == DrawLog.left })
+        var drewDuringTransition: Bool?
+        #expect(await window.settle(for: 3) {
+            if drewDuringTransition == nil, log.events[before...].contains("B") {
+                drewDuringTransition = navigation.transitionCoordinator != nil
+            }
+            return log.events.last == DrawLog.left
+        })
 
-        // During the exit the screen drew the change, and only then left.
         let exit = Array(log.events[before...])
-        #expect(exit.contains("B"), "the exit drew \(exit)")
+        #expect(drewDuringTransition == true, "the exit drew \(exit)")
         #expect(exit.last == DrawLog.left)
         #expect(!exit.dropLast().contains(DrawLog.left))
         window.tearDown()
