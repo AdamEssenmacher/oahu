@@ -403,6 +403,62 @@ struct ConnectionTests {
         #expect(log.faults == ["fault Stream 3 refused a message: operation 1 of 1, list size 0."])
     }
 
+    @Test func aDecoderThatEndsItsOwnStreamLetsTheMessagesBehindItApply() {
+        connection.openInts(3, log: log)
+        connection.openInts(2, log: log, onDecode: { [port, connection] _ in
+            port.sendInt(3, 30)
+            connection.unsubscribe(2)
+        })
+        port.sendInt(2, 20)
+        log.add("outer receive returned")
+        #expect(log.all.suffix(2) == ["apply 3: 30", "outer receive returned"])
+        #expect(!log.all.contains("apply 2: 20"))
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aDecoderThatReopensItsOwnStreamReceivesTheNextMessage() {
+        connection.openInts(2, log: log, onDecode: { [connection, log] _ in
+            connection.unsubscribe(2)
+            connection.openInts(2, log: log)
+        })
+        port.sendInt(2, 20)
+        port.sendInt(2, 21)
+        #expect(applies == ["apply 2: 21"])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func closingFromADecoderReleasesTheQueuedMessagesAndTheConnection() {
+        final class Token {}
+        weak var queued: Token?
+        weak var released: OahuConnection?
+        var releasedAtClose = false
+        autoreleasepool {
+            let log = ConnectionLog()
+            let port = ConnectionPort(log)
+            let connection = connect(port)
+            connection.open(
+                stream: 3, requiresReplay: false,
+                handler: StreamHandler(decode: { reader throws(StreamDecodeFailure) in
+                    _ = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
+                    let token = Token()
+                    queued = token
+                    return { _ = token }
+                }))
+            // The decoder holds the connection, as a handler's capture can.
+            connection.openInts(2, log: log, onDecode: { _ in
+                port.sendInt(3, 30)
+                connection.close()
+                releasedAtClose = queued == nil
+            })
+            port.sendInt(2, 20)
+            released = connection
+            port.sink = nil
+        }
+        // Close drops the message decoded for stream 3 at once, not when a later drain passes it.
+        #expect(releasedAtClose)
+        #expect(released == nil)
+    }
+
     @Test func aFinishingStepThatReopensItsStreamDuringCloseIsAnOpenAfterClose() {
         connection.open(
             stream: 1, requiresReplay: false,

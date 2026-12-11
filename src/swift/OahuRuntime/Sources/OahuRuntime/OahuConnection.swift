@@ -123,6 +123,8 @@ public final class OahuConnection: NSObject, OahuSink {
             for registration in ending { port.unsubscribe(registration.stream) }
         }
         for registration in ending { remove(registration) }
+        // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
+        clearPending()
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.
@@ -172,10 +174,15 @@ public final class OahuConnection: NSObject, OahuSink {
             }
             return
         }
-        // The decoder may have closed the screen or ended the stream; its slot then stays empty and is skipped.
-        guard registration.isLive, !faultLine.isFaulted else { return }
-        registration.received = true
-        slot.apply = apply
+        // A fault during the decode has already emptied the queue.
+        guard !faultLine.isFaulted else { return }
+        if registration.isLive {
+            registration.received = true
+            slot.apply = apply
+        } else {
+            // The decoder ended its stream or closed the screen. Messages queued behind this one must not wait for it.
+            slot.isAbandoned = true
+        }
         guard !applying else { return }
         applyPending()
     }
@@ -186,16 +193,19 @@ public final class OahuConnection: NSObject, OahuSink {
         applying = true
         defer { applying = false }
         while let slot = pending.first {
-            guard !faultLine.isFaulted else { return pending.removeAll() }
-            // A slot whose decode failed was abandoned with the fault, so an empty slot here is still decoding,
-            // unless its stream has ended.
-            guard slot.apply != nil || !slot.registration.isLive else { return }
+            guard !faultLine.isFaulted else { return clearPending() }
+            // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
+            guard slot.apply != nil || slot.isAbandoned else { return }
             pending.removeFirst()
             // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
             // was reopened, or whose screen closed since the message arrived.
             guard slot.registration.isLive, let apply = slot.apply else { continue }
             apply()
         }
+    }
+
+    private func clearPending() {
+        pending.removeAll()
     }
 
     private func remove(_ registration: Registration) {
@@ -205,6 +215,8 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     private func fault(_ message: String) {
+        // Nothing is applied after a fault, and the queue holds no handler past it.
+        clearPending()
         faultLine.raise(message)
     }
 }
@@ -259,8 +271,10 @@ struct StreamHandler {
 @MainActor
 private final class Slot {
     let registration: Registration
-    // Nil while the message is being decoded.
+    // Nil while the message is being decoded, and for good once it is abandoned.
     var apply: StreamApply?
+    // Set when the decoder ended the message's stream or closed the screen, so the queue can pass the slot.
+    var isAbandoned = false
 
     init(_ registration: Registration) { self.registration = registration }
 }
