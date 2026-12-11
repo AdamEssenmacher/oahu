@@ -20,11 +20,12 @@
         <AndroidLibrary Include="../oahu-runtime/build/libs/oahu-runtime.jar" Bind="false" />
     </ItemGroup>
 
-    <!-- Every file that can change the runtime jars. MSBuild skips Gradle while the jars are newer than all of them. -->
+    <!-- Every file that can change the runtime jars, and this project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinRuntimeInput Include="../oahu-runtime/src/main/**" />
         <KotlinRuntimeInput Include="../oahu-runtime/*.gradle.kts;../oahu-runtime/*.properties" />
         <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradle/*.toml;../gradle/wrapper/*.properties" />
+        <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
         <KotlinRuntimeOutput Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
     </ItemGroup>
 
@@ -33,20 +34,21 @@
         <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
     </PropertyGroup>
 
-    <!-- A deleted or renamed input leaves no newer file behind. The list changes instead, and is rewritten only then. -->
+    <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
+         target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
+         and not for a file that was only touched. -->
     <Target Name="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
-        <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(KotlinRuntimeInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <GetFileHash Files="@(KotlinRuntimeInput)">
+            <Output TaskParameter="Items" ItemName="_KotlinRuntimeInputHash" />
+        </GetFileHash>
+        <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeInputHash->'%(Identity)|%(FileHash)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinRuntimeInput);$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeOutput)">
-        <PropertyGroup>
-            <_KotlinRuntimeStart>$([System.DateTime]::Now.ToString('o'))</_KotlinRuntimeStart>
-        </PropertyGroup>
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeOutput)">
         <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input.
-             The start time, not the end, so that an input saved while Gradle ran is still newer next time. -->
-        <Touch Files="@(KotlinRuntimeOutput)" Time="$(_KotlinRuntimeStart)" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than the list. -->
+        <Touch Files="@(KotlinRuntimeOutput)" />
     </Target>
 
     <!-- Without the list, the next build runs Gradle, which drops the classes of deleted sources itself. -->

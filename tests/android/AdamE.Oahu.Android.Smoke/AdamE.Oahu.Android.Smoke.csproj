@@ -14,12 +14,13 @@
         <AndroidLibrary Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
     </ItemGroup>
 
-    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones.
-         MSBuild skips Gradle while the jar is newer than all of them. -->
+    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, and this
+         project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/main/**;../../../src/android/oahu-runtime/src/test/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/*.gradle.kts;../../../src/android/oahu-runtime/*.properties" />
         <KotlinProbeInput Include="../../../src/android/*.gradle.kts;../../../src/android/*.properties;../../../src/android/gradle/*.toml;../../../src/android/gradle/wrapper/*.properties" />
+        <KotlinProbeInput Include="$(MSBuildProjectFile)" />
         <KotlinProbeOutput Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
     </ItemGroup>
 
@@ -28,20 +29,21 @@
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
     </PropertyGroup>
 
-    <!-- A deleted or renamed input leaves no newer file behind. The list changes instead, and is rewritten only then. -->
+    <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
+         target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
+         and not for a file that was only touched. -->
     <Target Name="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
-        <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(KotlinProbeInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <GetFileHash Files="@(KotlinProbeInput)">
+            <Output TaskParameter="Items" ItemName="_KotlinProbeInputHash" />
+        </GetFileHash>
+        <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeInputHash->'%(Identity)|%(FileHash)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinProbeInput);$(KotlinProbeInputList)" Outputs="@(KotlinProbeOutput)">
-        <PropertyGroup>
-            <_KotlinProbeStart>$([System.DateTime]::Now.ToString('o'))</_KotlinProbeStart>
-        </PropertyGroup>
+    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeOutput)">
         <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input.
-             The start time, not the end, so that an input saved while Gradle ran is still newer next time. -->
-        <Touch Files="@(KotlinProbeOutput)" Time="$(_KotlinProbeStart)" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than the list. -->
+        <Touch Files="@(KotlinProbeOutput)" />
     </Target>
 
     <!-- Without the list, the next build runs Gradle, which drops the classes of deleted sources itself. -->
