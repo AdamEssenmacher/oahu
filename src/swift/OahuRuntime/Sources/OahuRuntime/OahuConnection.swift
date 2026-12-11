@@ -39,9 +39,9 @@ public final class OahuConnection: NSObject, OahuSink {
     /// Installs `handler` for the stream and subscribes it. The handler is in place before the port is called,
     /// so a replay delivered during the call is received.
     ///
-    /// These are faults: opening a stream that is already open, opening after the screen closed or after the port
-    /// was released, and, when `requiresReplay` is true, a subscribe during which no message for the stream arrived
-    /// or after whose replay the stream had ended or the screen had closed.
+    /// These are faults: opening after the screen closed, opening a stream that is already open or still ending,
+    /// opening after the port was released, and, when `requiresReplay` is true, a subscribe during which no message
+    /// for the stream arrived or after whose replay the stream had ended or the screen had closed.
     ///
     /// In an app a fault stops the process, so `open` returns only with the stream open and, if required, its
     /// replay received. It returns after a fault only when the stop returns, as in a test, and a typed opener must
@@ -50,12 +50,15 @@ public final class OahuConnection: NSObject, OahuSink {
     /// `unsubscribe(_:)` or `close()`.
     func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
         guard !faultLine.isFaulted else { return handler.finish() }
-        if registrations[stream] != nil {
-            fault("Stream \(stream) was opened while it is already open.")
-            return handler.finish()
-        }
+        // Closed first: a finishing step that close runs may reopen its own stream, which is still registered.
         if closed {
             fault("Stream \(stream) was opened after the screen closed.")
+            return handler.finish()
+        }
+        if let existing = registrations[stream] {
+            fault(existing.isLive
+                ? "Stream \(stream) was opened while it is already open."
+                : "Stream \(stream) was opened while it is still ending.")
             return handler.finish()
         }
         guard let port = faultLine.port else {

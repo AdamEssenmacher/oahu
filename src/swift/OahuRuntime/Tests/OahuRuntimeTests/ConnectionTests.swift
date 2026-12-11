@@ -403,6 +403,35 @@ struct ConnectionTests {
         #expect(log.faults == ["fault Stream 3 refused a message: operation 1 of 1, list size 0."])
     }
 
+    @Test func aFinishingStepThatReopensItsStreamDuringCloseIsAnOpenAfterClose() {
+        connection.open(
+            stream: 1, requiresReplay: false,
+            handler: StreamHandler(
+                decode: { _ throws(StreamDecodeFailure) in {} },
+                finish: { [connection, log] in connection.openInts(1, log: log) }))
+        connection.close()
+        #expect(log.faults == ["fault Stream 1 was opened after the screen closed."])
+    }
+
+    @Test func reopeningAStreamDuringItsOwnUnsubscribeIsAFault() {
+        connection.openInts(4, log: log)
+        port.onUnsubscribe = { [connection, log] stream in connection.openInts(stream, log: log) }
+        connection.unsubscribe(4)
+        #expect(log.faults == ["fault Stream 4 was opened while it is still ending."])
+    }
+
+    @Test func aFinishingStepRunByUnsubscribeMayReopenTheStream() {
+        connection.open(
+            stream: 4, requiresReplay: false,
+            handler: StreamHandler(
+                decode: { _ throws(StreamDecodeFailure) in {} },
+                finish: { [connection, log] in connection.openInts(4, log: log) }))
+        connection.unsubscribe(4)
+        port.sendInt(4, 1)
+        #expect(log.all.last == "apply 4: 1")
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func anOpenDuringAnApplyReturnsBeforeItsReplayIsApplied() {
         port.replay = { [port] stream in if stream == 2 { port.sendInt(2, 7) } }
         connection.openInts(1, log: log) { [connection, log] _ in
