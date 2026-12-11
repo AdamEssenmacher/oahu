@@ -27,8 +27,10 @@ internal sealed partial class ContractModelBuilder
             .First(name => !scope.GetMembers(name).Any());
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
-        // The readers decide where to keep fields from the whole contract's graph, as the exporter's do, found once
-        // when the first of them keeps fields aside.
+        // The readers decide where to keep fields from the components of the whole contract's graph, found once when
+        // the first of them keeps fields aside. A type's component is the same in the exporter's graph of the types it
+        // reads, which holds everything they hold. These readers' owners are found through the bindings, from values
+        // the model may have refused, so the whole contract, which holds each of them, is the graph here.
         var components = new Lazy<Dictionary<string, int>>(
             () => CodecUsage.Components(model.Types), System.Threading.LazyThreadSafetyMode.None);
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,

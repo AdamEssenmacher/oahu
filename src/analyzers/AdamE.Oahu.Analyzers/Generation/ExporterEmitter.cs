@@ -46,8 +46,9 @@ internal static class ExporterEmitter
     /// <summary>The generated file.</summary>
     public static string Emit(ContractModel model) => Emit(model, CodecUsage.Components);
 
-    // The components of the contract's graph are found when the first reader keeps fields aside, once, so an exporter
-    // with no such reader, such as one that only sends, does not walk the graph for them.
+    // The components of the graph of the types the exporter reads are found when the first reader keeps fields aside,
+    // once, so an exporter with no such reader, such as one that only sends, does not walk the graph for them, and
+    // one that reads does not walk the types it only sends.
     internal static string Emit(ContractModel model, Func<IEnumerable<NamedTypeModel>, Dictionary<string, int>> findComponents)
     {
         var values = new ValueCode(model.Types);
@@ -141,9 +142,7 @@ internal static class ExporterEmitter
         OpenStream(code, values, model);
         code.Line();
         CallMember(code, values, model);
-        var components = new Lazy<Dictionary<string, int>>(
-            () => findComponents(model.Types), System.Threading.LazyThreadSafetyMode.None);
-        Codecs(code, values, components, model);
+        Codecs(code, values, findComponents, model);
 
         code.Close();
         if (inNamespace)
@@ -303,10 +302,15 @@ internal static class ExporterEmitter
     // reaches, in the model's order. A type the contract only sends has no reader, and one it only receives no writer.
     // They are in a class of their own inside the exporter, so their names, which are the contract's, are apart from
     // the exporter's own.
-    private static void Codecs(Code code, ValueCode values, Lazy<Dictionary<string, int>> components, ContractModel model)
+    private static void Codecs(Code code, ValueCode values,
+        Func<IEnumerable<NamedTypeModel>, Dictionary<string, int>> findComponents, ContractModel model)
     {
         var written = CodecUsage.Reached(CodecUsage.Roots(model, reading: false), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
         var read = CodecUsage.Reached(CodecUsage.Roots(model, reading: true), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        // Only a type that is read has a reader, and every type a read type holds is read too, so each read type's
+        // component among the read types is its component in the contract's graph. A type only sent is not walked.
+        var components = new Lazy<Dictionary<string, int>>(
+            () => findComponents(model.Types.Where(type => read.Contains(type.Name))), System.Threading.LazyThreadSafetyMode.None);
 
         if (written.Count == 0 && read.Count == 0)
             return;

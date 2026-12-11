@@ -483,6 +483,52 @@ public sealed class ExporterGeneratorTests
         Assert.Equal(ExporterEmitter.Emit(model!), text);
     }
 
+    // The components are found among the types the exporter reads: a long chain of records it only sends is not
+    // walked for them, and the text is the one the components of the whole contract give.
+    [Fact]
+    public void The_types_that_reach_themselves_are_found_among_the_types_read()
+    {
+        var chain = string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(i =>
+            $"public sealed record Link{i}(Spot At, {(i < 199 ? $"Link{i + 1}?" : "int")} Next);"));
+        var source = $$"""
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IChain
+                {
+                    global::AdamE.Oahu.IOahuState<Link0> Head { get; }
+                    void Take(Pair pair);
+                }
+
+                public readonly record struct Spot(int X, int Y);
+
+                public sealed record Pair(Spot At, Pair? Next);
+
+                {{chain}}
+            }
+            """;
+        var compilation = GeneratorCompilations.Compile(source);
+        var contract = compilation.GetTypeByMetadataName("App.Screens.IChain")!;
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+
+        var given = new List<string>();
+        var text = ExporterEmitter.Emit(model!, types =>
+        {
+            var list = types.ToList();
+            given.AddRange(list.Select(type => type.Name));
+            return CodecUsage.Components(list);
+        });
+
+        Assert.Equal(["Pair", "Spot"], given.Order(StringComparer.Ordinal));
+        Assert.Contains("Fields_Pair", text, StringComparison.Ordinal);
+        Assert.Contains("WriteLink199", text, StringComparison.Ordinal);
+        Assert.Equal(ExporterEmitter.Emit(model!, _ => CodecUsage.Components(model!.Types)), text);
+        Assert.Equal(ExporterEmitter.Emit(model!), text);
+    }
+
     // The components of the contract's graph are found in one pass: one more record in a chain, or in a ring, costs
     // one more lookup of a declaration, however long the chain is.
     [Theory]
