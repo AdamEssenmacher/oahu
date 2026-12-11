@@ -153,7 +153,6 @@ public sealed partial class ContractModelTests
         bool => false,
         int => 0,
         EquatableArray<string> => default(EquatableArray<string>),
-        EquatableArray<InterfaceParts> => default(EquatableArray<InterfaceParts>),
         _ => throw new InvalidOperationException($"Say what a signature leaves of a {value.GetType()}."),
     };
 

@@ -777,18 +777,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, WireComparison comparison, CancellationToken cancellationToken)
     {
-        ExporterSignature.CodecChange[] fieldErrors = [];
-        var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
         if (original is not null)
         {
             var sameSignature = ReferenceEquals(original, model);
-            if (!sameSignature)
-            {
-                foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
-                    rowErrors.Add(problem.Symbol, problem);
-            }
-
-            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, sameSignature, cancellationToken).ToArray();
+            var fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, sameSignature, cancellationToken).ToArray();
             foreach (var change in fieldErrors)
             {
                 IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
@@ -808,87 +800,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, inputs,
                     comparison, cancellationToken))
                     yield return problem;
-            }
-        }
-
-        var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-        if (parts is null && rowErrors.Count == 0)
-            yield break;
-
-        // Each type a contract with a model uses has a name of its own in it, as a rule says.
-        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
-        var read = parts is null ? null : PartsRead.Read(parts);
-        if (read is null && rowErrors.Count == 0)
-            yield break;
-
-        var reportedFields = fieldErrors.ToLookup(change => change.Use.ContainingType, change => change.Use.Name, SymbolEqualityComparer.Default);
-        var keyed = values.Keyed;
-
-        foreach (var type in model.Types)
-        {
-            // A type is the one the generator read when it has the same name in C#: another of the same name on the wire
-            // is a type the contract uses after an edit, which the generator has not read.
-            if (read is null || !read.TryGetValue(type.QualifiedName, out var seen))
-                continue;
-
-            // The partial interfaces that have more declarations than the generator read and make the type a row, when
-            // the generator read no row: the parts another generator wrote of them can be what makes it one. Only the
-            // interfaces the model counts are matched by name, so a referenced interface of the same name is not one.
-            // Each is named as the error list names a type, so two of one name are told apart.
-            var use = uses[type.Name];
-            var grown = PartsRead.Grown(seen, type);
-            List<string> through = keyed is null || seen.IsKeyed || grown.Count == 0
-                ? []
-                : [.. use.Type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-                    .Where(each => ContractModelBuilder.CanHaveUnseenParts(each, values, cancellationToken) &&
-                        grown.Contains(ExporterGenerator.MetadataName(each)) &&
-                        each.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default))
-                    .Select(each => each.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat))
-                    .OrderBy(name => name, System.StringComparer.Ordinal)];
-            // A type's own declarations are compared only where another generator can write one: a part added in an edit
-            // where none can is source.
-            var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-
-            // A row-identity difference means the generator's inputs still give the exporter's row identity, so something
-            // it did not see made the type a row. The unseen parts are credited with IOahuKeyed only when a grown partial
-            // interface makes it a row or one of the type's own unseen parts lists it. Otherwise an interface or alias
-            // that another generator supplies did, and the row-identity diagnostic names that while this one names the rest.
-            var rowChanged = rowErrors.ContainsKey(use.Type);
-            var partsMadeRow = rowChanged && keyed is not null && !seen.IsKeyed && type.IsKeyed &&
-                (through.Count > 0 || (own && exporterSignature.UnseenPartListsRow(exporter, use.Type, keyed, cancellationToken)));
-            var compared = rowChanged && !partsMadeRow ? seen with { IsKeyed = type.IsKeyed } : seen;
-            if (PartsRead.Unseen(compared, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
-                continue;
-
-            if (partsMadeRow)
-                rowErrors.Remove(use.Type);
-
-            var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
-            var interfaces = PartsRead.List(through);
-            var message = (own, through.Count) switch
-            {
-                (_, 0) => $"{kind} {type.Name} has a part another source generator writes.",
-                (false, 1) => $"{kind} {type.Name} is a row through {interfaces}, which has a part another source generator writes.",
-                (false, _) => $"{kind} {type.Name} is a row through {interfaces}, which have parts another source generator writes.",
-                (true, 1) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which has one too.",
-                (true, _) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which have parts too.",
-            } +
-                $" No generator sees what another writes in its ordinary output, so Oahu's generator read {type.Name} without it, and its exporter was " +
-                $"written without {unseen}. Declare that part in source, or have that generator write it in its " +
-                "post-initialization output, which every generator sees.";
-            foreach (var member in comparison.OwnersOf(type.Name))
-            {
-                member.HasSpecificDiagnostic = true;
-                yield return new ModelProblem(ContractRules.UnseenParts, use.Type, message, [member.Location]);
-            }
-        }
-
-        foreach (var problem in rowErrors.Values)
-        {
-            foreach (var member in comparison.OwnersOf(problem.Symbol.Name))
-            {
-                member.HasSpecificDiagnostic = true;
-                yield return problem with { Uses = [member.Location] };
             }
         }
     }

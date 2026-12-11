@@ -1470,15 +1470,7 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        // A partial type's own declarations are counted even where none can be unseen, as in a type that is not partial:
-        // the count is what an edit that makes that type partial is compared with. The analyzer compares it only where
-        // another generator can write a part.
-        var parts = _values.Declares(type) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
-        var interfaces = type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-            .Where(each => CanHaveUnseenParts(each, _values, _cancellationToken) && IsPartial(each))
-            .Select(each => new InterfaceParts(ExporterGenerator.MetadataName(each), each.DeclaringSyntaxReferences.Length))
-            .OrderBy(each => each.Name, StringComparer.Ordinal).ToImmutableArray();
-        _reading.Push(new Reading(type, kind, IsKeyed(type), parts, interfaces, _values, QualifiedName(type)));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, QualifiedName(type)));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -1509,7 +1501,7 @@ internal sealed partial class ContractModelBuilder
     // order, and a union's are those of each of its cases, in order. Its name is the type's in generated C#, and a
     // case is named from it, where it is a member, so a case has a name when its union has.
     private sealed class Reading(
-        INamedTypeSymbol type, NamedKind kind, bool keyed, int parts, ImmutableArray<InterfaceParts> interfaces, ContractValues values, string name)
+        INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, string name)
     {
         // What has the fields: the record itself, or each of the union's cases that is read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -1554,9 +1546,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces)
+                keyed, name, type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces);
+                keyed, name, type.IsValueType);
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

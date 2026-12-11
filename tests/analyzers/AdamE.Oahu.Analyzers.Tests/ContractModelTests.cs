@@ -1043,8 +1043,7 @@ public sealed partial class ContractModelTests
             [
                 "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "ContractModel.ReferencedTypes",
-                "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
@@ -1126,7 +1125,7 @@ public sealed partial class ContractModelTests
     // An incremental generator keeps the model between runs and generates again only when it changes. So the model
     // holds nothing that does not compare by value: ModelRecords fails on anything that does not.
     [Fact]
-    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(9, ModelRecords().Count);
+    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(8, ModelRecords().Count);
 
     [Theory]
     [MemberData(nameof(Vectors))]
