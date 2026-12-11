@@ -174,8 +174,9 @@ struct ApplyLimitTests {
     /// `last` changes have been applied, or a few past the limit, so a connection without it ends the test.
     func feedBack(_ opened: OahuOpened<Int32>, _ stream: Int32, last: Int = 1_000_010) -> () -> Int {
         var changes = 0
-        port.onRun = { [port] member in port.sendInt(member, 2) }
-        opened.onChange { [connection] _ in
+        // Unowned: the port holds the first closure and the connection's target the second, and the suite owns both.
+        port.onRun = { [unowned port] member in port.sendInt(member, 2) }
+        opened.onChange { [unowned connection] _ in
             changes += 1
             guard changes < last else { return }
             connection.run(stream) { _ in }
