@@ -303,10 +303,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
-            if (model is not null)
+            var exporter = ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name));
+            var explained = false;
+            if (model is not null && exporter is not null)
             {
-                foreach (var problem in ExporterOmissions(contract, model, types, values, exporterSignature, options, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, exporter, model, types, values, exporterSignature, options, cancellationToken))
+                {
+                    explained = true;
                     Add(contract, problem);
+                }
             }
 
             if (discovered is not null && discovered.Missed(contract, exporterSignature))
@@ -315,6 +320,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
                     $"{NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name))}. Declare the interface and its [OahuContract] attribute or alias in " +
                     "project source or in the other generator's post-initialization output.", [contract]));
+            }
+
+            // Last, when no diagnostic above names a cause: the exporter is the one Oahu's generator writes for the
+            // contract as built, whatever changed the contract after the generator read it. A part of the contract
+            // itself that the generator did not see is the rule that a contract is one declaration, which reads every
+            // part, and the compiler's error too when the contract is not partial.
+            if (!explained && exporter is not null && !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration) &&
+                NotAsBuilt(contract, exporter, model, exporterSignature, cancellationToken) is { } unlike)
+            {
+                Add(contract, unlike);
             }
         }
 
@@ -345,6 +360,34 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    // The exporter in the build, when it is not the one Oahu's generator writes for the contract as built: written from
+    // the analyzer's model with what the exporter recorded of the generator's view, or none at all when the contract as
+    // built breaks a rule. Equal text is the common case, and needs nothing more. A difference is reported only when the
+    // generator's inputs as they are now still give the exporter in the build, as the diagnostics above check: then a
+    // fresh run writes it again, and what changed the contract is output the generator does not see. Otherwise a source
+    // edit is pending, and the next run writes another exporter.
+    private static ModelProblem? NotAsBuilt(INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
+        ExporterSignature exporterSignature, CancellationToken cancellationToken)
+    {
+        (string Exporter, string Built)? difference = null;
+        if (model is not null && (difference = ExporterMatch.FirstDifference(exporter, model, cancellationToken)) is null)
+            return null;
+
+        var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
+        if (!exporterSignature.IsCurrentExporter(contract, exporter, signature, GeneratorInputs.Read(exporter), cancellationToken))
+            return null;
+
+        var what = difference is { } first
+            ? $"Exporter {exporter.Name} is not the one Oahu's generator writes for {contract.ToDisplayString()} as built. " +
+              $"The first difference is '{first.Exporter}' in the exporter and '{first.Built}' in the one for the built contract. "
+            : $"Exporter {exporter.Name} was written for {contract.ToDisplayString()}, which breaks a rule as built, so Oahu's generator " +
+              "writes no exporter for it. The rule's own error says which. ";
+        return new ModelProblem(ContractRules.UnseenParts, contract, what +
+            "Another source generator's ordinary output changed the contract after Oahu's generator read it, and no generator sees that output. " +
+            "Declare the part, type, base class or alias it adds in project source, or have that generator write it in its " +
+            "post-initialization output, which every generator sees.", [contract]);
+    }
+
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
     // in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
     // parameter that reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
@@ -370,20 +413,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Cases and partial declarations that the exporter could not see when it was written. The analyzer reads the
     // model from the project as built, with every generator's output. With no exporter, or none
     // that says what it read, there is nothing to compare: the generator did not run, or gave the contract no exporter.
-    // The exporter is the class the generator writes, as it writes it: of the exporter's name in the contract's
-    // namespace, not file-local, an OahuExporter, and marked as generated by Oahu. A class the project declares of that
-    // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
-        INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
-            !type.IsFileLocal &&
-            type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-            type.GetAttributes().Any(GeneratedByOahu));
-        if (exporter is null)
-            yield break;
-
         var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
@@ -744,20 +777,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
 
         return (changed, reachable);
-    }
-
-    // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
-    // that argument through Values and throws if asked for its scalar Value.
-    private static bool GeneratedByOahu(AttributeData attribute)
-    {
-        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
-            return false;
-
-        var arguments = attribute.ConstructorArguments;
-        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
-            arguments = arguments[0].Values;
-
-        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
     }
 
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.

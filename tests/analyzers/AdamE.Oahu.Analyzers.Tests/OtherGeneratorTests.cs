@@ -387,6 +387,7 @@ public sealed class OtherGeneratorTests
             [oahu.AsSourceGenerator(), .. others.Select(other => other.AsSourceGenerator())],
             parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var generator, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(input);
         var files = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources).ToArray();
         return new Ran(
             [.. files.Select(file => file.HintName).Order(StringComparer.Ordinal)],

@@ -48,7 +48,7 @@ OAHU043 | Contracts | Error | Across the contracts of an assembly, two contracts
 OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
 OAHU045 | Contracts | Error | A type that a contract's rules read, written by a referenced assembly or project or by a linked module, cannot be read: its assembly is not referenced, or not in a version that declares it, or the project does not compile.
 OAHU046 | Contracts | Error | A type a contract uses has no name in generated C#: under neither global:: nor an extern alias of the project's references does its name bind to it.
-OAHU047 | Contracts | Error | A partial record or union a contract uses has a part another source generator writes, which Oahu's generator does not see, so the exporter was written without it.
+OAHU047 | Contracts | Error | A partial record or union a contract uses has a part another source generator writes, which Oahu's generator does not see, so the exporter was written without it; or the exporter is not the one Oahu's generator writes for the contract as built.
 OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record constructions.
 OAHU049 | Contracts | Error | A union case resolved after generation is missing from the exporter.
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.

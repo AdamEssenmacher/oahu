@@ -1,0 +1,465 @@
+// The generators here stand for another package's, beside Oahu's in a build: a test assembly is not shipped to a
+// compiler, so the rules for one that is do not apply.
+#pragma warning disable RS1036, RS1041
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using AdamE.Oahu.Analyzers.Generation;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The exporter in a build is the one Oahu's generator writes for its contract as built. Another generator's ordinary
+/// output can change how the contract binds after Oahu's generator read it, keeping its wire signature, or make it break
+/// a rule. When no diagnostic that names a cause explains it, the analyzer writes the exporter from its own model and
+/// compares, and reports OAHU047 on the contract.
+/// </summary>
+public sealed class ExporterMatchesBuildTests
+{
+    private const string Usings = ExporterGeneratorTests.Usings;
+
+    private const string Extension = """
+        using Old;
+        namespace Old { public sealed record Detail(int X); }
+        namespace New { public sealed record Detail(int X); }
+        namespace App
+        {
+            [OahuContract] public interface IScreen { void Apply(Detail item); }
+            public static class Extensions { public static void Apply(this IScreen screen, Old.Detail item) { } }
+        }
+        """;
+
+    private const string Alias = "global using Detail = New.Detail;";
+
+    // An extension method beside the contract takes the call the exporter makes with the record Oahu's generator read.
+    [Fact]
+    public async Task An_alias_that_moves_a_method_call_to_an_extension_is_reported()
+    {
+        var late = await Run([Usings + Extension], new Writes(Alias));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Contains("Call<global::Old.Detail>(argument,", late.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("IScreen", Spanned(error));
+        Assert.Equal(
+            "Exporter ScreenExporter is not the one Oahu's generator writes for App.IScreen as built. The first difference is " +
+            "'Call<global::Old.Detail>(argument,' in the exporter and 'Call<global::New.Detail>(argument,' in the one for the built contract. " +
+            "Another source generator's ordinary output changed the contract after Oahu's generator read it, and no generator sees that output. " +
+            "Declare the part, type, base class or alias it adds in project source, or have that generator write it in its " +
+            "post-initialization output, which every generator sees.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+
+        var early = await Run([Usings + Extension, Alias]);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Contains("Call<global::New.Detail>(argument,", early.Exporter, StringComparison.Ordinal);
+    }
+
+    private const string ReaderConversion = """
+        using Old;
+        namespace Old { public sealed record Detail(int Amount); }
+        namespace New
+        {
+            public sealed record Detail(int Amount)
+            {
+                public static implicit operator Detail(Old.Detail value) => new(0);
+            }
+        }
+        namespace App
+        {
+            public sealed record Shape(Detail Item);
+            [OahuContract] public interface IScreen { void Apply(Shape value); }
+        }
+        """;
+
+    // The reader reads the record Oahu's generator read, and the constructor converts it to the one the build has.
+    [Fact]
+    public async Task An_alias_that_makes_a_reader_convert_a_field_is_reported()
+    {
+        var late = await Run([Usings + ReaderConversion], new Writes(Alias));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal(0, Amount(Read(late.Output, "ReadShape", [0x0E])));
+        AssertNotAsBuilt(Assert.Single(late.Analyzer));
+
+        var early = await Run([Usings + ReaderConversion, Alias]);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Equal(7, Amount(Read(early.Output, "ReadShape", [0x0E])));
+    }
+
+    private const string ShadowedImport = """
+        using Old;
+        namespace Old { public sealed record Detail(int Amount); }
+        namespace App
+        {
+            public sealed record Shape(Detail Item);
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+        }
+        """;
+
+    private const string ShadowingDetail =
+        "namespace App { public sealed record Detail(int Amount) { public static implicit operator Old.Detail(Detail value) => new(0); } }";
+
+    // A generated type in the contract's namespace takes the name a field had from an import, with no alias.
+    [Fact]
+    public async Task A_generated_type_that_shadows_an_import_and_makes_a_writer_convert_is_reported()
+    {
+        var late = await Run([Usings + ShadowedImport], new Writes(ShadowingDetail));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal([0x00], Written(late.Output, "App.Shape", "App.Detail"));
+        AssertNotAsBuilt(Assert.Single(late.Analyzer));
+
+        var early = await Run([Usings + ShadowedImport, ShadowingDetail]);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Equal([0x0E], Written(early.Output, "App.Shape", "App.Detail"));
+    }
+
+    private const string InheritedDetail = """
+        namespace App;
+
+        [OahuContract] public interface IScreen { IOahuState<Outer.Shape> Value { get; } }
+        public sealed record Detail(int Amount);
+        public partial class Outer { public sealed record Shape(Detail Item); }
+        public class Parent
+        {
+            public sealed record Detail(int Amount)
+            {
+                public static implicit operator global::App.Detail(Detail value) => new(0);
+            }
+        }
+        """;
+
+    private const string GeneratedBase = "namespace App; public partial class Outer : Parent { }";
+
+    // A generated base gives a field an inherited record of the same wire definition, which converts to the one the
+    // exporter writes.
+    [Fact]
+    public async Task A_generated_base_that_makes_a_writer_convert_is_reported()
+    {
+        var late = await Run([Usings + InheritedDetail], new Writes(GeneratedBase));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal([0x00], Written(late.Output, "App.Outer+Shape", "App.Parent+Detail"));
+        AssertNotAsBuilt(Assert.Single(late.Analyzer));
+
+        var initial = await Run([Usings + InheritedDetail], new Writes("", initialization: GeneratedBase));
+        Assert.Empty(initial.Compiler);
+        Assert.Empty(initial.Generator);
+        Assert.Empty(initial.Analyzer);
+        Assert.Equal([0x0E], Written(initial.Output, "App.Outer+Shape", "App.Parent+Detail"));
+    }
+
+    private const string KeyedPart = "namespace App; public sealed partial record Shape : AdamE.Oahu.IOahuKeyed;";
+
+    // Another generator's part makes the record a row, which a row's rule refuses as built. Oahu's generator saw a plain
+    // record and wrote its exporter: that is an error of its own, which a #pragma on the row's rule leaves.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_exporter_for_a_contract_that_breaks_a_rule_as_built_is_reported(bool suppressed)
+    {
+        var shape = "namespace App;\n" + (suppressed ? "#pragma warning disable OAHU037\n" : "") +
+            "public sealed partial record Shape(string Key, int Id);";
+        var run = await Run([Contract("IOahuState<Shape> Value { get; }"), shape], new Writes(KeyedPart));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("0xafec2d72f39903c3UL", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal(
+            suppressed ? [ContractRules.UnseenParts] : [ContractRules.Rows, ContractRules.UnseenParts],
+            run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        var error = Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts);
+        Assert.Equal("IScreen", Spanned(error));
+        Assert.StartsWith(
+            "Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built, so Oahu's generator writes no exporter for it. " +
+            "The rule's own error says which. Another source generator's ordinary output changed the contract after Oahu's generator read it",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(suppressed ? [ContractRules.Rows] : [], run.Suppressed.Select(diagnostic => diagnostic.Id));
+    }
+
+    // In a keyed list the row's rule is broken where Oahu's generator reads it too: there is no exporter to compare.
+    [Fact]
+    public async Task A_keyed_list_whose_row_breaks_the_rule_has_no_exporter_to_compare()
+    {
+        var run = await Run([Contract("IOahuKeyedList<Shape> Value { get; }"), "namespace App; public sealed partial record Shape(string Key, int Id);"],
+            new Writes(KeyedPart));
+        Assert.Equal("", run.Exporter);
+        Assert.Equal([NoExporter.Id], run.Generator);
+        Assert.DoesNotContain(ContractRules.UnseenParts, run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    private const string RootAlias = "global using RootAlias = App.Shape;";
+
+    private const string GeneratedRootAlias = "namespace App; public record RootAlias;";
+
+    // A type another generator writes in the union's namespace takes the alias's name from a nested record's base list,
+    // so the record the exporter writes as a case is not one in the build. The union's wire signature lost the case, so
+    // the comparison of each member's wire reports it, on the stream, and the general comparison adds nothing.
+    [Fact]
+    public async Task A_case_whose_base_a_generated_type_takes_from_an_alias_is_reported_beside_a_visible_case()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; public sealed record Helper : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        Assert.Contains("CS8121", run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("case global::App.Shape.Helper _:", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", Spanned(error));
+        Assert.StartsWith(
+            "The exporter of Screen and the built contract have different wire signatures. The first difference is " +
+            "'type Shape = union {End {N: int}, Helper {}}' in the exporter and 'type Shape = union {End {N: int}}' in the built contract.",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_union_whose_only_case_a_generated_type_takes_from_an_alias_is_reported_beside_its_rule()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record Helper : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        Assert.Contains("CS8121", run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Equal([ContractRules.Unions, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_union_whose_alias_is_not_shadowed_keeps_its_exporter()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; public sealed record Helper : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes("namespace App; public static class Unrelated { }"));
+        var alone = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union]);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.Equal(alone.Exporter, run.Exporter);
+        Assert.Contains("case global::App.Shape.Helper _:", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal([0x01], OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape",
+            assembly => Activator.CreateInstance(assembly.GetType("App.Shape+Helper", throwOnError: true)!)!));
+    }
+
+    // Another generator's class that the contract does not use changes nothing.
+    [Fact]
+    public async Task An_unrelated_generated_class_is_not_reported()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Shape> Value { get; } void Apply(Shape shape);"), Usings + "namespace App; public sealed record Shape(int N, string? Name, OahuList<int> Items);"],
+            new Writes("namespace App; public static partial class Navigation { public static int Count => 1; }"));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.NotEqual("", run.Exporter);
+    }
+
+    // A source edit the generator has not run on yet leaves the exporter it wrote before: that exporter is not the one
+    // for the contract as built, and the next run writes it again, so nothing is reported.
+    [Fact]
+    public async Task A_pending_source_edit_is_not_reported()
+    {
+        var run = await Run([Usings + Extension]);
+        Assert.Empty(run.Analyzer);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Alias + "\n" + source.GetText(TestContext.Current.CancellationToken), (CSharpParseOptions)source.Options,
+            source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(await Analyze(stale, [edited]));
+    }
+
+    // The analyzer compares the exporter of each contract with the generator's: an equal text needs no compilation of
+    // the generator's inputs. A measurement, not a bound: the test output gives the numbers.
+    [Fact]
+    public void Writing_and_comparing_a_large_exporter_is_measured()
+    {
+        var contract = new StringBuilder(Usings + "namespace App;\n[OahuContract] public interface IScreen\n{\n");
+        var types = new StringBuilder(Usings + "namespace App;\n");
+        for (var i = 0; i < 24; i++)
+        {
+            contract.Append(CultureInfo.InvariantCulture, $"    IOahuState<R{i}> S{i} {{ get; }}\n    void M{i}(R{i} value);\n");
+            types.Append(CultureInfo.InvariantCulture,
+                $"public sealed record R{i}(int A, string B, double? C, OahuList<Leaf{i}> D, Kind{i} E, Leaf{i}? F);\n" +
+                $"public sealed record Leaf{i}(int X, string Y, long Z);\npublic enum Kind{i} {{ One, Two, Three }}\n");
+        }
+
+        var run = Generated.Run(contract.Append("}\n").ToString(), types.ToString());
+        var values = ContractValues.Create(run.Output)!;
+        var screen = run.Output.GetTypeByMetadataName("App.IScreen")!;
+        var read = ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        Assert.True(read.Model is not null, string.Join(" ", read.Problems.Select(problem => problem.Message)));
+        var model = read.Model;
+        var exporter = ExporterMatch.Find(screen, model.NativeName)!;
+        Assert.Null(ExporterMatch.FirstDifference(exporter, model, TestContext.Current.CancellationToken));
+
+        const int Rounds = 200;
+        var clock = Stopwatch.StartNew();
+        for (var i = 0; i < Rounds; i++)
+            ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        var build = clock.Elapsed.TotalMilliseconds / Rounds;
+        clock.Restart();
+        for (var i = 0; i < Rounds; i++)
+            ExporterMatch.FirstDifference(exporter, model, TestContext.Current.CancellationToken);
+        var compare = clock.Elapsed.TotalMilliseconds / Rounds;
+        var length = exporter.DeclaringSyntaxReferences[0].SyntaxTree.Length;
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"Exporter of {length} characters: reading the model {build:F3} ms, writing and comparing the exporter {compare:F3} ms.");
+    }
+
+    // The general comparison's error, on the contract.
+    private static void AssertNotAsBuilt(Diagnostic error)
+    {
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("IScreen", Spanned(error));
+        Assert.StartsWith("Exporter ScreenExporter is not the one Oahu's generator writes for App.IScreen as built. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    private static string Contract(string members) => Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
+
+    private static string Spanned(Diagnostic diagnostic) =>
+        diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan);
+
+    // The bytes the exporter's writer of the contract's record writes for one that holds a Detail of 7.
+    private static byte[] Written(Compilation output, string shape, string detail) =>
+        OtherGeneratorTests.Written(output, "App.ScreenExporter", "WriteShape", assembly => Activator.CreateInstance(
+            assembly.GetType(shape, throwOnError: true)!,
+            Activator.CreateInstance(assembly.GetType(detail, throwOnError: true)!, 7))!);
+
+    // The value the exporter's reader reads from the bytes, through a delegate the reader's by-reference argument allows.
+    private static object Read(Compilation output, string reader, byte[] bytes)
+    {
+        var probe = CSharpSyntaxTree.ParseText(
+            "public static class ReadProbe\n{\n    public delegate object Reader(ref AdamE.Oahu.Wire.OahuReader reader);\n" +
+            "    public static object Read(System.Reflection.MethodInfo method, byte[] bytes)\n    {\n" +
+            "        var read = (Reader)method.CreateDelegate(typeof(Reader));\n        var input = new AdamE.Oahu.Wire.OahuReader(bytes);\n" +
+            "        return read(ref input);\n    }\n}\n",
+            (CSharpParseOptions)output.SyntaxTrees.First().Options, cancellationToken: TestContext.Current.CancellationToken);
+        using var image = new MemoryStream();
+        var emitted = output.AddSyntaxTrees(probe).Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            var codec = assembly.GetType("App.ScreenExporter", throwOnError: true)!.GetNestedType("Codec", BindingFlags.NonPublic)!;
+            return assembly.GetType("ReadProbe", throwOnError: true)!.GetMethod("Read")!.Invoke(null, [codec.GetMethod(reader)!, bytes])!;
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    private static int Amount(object shape)
+    {
+        var item = shape.GetType().GetProperty("Item")!.GetValue(shape)!;
+        return (int)item.GetType().GetProperty("Amount")!.GetValue(item)!;
+    }
+
+    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null)
+    {
+        var compilation = GeneratorCompilations.Create(sources);
+        ISourceGenerator[] generators = other is null
+            ? [new ExporterGenerator().AsSourceGenerator()]
+            : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(compilation);
+        var exporter = driver.GetRunResult().Results[0].GeneratedSources
+            .SingleOrDefault(source => source.HintName == "ScreenExporter.g.cs").SourceText?.ToString() ?? "";
+        var diagnostics = await Analyze(output, compilation.SyntaxTrees);
+        return new Ran(
+            output,
+            compilation.SyntaxTrees,
+            exporter,
+            [.. generator.Select(diagnostic => diagnostic.Id)],
+            [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+                .Select(diagnostic => diagnostic.Id).Distinct().Order(StringComparer.Ordinal)],
+            [.. diagnostics.Where(diagnostic => !diagnostic.IsSuppressed)],
+            [.. diagnostics.Where(diagnostic => diagnostic.IsSuppressed)]);
+    }
+
+    private static async Task<IReadOnlyList<Diagnostic>> Analyze(Compilation compilation, IEnumerable<SyntaxTree> projectSources)
+    {
+        var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources, []));
+        return await compilation.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
+                options, onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: true))
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+    }
+
+    private sealed record Ran(
+        Compilation Output,
+        IEnumerable<SyntaxTree> ProjectSources,
+        string Exporter,
+        IReadOnlyList<string> Generator,
+        IReadOnlyList<string> Compiler,
+        IReadOnlyList<Diagnostic> Analyzer,
+        IReadOnlyList<Diagnostic> Suppressed);
+
+    // Another package's generator, which writes one file in its ordinary output, which no other generator sees, and
+    // another at its initialization, which every generator sees, if given one.
+    private sealed class Writes(string written, string? initialization = null) : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context)
+        {
+            if (initialization is not null)
+                context.RegisterPostInitializationOutput(each => each.AddSource("Initial.g.cs", initialization));
+            context.RegisterSourceOutput(context.CompilationProvider, (each, _) => each.AddSource("Added.g.cs", written));
+        }
+    }
+}
+
+/// <summary>
+/// With no other generator, the exporter Oahu's generator writes is the one the analyzer writes from its model of the
+/// contract as built: otherwise the analyzer's comparison would report an exporter nothing changed. The test harnesses
+/// that run the generator check this of every compilation they run it on.
+/// </summary>
+internal static class ExporterPurity
+{
+    /// <summary>Runs Oahu's generator alone on the compilation, and checks each exporter it writes.</summary>
+    public static void Check(Compilation inputs)
+    {
+        if (ContractValues.Create(inputs) is null)
+            return;
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ExporterGenerator().AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(inputs.SyntaxTrees, []),
+            parseOptions: (CSharpParseOptions)inputs.SyntaxTrees.First().Options);
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputs, out var output, out _, TestContext.Current.CancellationToken);
+        Check(output, driver.GetRunResult().Results[0].GeneratedSources.Select(source => source.SyntaxTree));
+    }
+
+    /// <summary>Checks each exporter Oahu's generator wrote in these files of a compilation it ran on alone.</summary>
+    public static void Check(Compilation output, IEnumerable<SyntaxTree> written)
+    {
+        var files = written.ToHashSet();
+        if (files.Count == 0 || ContractValues.Create(output) is not { } values)
+            return;
+
+        var token = TestContext.Current.CancellationToken;
+        foreach (var contract in values.Contracts(token))
+        {
+            var (model, problems, _, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, token);
+            if (ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name)) is not { } exporter ||
+                !exporter.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree)))
+                continue;
+
+            Assert.True(model is not null,
+                $"Exporter {exporter.Name} has no model of {contract.ToDisplayString()} as built: {string.Join(", ", problems.Select(problem => problem.Rule))}.");
+            var difference = ExporterMatch.FirstDifference(exporter, model, token);
+            Assert.True(difference is null, $"Exporter {exporter.Name} differs from the analyzer's: '{difference?.Exporter}' and '{difference?.Built}'.");
+        }
+    }
+}

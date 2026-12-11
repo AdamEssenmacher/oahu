@@ -1223,6 +1223,7 @@ internal sealed record Generated(
             compilation, out var output, out var diagnostics, TestContext.Current.CancellationToken);
         var result = driver.GetRunResult().Results.Single();
         Assert.Null(result.Exception);
+        ExporterPurity.Check(output, result.GeneratedSources.Select(file => file.SyntaxTree));
         return new Generated(
             compilation,
             (CSharpCompilation)output,

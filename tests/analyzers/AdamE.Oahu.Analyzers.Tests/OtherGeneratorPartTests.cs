@@ -4693,6 +4693,7 @@ public sealed class OtherGeneratorPartTests
         GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, [], build),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(compilation);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
         var diagnostics = await Analyze(output, marked, build: build, includeSuppressed: true);

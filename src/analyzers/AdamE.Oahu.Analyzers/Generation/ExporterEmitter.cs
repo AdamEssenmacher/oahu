@@ -43,7 +43,13 @@ internal static class ExporterEmitter
     public static string HintName(ContractModel model) => ClassName(model) + ".g.cs";
 
     /// <summary>The generated file.</summary>
-    public static string Emit(ContractModel model)
+    public static string Emit(ContractModel model) => Emit(model, Provenance.Of(model));
+
+    /// <summary>
+    /// The generated file, with the constants that record the generator's view of the compilation given apart from the
+    /// model: the analyzer writes the exporter of a contract as built with what the exporter in the build recorded.
+    /// </summary>
+    internal static string Emit(ContractModel model, Provenance provenance)
     {
         var values = new ValueCode(model.Types);
         var code = new Code();
@@ -85,15 +91,15 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
-        if (!model.ReferencedTypes.IsEmpty)
+        if (provenance.ReferencedTypes.Length > 0)
         {
-            code.Line($"private const string {ReferencedTypes} = \"{string.Join(",", model.ReferencedTypes)}\";");
+            code.Line($"private const string {ReferencedTypes} = \"{provenance.ReferencedTypes}\";");
             code.Line();
         }
 
-        if (!model.ClassesWithoutBase.IsEmpty)
+        if (provenance.ClassesWithoutBase.Length > 0)
         {
-            code.Line($"private const string {ClassesWithoutBase} = \"{string.Join(",", model.ClassesWithoutBase)}\";");
+            code.Line($"private const string {ClassesWithoutBase} = \"{provenance.ClassesWithoutBase}\";");
             code.Line();
         }
 
@@ -103,24 +109,23 @@ internal static class ExporterEmitter
         var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
         if (tokenOnly.Length > 0)
             code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
-        if (model.InputFiles.Length > 0)
-            code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
-        if (model.GlobalAliases.Length > 0)
-            code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+        if (provenance.InputFiles.Length > 0)
+            code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(provenance.InputFiles, quote: true)};");
+        if (provenance.GlobalAliases.Length > 0)
+            code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(provenance.GlobalAliases, quote: true)};");
         code.Line();
 
-        if (PartsRead.Of(model) is { } read)
+        if (provenance.PartsRead.Length > 0)
         {
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
             code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
-            code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line($"private const string {PartsRead.Constant} = \"{provenance.PartsRead.Replace("\n", "\\n")}\";");
             code.Line();
         }
 
-        var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
-        if (candidates.Length > 0)
+        if (provenance.CaseCandidates.Length > 0)
         {
-            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(provenance.CaseCandidates, true)};");
             code.Line();
         }
 
@@ -702,4 +707,25 @@ internal static class ExporterEmitter
 
         public override string ToString() => _text.ToString();
     }
+}
+
+/// <summary>
+/// What an exporter records of the generator's own view of the compilation, as its constants: the types it read from
+/// references, the classes that had no base, the inputs and global aliases it saw, what it read of each partial type
+/// and the nested records that could become cases. The analyzer compares each with the project as built. None of them
+/// changes what the exporter does, so an exporter written from the model of the contract as built, with these as the
+/// exporter in the build recorded them, is that exporter when the contract was not changed after the generator read
+/// it. Each is empty when the exporter has no such constant.
+/// </summary>
+internal sealed record Provenance(
+    string ReferencedTypes, string ClassesWithoutBase, string InputFiles, string GlobalAliases, string PartsRead, string CaseCandidates)
+{
+    /// <summary>What the generator records of the model it read.</summary>
+    internal static Provenance Of(ContractModel model) => new(
+        string.Join(",", model.ReferencedTypes),
+        string.Join(",", model.ClassesWithoutBase),
+        model.InputFiles,
+        model.GlobalAliases,
+        Model.PartsRead.Of(model) ?? "",
+        string.Join("\n", model.Types.SelectMany(type => type.CaseCandidates)));
 }
