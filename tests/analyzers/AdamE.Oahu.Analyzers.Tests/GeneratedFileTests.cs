@@ -308,13 +308,21 @@ public sealed class GeneratedFileTests
     // ---- Outside the promise, as the contracts page says.
 
     // A member that nothing may use cannot be used by the exporter either, and no line of the file can say otherwise.
+    // A record the exporter builds, or its constructor that takes its fields, so marked makes the call that builds it
+    // fail, which is the contract's OAHU045: no file is written.
     [Theory]
     [MemberData(nameof(Places))]
     public void A_thing_marked_obsolete_as_an_error_is_the_compilers_error_in_the_file(string what, string place, string target, bool reported)
     {
         var source = Mark(place, $"[{target}Obsolete(\"Use another.\", error: true)] ");
+        var run = Generated.Run(source);
+        if (place is "record" or "struct" or "case")
+        {
+            Assert.True(run.Files.Count == 0, what);
+            return;
+        }
 
-        var ids = Generated.Run(source).InGenerated().Select(diagnostic => diagnostic.Id).Distinct().ToArray();
+        var ids = run.InGenerated().Select(diagnostic => diagnostic.Id).Distinct().ToArray();
 
         Assert.True(reported ? ids.SequenceEqual(["CS0619"]) : ids.Length == 0, $"{what}: {string.Join(' ', ids)}");
     }
