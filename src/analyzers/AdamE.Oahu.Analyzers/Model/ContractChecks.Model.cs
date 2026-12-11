@@ -136,6 +136,14 @@ internal static partial class ContractChecks
     /// the same contract: a keyed union whose cases each have a field named Id, and which has none of its own, is one
     /// finding here, at the fields every case has, and one report for each case in the builder.
     /// </para>
+    /// <para>
+    /// A model numbers its streams and its members apart, and keeps a stream's place among the methods only for an
+    /// editable, through its edit, so the members' names are compared streams first, and not in declaration order as
+    /// the builder compares them. Of two members of one name, the one a finding is at and the one it names as first can
+    /// then be the other way round from the analyzer's report: where a method is declared before a stream of its name,
+    /// the analyzer reports the stream as having the method's name, and this finding is at the method, with the stream
+    /// first. Which names clash is the same either way.
+    /// </para>
     /// </remarks>
     internal static ImmutableArray<ModelShapeFinding> CheckShape(ContractModel model)
     {

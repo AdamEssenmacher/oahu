@@ -138,6 +138,23 @@ public sealed partial class ContractModelTests
         Assert.Equal((0, 1), (findings[4].Finding.Part, findings[4].Finding.At));
     }
 
+    // A model keeps no stream's place among the methods but an editable's, so the members' names are compared streams
+    // first: of a method declared before a state of its name, the finding is at the method, with the stream first,
+    // where the analyzer reports the stream as having the method's name.
+    [Fact]
+    public void Member_names_are_compared_streams_first()
+    {
+        var text = Sample.Replace("member 0 method Save()", "member 0 method person()", StringComparison.Ordinal);
+        var (model, problem) = ContractSignature.Parse(text);
+        Assert.Null(problem);
+        string[] names = [.. model!.Streams.Select(stream => stream.Name), .. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)];
+
+        var finding = Assert.Single(ContractChecks.CheckShape(model)).Finding;
+
+        Assert.Equal(ContractRules.MemberNames, finding.Rule);
+        Assert.Equal(("person", "Person"), (names[finding.At], names[finding.First]));
+    }
+
     private static ImmutableArray<ContractChecks.ModelShapeFinding> ShapeFindings(string text)
     {
         var (model, problem) = ContractSignature.Parse(text);
