@@ -25,7 +25,7 @@ CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `B
 
 ### Exporter registration after publishing
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming, which compiles the Android variant and links it, but does not install or run it. CI does not build the iOS variant. Run the commands below to check either on a simulator, emulator or device.
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. CI does not build the iOS variant: check it by hand with the commands below until the iOS host milestone adds a simulator job.
 
 On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
 
