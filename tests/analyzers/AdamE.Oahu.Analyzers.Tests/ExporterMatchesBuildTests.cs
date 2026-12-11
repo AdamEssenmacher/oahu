@@ -762,6 +762,25 @@ public sealed class ExporterMatchesBuildTests
         Assert.Single(run.Analyzer);
     }
 
+    // A namespace alias the generator read qualifies the attribute, dotted or alias-qualified; another generator's
+    // namespace inside the contract's takes the alias's target. The alias is named as the namespace alias it is.
+    [Theory]
+    [InlineData("Marker.OahuContract")]
+    [InlineData("Marker::OahuContract")]
+    public async Task An_exporter_for_an_interface_whose_namespace_alias_another_generator_takes_is_reported(string attribute)
+    {
+        var run = await Run(
+            [Usings + $"namespace App {{ using Marker = AdamE.Oahu; [{attribute}] public interface IScreen {{ IOahuState<int> Count {{ get; }} }} }}"],
+            new Writes("namespace App.AdamE.Oahu { public sealed class OahuContractAttribute : System.Attribute { } }"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(
+            $"Exporter ScreenExporter was written for App.IScreen, which is not a contract in the build: Oahu's generator read its [{attribute}] " +
+            "as Oahu's contract attribute, and in the build it binds to App.AdamE.Oahu.OahuContractAttribute, declared in another " +
+            "generator's ordinary output, which Oahu's generator does not read, through the namespace alias Marker" + GeneratedAdvice,
+            Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // An alias the generator read, inside the contract's namespace, whose target another generator's class in that
     // namespace takes: the class is the other generator's, the alias the project's.
     [Fact]
@@ -834,27 +853,34 @@ public sealed class ExporterMatchesBuildTests
         Assert.Empty(run.Analyzer);
     }
 
-    // A generated exporter copied into the project's source, written by another generator at its initialization, or
-    // compiled again from where the generator wrote it with no OahuProjectSource marker, is the class of the exporter's
-    // name that the generator reads: it writes none of its own, and says why. Its registration is in the build, but it
-    // is no exporter of this run, so it is not reported when another generator takes its interface's attribute. The
-    // unmarked file is told apart by the files the generator read in this run, which its contract discovery records;
-    // the copy's own record is of the run it was copied from, before the copy.
+    // A generated exporter copied into the project's source or written by another generator at its initialization is
+    // the class of the exporter's name that the generator reads: it writes none of its own, and says why. Its
+    // registration is in the build, but it is no exporter of this run, so it is not reported when another generator
+    // takes its interface's attribute. The documented limit: compiled again from where the generator wrote it without
+    // the package's props, the file has no OahuProjectSource marker and carries the record of the run that wrote it,
+    // so it is not told from the generator's own, and OAHU047 is reported beside the generator's OAHU900.
     [Theory]
     [InlineData("project source")]
     [InlineData("initialization")]
-    [InlineData("unmarked")]
+    [InlineData("recompiled without the props")]
     public async Task A_copied_exporter_whose_interface_another_generator_unmarks_is_not_reported(string copied)
     {
         var contract = Contract("IOahuState<int> Count { get; }");
         var copy = Generated.Run(contract).Files.Single().Text;
-        if (copied == "unmarked")
+        if (copied == "recompiled without the props")
         {
             var project = CSharpSyntaxTree.ParseText(contract, path: "Screen.cs", cancellationToken: TestContext.Current.CancellationToken);
+            var options = new ProjectSourceOptions([], []);
+            // The previous run's exporter, from the same project file, as the project then compiles it again.
+            GeneratorDriver previous = CSharpGeneratorDriver.Create([new ExporterGenerator().AsSourceGenerator()], optionsProvider: options,
+                parseOptions: (CSharpParseOptions)project.Options);
+            previous.RunGeneratorsAndUpdateCompilation(GeneratorCompilations.Create(Usings).RemoveAllSyntaxTrees().AddSyntaxTrees(project),
+                out var written, out _, TestContext.Current.CancellationToken);
+            copy = written.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal))
+                .GetText(TestContext.Current.CancellationToken).ToString();
             var recompiled = CSharpSyntaxTree.ParseText(copy,
                 path: $"obj/generated/AdamE.Oahu.Analyzers/{typeof(ExporterGenerator).FullName}/ScreenExporter.g.cs",
                 cancellationToken: TestContext.Current.CancellationToken);
-            var options = new ProjectSourceOptions([project], [], build: true);
             GeneratorDriver driver = CSharpGeneratorDriver.Create(
                 [new ExporterGenerator().AsSourceGenerator(), new Writes(TakesTheAttribute).AsSourceGenerator()],
                 optionsProvider: options, parseOptions: (CSharpParseOptions)project.Options);
@@ -865,7 +891,8 @@ public sealed class ExporterMatchesBuildTests
             var found = await output.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
                     new AnalyzerOptions([], options), onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false))
                 .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-            Assert.Empty(found);
+            Assert.Equal(NoContract + "App.OahuContractAttribute, declared in another generator's ordinary output, which Oahu's generator " +
+                "does not read" + GeneratedAdvice, Assert.Single(found).GetMessage(CultureInfo.InvariantCulture));
             return;
         }
 

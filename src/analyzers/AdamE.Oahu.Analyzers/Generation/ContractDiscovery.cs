@@ -36,7 +36,10 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
             return null;
 
         var suffix = typeof(ExporterGenerator).FullName + "/" + Hint;
-        foreach (var tree in compilation.SyntaxTrees)
+        // A project that compiles the generator's output folder again has the previous run's inventory too, at the path
+        // of this run's, so with its Compile item's options. The compiler adds generated files after the project's: this
+        // run's inventory is the last.
+        foreach (var tree in compilation.SyntaxTrees.Reverse())
         {
             if (!tree.FilePath.Replace('\\', '/').EndsWith("/" + suffix, StringComparison.Ordinal))
                 continue;
@@ -50,9 +53,6 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         }
         return null;
     }
-
-    /// <summary>The files the generator read in the run that wrote the inventory, as an exporter records them.</summary>
-    internal string InputSnapshot => inputSnapshot;
 
     internal bool Missed(INamedTypeSymbol contract, ExporterSignature exporterSignature)
     {

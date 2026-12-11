@@ -510,15 +510,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // the attribute that made it one in the generator's inputs binds to another type now. Start from the registrations
     // the compiler has on the assembly, as the contracts of the build cannot list it. Reported only where the
     // generator's inputs as they are now write the exporter again, so an edit that removes the attribute is quiet. A
-    // file at the exporter's path that the generator read is no exporter of this run: a Compile item, or, with no
-    // marker, one among the files the generator read in this run, where its contract discovery records them. The
-    // exporter's own record is of the run that wrote it, which may be before the file was compiled again.
+    // file at the exporter's path that the project compiles is no exporter of this run where it is a Compile item, as
+    // the package's props mark every one. Without the props, such a file carries the record of the run that wrote it,
+    // from before it was compiled again, and is not told from the generator's own.
     private static IEnumerable<(INamedTypeSymbol Interface, ModelProblem Problem)> ExportersOfNoContract(
         Compilation compilation, ContractValues values, ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options,
         CancellationToken cancellationToken)
     {
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var discovery = new System.Lazy<ContractDiscovery?>(() => ContractDiscovery.Read(compilation, options, cancellationToken));
         foreach (var registration in compilation.Assembly.GetAttributes())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -526,8 +525,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 !ExporterEmitter.IsExporter(exporter) || !seen.Add(exporter) ||
                 ExporterMatch.ContractOf(exporter) is not INamedTypeSymbol { TypeKind: TypeKind.Interface } contract ||
                 values.IsContract(contract) ||
-                ExporterMatch.WrittenTree(exporter) is not { } written || !ExporterMatch.WrittenByThisRun(written, contract, options) ||
-                discovery.Value is { } read && exporterSignature.InputsFor(read.InputSnapshot).Compilation.ContainsSyntaxTree(written))
+                ExporterMatch.WrittenTree(exporter) is not { } written || !ExporterMatch.WrittenByThisRun(written, contract, options))
             {
                 continue;
             }
@@ -579,8 +577,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         var (previous, _) = exporterSignature.InputsFor(inputs);
 #pragma warning disable RS1030 // The attribute's tree is the interface's, which only the symbol action of the interface has.
-        var alias = compilation.GetSemanticModel(marked.SyntaxTree).GetAliasInfo(marked.Name, cancellationToken);
+        var alias = compilation.GetSemanticModel(marked.SyntaxTree).GetAliasInfo(Leftmost(marked.Name), cancellationToken);
 #pragma warning restore RS1030
+        // The global namespace's alias, as in global::, is declared nowhere and takes nothing.
+        if (alias is { DeclaringSyntaxReferences.IsEmpty: true })
+            alias = null;
+        var through = alias is null ? "" : $"through the {(alias.Target is INamespaceSymbol ? "namespace alias" : "alias")} {alias.Name}";
         const string Generated = "declared in another generator's ordinary output, which Oahu's generator does not read";
         var name = bound.ContainingAssembly is { } assembly && !SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly)
             ? $"{bound.ToDisplayString()} of assembly {assembly.Identity.Name}"
@@ -590,10 +592,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             (null, true, _) => ($"{name}, {Generated}", true),
             (null, false, _) => (name, false),
-            (_, true, true) => ($"{name}, through the alias {alias.Name}, both {Generated}", true),
-            (_, false, true) => ($"{name}, through the alias {alias.Name} {Generated}", true),
-            (_, true, false) => ($"{name}, {Generated}, through the alias {alias.Name}", true),
-            _ => ($"{name}, through the alias {alias.Name}", false),
+            (_, true, true) => ($"{name}, {through}, both {Generated}", true),
+            (_, false, true) => ($"{name}, {through} {Generated}", true),
+            (_, true, false) => ($"{name}, {Generated}, {through}", true),
+            _ => ($"{name}, {through}", false),
+        };
+
+        // The alias a name binds through is its leftmost part's: the type alias of a simple name, or the alias that
+        // qualifies a dotted or alias-qualified one.
+        static NameSyntax Leftmost(NameSyntax name) => name switch
+        {
+            QualifiedNameSyntax qualified => Leftmost(qualified.Left),
+            AliasQualifiedNameSyntax qualified => qualified.Alias,
+            _ => name,
         };
 
         bool OnlyInBuild(ISymbol symbol) => symbol.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is { } tree &&
