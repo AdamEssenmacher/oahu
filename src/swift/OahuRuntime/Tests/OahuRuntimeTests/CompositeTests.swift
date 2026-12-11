@@ -103,6 +103,97 @@ struct CompositeTests {
         #expect(failure.remaining == bytes.count - 1)
     }
 
+    @Test func aWritingLoopLeftBeforeItsEndRefusesTheMessage() throws {
+        // Left after the first of three items.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([1, 2, 3] as [Int32])
+                if let item = writer.nextItem(&list) { writer.writeInt(item) }
+            }
+        }
+        // Every item written, but left before nextItem reported the end.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([1] as [Int32])
+                if let item = writer.nextItem(&list) { writer.writeInt(item) }
+            }
+        }
+        // An empty list never looped over.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in _ = try writer.writeListCount([Int32]()) }
+        }
+    }
+
+    @Test func anInnerListLeftBeforeItsEndRefusesTheMessage() throws {
+        let values: [[Int32]] = [[1, 2], [3, 4]]
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount(values)
+                while let items = writer.nextItem(&outer) {
+                    var inner = try writer.writeListCount(items)
+                    if let item = writer.nextItem(&inner) { writer.writeInt(item) }
+                }
+            }
+        }
+        // A list left inside a record, after which the message goes on.
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.nested { writer throws(OahuWriteError) in
+                    var list = try writer.writeListCount([1, 2] as [Int32])
+                    if let item = writer.nextItem(&list) { writer.writeInt(item) }
+                }
+                writer.writeInt(9)
+            }
+        }
+    }
+
+    @Test func aRefusalThatLeavesALoopIsReportedRatherThanTheUnfinishedList() throws {
+        // Thrown out of the loop.
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([1, -1] as [Int])
+                while let item = writer.nextItem(&list) { try writer.writeCount(item) }
+            }
+        }
+        // Caught by the codec, which then leaves the loop.
+        #expect(throws: OahuWriteError.intOverflow) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var list = try writer.writeListCount([1, Int.max, 2])
+                while let item = writer.nextItem(&list) {
+                    do throws(OahuWriteError) {
+                        try writer.writeInt(exactly: item)
+                    } catch {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func theClosureFormNeedsNoLoopOfItsOwn() throws {
+        let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeList([[1, 2], []] as [[Int32]]) { writer, items throws(OahuWriteError) in
+                try writer.writeList(items) { writer, item in writer.writeInt(item) }
+            }
+            try writer.writeList([Int32]()) { writer, item in writer.writeInt(item) }
+        }
+        #expect(bytes == [2, 2, 2, 4, 0, 0])
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeList([1, -1]) { writer, item throws(OahuWriteError) in try writer.writeCount(item) }
+            }
+        }
+    }
+
+    @Test func aReadingLoopLeftBeforeItsEndLeavesBytesForEnsureEnd() throws {
+        var reader = OahuReader([2, 2, 4])
+        var list = try reader.readListCount()
+        if reader.nextItem(&list) { #expect(try reader.readInt() == 1) }
+        let failure = #expect(throws: OahuFormatError.self) { try reader.ensureEnd() }
+        #expect(failure?.reason == .leftoverBytes)
+        #expect(failure?.offset == 2)
+    }
+
     @Test func indexesRoundTripInTheirShortestFormAndReadLongerForms() throws {
         let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
             writer.writeIndex(0, count: 1)

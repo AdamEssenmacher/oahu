@@ -18,6 +18,9 @@ public enum OahuWriteError: Error, Equatable {
     case tooDeep
     /// The thread had too little stack left to write a record or union value. Not a rule of the format.
     case insufficientStack
+    /// A list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end, so the message could
+    /// hold fewer items than the list's count.
+    case unfinishedList
 }
 
 /// Builds one message by appending values in wire order.
@@ -27,12 +30,15 @@ public struct OahuWriter {
     private var stack = StackFloor()
     // A codec can catch a refusal after part of a composite value has been written.
     private var failure: OahuWriteError?
+    // Lists from writeListCount whose nextItem has not yet reported the end.
+    private var openLists = 0
 
     /// Starts an empty message.
     public init() {}
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
-    /// even one that `write` caught, so a partly written value is never returned.
+    /// even one that `write` caught, so a partly written value is never returned. Without one, throws
+    /// `.unfinishedList` if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
     public static func encode(
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
@@ -43,6 +49,7 @@ public struct OahuWriter {
             throw writer.failure ?? error
         }
         if let failure = writer.failure { throw failure }
+        guard writer.openLists == 0 else { throw OahuWriteError.unfinishedList }
         return writer.bytes
     }
 
@@ -185,23 +192,31 @@ public struct OahuWriter {
     public struct ListCursor<Items: Collection> {
         fileprivate var iterator: Items.Iterator
         fileprivate var started = false
+        fileprivate var ended = false
         fileprivate var itemStart = 0
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
     /// loop instead of through a closure. Write each item that `nextItem(_:)` returns:
     /// `while let item = writer.nextItem(&list) { try writeItem(&writer, item) }`. The writer's own methods record
-    /// what they refuse, so the loop needs no `do`/`catch` for `encode` to refuse the message.
+    /// what they refuse, so the loop needs no `do`/`catch` for `encode` to refuse the message. Run the loop until
+    /// `nextItem(_:)` returns nil: `encode` refuses a message with a list left before then, `.unfinishedList`.
     public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
         try writeCount(items.count)
+        openLists += 1
         return ListCursor(iterator: items.makeIterator())
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
     /// An item that wrote no bytes is a codec fault and stops the process, as in `writeList`.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
+        guard !list.ended else { return nil }
         precondition(!list.started || bytes.count > list.itemStart, "A list item must occupy at least one byte.")
-        guard let item = list.iterator.next() else { return nil }
+        guard let item = list.iterator.next() else {
+            list.ended = true
+            openLists -= 1
+            return nil
+        }
         list.started = true
         list.itemStart = bytes.count
         return item
