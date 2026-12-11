@@ -432,11 +432,12 @@ public sealed class ContractAnalyzerTests
             await LookupMessages(compilation));
     }
 
-    // Of the calls C# makes for the code, a collection initializer's Add, a query clause's method and an interpolated
-    // string handler's AppendFormatted are read, and reported where C# makes them. The calls of a collection expression,
-    // foreach, await and a deconstruction are not.
+    // Only written calls and method-group conversions are read. The calls C# makes for the code are not: a collection
+    // initializer's Add, a query clause's method, the Cast of a range variable whose type is written, an interpolated
+    // string handler's AppendFormatted, and the calls of a collection expression, foreach, await and a deconstruction.
+    // The same methods called as written are read.
     [Fact]
-    public async Task Calls_csharp_makes_for_an_initializer_a_query_or_a_handler_are_read()
+    public async Task Calls_csharp_makes_for_the_code_are_not_read()
     {
         var compilation = Compiled("""
             using System;
@@ -455,6 +456,11 @@ public sealed class ContractAnalyzerTests
             public sealed class Source
             {
                 public Source Select<[OahuContractLookup] T>(Func<int, T> selector) where T : class => this;
+                public Typed<T> Cast<[OahuContractLookup] T>() where T : class => new();
+            }
+            public sealed class Typed<T>
+            {
+                public Typed<U> Select<U>(Func<T, U> selector) => new();
             }
             public static class Patterns
             {
@@ -480,25 +486,26 @@ public sealed class ContractAnalyzerTests
                 public static void Log(Handler handler) { }
                 public static async Task Test(Screen screen, IScreen contract, Source source)
                 {
-                    _ = new HostScreens { screen, contract, Make() };
+                    _ = new HostScreens { screen, Make() };
                     _ = from i in source select new Screen();
-                    _ = from i in source select contract;
+                    _ = from Screen s in source select s;
                     HostScreens expression = [screen];
                     foreach (var item in screen) { }
                     await screen;
                     var (first, second) = screen;
                     Log($"{screen}");
-                    Log($"{contract}");
+                    new HostScreens().Add(screen);
+                    _ = source.Select(i => new Screen());
+                    _ = screen.GetEnumerator();
                 }
                 private static Screen Make() => new();
             }
             """);
         Assert.Equal(
             [
-                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
-                "_ = new HostScreens { screen, contract, Make() }; HostScreens.Add infers the class 'Screen'",
-                "_ = from i in source select new Screen(); Source.Select infers the class 'Screen'",
-                "Log($\"{screen}\"); Handler.AppendFormatted infers the class 'Screen'",
+                "new HostScreens().Add(screen); HostScreens.Add infers the class 'Screen'",
+                "_ = source.Select(i => new Screen()); Source.Select infers the class 'Screen'",
+                "_ = screen.GetEnumerator(); Patterns.GetEnumerator infers the class 'Screen'",
             ],
             await LookupMessages(compilation));
     }
@@ -588,6 +595,95 @@ public sealed class ContractAnalyzerTests
                 "Helpers.Classic(screen); Helpers.Classic infers the class 'Screen'",
             ],
             await LookupMessages(host));
+    }
+
+    // A class that implements a marked interface method with a virtual method it inherits, as Derived : Base, IHost
+    // does with Base's Mount, passes the slot to its derived classes: a call on Final, which overrides Mount, binds to
+    // Final's override while the interface still maps to Base's Mount, and is read as a lookup, as a method group on
+    // Final is. A Mount that Hiding declares with new is another method, and is not read. A class that re-declares IHost
+    // and overrides Mount implements it with its override.
+    [Fact]
+    public async Task An_override_of_a_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class Base { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public class Derived : Base, IHost { }
+            public class Final : Derived { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class AfterFinal : Final { }
+            public sealed class Hiding : Derived { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Redeclared : Derived, IHost { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class Sealed : Derived { public sealed override T Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test(Base @base, Derived derived, Final final, AfterFinal afterFinal, Hiding hiding,
+                    Redeclared redeclared, Sealed @sealed, Screen screen)
+                {
+                    _ = @base.Mount(screen);
+                    _ = derived.Mount(screen);
+                    _ = final.Mount(screen);
+                    Func<Screen, Screen> group = final.Mount;
+                    _ = afterFinal.Mount(screen);
+                    _ = hiding.Mount(screen);
+                    _ = redeclared.Mount(screen);
+                    _ = @sealed.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = derived.Mount(screen); Base.Mount infers the class 'Screen'",
+                "_ = final.Mount(screen); Final.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> group = final.Mount; Final.Mount infers the class 'Screen'",
+                "_ = afterFinal.Mount(screen); Final.Mount infers the class 'Screen'",
+                "_ = redeclared.Mount(screen); Redeclared.Mount infers the class 'Screen'",
+                "_ = @sealed.Mount(screen); Sealed.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
+    }
+
+    // The other ways a base class that declares IHost passes it down. An override of its implementing method is read
+    // through the method it overrides. A method declared with new is read only on a class that re-declares IHost, which
+    // the new method then implements. A class that re-implements IHost explicitly leaves a call on it bound to the base
+    // class's method: that method still implements IHost for the base class, and is read; a public method of a class
+    // that implements nothing is not read even when a derived class implements IHost explicitly.
+    [Fact]
+    public async Task A_method_that_implements_a_marked_method_for_a_base_class_keeps_it_through_overrides_only()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            public class Screen { }
+            public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public class Implementing : IHost { public virtual T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Overriding : Implementing { public override T Mount<T>(T viewModel) => viewModel; }
+            public sealed class Hiding : Implementing { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class HidingAgain : Implementing, IHost { public new T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Reimplementing : Implementing, IHost { T IHost.Mount<T>(T viewModel) => viewModel; }
+            public class Plain { public T Mount<T>(T viewModel) where T : class => viewModel; }
+            public sealed class Explicit : Plain, IHost { T IHost.Mount<T>(T viewModel) => viewModel; }
+            public static class Host
+            {
+                public static void Test(Overriding overriding, Hiding hiding, HidingAgain hidingAgain,
+                    Reimplementing reimplementing, Explicit @explicit, Screen screen)
+                {
+                    _ = overriding.Mount(screen);
+                    _ = hiding.Mount(screen);
+                    _ = hidingAgain.Mount(screen);
+                    _ = reimplementing.Mount(screen);
+                    _ = @explicit.Mount(screen);
+                }
+            }
+            """);
+        Assert.Equal(
+            [
+                "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+                "_ = hidingAgain.Mount(screen); HidingAgain.Mount infers the class 'Screen'",
+                "_ = reimplementing.Mount(screen); Implementing.Mount infers the class 'Screen'",
+            ],
+            await LookupMessages(compilation));
     }
 
     [Fact]

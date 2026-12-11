@@ -33,17 +33,14 @@ internal static class ExporterLookup
             new(new ReceiverComparer());
 
         // A call or method group of an extension method on a receiver holds the method as declared, with every type
-        // argument, the one inferred from the receiver included. A call that C# makes for the code, such as a collection
-        // initializer's Add or a query clause's Select, has no type argument written, and is reported where it is made.
+        // argument, the one inferred from the receiver included. Only a written call is read: an operation that is not
+        // implicit, whose syntax is an invocation expression. A call that C# makes for the code, such as a collection
+        // initializer's Add, a query clause's method or an interpolated string handler's AppendFormatted, is not.
         internal void CheckInvocation(OperationAnalysisContext context)
         {
             var invocation = (IInvocationOperation)context.Operation;
-            if (!invocation.TargetMethod.IsGenericMethod)
-                return;
-
-            if (invocation.IsImplicit)
-                Check(context, invocation.TargetMethod, invocation.Instance?.Type, invocation.Syntax.GetLocation());
-            else if (invocation.Syntax is InvocationExpressionSyntax syntax && Inferred(syntax.Expression) is { } name)
+            if (invocation is { IsImplicit: false, TargetMethod.IsGenericMethod: true, Syntax: InvocationExpressionSyntax syntax } &&
+                Inferred(syntax.Expression) is { } name)
                 Check(context, invocation.TargetMethod, invocation.Instance?.Type, name.GetLocation());
         }
 
@@ -159,8 +156,10 @@ internal static class ExporterLookup
             }
         }
 
-        // The interface methods for which the type's implementation is the method. A call binds to the most derived
-        // override that the receiver's type sees, which is the implementation that type finds.
+        // The interface methods for which the type's implementation is the method or a method it overrides. A call binds
+        // to the most derived override the receiver's type sees, while the interface maps to the virtual method that
+        // implements it, as for class Final : Derived, where Derived : Base, IHost takes Base's Mount and Final overrides
+        // it. A method declared with new overrides nothing, and is not that slot.
         private static IEnumerable<IMethodSymbol> Implemented(INamedTypeSymbol type, IMethodSymbol method)
         {
             foreach (var contract in type.AllInterfaces)
@@ -168,11 +167,21 @@ internal static class ExporterLookup
                 foreach (var member in contract.GetMembers(method.Name))
                 {
                     if (member is IMethodSymbol candidate && candidate.Arity == method.Arity &&
-                        SymbolEqualityComparer.Default.Equals(
-                            type.FindImplementationForInterfaceMember(candidate)?.OriginalDefinition, method.OriginalDefinition))
+                        type.FindImplementationForInterfaceMember(candidate) is IMethodSymbol implementation &&
+                        Overrides(method, implementation))
                         yield return candidate;
                 }
             }
+        }
+
+        private static bool Overrides(IMethodSymbol method, IMethodSymbol implementation)
+        {
+            for (var current = method; current is not null; current = current.OverriddenMethod)
+            {
+                if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, implementation.OriginalDefinition))
+                    return true;
+            }
+            return false;
         }
 
         private sealed class ReceiverComparer : IEqualityComparer<(INamedTypeSymbol Receiver, IMethodSymbol Method)>
