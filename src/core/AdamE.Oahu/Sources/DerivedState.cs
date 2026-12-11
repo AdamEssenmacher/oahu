@@ -76,8 +76,10 @@ internal sealed class DerivedState<T>
     private IDisposable?[]? _inputs;
     private bool _queued;
 
-    // The loop's thread only. Subscribes between watching the inputs and adding their observer. Each counts as an
-    // observer meanwhile: computing its value runs value code, which can dispose this state's last observer.
+    // The loop's thread only. Subscribes whose value is being computed, each counted as an observer meanwhile:
+    // computing it runs value code, which can dispose this state's last observer or release the last state over it.
+    // That is enough, as nothing of the app's runs between watching the inputs and computing the value, or between
+    // computing it and adding the observer.
     private int _subscribing;
 
     // True while this state starts or stops watching its inputs, which runs the code of an input that is not Oahu's
@@ -278,6 +280,7 @@ internal sealed class DerivedState<T>
         }
         finally
         {
+            // No app code may be added between this and _observers.Add: it would run with the subscriber uncounted.
             _subscribing--;
         }
 

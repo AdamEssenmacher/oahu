@@ -1885,6 +1885,40 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void An_observer_disposed_while_a_state_that_keeps_nothing_computes_a_new_subscribers_value_leaves_its_inputs_watched()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+
+        // Over a state that is not Oahu's own, this state keeps nothing: the subscriber's value is a fresh
+        // evaluation, and the comparison runs in the kept input below it.
+        var combined = OahuState.Derive(input, hooked, (x, y) => (x * 100) + y.Number);
+        var first = new RecordingObserver<int>();
+        var second = new RecordingObserver<int>();
+        var firstSubscription = combined.Subscribe(first);
+        host.Dispatcher.RunPosted();
+
+        count.Set(2);
+        hook.Action = firstSubscription.Dispose;
+        using var secondSubscription = combined.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+        input.SetAndDeliver(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([101], first.Values);
+        Assert.Equal([102, 103, 203], second.Values);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_change_made_by_a_new_subscribers_comparison_after_it_left_the_state_unused_reaches_the_subscriber()
     {
         using var host = new LoopHarness();
