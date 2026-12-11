@@ -29,7 +29,7 @@ OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a typ
 OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, such as a stored property, a field or a field-like event, or redeclares a positional property.
 OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.
 OAHU027 | Contracts | Error | A contract record derives from a record other than its union, a record class other than a union is not sealed, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits, or a union's constructor has a higher [OverloadResolutionPriority] than the one that takes its fields.
-OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly, or one it can be built by has a higher [OverloadResolutionPriority].
+OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly, or one it can be built by has a higher [OverloadResolutionPriority], or a constructor of a record, union or case takes __arglist.
 OAHU029 | Contracts | Error | A contract record has a required member.
 OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or another type in the union's assembly or the contract's derives from the union.
 OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
@@ -39,7 +39,7 @@ OAHU034 | Contracts | Error | A union a contract uses has no case that can be bu
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, has a Key that accepts or may return null, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
-OAHU038 | Contracts | Error | A contract reference value lacks a nullable annotation or has a flow attribute that permits null on a required value.
+OAHU038 | Contracts | Error | A contract reference value lacks a nullable annotation, a flow attribute permits null on a required value, or a decoded input disallows null on a nullable value.
 OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
 OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.

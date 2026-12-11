@@ -9,7 +9,10 @@ TestResults/
 # Kotlin and Gradle output
 /src/android/.gradle/
 /src/android/.kotlin/
+/src/android/oahu-compose/.gradle/
+/src/android/oahu-compose/.kotlin/
 /src/android/**/build/
+/src/android/**/local.properties
 
 # Swift Package Manager
 .build/

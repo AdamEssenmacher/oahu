@@ -759,6 +759,22 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A project's constructor that takes __arglist after as many parameters as the record has fields is one the call
+    // could take with one more argument, so its signature is read in the project: a type the project itself cannot
+    // find there is the project's cause, before the constructor is refused for its __arglist. With another count of
+    // parameters the call cannot reach it, the signature is not read, and the constructor is refused.
+    [Theory]
+    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU045 first")]
+    [InlineData("public sealed record Holder(int N) { public Holder(Absent d, __arglist) : this(0) { } }", "OAHU028 first")]
+    public async Task A_broken_project_s_vararg_constructor_is_read_only_where_the_call_could_reach_it(string types, string expected)
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }", Project("Values", types, true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([expected], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     private static readonly Dictionary<string, string> ConversionPaths = new(StringComparer.Ordinal)
     {
         ["a contravariant type argument"] = "public interface IIn<in T> { } public sealed record Item(int N) : IDetail; " +

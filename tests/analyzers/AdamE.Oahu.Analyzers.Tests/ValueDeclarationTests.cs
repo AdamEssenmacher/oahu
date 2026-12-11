@@ -610,6 +610,334 @@ public sealed class ValueDeclarationTests
         Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU019", diagnostic.Id));
     }
 
+    // A method argument that disallows null, of a type with ?: native code can send no value, and the exporter would pass
+    // the method the null it decodes. The analyzer reports it on the parameter, and Oahu's generator writes no exporter.
+    [Fact]
+    public async Task A_method_argument_that_disallows_null_on_a_nullable_type_has_no_exporter()
+    {
+        var source = """
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { void Submit([DisallowNull] string? Text); }
+            """;
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal("OAHU038 Text", Described(diagnostic));
+        Assert.Equal(
+            "Parameter Submit.Text disallows null, but its wire type has ?, so native code can send no value and the " +
+            "method would get null. Remove the ? to require a value, or remove [DisallowNull].",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Contains("OAHU038", Assert.Single(run.Diagnostics, error => error.Id == "OAHU900").GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // The same of a record's positional parameter, where generated code builds the record: the decoder would build it
+    // with the null it reads for an absent value, as the bytes 00 are.
+    [Fact]
+    public async Task A_decoded_record_input_that_disallows_null_on_a_nullable_type_has_no_exporter()
+    {
+        var source = """
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { void Submit(Item value); }
+            public sealed record Item([DisallowNull] string? Name);
+            """;
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal("OAHU038 Name", Described(diagnostic));
+        Assert.Equal(
+            "Parameter Item.Name disallows null, but its wire type has ?, so native code can send no value and generated " +
+            "code would build Item with a null Name. Remove the ? to require a value, or remove [DisallowNull].",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Contains("OAHU038", Assert.Single(run.Diagnostics, error => error.Id == "OAHU900").GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // [DisallowNull] conflicts only with a wire type that has ?, on a method's argument or on the parameter a decoded
+    // record is built by. [NotNull] on an argument is a postcondition, and [DisallowNull] on a positional property is on
+    // its setter, which generated code never calls: neither is read. Where nothing is reported the exporter is written,
+    // and the compiler, with the generated file's warnings on, finds no null passed where one is disallowed.
+    [Theory]
+    [InlineData("[DisallowNull] string? Text", "string Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] int? Text", "string Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] Detail? Text", "string Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] Choice? Text", "string Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] Level? Text", "string Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] OahuList<int>? Text", "string Name", "OAHU038 Text")]
+    [InlineData("string Text", "[DisallowNull] string? Name", "OAHU038 Name")]
+    [InlineData("string Text", "[DisallowNull] int? Name", "OAHU038 Name")]
+    [InlineData("string Text", "[DisallowNull] Detail? Name", "OAHU038 Name")]
+    [InlineData("[DisallowNull] string? Text", "[DisallowNull] string? Name", "OAHU038 Name", "OAHU038 Text")]
+    [InlineData("[DisallowNull] string Text", "[DisallowNull] string Name")]
+    [InlineData("[DisallowNull] int Text", "[DisallowNull] int Name")]
+    [InlineData("[NotNull] string? Text", "[property: DisallowNull] string? Name")]
+    [InlineData("[AllowNull] string? Text", "[AllowNull] string? Name")]
+    [InlineData("string? Text", "int? Name")]
+    public async Task Only_an_input_that_disallows_null_on_a_nullable_wire_type_withholds_the_exporter(
+        string argument, string field, params string[] expected)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                void Submit({{argument}});
+                void Save(Item item);
+            }
+            public sealed record Item({{field}});
+            public sealed record Detail(int N);
+            public abstract record Choice { public sealed record One() : Choice; }
+            public enum Level { Low }
+            """;
+
+        Assert.Equal(expected, (await Diagnostics(source)).Select(Described).Order(StringComparer.Ordinal));
+        var run = Generated.Run(source);
+        if (expected.Length > 0)
+        {
+            Assert.Empty(run.Files);
+            Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+        }
+        else
+        {
+            Assert.Single(run.Files);
+            Assert.Empty(run.Diagnostics);
+            run.AssertCompilesClean();
+        }
+    }
+
+    // A record's input matters only where generated code builds the record: from a method's argument or an editable's
+    // edit, directly or through what holds it. A record the exporter only writes is never built from the wire, so its
+    // exporter is the one written without the attribute. A record built through several uses is reported once.
+    [Theory]
+    [InlineData("IOahuState<Item> Value { get; }")]
+    [InlineData("IOahuEvents<Item> Value { get; }")]
+    [InlineData("IOahuState<Outer> Value { get; }")]
+    [InlineData("IOahuEditable<Item> Value { get; }", "OAHU038 Name")]
+    [InlineData("void Submit(Item value);", "OAHU038 Name")]
+    [InlineData("void Submit(Item? value);", "OAHU038 Name")]
+    [InlineData("void Submit(Outer value);", "OAHU038 Name")]
+    [InlineData("void Submit(Many value);", "OAHU038 Name")]
+    [InlineData("void Submit(Maybe value);", "OAHU038 Name")]
+    [InlineData("void Submit(Choice value);", "OAHU038 Name")]
+    [InlineData("IOahuEditable<Outer> Value { get; }", "OAHU038 Name")]
+    [InlineData("IOahuState<Item> Value { get; } void Submit(Outer value);", "OAHU038 Name")]
+    [InlineData("IOahuEditable<Item> Value { get; } void Submit(Item value); void Save(Choice value);", "OAHU038 Name")]
+    public async Task A_record_input_that_disallows_null_is_reported_only_where_generated_code_builds_the_record(
+        string members, params string[] expected)
+    {
+        string Source(string field) => $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{members}} }
+            public sealed record Item({{field}});
+            public sealed record Outer(Item Inner);
+            public sealed record Many(OahuList<Item> Items);
+            public sealed record Maybe(Item? Inner);
+            public abstract record Choice { public sealed record One(Item Inner) : Choice; }
+            """;
+        var source = Source("[DisallowNull] string? Name");
+
+        Assert.Equal(expected, (await Diagnostics(source)).Select(Described));
+        var run = Generated.Run(source);
+        if (expected.Length > 0)
+        {
+            Assert.Empty(run.Files);
+            Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+        }
+        else
+        {
+            run.AssertCompilesClean();
+            Assert.Equal(Generated.Run(Source("string? Name")).Files, run.Files);
+        }
+    }
+
+    // A union's input and a case's are each reported where they are declared, when generated code builds the case.
+    [Theory]
+    [InlineData("public abstract record Choice([DisallowNull] string? Label) { public sealed record One(string? Label) : Choice(Label); }",
+        "OAHU038 Label")]
+    [InlineData("public abstract record Choice { public sealed record One([DisallowNull] int? N) : Choice; }", "OAHU038 N")]
+    [InlineData("public abstract record Choice { public sealed record One([property: DisallowNull] int? N) : Choice; }")]
+    public async Task A_union_or_case_input_that_disallows_null_is_reported_where_it_is_declared(string union, params string[] expected)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { void Submit(Choice value); }
+            {{union}}
+            """;
+
+        Assert.Equal(expected, (await Diagnostics(source)).Select(Described));
+        Assert.Equal(expected.Length == 0, Generated.Run(source).Files.Count == 1);
+    }
+
+    // A referenced record shows [DisallowNull] on the constructor that takes its fields, in each representation, and the
+    // problem is placed at the use that decodes it. The attribute is read by name, as the compiler reads it, so a library's
+    // own copy of the attribute counts too. A referenced record the exporter only writes is not reported.
+    [Theory]
+    [InlineData(Referenced.AsProject, false)]
+    [InlineData(Referenced.AsAssembly, false)]
+    [InlineData(Referenced.AsReferenceAssembly, false)]
+    [InlineData(Referenced.AsProject, true)]
+    [InlineData(Referenced.AsAssembly, true)]
+    [InlineData(Referenced.AsReferenceAssembly, true)]
+    public async Task A_referenced_record_input_that_disallows_null_is_reported_at_the_use_that_decodes_it(Referenced how, bool ownAttribute)
+    {
+        var values = Library($$"""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced
+            {
+                public sealed record Item([DisallowNull] string? Name);
+                public abstract record Choice { public sealed record One([DisallowNull] int? N) : Choice; }
+            }
+            {{(ownAttribute
+                ? "namespace System.Diagnostics.CodeAnalysis { [System.AttributeUsage(System.AttributeTargets.Parameter)] internal sealed class DisallowNullAttribute : System.Attribute { } }"
+                : "")}}
+            """, how);
+
+        var decoded = await Diagnostics("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Item item); void Save(Referenced.Choice choice); }
+            """, values);
+        Assert.Equal(["OAHU038 choice", "OAHU038 item"], decoded.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Contains(decoded, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("Parameter Item.Name disallows null", StringComparison.Ordinal));
+        Assert.Contains(decoded, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("Parameter One.N disallows null", StringComparison.Ordinal));
+
+        Assert.Empty(await Diagnostics("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { IOahuState<Referenced.Item> Item { get; } IOahuState<Referenced.Choice> Choice { get; } }
+            """, values));
+    }
+
+    // The conflict is placed at a use that decodes the record: for a referenced record, the first of the contract's
+    // method arguments and editables that reaches it, in the order the members are declared, and never a stream that
+    // only writes it. An editable's edit is read before any method's value, which does not change the place. A record
+    // the project declares that holds the referenced one is a use in source, on the way that decodes it.
+    [Theory]
+    [InlineData(Referenced.AsProject, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "item")]
+    [InlineData(Referenced.AsProject, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Outer outer);", "Inner")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuEditable<Referenced.Item> Edited { get; }", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuEditable<Referenced.Item> Edited { get; } void Submit(Referenced.Item item);", "Edited")]
+    public async Task A_referenced_record_input_that_disallows_null_is_placed_at_a_use_that_decodes_it(Referenced how, string members, string at)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public sealed record Item([DisallowNull] string? Name);
+            """, how);
+
+        var diagnostics = await Diagnostics($$"""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { {{members}} }
+            public sealed record Outer(Referenced.Item Inner);
+            """, values);
+
+        Assert.Equal($"OAHU038 {at}", Described(Assert.Single(diagnostics)));
+    }
+
+    // A file with nullable reference types disabled gives an oblivious type, which is no wire type with ?: that is the
+    // record's OAHU038 for its annotations alone.
+    [Fact]
+    public async Task Disallow_null_on_an_oblivious_type_is_the_missing_annotation_alone()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { void Submit(Item value); }
+            #nullable disable
+            public sealed record Item([System.Diagnostics.CodeAnalysis.DisallowNull] string Name);
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU038 Item", Described(diagnostic));
+        Assert.StartsWith("Nullable reference types are not enabled where Item is declared", diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // Each contract asks whether it decodes the record. One that only writes it keeps its exporter. The analyzer reports
+    // a problem of a declaration once however many contracts reach it, as for [AllowNull] on a required input.
+    [Theory]
+    [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ViewExporter.g.cs" })]
+    [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
+    [InlineData("[AllowNull] string Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
+    public async Task Each_contract_that_decodes_a_shared_record_loses_its_exporter(string field, string screen, string view, string[] files)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { {{screen}} }
+            [OahuContract] public interface IView { {{view}} }
+            public sealed record Item({{field}});
+            """;
+
+        Assert.Equal("OAHU038 Name", Described(Assert.Single(await Diagnostics(source))));
+        var run = Generated.Run(source);
+        Assert.Equal(files, run.Files.Select(file => file.HintName));
+        Assert.Equal(2 - files.Length, run.Diagnostics.Count(error => error.Id == "OAHU900"));
+    }
+
+    // An input already refused, for its modifier or for its type, is unknown to the check, and so is a row's Key with ?,
+    // which is OAHU037 alone.
+    [Theory]
+    [InlineData("[DisallowNull] ref string? Text", "string Name", "OAHU015 Text")]
+    [InlineData("[DisallowNull] object? Text", "string Name", "OAHU019 Text")]
+    [InlineData("[DisallowNull] Box<string>? Text", "string Name", "OAHU023 Box")]
+    [InlineData("string Text", "[DisallowNull] in string? Name", "OAHU028 Name")]
+    [InlineData("string Text", "[DisallowNull] object? Name", "OAHU019 Name")]
+    public async Task Disallow_null_on_an_input_refused_for_another_reason_is_not_reported(string argument, string field, string expected)
+    {
+        var diagnostics = await Diagnostics($$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                void Submit({{argument}});
+                void Save(Item item);
+            }
+            public sealed record Item({{field}});
+            public sealed record Box<T>(T Value);
+            """);
+
+        Assert.Equal(expected, Described(Assert.Single(diagnostics)));
+    }
+
+    [Fact]
+    public async Task Disallow_null_on_a_decoded_rows_nullable_key_is_the_rows_problem_alone()
+    {
+        var diagnostics = await Diagnostics("""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } void Submit(Row row); }
+            public sealed record Row([DisallowNull] string? Key) : IOahuKeyed;
+            """);
+
+        Assert.Equal("OAHU037 Key", Described(Assert.Single(diagnostics)));
+    }
+
     // A positional parameter refused for its modifier is unknown as a whole: neither its nullability attribute nor its
     // property's is reported beside the modifier.
     [Theory]
@@ -711,15 +1039,211 @@ public sealed class ValueDeclarationTests
             public interface IScreen { IOahuState<Referenced.Item> Item { get; } }
             """, values);
 
+        // The overload is refused for its __arglist, and its [AllowNull] is not the field's.
+        Assert.Equal(primaryAllowsNull ? ["OAHU028 Item", "OAHU038 Item"] : ["OAHU028 Item"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("Item(string, __arglist), which takes a variable argument list", StringComparison.Ordinal));
         if (primaryAllowsNull)
         {
-            var diagnostic = Assert.Single(diagnostics);
-            Assert.Equal("OAHU038 Item", Described(diagnostic));
-            Assert.Contains("Parameter Item.Name accepts null", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+                .Contains("Parameter Item.Name accepts null", StringComparison.Ordinal));
         }
-        else
+    }
+
+    // No constructor of a record, a union or a case takes a variable argument list, called or not. A case can pass one to
+    // its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
+    // generated code reaches the call by building the case. Each is one problem, on the constructor: not also an extra
+    // argument of the case, a priority above the constructor that takes the fields, or a missing constructor.
+    [Theory]
+    [InlineData("public abstract record Choice() { protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice() { protected Choice(int code, __arglist) : this() { } " +
+        "public sealed record One : Choice { public One() : base(42, __arglist()) { } } }", "Choice")]
+    [InlineData("public abstract record Choice() { protected Choice(int code, __arglist) : this() { } " +
+        "public sealed record One : Choice { public One() : this(1) { } private One(int n) : base(n, __arglist()) { } } }", "Choice")]
+    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(); }", "Choice")]
+    [InlineData("public abstract record Choice() { private Choice(__arglist) : this() { } public sealed record One() : Choice(); }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string Name, __arglist) : this(Name) { } " +
+        "public sealed record One(string Name) : Choice(Name, __arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice { public sealed record One(int N) : Choice { public One(int N, __arglist) : this(N) { } } }", "One")]
+    [InlineData("public abstract record Choice(__arglist) { public sealed record One() : Choice(__arglist()); }", "Choice")]
+    [InlineData("public sealed record Choice(string Name, __arglist);", "Choice")]
+    [InlineData("public sealed record Choice(__arglist) { public Choice() : this(__arglist()) { } }", "Choice")]
+    [InlineData("public sealed partial record Choice(string Name, __arglist); public sealed partial record Choice " +
+        "{ [OverloadResolutionPriority(1)] public Choice(string Name) : this(\"different\", __arglist()) { } }", "Choice")]
+    [InlineData("public sealed record Choice(string Name, int N) { [OverloadResolutionPriority(1)] " +
+        "public Choice(string Name, int N, __arglist) : this(Name, N) { } }", "Choice")]
+    [InlineData("public sealed record Choice(int N) { public Choice(string text, __arglist) : this(0) { } }", "Choice")]
+    [InlineData("public sealed record Choice(int N) { private Choice(string text, __arglist) : this(0) { } }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string Name, int code, __arglist) : this(Name) { } " +
+        "public sealed record One(string Name) : Choice(Name, 42, __arglist()); }", "Choice")]
+    [InlineData("public abstract record Choice(string Name) { protected Choice(string other, __arglist) : this(other) { } " +
+        "public sealed record One(string Name) : Choice(Name + \"!\", __arglist()); }", "Choice")]
+    [InlineData("public sealed record Choice { private Choice(__arglist) { } }", "Choice")]
+    [InlineData("public sealed record Choice { public Choice(__arglist) { } }", "Choice")]
+    [InlineData("public sealed record Choice { private Choice(int code, __arglist) { } }", "Choice")]
+    public async Task A_constructor_with_a_variable_argument_list_is_refused(string declaration, string on)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            {{declaration}}
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal($"OAHU028 {on}", Described(diagnostic));
+        Assert.Contains("which takes a variable argument list. No constructor of a contract record takes __arglist",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
+    // A record with no parameter list has the constructor without parameters only if it declares none. Beside a refused
+    // vararg constructor, another constructor it declares still keeps the compiler from writing that one: a second cause.
+    [Fact]
+    public async Task A_record_another_constructor_leaves_without_a_parameterless_one_is_reported_beside_its_vararg_constructor()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            public sealed record Choice { private Choice(__arglist) { } public Choice(int code) { } }
+            """);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028 Choice", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("which takes a variable argument list", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("no parameter list and no accessible constructor without parameters", StringComparison.Ordinal));
+    }
+
+    // A referenced record shows its public and protected constructors, so one of those that takes __arglist is refused
+    // there too, once. A private one is not shown: the record is read as if it had none.
+    [Theory]
+    [MemberData(nameof(ReferencedVarargConstructors))]
+    public async Task A_vararg_constructor_a_referenced_record_shows_is_refused(Referenced how, string declaration, bool shown)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            {{declaration}}
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); }
+            """, values);
+
+        if (!shown)
         {
             Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Value", Described(diagnostic));
+        Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A referenced record with no parameter list whose constructor takes __arglist is two problems: the constructor, and
+    // no accessible constructor without parameters. A compiled assembly does not say which constructors the record
+    // declared, so it does not say that the compiler would write that one once the refused one is gone.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_referenced_record_with_no_parameter_list_and_a_vararg_constructor_is_two_problems(Referenced how)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Choice { protected Choice(__arglist) { } }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028 Value", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("which takes a variable argument list", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("no parameter list and no accessible constructor without parameters", StringComparison.Ordinal));
+    }
+
+    // An internal constructor is shown only to a contract whose assembly the record's names a friend.
+    [Theory]
+    [InlineData(Referenced.AsProject, true)]
+    [InlineData(Referenced.AsProject, false)]
+    [InlineData(Referenced.AsAssembly, true)]
+    [InlineData(Referenced.AsAssembly, false)]
+    [InlineData(Referenced.AsReferenceAssembly, true)]
+    [InlineData(Referenced.AsReferenceAssembly, false)]
+    public async Task An_internal_vararg_constructor_of_a_referenced_record_is_refused_with_friend_access(Referenced how, bool friend)
+    {
+        var values = Library($$"""
+            {{(friend ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts\")]" : "")}}
+            namespace Referenced;
+
+            public abstract record Choice()
+            {
+                internal Choice(int n, __arglist) : this() { }
+
+                public sealed record One() : Choice();
+            }
+
+            public sealed record Item(int N) { internal Item(string text, __arglist) : this(0) { } }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Choice Value); void Keep(Referenced.Item Kept); }
+            """, values);
+
+        Assert.Equal(friend ? ["OAHU028 Kept", "OAHU028 Value"] : [], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.All(diagnostics, diagnostic =>
+            Assert.Contains("which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    public static TheoryData<Referenced, string, bool> ReferencedVarargConstructors
+    {
+        get
+        {
+            var rows = new TheoryData<Referenced, string, bool>();
+            foreach (var how in new[] { Referenced.AsProject, Referenced.AsAssembly, Referenced.AsReferenceAssembly })
+            {
+                rows.Add(how, "public abstract record Choice() { protected Choice(int n, __arglist) : this() { } " +
+                    "public sealed record One() : Choice(0, __arglist()); }", true);
+                rows.Add(how, "public abstract record Choice { public sealed record One(int N) : Choice { public One(int N, __arglist) : this(N) { } } }", true);
+                rows.Add(how, "public sealed record Choice(string Name, __arglist);", true);
+                rows.Add(how, "public sealed record Choice(__arglist);", true);
+                rows.Add(how, "public sealed record Choice(int N) { public Choice(string text, __arglist) : this(0) { } }", true);
+                rows.Add(how, "public sealed record Choice(int N) { private Choice(string text, __arglist) : this(0) { } }", false);
+            }
+
+            return rows;
         }
     }
 

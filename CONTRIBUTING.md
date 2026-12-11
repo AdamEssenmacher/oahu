@@ -25,7 +25,7 @@ CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `B
 
 ### Exporter registration after publishing
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads.
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. CI does not build the iOS variant: check it by hand with the commands below until the iOS host milestone adds a simulator job.
 
 On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
 
@@ -83,7 +83,13 @@ The Kotlin runtime builds separately with JDK 17 or 21. From the repository root
 
 The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The build checks the compiled runtime against the Android 9 (API 28) platform signature. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
 
-The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
+The Compose presentation library uses the same wrapper. With JDK 21 and Android SDK platform 37 installed, run release lint, build its Release AAR and run the Robolectric UI tests from the repository root.
+
+```sh
+./src/android/gradlew -p src/android/oahu-compose lintRelease assembleRelease testDebugUnitTest
+```
+
+The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
 ## Pull requests
 

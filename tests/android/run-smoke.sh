@@ -9,8 +9,20 @@ run_adb() {
 }
 
 # The caller selects a dedicated test emulator with ANDROID_SERIAL if needed.
-package=com.adamessenmacher.oahu.jnismoke
-run_adb 120 install -r "${1:?Pass the signed smoke APK path}"
+# With only the APK, the script runs the JNI smoke app. Another app passes its package, its activity, the log tag
+# it reports under and the exact line that means success. Either app logs a line starting with FAIL for a failure.
+usage='Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+if (( $# == 1 )); then
+    set -- "$1" com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke PASS
+fi
+# An empty argument would name no app or tag. An empty pass line, or one with a line break, which grep reads as
+# several patterns, could match an empty log read and pass a run in which the app logged nothing.
+if (( $# != 5 )) || [[ -z $1 || -z $2 || -z $3 || -z $4 || -z $5 || $5 == *$'\n'* ]]; then
+    echo "$usage" >&2
+    exit 2
+fi
+apk=$1 package=$2 activity=$3 tag=$4 pass_line=$5
+run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
 # Clearing the log just after boot can fail while logd is busy, so retry it.
@@ -30,10 +42,10 @@ fi
 
 # The activity finishes from OnCreate, so waiting for its window with -W can hang.
 # A rejected launch can exit 0 and print an error to stderr.
-if ! launch=$(run_adb 10 shell am start -n "$package/.ProbeActivity" 2>&1) ||
+if ! launch=$(run_adb 10 shell am start -n "$package/$activity" 2>&1) ||
     grep -q '^Error' <<< "$launch"; then
     printf '%s\n' "$launch" >&2
-    echo 'The smoke activity did not start.' >&2
+    echo "The activity $package/$activity did not start." >&2
     exit 1
 fi
 printf '%s\n' "$launch"
@@ -64,7 +76,7 @@ while (( SECONDS < deadline )); do
         saw_process=1
     fi
     # A failed poll is retried until the deadline instead of ending the script.
-    if ! messages=$(poll_adb logcat -b main -d -v raw -s OahuJniSmoke:I); then
+    if ! messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
         (( SECONDS < deadline )) || break
         sleep 1
         continue
@@ -74,21 +86,21 @@ while (( SECONDS < deadline )); do
         echo "$messages" >&2
         exit 1
     fi
-    if grep -qx 'PASS' <<< "$messages"; then
-        echo 'Oahu JNI smoke passed.'
+    if grep -qFx -e "$pass_line" <<< "$messages"; then
+        echo "$package passed."
         exit 0
     fi
     # Android 9 starts the app process asynchronously, so "gone" before the process is first seen
     # can mean a slow start. Only a process that was seen and then disappears ends the run early.
     if [[ $process == gone && -n $saw_process ]]; then
         # A fatal bridge error can end the process before either entry appears.
-        echo 'The smoke process exited without logging PASS or FAIL.' >&2
+        echo "The process of $package exited without logging $pass_line or FAIL." >&2
         report_logs
         exit 1
     fi
     sleep 1
 done
 
-echo "The smoke activity did not log PASS within $timeout seconds." >&2
+echo "$package did not log $pass_line within $timeout seconds." >&2
 report_logs
 exit 1
