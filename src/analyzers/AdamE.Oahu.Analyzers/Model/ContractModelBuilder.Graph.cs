@@ -440,10 +440,10 @@ internal sealed partial class ContractModelBuilder
 
         // A name of letters, digits, dots, underscores and hyphens as it is; any other in double quotes, so that no
         // comma, semicolon or other mark in it reads as the message's own. In the quotes, a quote or backslash is after
-        // a backslash; a line feed, carriage return or tab is \n, \r or \t; and each code point that can be unseen, or
-        // seen as another, is written as \uXXXX, or \UXXXXXXXX past U+FFFF, so that two names never read alike and the
-        // message stays one line in its order: a control (Cc), format (Cf), surrogate (Cs), private use (Co), unassigned
-        // (Cn), nonspacing or enclosing mark (Mn, Me), line or paragraph separator (Zl, Zp), or space (Zs) but U+0020.
+        // a backslash; a line feed, carriage return or tab is \n, \r or \t; and a control (Cc), format (Cf), line or
+        // paragraph separator (Zl, Zp) or lone surrogate (Cs) is \uXXXX, or \UXXXXXXXX past U+FFFF, so that the message
+        // stays one line, in its order, with its own marks. Every other character is written as it is: names that differ
+        // only in characters that look alike or show nothing print alike.
         static string Quoted(string name)
         {
             if (name.Length > 0 && name.All(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'))
@@ -459,7 +459,8 @@ internal sealed partial class ContractModelBuilder
                     quoted.Append('\\').Append(character);
                 else if (character is '\n' or '\r' or '\t')
                     quoted.Append(character switch { '\n' => "\\n", '\r' => "\\r", _ => "\\t" });
-                else if (Unseen(CharUnicodeInfo.GetUnicodeCategory(name, at), point))
+                else if (CharUnicodeInfo.GetUnicodeCategory(name, at) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Surrogate)
                     quoted.Append(pair ? "\\U" : "\\u").Append(point.ToString(pair ? "X8" : "X4", CultureInfo.InvariantCulture));
                 else
                     quoted.Append(name, at, pair ? 2 : 1);
@@ -469,11 +470,6 @@ internal sealed partial class ContractModelBuilder
 
             return quoted.Append('"').ToString();
         }
-
-        static bool Unseen(UnicodeCategory category, int point) => category is UnicodeCategory.Control or UnicodeCategory.Format
-            or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned
-            or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.LineSeparator
-            or UnicodeCategory.ParagraphSeparator || (category is UnicodeCategory.SpaceSeparator && point != ' ');
     }
 
     // A record's fields, or one case's.

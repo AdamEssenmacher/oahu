@@ -880,10 +880,11 @@ public sealed class ValueGraphTests
     // An assembly whose name has a mark other than a dot, underscore or hyphen, as a comma, a semicolon or a quote, is
     // named in double quotes, with a backslash before each quote in it, so that its name reads as one name and not as
     // more of the message. A line break, tab, other control character or format character, such as a right-to-left
-    // override, is escaped, so that the message stays one line and in its order; so is any code point that can be
-    // unseen or seen as another, past U+FFFF too, as a tag space, a no-break space, a combining grapheme joiner or a
-    // private use character, so that two names never read alike. A visible character past U+FFFF is written as it is.
-    // A name cannot have a backslash, nor a lone surrogate: the compiler reports CS8203 for either.
+    // override or a tag space past U+FFFF, is escaped, so that the message stays one line and in its order. Every other
+    // character is written as it is, quoted when the name is: a no-break space, a combining grapheme joiner, a private
+    // use character or one past U+FFFF. A blank letter, as U+3164 HANGUL FILLER, is a letter, so a name with it is not
+    // even quoted: names that differ only in characters that show nothing print alike, a limit the docs state. A name
+    // cannot have a backslash, nor a lone surrogate: the compiler reports CS8203 for either.
     [Theory]
     [InlineData("Other; R.Missing holds R", "\"Other; R.Missing holds R\"")]
     [InlineData("Other\"B", "\"Other\\\"B\"")]
@@ -891,9 +892,10 @@ public sealed class ValueGraphTests
     [InlineData("Other\nLine", "\"Other\\nLine\"")]
     [InlineData("Other\r\t\u0001\u202EZ", "\"Other\\r\\t\\u0001\\u202EZ\"")]
     [InlineData("Other Lib\U000E0020", "\"Other Lib\\U000E0020\"")]
-    [InlineData("Other\u00A0Lib", "\"Other\\u00A0Lib\"")]
-    [InlineData("Other\u034F\uE000Lib", "\"Other\\u034F\\uE000Lib\"")]
+    [InlineData("Other\u00A0Lib", "\"Other\u00A0Lib\"")]
+    [InlineData("Other\u034F\uE000Lib", "\"Other\u034F\uE000Lib\"")]
     [InlineData("Other \U0001F600", "\"Other \U0001F600\"")]
+    [InlineData("Lib\u3164", "Lib\u3164")]
     public async Task An_assembly_whose_name_has_the_message_s_marks_is_named_in_quotes(string assembly, string named)
     {
         var project = Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
