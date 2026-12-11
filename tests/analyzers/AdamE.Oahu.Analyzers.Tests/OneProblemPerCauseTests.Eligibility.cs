@@ -182,12 +182,13 @@ public sealed partial class OneProblemPerCauseTests
 
     // A constructor that takes __arglist is refused, and the compiler still reads its signature to bind the call that
     // builds the record where it could take that call with one more argument: with the fields' count of parameters before
-    // the __arglist. A type it takes that the contract's project cannot read is then the contract's one problem, as a
-    // missing type is before any rule. With another count the compiler does not read it, and the constructor is refused
-    // for its __arglist.
+    // the __arglist. A type it takes that the contract's project cannot read is then an error of the call, but the call
+    // of a record a rule refuses reports nothing: the record's own refusal is reported, and removing the constructor
+    // removes the call's read too. With another count the compiler does not read it, and the constructor is refused for
+    // its __arglist all the same.
     [Theory]
-    [InlineData(true, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU045 value")]
-    [InlineData(false, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU045 value")]
+    [InlineData(true, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU028 value")]
+    [InlineData(false, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU028 value")]
     [InlineData(true, "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }", "OAHU028 value")]
     [InlineData(false, "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }", "OAHU028 value")]
     public async Task A_vararg_constructor_s_missing_type_is_read_only_where_the_call_could_reach_it(bool compiled, string types, string expected)

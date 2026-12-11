@@ -212,7 +212,10 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
-    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// While the provider's hash is being read, creation is refused and native calls to this exporter do nothing.
+    /// The Kotlin connection treats a state, editable or keyed-list subscribe that brings no current value as a fault,
+    /// so an Android provider that opens one while its hash is read ends the app. An event subscribe expects no
+    /// current value: creation is refused and the host can retry.
     /// A failed hash check keeps the exporter guarded until the enclosing delivery and pending edit checks finish.
     /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks editable identity before returning.
