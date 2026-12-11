@@ -821,9 +821,10 @@ public sealed class ValueDeclarationTests
             """, values));
     }
 
-    // The conflict is placed at a use that decodes the record: for a referenced record, the first use of the contract's
-    // methods and editables that reaches it, whichever member comes first, and never a stream that only writes it. A
-    // record the project declares that holds the referenced one is a use in source, on the way that decodes it.
+    // The conflict is placed at a use that decodes the record: for a referenced record, the first of the contract's
+    // method arguments and editables that reaches it, in the order the members are declared, and never a stream that
+    // only writes it. An editable's edit is read before any method's value, which does not change the place. A record
+    // the project declares that holds the referenced one is a use in source, on the way that decodes it.
     [Theory]
     [InlineData(Referenced.AsProject, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
     [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "item")]
@@ -836,6 +837,8 @@ public sealed class ValueDeclarationTests
     [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Outer> Shown { get; } void Submit(Referenced.Item item);", "item")]
     [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Outer outer);", "Inner")]
     [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuEditable<Referenced.Item> Edited { get; }", "item")]
+    [InlineData(Referenced.AsAssembly, "IOahuEditable<Referenced.Item> Edited { get; } void Submit(Referenced.Item item);", "Edited")]
     public async Task A_referenced_record_input_that_disallows_null_is_placed_at_a_use_that_decodes_it(Referenced how, string members, string at)
     {
         var values = Library("""

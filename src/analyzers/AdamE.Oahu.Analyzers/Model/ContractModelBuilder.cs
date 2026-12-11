@@ -238,12 +238,17 @@ internal sealed partial class ContractModelBuilder
         // any of its methods or editables reaches the record. Read gives it. Here, a use that is itself one of the
         // contract's methods' values or an editable's edit is decoded, so such a conflict leaves it no codec, as any
         // other conflict does. Any other use, a record's field, is read for its wire definition only: that conflict
-        // does not change the definition, and is not asked of it, whatever else of the contract decodes the record.
-        if ((use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } &&
-                SymbolEqualityComparer.Default.Equals(method.ContainingType, contract)) ||
-            (use is IPropertySymbol { Type: INamedTypeSymbol edited } property &&
-                SymbolEqualityComparer.Default.Equals(property.ContainingType, contract) &&
-                builder.StreamKindOf(edited.OriginalDefinition) == StreamKind.Editable))
+        // does not change the definition, and is not asked of it, whatever else of the contract decodes the record. A
+        // method's argument is also asked its own attribute, as ReadMethod asks it.
+        if (use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } argument &&
+            SymbolEqualityComparer.Default.Equals(method.ContainingType, contract))
+        {
+            builder._decoded.Add(type);
+            builder.DisallowedNullArgument(method, argument);
+        }
+        else if (use is IPropertySymbol { Type: INamedTypeSymbol edited } property &&
+            SymbolEqualityComparer.Default.Equals(property.ContainingType, contract) &&
+            builder.StreamKindOf(edited.OriginalDefinition) == StreamKind.Editable)
             builder._decoded.Add(type);
         builder.ReportNullabilityConflicts();
         if (builder.CodecDefinitions() is not { } definitions)
@@ -762,12 +767,24 @@ internal sealed partial class ContractModelBuilder
 
     // The records and unions the exporter builds from native code, each with the use it is first decoded through and
     // the type that holds that use, or null for a method's value or an editable's edit. The values are taken in the
-    // order they are read, and each one's types breadth first, so the way to a type is the same in every run.
+    // contract's declaration order, not the order they are read in, which reads every editable's edit before any
+    // method's value: the members in order, an editable at its getter's place, a method's parameters in order. Each
+    // one's types are taken breadth first, so the way to a type is the first decoding use in the source.
     private Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)> DecodedWays()
     {
+        var places = new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default);
+        var members = _contract.GetMembers();
+        for (var index = 0; index < members.Length; index++)
+        {
+            if (members[index] is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: { } property })
+                places[property] = index;
+            else if (members[index] is IMethodSymbol { MethodKind: MethodKind.Ordinary } method)
+                places[method] = index;
+        }
+
         var ways = new Dictionary<INamedTypeSymbol, (ISymbol Use, INamedTypeSymbol? From)>(SymbolEqualityComparer.Default);
         var pending = new Queue<INamedTypeSymbol>();
-        foreach (var root in _decoded)
+        foreach (var root in _decoded.OrderBy(Place))
         {
             Visit(root, null);
             while (pending.Count > 0)
@@ -791,6 +808,15 @@ internal sealed partial class ContractModelBuilder
                 pending.Enqueue(binding.Type);
             }
         }
+
+        // A value bound to no member of the contract comes last, in the order it was read.
+        (int Member, int Parameter) Place(ValueTypeModel value) =>
+            !_bindings.TryGetValue(value, out var binding) ? (int.MaxValue, 0) : binding.Use switch
+            {
+                IParameterSymbol parameter when places.TryGetValue(parameter.ContainingSymbol, out var place) => (place, parameter.Ordinal),
+                IPropertySymbol property when places.TryGetValue(property, out var place) => (place, 0),
+                _ => (int.MaxValue, 0),
+            };
     }
 
     // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
@@ -805,6 +831,16 @@ internal sealed partial class ContractModelBuilder
         _nullabilityConflicts.Add((type, symbol,
             $"{subject} disallows null, but its wire type has ?, so native code can send no value and {consequence}. " +
             "Remove the ? to require a value, or remove [DisallowNull].", owner));
+
+    // A method's argument that disallows null on a nullable value: the method would get the null native code sends. Read
+    // by ReadMethod, and by ValueCodec for an argument read alone. [NotNull] on a value parameter is a postcondition: the
+    // method itself refuses null, so it is not read. A parameter refused for its modifier is not read either.
+    private void DisallowedNullArgument(IMethodSymbol method, IParameterSymbol parameter)
+    {
+        if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
+            NullableWire(parameter.Type) && HasDisallowNull(parameter.GetAttributes()))
+            DisallowedNull(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "the method would get null", owner: null);
+    }
 
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
@@ -910,10 +946,7 @@ internal sealed partial class ContractModelBuilder
             if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
                 RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
                 ConflictingNullability(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "accepts");
-            // [NotNull] on a value parameter is a postcondition: the method itself refuses null, so it is not read.
-            if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
-                NullableWire(parameter.Type) && HasDisallowNull(parameter.GetAttributes()))
-                DisallowedNull(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "the method would get null", owner: null);
+            DisallowedNullArgument(method, parameter);
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
