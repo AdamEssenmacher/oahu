@@ -567,6 +567,7 @@ extension OahuWriteError {
         case .emptyBatch: "empty-batch"
         case .invalidRowKey: "row-key"
         case .tooDeep: "too-deep"
+        case .foreignWriter: "foreign-writer"
         case .countTooLarge: "count-too-large"
         case .intOverflow: "int-overflow"
         case .instantOutOfRange: "instant-range"

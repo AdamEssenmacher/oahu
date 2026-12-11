@@ -82,6 +82,43 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func anotherCallsWriterInPlaceOfItsOwnRefusesTheMessage() {
+        // The refusal goes to the other call's writer, so only the writer's identity shows the message is not this one.
+        #expect(throws: OahuWriteError.foreignWriter) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                _ = try? OahuWriter.encode { inner throws(OahuWriteError) in swap(&writer, &inner) }
+                try? writer.writeCount(-1)
+                writer.writeBool(true)
+            }
+        }
+    }
+
+    @Test func restoringAShallowerCopyAtTheDepthLimitCannotGoDeeper() {
+        let encoded = Result { () throws(OahuWriteError) in
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                writer.writeBool(true)
+                let saved = writer
+                try nest(&writer, levels: 64) { writer throws(OahuWriteError) in
+                    writer = saved
+                    #expect(throws: OahuWriteError.tooDeep) { try writer.nested { _ throws(OahuWriteError) in } }
+                }
+            }
+        }
+        #expect(throws: OahuWriteError.tooDeep) { try encoded.get() }
+    }
+
+    @Test func restoringACopyInsideNestedLeavesTheDepthBalanced() throws {
+        func restoreThenNest(_ levels: Int) throws(OahuWriteError) -> [UInt8] {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                let saved = writer
+                try writer.nested { writer throws(OahuWriteError) in writer = saved }
+                try nest(&writer, levels: levels) { writer throws(OahuWriteError) in writer.writeBool(true) }
+            }
+        }
+        #expect(try restoreThenNest(64) == [1])
+        #expect(throws: OahuWriteError.tooDeep) { try restoreThenNest(65) }
+    }
+
     @Test func aRefusalInAnotherEncodeCallDoesNotRefuseThisMessage() throws {
         let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in
             _ = try? OahuWriter.encode { inner throws(OahuWriteError) in try inner.writeCount(-1) }
@@ -112,4 +149,12 @@ struct WriterFailureTests {
             }
         }
     }
+}
+
+/// Enters `levels` nested values, then runs `innermost`.
+private func nest(
+    _ writer: inout OahuWriter, levels: Int, _ innermost: (inout OahuWriter) throws(OahuWriteError) -> Void
+) throws(OahuWriteError) {
+    guard levels > 0 else { return try innermost(&writer) }
+    try writer.nested { writer throws(OahuWriteError) in try nest(&writer, levels: levels - 1, innermost) }
 }
