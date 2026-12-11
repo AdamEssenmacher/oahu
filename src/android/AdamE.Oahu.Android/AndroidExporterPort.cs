@@ -73,6 +73,13 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
 
     public void Run(int member, ByteBuffer argument)
     {
+        // A disposed buffer has no reference to pass. It is the caller's failure, not a null argument.
+        if (argument is { PeerReference.IsValid: false })
+        {
+            Fail(new ObjectDisposedException(argument.GetType().FullName));
+            return;
+        }
+
         Run(member, argument?.PeerReference ?? default);
         GC.KeepAlive(argument);
     }
