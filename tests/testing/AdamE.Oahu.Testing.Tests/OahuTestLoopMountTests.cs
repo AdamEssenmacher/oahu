@@ -192,7 +192,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Mount_after_the_end_throws_ObjectDisposedException()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         test.Finish();
         var owned = new Owned();
 
@@ -203,7 +203,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Mount_on_a_faulted_loop_throws_and_leaves_owned()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
         OnOtherThread(() => source.Set(1));
@@ -215,12 +215,45 @@ public sealed class OahuTestLoopMountTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
+    // A registration's own exception of another type than InvalidOperationException is not wrapped, even one that
+    // derives from it.
+    [Fact]
+    public void Mount_of_a_class_whose_registration_throws_ObjectDisposedException_throws_it_as_itself()
+    {
+        using var test = new OahuTestLoop();
+
+        var thrown = Assert.Throws<ObjectDisposedException>(() => test.Mount(new DisposedClassChild()));
+
+        Assert.Same(DisposedClassChildRegistrationAttribute.Thrown, thrown);
+        test.Finish();
+    }
+
+    // The core refuses every call into an exporter from code that reads a value, so Mount throws the fault there.
+    [Fact]
+    public void Mount_from_code_that_reads_a_value_throws_the_fault_and_leaves_owned_and_no_mount_open()
+    {
+        using var test = new OahuTestLoop();
+        var parent = new Child();
+        var parentMount = test.Mount<IChild>(parent);
+        var owned = new Owned();
+        Exception? refused = null;
+        parent.Reading = () => refused = Record.Exception(() => test.Mount<IChild>(new Child(), owned));
+
+        var thrown = Record.Exception(() => test.Run(() => parent.Exporter!.Run(Child.ReadsThroughCallback, [])));
+
+        Assert.IsType<OahuFaultException>(refused);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(thrown)));
+        Assert.Equal(0, owned.Disposals);
+        parentMount.Dispose();
+        test.Finish();
+    }
+
     // Mount disposes the exporter it created when screen creation throws: a member it runs then is not called, and
     // records no failure.
     [Fact]
     public void Mount_on_a_faulted_loop_disposes_the_exporter_it_created()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
         OnOtherThread(() => source.Set(1));
@@ -238,7 +271,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Mount_whose_screen_creation_faults_the_loop_leaves_owned_and_nothing_open()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>(value =>
         {
@@ -460,7 +493,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void A_native_call_the_core_refuses_inside_a_run_throws_the_first_fault_and_runs_no_action()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var child = new Child();
         var mount = test.Mount<IChild>(child);
         var ran = false;
@@ -482,7 +515,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void A_native_call_the_core_refuses_outside_a_run_ends_the_test_loop_inside_the_exporters_call()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var child = new Child();
         var mount = test.Mount<IChild>(child);
         var ran = false;
@@ -498,6 +531,34 @@ public sealed class OahuTestLoopMountTests
         using (var next = new OahuTestLoop())
             next.Finish();
         mount.Dispose();
+        test.Finish();
+    }
+
+    // Reached only by reflection or with the compile error suppressed.
+    [Fact]
+    public void The_overload_an_async_action_binds_to_throws_NotSupportedException_with_the_compile_errors_text()
+    {
+        using var test = new OahuTestLoop();
+        var overload = typeof(OahuTestLoop).GetMethod(nameof(OahuTestLoop.RunAsNativeCall), [typeof(Func<Task>)])!;
+        var ran = false;
+
+        var thrown = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+            overload.Invoke(test, [(Func<Task>)(() =>
+            {
+                ran = true;
+                return Task.CompletedTask;
+            })]));
+
+        var unsupported = Assert.IsType<NotSupportedException>(thrown.InnerException);
+        const string Expected =
+            "RunAsNativeCall takes a synchronous Action, and this argument converts to Func<Task>: it is async, " +
+            "returns a Task, never returns, or is null. Cast a synchronous lambda to Action; give async code to " +
+            "Run(Func<Task>) and call RunAsNativeCall inside it.";
+        Assert.Equal(Expected, unsupported.Message);
+        var obsolete = Assert.Single(overload.GetCustomAttributes(typeof(ObsoleteAttribute), inherit: false));
+        Assert.Equal(Expected, ((ObsoleteAttribute)obsolete).Message);
+        Assert.True(((ObsoleteAttribute)obsolete).IsError);
+        Assert.False(ran);
         test.Finish();
     }
 
@@ -530,7 +591,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void A_native_call_after_the_end_throws_ObjectDisposedException()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         test.Finish();
         var ran = false;
 
@@ -554,7 +615,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Finish_throws_for_a_mount_still_open_and_names_its_contract()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var owned = new Owned();
         var mount = test.Mount<IChild>(new Child(), owned);
 
@@ -576,7 +637,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Finish_passes_when_every_mount_was_closed()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var first = test.Mount<IChild>(new Child());
         var second = test.Mount<IChild>(new Child());
 
@@ -589,7 +650,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Finish_reports_the_queued_close_of_a_mount_left_closing_as_work_never_run()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var owned = new Owned();
         var mount = test.Mount<IChild>(new Child(), owned);
         LeaveClosing(test, mount);
@@ -609,7 +670,7 @@ public sealed class OahuTestLoopMountTests
     [InlineData("mount")]
     public void Finish_checks_the_fault_the_failures_the_work_then_the_mounts(string first)
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var child = new Child();
         test.Mount<IChild>(child);
         if (first is "fault" or "failure")
@@ -645,7 +706,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void Dispose_closes_no_mount_and_disposes_no_owned_resource()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var owned = new Owned();
         var mount = test.Mount<IChild>(new Child(), owned);
 
@@ -662,7 +723,7 @@ public sealed class OahuTestLoopMountTests
     [Fact]
     public void A_mount_left_closing_at_the_end_closes_on_a_second_Dispose()
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var owned = new Owned();
         var mount = test.Mount<IChild>(new Child(), owned);
         LeaveClosing(test, mount);
