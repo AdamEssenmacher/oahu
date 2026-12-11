@@ -20,4 +20,11 @@ internal static class NativeRules
 
     /// <summary>One assembly registers a contract more than once.</summary>
     internal const string RegisteredTwice = "OAHU207";
+
+    /// <summary>
+    /// Two assemblies register one contract, by its full name and the assembly that defines it, with different
+    /// signatures, as two builds against different builds of the contract's assembly do, or a copy of an assembly
+    /// changed after its build.
+    /// </summary>
+    internal const string SignaturesDiffer = "OAHU208";
 }
