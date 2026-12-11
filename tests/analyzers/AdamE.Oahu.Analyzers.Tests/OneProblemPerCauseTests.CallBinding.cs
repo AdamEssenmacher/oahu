@@ -1039,22 +1039,39 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 first"], await Diagnostics(Compile(Head + contract, values, lostA, builtB)));
     }
 
-    // One record whose call reaches two lost types of two dependencies is one cause: the message has the compiler's
-    // first, and fixing it shows the compiler's next.
+    // One record whose call reaches two lost types is one cause, though the compiler gives the call an error in other
+    // words for each: the message has the first of them, by place in the generated file and then by the compiler's
+    // words, and restoring that type shows the next. Of two dependencies, or of one.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_record_reaching_two_lost_types_is_one_cause(bool compiled)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_record_reaching_two_lost_types_is_one_cause(bool compiled, bool twoDependencies)
     {
         const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
             "[OahuContract] public interface IScreen { void Save(Holder value); }";
-        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }");
-        var builtB = Library("DetailB", "namespace B { public interface IDetail { } }");
-        var values = Declared(compiled, "Values", "public sealed record Entry(int N) : A.IDetail, B.IDetail;", builtA, builtB);
-        var compilation = Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"));
+        var builtA = Library("DetailA", "namespace A { public interface IDetail { } }" + (twoDependencies ? "" : " namespace B { public interface IExtra { } }"));
+        var builtB = Library("DetailB", "namespace B { public interface IExtra { } }");
+        var values = twoDependencies
+            ? Declared(compiled, "Values", "public sealed record Entry(int N) : B.IExtra, A.IDetail;", builtA, builtB)
+            : Declared(compiled, "Values", "public sealed record Entry(int N) : B.IExtra, A.IDetail;", builtA);
+        var both = twoDependencies
+            ? Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"), Project("DetailB", "public interface IOther { }"))
+            : Compile(Head + contract, values, Project("DetailA", "public interface IOther { }"));
+        var complete = twoDependencies ? Generated.Run(Compile(Head + contract, values, builtA, builtB)) : Generated.Run(Compile(Head + contract, values, builtA));
+        var said = both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees)).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(error => error.Id == "CS7068").Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Distinct().Count();
 
-        Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(2, said);
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(both));
+        Assert.Contains("CS7068: Reference to type 'IDetail' claims", await Message(both), StringComparison.Ordinal);
+        var next = twoDependencies
+            ? Compile(Head + contract, values, builtA, Project("DetailB", "public interface IOther { }"))
+            : Compile(Head + contract, values, Project("DetailA", "namespace A { public interface IDetail { } }"));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(next));
+        Assert.Contains("CS7068: Reference to type 'IExtra' claims", await Message(next), StringComparison.Ordinal);
     }
 
     // A type with an interface that expands without end, each base a new constructed type, beside a lost interface:

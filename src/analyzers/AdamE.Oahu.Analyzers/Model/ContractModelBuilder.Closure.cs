@@ -164,10 +164,11 @@ internal sealed partial class ContractModelBuilder
     // is a cause by the compiler's words, which name the assembly to fix, except CS7068's, which name none: there the
     // record's assembly tells two apart, as what it was built against is what lost the type. A record the compilation
     // declares was built against nothing, and which type its call could not find the compiler does not say: the record
-    // is the cause, one for each record whose call cannot bind, so no failing call goes unreported.
+    // is the cause, one for each record whose call cannot bind, whatever the compiler's words, so no failing call goes
+    // unreported.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original) =>
         entry is { Declared: true, Call.Id: "CS7068" }
-            ? (entry.Call.Id, entry.Call.GetMessage(CultureInfo.InvariantCulture), "record " + Definition(entry.Type))
+            ? (entry.Call.Id, null, "record " + Definition(entry.Type))
             : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
             : entry.Call is { } call
