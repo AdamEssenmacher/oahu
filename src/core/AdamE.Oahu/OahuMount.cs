@@ -15,7 +15,8 @@ namespace AdamE.Oahu;
 /// </remarks>
 public sealed class OahuMount : IDisposable
 {
-    private readonly IOahuMountedScreen _screen;
+    // Dropped once the mount sees its screen closed, so a mount kept after the close keeps nothing of the screen.
+    private IOahuMountedScreen? _screen;
 
     internal OahuMount(long id, IOahuMountedScreen screen)
     {
@@ -32,25 +33,48 @@ public sealed class OahuMount : IDisposable
     /// </remarks>
     public long Id { get; }
 
-    /// <summary>Where the screen's close has got to, however it was requested. Read it on the UI thread.</summary>
+    /// <summary>Where the screen's close has got to, however it was requested.</summary>
     /// <remarks>
-    /// After <see cref="Dispose"/> returns, the state is <see cref="OahuMountState.Closed"/> if the close ran then, or
-    /// <see cref="OahuMountState.Closing"/> if it waits for a later dispatcher pass.
+    /// Read it on the UI thread. A read on another thread is not checked and can see a stale state, while
+    /// <see cref="Dispose"/> on another thread reports a fault. After <see cref="Dispose"/> returns on the UI thread,
+    /// the state is <see cref="OahuMountState.Closed"/> if the close began then, or <see cref="OahuMountState.Closing"/>
+    /// if it waits for a later dispatcher pass. Once the mount has read <see cref="OahuMountState.Closed"/>, here or in
+    /// <see cref="Dispose"/>, it lets go of the screen and answers <see cref="OahuMountState.Closed"/> from then on.
     /// </remarks>
-    public OahuMountState State => _screen.MountState;
+    public OahuMountState State
+    {
+        get
+        {
+            if (_screen is not { } screen)
+                return OahuMountState.Closed;
+            var state = screen.MountState;
+            if (state == OahuMountState.Closed)
+                _screen = null;
+            return state;
+        }
+    }
 
     /// <summary>
     /// Closes the screen as disposing its owner does: removes the mount, closes the native screen, disposes its
     /// exporter, then disposes the host-owned resource, once.
     /// </summary>
     /// <remarks>
-    /// Call on the UI thread. Inside a native call the close waits for a later UI pass and <see cref="State"/> reads
-    /// <see cref="OahuMountState.Closing"/> until then. If shutdown leaves no dispatcher pass to run it, call Dispose
+    /// Call on the UI thread; a call on another thread reports a fault and closes nothing. Once the mount has seen its
+    /// screen closed, this does nothing. Inside a native call the close waits for a later UI pass and
+    /// <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then. If shutdown leaves no dispatcher pass to run it, call Dispose
     /// again on the UI thread after the loop ends and native calls return. Work that must follow teardown belongs in
     /// the resource given to <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last.
     /// Cleanup failures reach the loop's failure sink; a broken seam rule follows the loop's fault path.
     /// </remarks>
-    public void Dispose() => _screen.Dispose();
+    public void Dispose()
+    {
+        if (_screen is not { } screen)
+            return;
+        // The screen's owner is the once-guard: a repeated request reaches it until the mount sees the close.
+        screen.Dispose();
+        if (screen.MountState == OahuMountState.Closed)
+            _screen = null;
+    }
 }
 
 // The screen a mount stands for, without its platform handle type.

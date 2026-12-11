@@ -496,7 +496,7 @@ A stream carries values of these types. Each links to the section of the wire fo
 
 A keyed list's rows are records or unions, as [Rows and keys](#rows-and-keys) says, and its batches are written as [Keyed-list batches](wire-format.md#keyed-list-batches) says. No other numeric type can cross. Values are immutable: a contract value never changes once it is built, as **No setters** in [Rules for values](#rules-for-values) says. Records and unions nest at most 64 deep, as [Nesting depth](wire-format.md#nesting-depth) says.
 
-A view model that composes child screens can carry a child's mount ID, the `Id` of its `OahuMount`, as a `long` value, and the native screen draws a mount view for that ID. The ID is a plain value and closes nothing, as [Invariants](architecture.md#invariants) says.
+A view model that composes child screens can carry a child's mount ID, the `Id` of its `OahuMount`, as a `long` value, and the native screen draws a mount view for that ID. The ID is a plain value and closes nothing, as [Invariants](architecture.md#invariants) says. Because an ID is positive, zero never names a screen; a contract that may have no child carries a nullable `long`.
 
 ## Rules for values
 

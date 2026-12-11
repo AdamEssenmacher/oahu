@@ -290,7 +290,8 @@ public abstract class OahuExporter : IDisposable
     /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
     /// <remarks>
     /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
-    /// From then on, disposing either the owner or the exporter requests the same ordered screen close.
+    /// From then on, disposing the owner, the exporter, or a mount registered on the owner requests the same ordered
+    /// screen close.
     /// If creation fails, the caller still owns the exporter and any resource it supplied. If the exporter
     /// was disposed during creation, a handle returned by the provider is closed under the usual deferral
     /// rules. If shutdown prevents a deferred close, call <see cref="Dispose()"/> again on the UI thread

@@ -3,7 +3,7 @@ namespace AdamE.Oahu;
 /// <summary>Where the close of a mounted screen has got to, as <see cref="OahuMount.State"/> reports it.</summary>
 /// <remarks>
 /// A mount is <see cref="Open"/> until a close is requested, and is never open again after that. The state says
-/// whether the close has run, not whether it succeeded: teardown failures go to the loop's failure sink.
+/// whether the close has begun, not whether it succeeded: teardown failures go to the loop's failure sink.
 /// </remarks>
 public enum OahuMountState
 {
@@ -18,7 +18,9 @@ public enum OahuMountState
     Closing,
 
     /// <summary>
-    /// The close has run, from the moment it began, so code that teardown calls reads this state too. It is final.
+    /// The close has begun on the UI thread and will not run again. It is final. Teardown may still be running when
+    /// code it calls reads this state; work that must follow teardown goes in the <c>owned</c> resource given to
+    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>.
     /// </summary>
     Closed,
 }

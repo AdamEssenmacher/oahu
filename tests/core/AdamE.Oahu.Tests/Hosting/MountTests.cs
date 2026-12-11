@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Wire;
 using Xunit;
 
@@ -208,6 +210,116 @@ public sealed class MountTests
         Assert.Same(parentProvider, parentScreen.Handle);
         Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_close_requested_in_a_delivery_turn_outside_a_native_call_is_closed_at_once()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var (_, _, mount) = Mount(log);
+        var source = new StateSource<int>(0);
+        OahuMountState? inside = null;
+        using var subscription = source.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value != 1)
+                return;
+            mount.Dispose();
+            inside = mount.State;
+        }));
+
+        source.Set(1);
+        Assert.Null(inside);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(OahuMountState.Closed, inside);
+        Assert.Equal(["unregister 5", "native", "owned"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_mount_disposed_from_another_screens_native_close_is_closing_until_the_posted_pass()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var (_, _, mount) = Mount(log);
+        OahuMountState? inside = null;
+        var other = new Exporter().CreateOwnedScreen(new Provider(), _ =>
+        {
+            mount.Dispose();
+            inside = mount.State;
+            log.Add("other native");
+        });
+
+        other.Dispose();
+
+        Assert.Equal(OahuMountState.Closing, inside);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        Assert.Equal(["other native"], log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(["other native", "unregister 5", "native", "owned"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A mount a view model keeps after the close keeps nothing of the screen once it has seen the close, and answers
+    // Closed from then on. Until it has seen it, the owner is still reached through the mount.
+    [Theory]
+    [InlineData("mount disposed")]
+    [InlineData("owner disposed, then state read")]
+    [InlineData("deferred, then state read after the pass")]
+    public void A_mount_that_has_seen_its_screen_closed_lets_go_of_it(string close)
+    {
+        using var host = new LoopHarness();
+        var (mount, owner) = CloseAndKeepMount(host, close);
+
+        if (close != "mount disposed")
+        {
+            Collect();
+            Assert.True(owner.IsAlive, "The mount let go of its screen before it saw the close.");
+            Assert.Equal(OahuMountState.Closed, mount.State);
+        }
+        Collect();
+
+        Assert.False(owner.IsAlive, "The closed screen's owner is still reachable from its mount.");
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        mount.Dispose();
+        OtherThread.Run(mount.Dispose);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(5, mount.Id);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (OahuMount Mount, WeakReference Owner) CloseAndKeepMount(LoopHarness host, string close)
+    {
+        var (exporter, screen, mount) = Mount([]);
+        switch (close)
+        {
+            case "mount disposed":
+                mount.Dispose();
+                break;
+            case "owner disposed, then state read":
+                screen.Dispose();
+                break;
+            default:
+                exporter.Action = mount.Dispose;
+                exporter.Run(0, []);
+                Assert.Equal(OahuMountState.Closing, mount.State);
+                host.Dispatcher.RunPosted();
+                break;
+        }
+        return (mount, new WeakReference(screen));
+    }
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 
     private static (Exporter Exporter, OahuScreen<Provider> Screen, OahuMount Mount) Mount(List<string> log)
