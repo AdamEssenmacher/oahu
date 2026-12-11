@@ -23,13 +23,19 @@ public enum OahuWriteError: Error, Equatable {
     case unfinishedList
     /// A collection iterated more or fewer items than its `count`, which had already been written.
     case listCountMismatch
+    /// The codec put a writer from another `encode` call in place of its own, so its bytes are not this message's.
+    case foreignWriter
 }
 
-/// The first refusal of one `encode` call. A codec can catch a refusal after part of a composite value has been
-/// written, and can save a copy of the writer and restore it after the refusal. Every copy shares this storage,
-/// so the refusal survives the restore.
-private final class Refusal {
-    var first: OahuWriteError?
+/// What the checks of one `encode` call rely on, apart from the bytes. A codec can save a copy of its writer and
+/// restore it, which brings back the copy's bytes. Every copy shares this object, so a restore keeps a caught
+/// refusal and cannot change the depth, and `encode` can tell its own writer from another call's by identity.
+private final class EncodeCall {
+    /// The first refusal, even one the codec caught.
+    var firstRefusal: OahuWriteError?
+    /// The number of record and union values entered and not yet left. Only `nested` changes it, by one each way
+    /// on the same object, so it is never below zero.
+    var depth = 0
 }
 
 // A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list because an item wrote
@@ -40,8 +46,7 @@ private let endedOnRefusal: Int32 = -2
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
     private var bytes: [UInt8] = []
-    private var depth = 0
-    private let refusal = Refusal()
+    private let call = EncodeCall()
     private var stack = StackFloor()
     // Lists from writeListCount whose nextItem has not yet reported the end. A saved copy of the writer that a codec
     // restores brings back its own count, as it brings back its own bytes.
@@ -49,7 +54,7 @@ public struct OahuWriter {
     // Marks this writer's cursors, so that one cannot close a list of another writer. Zero until the first list.
     private var listOwner: UInt32 = 0
 
-    private var failure: OahuWriteError? { refusal.first }
+    private var failure: OahuWriteError? { call.firstRefusal }
 
     /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
     init() {}
@@ -61,20 +66,23 @@ public struct OahuWriter {
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
         var writer = OahuWriter()
-        // Read the refusal from this call's own storage, which a codec cannot replace.
-        let refusal = writer.refusal
+        // Keep this call's own object, which a codec cannot replace, to read the refusal from and to recognise
+        // the writer it gets back.
+        let call = writer.call
         do throws(OahuWriteError) {
             try write(&writer)
         } catch {
-            throw refusal.first ?? error
+            throw call.firstRefusal ?? error
         }
-        if let failure = refusal.first { throw failure }
+        if let failure = call.firstRefusal { throw failure }
+        // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
+        guard writer.call === call else { throw .foreignWriter }
         guard writer.openLists == 0 else { throw OahuWriteError.unfinishedList }
         return writer.bytes
     }
 
     private func refuse(_ error: OahuWriteError) -> OahuWriteError {
-        if refusal.first == nil { refusal.first = error }
+        if call.firstRefusal == nil { call.firstRefusal = error }
         return error
     }
 
@@ -326,8 +334,9 @@ public struct OahuWriter {
     /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, is refused before
     /// any of its bytes.
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
-        try enterNested()
-        defer { depth -= 1 }
+        // Leave the object entered, even if the codec swaps in another call's writer.
+        let call = try enterNested()
+        defer { call.depth -= 1 }
         do throws(OahuWriteError) {
             try write(&self)
         } catch {
@@ -337,9 +346,11 @@ public struct OahuWriter {
 
     // The checks are a call of their own, which returns before the value is written, to keep `nested` small.
     @inline(never)
-    private mutating func enterNested() throws(OahuWriteError) {
-        guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
-        guard stack.hasRoom(outermost: depth == 0) else { throw refuse(.insufficientStack) }
-        depth += 1
+    private mutating func enterNested() throws(OahuWriteError) -> EncodeCall {
+        let call = call
+        guard call.depth < maxNestingDepth else { throw refuse(.tooDeep) }
+        guard stack.hasRoom(outermost: call.depth == 0) else { throw refuse(.insufficientStack) }
+        call.depth += 1
+        return call
     }
 }
