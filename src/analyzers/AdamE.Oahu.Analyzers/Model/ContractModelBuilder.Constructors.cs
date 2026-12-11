@@ -124,13 +124,11 @@ internal sealed partial class ContractModelBuilder
     // errors nor a project's signature it reads, a lost type included, are: they are that cause seen again, and an error
     // the call still gives once it is fixed is reported then. A rule of the builder reports it with a problem on the
     // record or any of its members, constructors or parameters: every rule of the declaration has run when calls are
-    // bound, and every problem refuses the exporter (BuildWithTypes gives no model beside one). The compiler reports it
-    // with an error in the declaration of a record the contract's source declares, which fails the build as it is.
+    // bound, and every problem refuses the exporter (BuildWithTypes gives no model beside one). A compiler error in the
+    // record's own declaration is not taken as reporting the call's error: it need not be the call's cause, and an
+    // exporter written without the call's error would not compile.
     private bool AlreadyReported(INamedTypeSymbol record) =>
-        _problems.Any(problem => Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, record)) ||
-        _values.Compiles(record) && record.DeclaringSyntaxReferences.Any(declaration =>
-            _values.Compilation.GetSemanticModel(declaration.SyntaxTree)
-                .GetDiagnostics(declaration.Span, _cancellationToken).Any(error => error.Severity == DiagnosticSeverity.Error));
+        _problems.Any(problem => Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, record));
 
     // An error on the type name of the generated call means the exporter written with it does not compile, so each is
     // the call's cause, whatever its code, unless the user already has a diagnostic for it at its cause. That is the

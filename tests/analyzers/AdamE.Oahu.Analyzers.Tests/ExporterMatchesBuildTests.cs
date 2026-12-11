@@ -934,6 +934,36 @@ public sealed class ExporterMatchesBuildTests
         return (int)item.GetType().GetProperty("Amount")!.GetValue(item)!;
     }
 
+    // A record whose declaration names a type another generator's ordinary output supplies has a compiler error only in
+    // the compilation Oahu's generator reads. The generated call's own error, an interface of an argument's type in an
+    // assembly the project does not reference, does not depend on it: Oahu's generator writes no exporter, and the
+    // analyzer reports the call's error, so the two agree.
+    [Fact]
+    public async Task A_call_s_error_is_the_same_whether_or_not_another_generator_has_run()
+    {
+        var detail = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", detail);
+        const string source = Usings + "namespace App;\n" +
+            "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } public static Thing? Make() => null; }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+
+        var run = await Run([source], new Writes("namespace App; public sealed class Thing { }"), values);
+
+        Assert.Empty(run.Compiler);
+        Assert.Equal("", run.Exporter);
+        Assert.Equal(["OAHU045"], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Contains("does not compile here: CS0012", run.Analyzer[0].GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    private static MetadataReference Library(string name, string source, params MetadataReference[] references)
+    {
+        var compilation = GeneratorCompilations.Create(source).WithAssemblyName(name).AddReferences(references)
+            .WithOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
     private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>
         Run(sources, other, otherFirst: false, references);
 

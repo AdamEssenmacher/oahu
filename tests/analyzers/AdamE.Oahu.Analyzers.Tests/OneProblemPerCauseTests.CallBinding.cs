@@ -233,18 +233,41 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A record the contract's source declares with a compiler error in its own declaration, here a constructor declared
-    // twice (CS0111), makes the generated call ambiguous (CS0121). The compiler already reports the cause, so the call's
-    // error is not reported beside it, and the build fails on the compiler's errors as it does without Oahu: the
-    // exporter written beside them has the same error, as on main.
+    // twice (CS0111), makes the generated call ambiguous (CS0121). The call's error is reported all the same, and no
+    // exporter is written. The message is redundant beside the compiler's error here, and that is chosen over withholding
+    // it: a compiler error in the record need not be the call's cause, and an exporter written without the call's error
+    // would not compile.
     [Fact]
-    public async Task A_declared_record_with_its_own_compiler_error_leaves_the_call_s_error_to_the_compiler()
+    public async Task A_declared_record_with_its_own_compiler_error_still_has_the_call_s_error()
     {
         const string types = "public sealed record Holder(int N) { public Holder(int N) : this(0) { } public Holder(string s) : this(0) { } }";
         var compilation = Compile(Head + types + "\n[OahuContract] public interface IScreen { void Save(Holder value); }");
 
         Assert.Equal(["CS0111", "CS0121"], Errors(compilation));
-        Assert.Empty(await Diagnostics(compilation));
-        Assert.Equal(["CS0111", "CS0121"], Errors(Generated.Run(compilation).Output));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("The generated call that constructs Holder does not compile here: CS0121: The call is ambiguous between the " +
+            "following methods or properties: 'Holder.Holder(int)' and 'Holder.Holder(int)'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A compiler error in another member of a record the contract's source declares does not hide the call's own error:
+    // the call's CS7068 is still the contract's cause, and no exporter is written, which would not compile.
+    [Fact]
+    public async Task An_unrelated_compiler_error_in_a_declared_record_leaves_the_call_s_error()
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } " +
+            "public static int Compute() => MissingHelper.Number; }\n[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+
+        Assert.Equal(["CS0103"], Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "The generated call that constructs Holder does not compile here: CS7068: Reference to type 'IDetail' claims it is " +
+            "defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // The same record in a referenced project whose build fails on it: the contract's project has no error of its own,
