@@ -190,15 +190,16 @@ internal sealed record ContractSet(
     // graph's, each finding said in words as these are. Until then a signature that breaks them is not refused here.
     private static List<(string Rule, string Finding)> RulesBroken(ContractModel model, CancellationToken cancellationToken)
     {
+        var said = new Said(model);
         var broken = ContractChecks.CheckShape(model)
-            .Select(finding => (finding.Finding.Rule, Said.Shape(model, finding)))
+            .Select(finding => (finding.Finding.Rule, said.Shape(finding)))
             .ToList();
         if (broken.Count > 0)
             return broken;
 
         var graph = ContractChecks.GraphOf(model);
         return ContractChecks.CheckGraph(graph, cancellationToken)
-            .Select(finding => (finding.Rule, Said.Graph(model, graph, finding)))
+            .Select(finding => (finding.Rule, said.Graph(graph, finding)))
             .ToList();
     }
 
@@ -234,38 +235,49 @@ internal sealed record ContractSet(
 
     private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
-    // What a kernel's finding says of a contract model, in words that name the streams, methods, types, cases and fields
-    // its indexes stand for.
-    private static class Said
+    // What a kernel's finding says of one contract model, in words that name the streams, methods, types, cases and
+    // fields its indexes stand for. Each finding is said with lookups by index or by name, and so in time of its own
+    // words' length, however many findings the model has; and a finding's words are bounded where its indexes are not,
+    // as a long way back is.
+    private sealed class Said(ContractModel model)
     {
         private const string Compared = "compared ignoring letter case and underscores";
 
-        internal static string Shape(ContractModel model, ContractChecks.ModelShapeFinding found)
+        // The most steps of a way back a message names before it skips to the last: the analyzer's for OAHU035.
+        private const int Shown = 8;
+
+        // A model read from a signature lists each type once, by its name.
+        private readonly Dictionary<string, NamedTypeModel> _types =
+            model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
+
+        private string[]? _methods;
+
+        internal string Shape(ContractChecks.ModelShapeFinding found)
         {
             var (place, finding) = (found.Place, found.Finding);
             var type = place.Type == ContractChecks.Nothing ? null : model.Types[place.Type];
             switch (finding.Problem)
             {
                 case ContractChecks.ShapeProblem.SameName:
-                    string[] names = finding.Rule switch
+                    Func<int, string> name = finding.Rule switch
                     {
-                        ContractRules.MemberNames => [.. model.Streams.Select(stream => stream.Name), .. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)],
-                        ContractRules.Enums => [.. type!.Members],
-                        _ => [.. Fields(type!, place.Case).Select(field => field.Name)],
+                        ContractRules.MemberNames => MemberName,
+                        ContractRules.Enums => index => type!.Members[index],
+                        _ => index => Fields(type!, place.Case)[index].Name,
                     };
                     var what = finding.Rule switch
                     {
-                        ContractRules.MemberNames => $"stream or method {names[finding.At]}",
-                        ContractRules.Enums => $"member {names[finding.At]} of enum {type!.Name}",
-                        _ => $"field {names[finding.At]} of {Of(type!, place.Case)}",
+                        ContractRules.MemberNames => $"stream or method {name(finding.At)}",
+                        ContractRules.Enums => $"member {name(finding.At)} of enum {type!.Name}",
+                        _ => $"field {name(finding.At)} of {Of(type!, place.Case)}",
                     };
-                    return $"{what} has the name of {names[finding.First]}, {Compared}";
+                    return $"{what} has the name of {name(finding.First)}, {Compared}";
                 case ContractChecks.ShapeProblem.EmptyEnum:
                     return $"enum {type!.Name} has no member";
                 case ContractChecks.ShapeProblem.EmptyUnion:
                     return $"union {type!.Name} has no case";
                 case ContractChecks.ShapeProblem.UnitOutsideEvents:
-                    return $"{ShapePlace(model, place)} has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit";
+                    return $"{ShapePlace(place)} has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit";
                 case ContractChecks.ShapeProblem.NullableRow:
                     return $"the row of keyed list {model.Streams[place.Stream].Name} is nullable";
                 case ContractChecks.ShapeProblem.NotARow:
@@ -286,42 +298,64 @@ internal sealed record ContractSet(
             }
         }
 
-        internal static string Graph(ContractModel model, ContractChecks.ModelGraph graph, ContractChecks.GraphFinding finding)
+        internal string Graph(ContractChecks.ModelGraph graph, ContractChecks.GraphFinding finding)
         {
             var name = graph.Names[finding.Node];
             switch (finding.Rule)
             {
                 case ContractRules.MinimumWireDepth:
-                    return $"the value of {ValuePlace(model, graph, graph.Required[finding.Use])}, {name}, is nested at least " +
+                    return $"the value of {ValuePlace(graph, graph.Required[finding.Use])}, {name}, is nested at least " +
                         $"{Count(finding.Depth)} deep on the wire, past the {Count(ContractChecks.MaxWireDepth)} the wire allows";
                 case ContractRules.Cycles:
-                    var way = string.Join(", ", finding.WayBack.Select(step =>
-                        $"{graph.Names[step.Node]}.{Named(model, graph.Names[step.Node]).Fields[step.Field].Name} holds {graph.Names[step.Holds]}"));
-                    return finding.SetSize > 1
-                        ? $"record {name} holds itself through records alone, one of {Count(finding.SetSize)} records that hold each other: {way}"
-                        : $"record {name} holds itself through records alone: {way}";
+                    return Cycle(graph, finding);
                 case ContractRules.Buildable:
                     return $"union {name} has no case that can be built";
                 case ContractRules.ZeroByteConstruction:
                     return $"reading record {name} from no bytes constructs more than {Count(ContractChecks.MaxZeroByteConstructions)} records";
                 default:
-                    return $"{ValuePlace(model, graph, graph.Lists[finding.Use])} has a list whose item is record {name}, which is no bytes";
+                    return $"{ValuePlace(graph, graph.Lists[finding.Use])} has a list whose item is record {name}, which is no bytes";
             }
         }
 
-        private static string ShapePlace(ContractModel model, ContractChecks.ShapePlace place) =>
+        // The way back as the analyzer's OAHU035 says it, of a model whose records each have a name of their own: each
+        // step while there are no more than twice the steps shown, and otherwise the first steps shown, the number of
+        // fields between, and the last step; then the records of the set the way does not go through, by their number.
+        // ContractModelBuilder.Graph.cs's Describe and its Cycles case write the same words from symbols.
+        private string Cycle(ContractChecks.ModelGraph graph, ContractChecks.GraphFinding finding)
+        {
+            var path = finding.WayBack;
+            string Step(ContractChecks.GraphStep step) =>
+                $"{graph.Names[step.Node]}.{_types[graph.Names[step.Node]].Fields[step.Field].Name} holds {graph.Names[step.Holds]}";
+            var whole = path.Length <= 2 * Shown;
+            var way = string.Join(", ", (whole ? path : path.Take(Shown)).Select(Step));
+            var others = finding.SetSize - path.Length;
+            return $"record {graph.Names[path[^1].Holds]} holds itself through record fields alone: " +
+                (whole ? way : $"{way}, then {Count(path.Length - Shown - 1)} fields more, then {Step(path[^1])}") +
+                (others > 0
+                    ? $". It and {Count(others)} more record{(others == 1 ? "" : "s")} not on this way hold each other through " +
+                        "record fields alone: once this way is fixed, a way back left among them is reported"
+                    : "");
+        }
+
+        // A stream's or method's name, by its index among the streams and then the methods, as OAHU018's findings count.
+        private string MemberName(int index) =>
+            index < model.Streams.Length
+                ? model.Streams[index].Name
+                : (_methods ??= [.. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)])[index - model.Streams.Length];
+
+        private string ShapePlace(ContractChecks.ShapePlace place) =>
             place.Stream != ContractChecks.Nothing ? $"stream {model.Streams[place.Stream].Name}"
             : place.Member != ContractChecks.Nothing ? $"method {model.Members[place.Member].Name}"
             : $"field {Fields(model.Types[place.Type], place.Case)[place.Field].Name} of {Of(model.Types[place.Type], place.Case)}";
 
-        private static string ValuePlace(ContractModel model, ContractChecks.ModelGraph graph, ContractChecks.ValuePlace place)
+        private string ValuePlace(ContractChecks.ModelGraph graph, ContractChecks.ValuePlace place)
         {
             if (place.Stream != ContractChecks.Nothing)
                 return $"stream {model.Streams[place.Stream].Name}";
             if (place.Member != ContractChecks.Nothing)
                 return $"method {model.Members[place.Member].Name}";
 
-            var type = Named(model, graph.Names[place.Node]);
+            var type = _types[graph.Names[place.Node]];
             var @case = type.Kind == NamedKind.Union ? place.Part : ContractChecks.Nothing;
             return $"field {Fields(type, @case)[place.Field].Name} of {Of(type, @case)}";
         }
@@ -334,9 +368,5 @@ internal sealed record ContractSet(
 
         private static EquatableArray<FieldModel> Fields(NamedTypeModel type, int @case) =>
             @case == ContractChecks.Nothing ? type.Fields : type.Cases[@case].Fields;
-
-        // A model read from a signature lists each type once, by its name.
-        private static NamedTypeModel Named(ContractModel model, string name) =>
-            model.Types.First(type => string.Equals(type.Name, name, StringComparison.Ordinal));
     }
 }

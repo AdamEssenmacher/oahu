@@ -247,7 +247,7 @@ public sealed class ContractSetTests : IDisposable
     [InlineData(
         "stream 0 state Title: Loop\\ntype Loop = record {Again: Loop}",
         ContractRules.Cycles,
-        "record Loop holds itself through records alone: Loop.Again holds Loop")]
+        "record Loop holds itself through record fields alone: Loop.Again holds Loop")]
     public void A_signature_a_kernel_refuses_is_the_rule_s_error_and_leaves_the_others(string lines, string rule, string finding)
     {
         var refused = _builds.Copy($"(Signature = \"oahu 1 contract ScreenViewModel\\n{lines}\")");
@@ -281,8 +281,9 @@ public sealed class ContractSetTests : IDisposable
         { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", ContractRules.Rows, "case B of row Row has a field id: a row has no field Id, compared ignoring letter case and underscores" },
         { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string, Id: int}, B {Key: string, Id: int}}", ContractRules.Rows, "the cases of row Row each have a field Id: a row has no field Id, compared ignoring letter case and underscores" },
         { "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}", ContractRules.Buildable, "union Pet has no case that can be built" },
-        { "{Text: string}", "{Text: string, Next: Query}", ContractRules.Cycles, "record Query holds itself through records alone: Query.Next holds Query" },
-        { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", ContractRules.Cycles, "record Mark holds itself through records alone, one of 3 records that hold each other: Mark.Back holds Query, Query.Next holds Note, Note.Next holds Mark" },
+        { "{Text: string}", "{Text: string, Next: Query}", ContractRules.Cycles, "record Query holds itself through record fields alone: Query.Next holds Query" },
+        { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", ContractRules.Cycles, "record Mark holds itself through record fields alone: Mark.Back holds Query, Query.Next holds Note, Note.Next holds Mark" },
+        { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark, Back: Query}\ntype Mark = record {Back: Note}", ContractRules.Cycles, "record Mark holds itself through record fields alone: Mark.Back holds Note, Note.Next holds Mark. It and 1 more record not on this way hold each other through record fields alone: once this way is fixed, a way back left among them is reported" },
         { "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", ContractRules.ListItems, "field Marks of record Query has a list whose item is record Mark, which is no bytes" },
         {
             "{Text: string}",
@@ -309,6 +310,32 @@ public sealed class ContractSetTests : IDisposable
 
         Assert.Equal(["App.IOther"], set.Contracts.Select(contract => contract.Stamp.FullName));
         Assert.Equal([new NativeDiagnostic(rule, NativeSeverity.Error, Refused("App.IScreen", "App", finding), HandPath)], set.Diagnostics);
+    }
+
+    // A ring of 8,000 records is read in time linear in its size, and its message names the first steps of the way
+    // back, the number of fields between, and the last, as the analyzer's does.
+    [Fact]
+    public void A_long_ring_of_records_is_said_in_bounded_words()
+    {
+        const int Records = 8_000;
+        var ring = string.Join("\n", Enumerable.Range(0, Records).Select(i => $"type R{i} = record {{Next: R{(i + 1) % Records}}}"));
+        var signature = SignatureTexts.Sample.Replace("type Query = record {Text: string}", "type Query = record {Text: string, Ring: R0}\n" + ring, StringComparison.Ordinal);
+        Assert.Null(ContractSignature.Parse(signature).Problem);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var set = Hand(("App.IScreen", signature));
+
+        watch.Stop();
+        Assert.Empty(set.Contracts);
+        var steps = string.Join(", ", Enumerable.Range(0, 8).Select(i => $"R{i}.Next holds R{i + 1}"));
+        Assert.Equal(
+            [new NativeDiagnostic(
+                ContractRules.Cycles,
+                NativeSeverity.Error,
+                Refused("App.IScreen", "App", $"record R0 holds itself through record fields alone: {steps}, then 7991 fields more, then R7999.Next holds R0"),
+                HandPath)],
+            set.Diagnostics);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The set took {watch.Elapsed}.");
     }
 
     // The sample breaks no rule, so a row's finding is the change's alone.
