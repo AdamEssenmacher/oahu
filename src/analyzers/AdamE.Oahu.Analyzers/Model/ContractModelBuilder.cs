@@ -742,34 +742,31 @@ internal sealed partial class ContractModelBuilder
         // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is always
         // the compilation's own. No rule of names reads a token's name, which native code never sees, so this is what
         // withholds the model from a method whose one token keeps every other rule. Beside a second token it is left to
-        // the compiler all the same, and OAHU014 is reported once, on the method.
+        // the compiler all the same, and the count of tokens is reported on the method.
         foreach (var unnamed in tokens.Where(token => token.Name.Length == 0))
             LeaveToCompiler(unnamed);
 
-        string? tokenProblem = null;
-        ISymbol tokenProblemOn = method;
+        // Each cause is reported, in one build: none of them reads another. Several tokens are a problem of the method.
+        // A void method that takes a token is one problem, on its token, or on the method when it takes several. A token
+        // that a value follows, or that has a default value, is a problem of that token, each once. A token that only
+        // another token follows is not before a value: that it is not last is the count's problem, and reported as that.
         if (tokens.Length > 1)
+            TokenProblem(method, "takes more than one token");
+
+        foreach (var token in tokens)
         {
-            tokenProblem = "takes more than one token";
-        }
-        else if (tokens.Length == 1)
-        {
-            var token = tokens[0];
-            tokenProblemOn = token;
-            if (!SymbolEqualityComparer.Default.Equals(token, parameters[parameters.Length - 1]))
-                tokenProblem = "takes its token before its value";
-            else if (method.ReturnsVoid)
-                tokenProblem = "returns void and takes a token: its work is over when it returns, so there is nothing to cancel";
-            else if (token.HasExplicitDefaultValue || token.IsOptional)
-                tokenProblem = "gives its token a default value";
+            if (parameters.Skip(token.Ordinal + 1).Any(parameter => !Is(parameter.Type, _values.CancellationToken)))
+                TokenProblem(token, "takes its token before its value");
         }
 
-        if (tokenProblem is not null)
+        if (method.ReturnsVoid && tokens.Length > 0)
+            TokenProblem(tokens.Length == 1 ? tokens[0] : method,
+                "returns void and takes a token: its work is over when it returns, so there is nothing to cancel");
+
+        foreach (var token in tokens)
         {
-            Problem(ContractRules.Token, tokenProblemOn,
-                $"Method {method.Name} {tokenProblem}. A Task method may take one CancellationToken, as its last parameter, " +
-                "with no default value.");
-            kept = false;
+            if (token.HasExplicitDefaultValue || token.IsOptional)
+                TokenProblem(token, "gives its token a default value");
         }
 
         if (method.IsVararg)
@@ -826,6 +823,14 @@ internal sealed partial class ContractModelBuilder
         {
             members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
                 tokens.Length == 1));
+        }
+
+        void TokenProblem(ISymbol on, string problem)
+        {
+            Problem(ContractRules.Token, on,
+                $"Method {method.Name} {problem}. A Task method may take one CancellationToken, as its last parameter, " +
+                "with no default value.");
+            kept = false;
         }
     }
 

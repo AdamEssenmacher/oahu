@@ -394,7 +394,7 @@ Task Search(string text, CancellationToken cancellation);
 - **It is not the value parameter.** A method with a token still takes at most one value, and `Search` above takes one.
 - **It is not on the wire.** The screen does not pass it, and the native method has no parameter for it. Oahu passes the token.
 - **It is cancelled when the screen that made the call closes**, as [Teardown](architecture.md#other-operations) says. Use it to stop work whose result no screen will show.
-- **It is the last parameter, there is at most one, and it has no default value.** A `void` method takes no token: its work is over when it returns, so there is nothing left to cancel. A `CancellationToken?` is not the token, and it is not a contract value either.
+- **It is the last parameter, there is at most one, and it has no default value.** A `void` method takes no token: its work is over when it returns, so there is nothing left to cancel. The analyzer reports `OAHU014` for each of these a method breaks, in one build: more than one token, a token before the value, a token on a `void` method and a token with a default value. `void Save(CancellationToken a, CancellationToken b = default)` has three problems, its two tokens, its `void` return and the default value of `b`. A `CancellationToken?` is not the token, and it is not a contract value either.
 
 ### What is not allowed
 
