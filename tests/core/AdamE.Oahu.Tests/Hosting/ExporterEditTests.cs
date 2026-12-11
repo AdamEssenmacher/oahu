@@ -143,6 +143,32 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
+    // Before creation the exporter has no sink, so it has no subscription to end: the refusal is what shows the call.
+    [Fact]
+    public void An_unsubscribe_during_a_matching_provider_hash_read_refuses_creation_and_the_host_can_retry()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var provider = new TestScreenProvider(() =>
+        {
+            screen.Exporter.Unsubscribe(Title);
+            return screen.Exporter.ContractHash;
+        }, _ => throw new NotSupportedException());
+
+        var error = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(provider));
+
+        Assert.Equal("The exporter was called while the screen provider's contract hash was being read.", error.Message);
+        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            return screen.Sink;
+        });
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
     // The run faults during the hash read, after the read queued a change. A faulted loop drops what is queued, so the
     // observer that would call into the rejected exporter never hears of the change, and the exporter is left as it was.
     [Fact]

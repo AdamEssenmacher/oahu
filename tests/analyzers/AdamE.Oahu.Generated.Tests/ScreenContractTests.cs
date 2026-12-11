@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
 using Vectors.Rows;
@@ -89,12 +91,63 @@ public sealed class ScreenContractTests
         Assert.Equal(1, presentations);
         Assert.Same(current.Sink, controller.Content);
         Assert.Equal(new byte[] { 1, (byte)'B' }, controller.Content.Messages[1].Bytes);
-
-        screen.Dispose();
         model.Source.Set(new Item("C"));
         loop.RunPosted();
+        Assert.Equal(new byte[] { 1, (byte)'C' }, controller.Content.Messages[2].Bytes);
+
+        screen.Dispose();
+        model.Source.Set(new Item("D"));
+        loop.RunPosted();
         Assert.Same(controller.Content, Assert.Single(closed));
-        Assert.Equal(2, controller.Content.Messages.Count);
+        Assert.Equal(3, controller.Content.Messages.Count);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void A_registered_exporter_a_stale_provider_rejects_and_its_resource_stay_with_the_caller()
+    {
+        using var loop = new OahuTestLoop();
+        var log = new List<string>();
+        var exporter = OahuExporter.Create<IItemViewModel>(new LoggedViewModel(() => log.Add("exporter")));
+        var owned = new Cleanup(() => log.Add("owned"));
+        var stale = new Provider(ProviderHash ^ (1UL << 63));
+
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, _ => log.Add("close"), owned));
+        Assert.Equal(0, stale.Creations);
+        Assert.Empty(log);
+
+        // The caller's own disposal ends the exporter at once, and closes and disposes nothing else.
+        exporter.Dispose();
+        Assert.Empty(log);
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned));
+        Assert.Empty(log);
+        loop.Finish();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_matching_retry_passes_a_registered_exporter_and_its_resource_to_the_owner_for_one_ordered_close(bool throughOwner)
+    {
+        using var loop = new OahuTestLoop();
+        var log = new List<string>();
+        var exporter = OahuExporter.Create<IItemViewModel>(new LoggedViewModel(() => log.Add("exporter")));
+        var owned = new Cleanup(() => log.Add("owned"));
+        Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateOwnedScreen(new Provider(ProviderHash ^ (1UL << 63)), _ => log.Add("stale"), owned));
+
+        var screen = exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned);
+        Assert.Empty(log);
+
+        if (throughOwner)
+            screen.Dispose();
+        else
+            exporter.Dispose();
+        Assert.Equal(["close", "exporter", "owned"], log);
+
+        screen.Dispose();
+        exporter.Dispose();
+        Assert.Equal(["close", "exporter", "owned"], log);
         loop.Finish();
     }
 
@@ -215,6 +268,47 @@ public sealed class ScreenContractTests
     }
 
     [Fact]
+    public void Lookup_names_an_unregistered_contract_interface_on_a_loop_thread_and_on_a_thread_with_no_loop()
+    {
+        using var loop = new OahuTestLoop();
+        var (contract, model) = s_unregistered.Value;
+        Assert.True(contract.IsDefined(typeof(OahuContractAttribute), inherit: false));
+        const string expected = "No exporter is registered for contract 'App.Unregistered.IUnregisteredViewModel'.";
+
+        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(Record.Exception(() => Lookup(contract, model))).Message);
+        Exception? withoutLoop = null;
+        var worker = new Thread(() => withoutLoop = Record.Exception(() => Lookup(contract, model)));
+        worker.Start();
+        worker.Join();
+
+        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(withoutLoop).Message);
+        loop.Finish();
+    }
+
+    // OahuExporter.Create for a contract known only at run time.
+    private static OahuExporter Lookup(Type contract, object model) =>
+        (OahuExporter)typeof(OahuExporter).GetMethod(nameof(OahuExporter.Create))!.MakeGenericMethod(contract)
+            .Invoke(null, BindingFlags.DoNotWrapExceptions, binder: null, [model], culture: null)!;
+
+    // A contract the generator never saw, and a view model that implements it. Every contract in this project's source
+    // has an exporter or fails the build, so this one is declared as the program runs, in an assembly with no
+    // registration.
+    private static readonly Lazy<(Type Contract, object Model)> s_unregistered = new(() =>
+    {
+        var module = AssemblyBuilder
+            .DefineDynamicAssembly(new AssemblyName("AdamE.Oahu.Generated.Tests.Unregistered"), AssemblyBuilderAccess.Run)
+            .DefineDynamicModule("Unregistered");
+        var declared = module.DefineType("App.Unregistered.IUnregisteredViewModel",
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        declared.SetCustomAttribute(new CustomAttributeBuilder(typeof(OahuContractAttribute).GetConstructor(Type.EmptyTypes)!, []));
+        var contract = declared.CreateType();
+        var model = module.DefineType("App.Unregistered.UnregisteredViewModel", TypeAttributes.Public | TypeAttributes.Sealed,
+            typeof(object), [contract]);
+        model.DefineDefaultConstructor(MethodAttributes.Public);
+        return (contract, Activator.CreateInstance(model.CreateType())!);
+    });
+
+    [Fact]
     public void Lookup_names_each_registration_of_a_contract_registered_twice_on_every_call()
     {
         using var loop = new OahuTestLoop();
@@ -274,6 +368,33 @@ public sealed class ScreenContractTests
     private sealed class BrokenlyRegistered : App.Broken.IThrowingRegistrationViewModel, App.Broken.INullRegistrationViewModel;
 
     private sealed record Controller(RecordingSink Content);
+
+    private sealed class Cleanup(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    private sealed class LoggedViewModel(Action stopped) : IItemViewModel
+    {
+        public IOahuState<Item> Item { get; } = new LoggedState(new StateSource<Item>(new Item("A")), stopped);
+        public IOahuState<ItemRow> Row { get; } = new StateSource<ItemRow>(new ItemRow("B"));
+    }
+
+    // A state whose subscription says when it ends, which is when the exporter is disposed.
+    private sealed class LoggedState(IOahuState<Item> source, Action stopped) : IOahuState<Item>
+    {
+        public Item Current => source.Current;
+
+        public IDisposable Subscribe(IObserver<Item> observer)
+        {
+            var subscription = source.Subscribe(observer);
+            return new Cleanup(() =>
+            {
+                stopped();
+                subscription.Dispose();
+            });
+        }
+    }
 
     private sealed class ViewModel : IItemViewModel, App.Outer.IEmptyViewModel
     {
