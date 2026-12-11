@@ -3,10 +3,13 @@ import Foundation
 extension OahuConnection {
     /// Opens a state or editable stream and returns its current value, which the port replays within this call.
     ///
-    /// `read` decodes one whole value. The replay is the stream's first message: its value is ``OahuOpened/initial``,
-    /// taken when the replay is decoded, so an open made while another stream's change is being applied has its value
-    /// although the replay is applied after `openState` returns. The replay never calls the function that
-    /// ``OahuOpened/onChange(_:)`` registers; each later value does, in arrival order.
+    /// `read` decodes one whole value. The replay is the stream's first message to arrive: its value is
+    /// ``OahuOpened/initial``, taken when the replay is decoded, so an open made while another stream's change is being
+    /// applied has its value although the replay is applied after `openState` returns. The replay never calls the
+    /// function that ``OahuOpened/onChange(_:)`` registers; each later value does, in arrival order. A value that
+    /// arrives while the replay is being read, as when `read` runs a member that sends one, is a later value even
+    /// though its decode finishes first: it is applied after the replay, and if the model has not registered yet, it
+    /// is the value passed on when it does.
     ///
     /// A missing replay, a stream that ends or a screen that closes during it, and a value that does not decode are
     /// faults, as for every stream. In an app a fault stops the process, so `openState` returns only with a value. If a
@@ -20,9 +23,11 @@ extension OahuConnection {
             stream: stream, requiresReplay: true,
             handler: StreamHandler(
                 decode: { reader throws(StreamDecodeFailure) in
+                    // The replay is the first message to arrive, fixed before `read` runs, which may deliver another.
+                    let isReplay = target.reserveReplay()
                     let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try read(&reader) }
-                    // The first message is the replay, the value the opener returns. Applying it changes nothing.
-                    guard target.hasInitial else {
+                    // The replay is the value the opener returns. Applying it changes nothing.
+                    guard !isReplay else {
                         target.receiveInitial(value)
                         return {}
                     }
@@ -31,7 +36,7 @@ extension OahuConnection {
                 finish: { target.finish() }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
-            fatalError("Stream \(stream) has no current value: the connection stopped on a fault while opening it.")
+            fatalError("Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
         }
         return OahuOpened(initial: initial, target: target)
     }
@@ -64,9 +69,10 @@ public struct OahuOpened<Value> {
 @MainActor
 final class StateTarget<Value> {
     let stream: Int32
-    // Whether the replay has been decoded. Its value is kept only until the opener takes it.
-    private(set) var hasInitial = false
-    // Value may itself be optional, so nil means only that none is kept.
+    // Whether a message has arrived: the first is the replay. Set when its decode starts, before `read` runs.
+    private var replayReserved = false
+    // The replay's value, kept only until the opener takes it. Value may itself be optional, so nil means only that
+    // none is kept.
     private var initial: Value?
     private var apply: (@MainActor (Value) -> Void)?
     private var registered = false
@@ -78,8 +84,13 @@ final class StateTarget<Value> {
         self.stream = stream
     }
 
+    /// Whether the message whose decode is starting is the replay: true for the first call only.
+    func reserveReplay() -> Bool {
+        defer { replayReserved = true }
+        return !replayReserved
+    }
+
     func receiveInitial(_ value: Value) {
-        hasInitial = true
         initial = value
     }
 
