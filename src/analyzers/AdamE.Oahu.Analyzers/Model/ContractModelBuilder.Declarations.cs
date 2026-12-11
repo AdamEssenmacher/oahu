@@ -399,6 +399,15 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        // An input that disallows null on a field whose wire type has ?, where generated code builds the record. A row's
+        // Key with ? is OAHU037 alone. [DisallowNull] on the property is on its setter, which generated code never calls.
+        foreach (var input in taken.Where(input => input.RefKind == RefKind.None && NullableWire(input.Type) &&
+            HasDisallowNull(input.GetAttributes()) && !(input.Name == "Key" && HoldsRowKey(record))))
+        {
+            DisallowedNull(input, input.Type, $"Parameter {record.Name}.{input.Name}",
+                $"generated code would build {record.Name} with a null {input.Name}", union ?? record);
+        }
+
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
             Problem(ContractRules.OnePrimaryConstructor, input,

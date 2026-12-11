@@ -141,9 +141,11 @@ internal sealed partial class ContractModelBuilder
 
     // The types refused as values, and the nullability attributes met on a required reference value, each with the
     // value's type. A refused type is unknown as a whole, so an attribute on a value of one is not reported. A record's
-    // attributes are met before its fields' types are read, so they are reported once every value is read.
+    // attributes are met before its fields' types are read, so they are reported once every value is read. A conflict
+    // that matters only when generated code builds a record names that record, or its union, as Decoded: it is reported
+    // only if a value the exporter decodes reaches it.
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
-    private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message)> _nullabilityConflicts = [];
+    private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Decoded)> _nullabilityConflicts = [];
 
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
@@ -232,6 +234,9 @@ internal sealed partial class ContractModelBuilder
         if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type)
             return null;
 
+        // A method's value and an editable's edit are decoded, as Read lists them.
+        if (use is IParameterSymbol || builder.StreamKindOf(((INamedTypeSymbol)((IPropertySymbol)use).Type).OriginalDefinition) == StreamKind.Editable)
+            builder._decoded.Add(type);
         builder.ReportNullabilityConflicts();
         if (builder.CodecDefinitions() is not { } definitions)
             return null;
@@ -716,24 +721,53 @@ internal sealed partial class ContractModelBuilder
     private static bool RequiredReference(ITypeSymbol type) =>
         type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.NotAnnotated;
 
+    // Whether the value's wire type has a presence byte: a nullable reference type or a nullable value type.
+    private static bool NullableWire(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+        (type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.Annotated);
+
     // Called once every value is read, by whatever then asks whether there is a problem.
     private void ReportNullabilityConflicts()
     {
-        foreach (var (type, symbol, message) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
-            Problem(ContractRules.NullableReferenceTypes, symbol, message);
+        HashSet<INamedTypeSymbol>? decoded = null;
+        foreach (var (type, symbol, message, owner) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
+        {
+            if (owner is null || (decoded ??= DecodedTypes()).Contains(owner))
+                Problem(ContractRules.NullableReferenceTypes, symbol, message);
+        }
+
         _nullabilityConflicts.Clear();
     }
+
+    // The records and unions the exporter builds from native code: those a decoded value reaches.
+    private HashSet<INamedTypeSymbol> DecodedTypes() =>
+        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
+            value => _bindings.TryGetValue(value, out var binding) && _types.TryGetValue(binding.Type, out var read) && read is not null
+                ? binding.Type
+                : null,
+            symbol => _types[symbol]!, SymbolEqualityComparer.Default, cancellationToken: _cancellationToken);
 
     // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
     private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>
         _nullabilityConflicts.Add((type, symbol,
-            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute."));
+            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.", null));
+
+    // An input that disallows null, of a value whose wire type has a presence byte: native code can send no value, and
+    // generated code passes the null it decodes. Of a record's input, only where generated code builds the record, its
+    // owner: a record the exporter only writes is never built from the wire.
+    private void DisallowedNull(ISymbol symbol, ITypeSymbol type, string subject, string consequence, INamedTypeSymbol? owner) =>
+        _nullabilityConflicts.Add((type, symbol,
+            $"{subject} disallows null, but its wire type has ?, so native code can send no value and {consequence}. " +
+            "Remove the ? to require a value, or remove [DisallowNull].", owner));
 
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
 
     private static bool HasAllowNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.AllowNullAttribute");
+
+    private static bool HasDisallowNull(ImmutableArray<AttributeData> attributes) =>
+        HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.DisallowNullAttribute");
 
     private static bool HasAttribute(ImmutableArray<AttributeData> attributes, string name) =>
         attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == name &&
@@ -830,6 +864,10 @@ internal sealed partial class ContractModelBuilder
             if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
                 RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
                 ConflictingNullability(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "accepts");
+            // [NotNull] on a value parameter is a postcondition: the method itself refuses null, so it is not read.
+            if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
+                NullableWire(parameter.Type) && HasDisallowNull(parameter.GetAttributes()))
+                DisallowedNull(parameter, parameter.Type, $"Parameter {method.Name}.{parameter.Name}", "the method would get null", owner: null);
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {

@@ -39,7 +39,7 @@ OAHU034 | Contracts | Error | A union a contract uses has no case that can be bu
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, has a Key that accepts or may return null, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
-OAHU038 | Contracts | Error | A contract reference value lacks a nullable annotation or has a flow attribute that permits null on a required value.
+OAHU038 | Contracts | Error | A contract reference value lacks a nullable annotation, a flow attribute permits null on a required value, or a decoded input disallows null on a nullable value.
 OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
 OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.

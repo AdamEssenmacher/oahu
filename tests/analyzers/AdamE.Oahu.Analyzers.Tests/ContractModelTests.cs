@@ -394,6 +394,35 @@ public sealed partial class ContractModelTests
         Assert.Equal(read, codec is not null);
     }
 
+    // A record's input that disallows null on a nullable field matters where generated code builds the record, so a
+    // value read alone has no codec where it is decoded, a method's value or an editable's edit, and has one where it is
+    // only written.
+    [Theory]
+    [InlineData("IOahuState<Item> Value { get; }", "Value", true)]
+    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
+    [InlineData("void Submit(Item Value);", "Submit", false)]
+    public void A_value_read_alone_has_no_codec_where_it_is_decoded_with_an_input_that_disallows_null(
+        string member, string name, bool read)
+    {
+        var compilation = Compile($$"""
+            #nullable enable
+            using AdamE.Oahu;
+
+            namespace Alone;
+
+            [OahuContract]
+            public interface IScreen { {{member}} }
+
+            public sealed record Item([System.Diagnostics.CodeAnalysis.DisallowNull] string? Name);
+            """);
+        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
+        var use = contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
+
+        var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(read, codec is not null);
+    }
+
     // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,
     // a token before a value, the void return, a default value. A token that only another token follows is not before a
     // value: that is the count's problem. An optional value beside them is a problem of another rule.
