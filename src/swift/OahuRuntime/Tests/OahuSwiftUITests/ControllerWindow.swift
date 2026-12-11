@@ -33,6 +33,16 @@ final class ControllerWindow {
         _ = await settle(for: seconds) { false }
     }
 
+    /// The first view of type `T` in the window, depth first.
+    func find<T: UIView>(_ type: T.Type) -> T? {
+        var pending: [UIView] = [window]
+        while let view = pending.popLast() {
+            if let found = view as? T { return found }
+            pending.append(contentsOf: view.subviews.reversed())
+        }
+        return nil
+    }
+
     /// Removes the root, so the window keeps no view controller.
     func tearDown() {
         window.isHidden = true
