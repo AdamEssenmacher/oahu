@@ -77,7 +77,7 @@
          input list whatever time Gradle gave them. -->
     <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
         <PropertyGroup>
-            <_KotlinRuntimeGradleDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(KotlinRuntimeGradleRoot)$([System.Guid]::NewGuid().ToString('N'))'))</_KotlinRuntimeGradleDir>
+            <_KotlinRuntimeGradleDir>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinRuntimeGradleRoot)', $([System.Guid]::NewGuid().ToString('N'))))</_KotlinRuntimeGradleDir>
         </PropertyGroup>
         <ItemGroup>
             <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime.jar;$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" />
@@ -96,13 +96,14 @@
             <_KotlinRuntimeProduced Include="@(_KotlinRuntimeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeStamp)" Lines="@(_KotlinRuntimeProduced)" Overwrite="true" />
-        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" />
+        <!-- The stamp is already written. A directory Gradle's daemon still holds open is only left for clean. -->
+        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" ContinueOnError="WarnAndContinue" />
         <OnError ExecuteTargets="RemoveKotlinRuntimeGradleDir" />
     </Target>
 
-    <!-- Removes the directory of a failed run, which no later build reads. -->
+    <!-- Removes the directory of a failed run, which no later build reads; clean removes one this cannot. -->
     <Target Name="RemoveKotlinRuntimeGradleDir">
-        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" />
+        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
     <Target Name="CleanKotlinRuntime" AfterTargets="Clean">

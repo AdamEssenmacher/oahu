@@ -73,7 +73,7 @@
          it. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
         <PropertyGroup>
-            <_KotlinProbeGradleDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(KotlinProbeGradleRoot)$([System.Guid]::NewGuid().ToString('N'))'))</_KotlinProbeGradleDir>
+            <_KotlinProbeGradleDir>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinProbeGradleRoot)', $([System.Guid]::NewGuid().ToString('N'))))</_KotlinProbeGradleDir>
         </PropertyGroup>
         <ItemGroup>
             <_KotlinProbeGradleJar Include="$(_KotlinProbeGradleDir)/libs/oahu-runtime-smoke.jar" />
@@ -92,13 +92,14 @@
             <_KotlinProbeProduced Include="@(_KotlinProbeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeStamp)" Lines="@(_KotlinProbeProduced)" Overwrite="true" />
-        <RemoveDir Directories="$(_KotlinProbeGradleDir)" />
+        <!-- The stamp is already written. A directory Gradle's daemon still holds open is only left for clean. -->
+        <RemoveDir Directories="$(_KotlinProbeGradleDir)" ContinueOnError="WarnAndContinue" />
         <OnError ExecuteTargets="RemoveKotlinProbeGradleDir" />
     </Target>
 
-    <!-- Removes the directory of a failed run, which no later build reads. -->
+    <!-- Removes the directory of a failed run, which no later build reads; clean removes one this cannot. -->
     <Target Name="RemoveKotlinProbeGradleDir">
-        <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" />
+        <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
