@@ -1,0 +1,116 @@
+import Foundation
+import Observation
+import OahuRuntime
+
+// A hand-written stand-in for the model milestone 9 generates, for this contract:
+//
+//     public interface INote
+//     {
+//         IOahuEditable<string> Title { get; }   // stream 0, edited by member 0
+//         IOahuState<int> Counter { get; }       // stream 1
+//     }
+//
+// It uses only the runtime's public API, as generated code does. The editable follows the approved design: the getter
+// returns the settled value, the setter runs the edit, and when the settled value differs from the proposal a
+// revision is bumped so that the screen draws again.
+
+@Observable
+@MainActor
+final class Note {
+    private var settledTitle: String
+    private(set) var titleRevision = 0
+    private(set) var counter: Int32
+    let connection: OahuConnection
+
+    var title: String {
+        get { settledTitle }
+        set {
+            connection.run(0) { writer throws(OahuWriteError) in try writer.writeString(newValue) }
+            if settledTitle != newValue { titleRevision += 1 }
+        }
+    }
+
+    init(connection: OahuConnection) {
+        self.connection = connection
+        let title = connection.openState(0) { reader throws(OahuFormatError) in try reader.readString() }
+        let counter = connection.openState(1) { reader throws(OahuFormatError) in try reader.readInt() }
+        settledTitle = title.initial
+        self.counter = counter.initial
+        title.onChange { [weak self] in self?.settledTitle = $0 }
+        counter.onChange { [weak self] in self?.counter = $0 }
+    }
+
+    func close() {
+        connection.close()
+    }
+}
+
+/// How the stand-in exporter answers an edit of the title. A launch argument picks one, so each test sees one
+/// behaviour.
+enum Answer: String, CaseIterable {
+    /// Accepts the text as typed.
+    case accept
+    /// Accepts the text as typed, after blocking the main thread for 40 ms, as a slow view model would: an edit
+    /// settles before it returns, so a slow answer is a slow call, not a late one.
+    case slowAccept
+    /// Settles on the text in upper case.
+    case uppercase
+    /// Refuses any text with a digit: the title stays what it was.
+    case refuseDigits
+    /// Cuts the text to five characters.
+    case cutToFive
+
+    func settle(_ proposed: String, current: String) -> String {
+        switch self {
+        case .accept: proposed
+        case .slowAccept:
+            {
+                Thread.sleep(forTimeInterval: 0.04)
+                return proposed
+            }()
+        case .uppercase: proposed.uppercased()
+        case .refuseDigits: proposed.contains(where: \.isNumber) ? current : proposed
+        case .cutToFive: String(proposed.prefix(5))
+        }
+    }
+}
+
+/// Plays the C# view model with no .NET behind it: a preview port whose edit handler settles each proposal as
+/// `answer` says, and which can change the title or the counter on its own, as a server would.
+@MainActor
+final class Exporter {
+    private let port = OahuPreviewPort()
+    private var title = ""
+    private var counter: Int32 = 0
+    private(set) var proposals: [String] = []
+
+    init(answer: Answer, title: String) {
+        setTitle(title)
+        setCounter(0)
+        port.on(0, read: { reader throws(OahuFormatError) in try reader.readString() }) { [weak self] port, proposed in
+            guard let self else { return }
+            proposals.append(proposed)
+            let settled = answer.settle(proposed, current: self.title)
+            setTitle(settled)
+        }
+    }
+
+    func makeModel() -> Note {
+        Note(connection: OahuConnection(previewPort: port))
+    }
+
+    /// A change of the view model's own: the screen receives it as it would a server's.
+    func setTitle(_ value: String) {
+        title = value
+        port.setState(0) { writer throws(OahuWriteError) in try writer.writeString(value) }
+    }
+
+    func setCounter(_ value: Int32) {
+        counter = value
+        port.setState(1) { writer in writer.writeInt(value) }
+    }
+
+    func bumpCounter() {
+        setCounter(counter + 1)
+    }
+}

@@ -415,6 +415,124 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
 
+  # The text-editing UI tests run on a pull request only when it changes what they build or run, and always on main
+  # and when started by hand. The choice is a job of its own rather than a paths filter on the workflow: a job
+  # skipped by its condition reports a skipped check, which a required check accepts, while a workflow that a paths
+  # filter never starts leaves its checks pending.
+  text-editing-changes:
+    name: Decide whether the text-editing UI tests run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Compare the changed paths with the UI tests' inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The two Swift packages, the harness and this workflow. Git matches them as pathspecs, so a path it would
+          # print quoted, such as one with a non-ASCII character, a quote or a line break, is still seen.
+          inputs=(
+            src/swift/
+            tests/swift/TextEditing/
+            .github/workflows/ci.yml
+          )
+          # Without rename detection, so a watched file moved elsewhere is seen as removed from its watched path.
+          # Literal pathspecs: a watched name is a path, never a pattern.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the text-editing inputs.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The harness types into a SwiftUI text field with the simulator's keyboard, on the oldest iOS a hosted image has
+  # and on the newest. No hosted image has an iOS 17 simulator, the deployment target; the oldest is iOS 18.5, on
+  # macos-15, with Xcode 26.3, the newest Xcode there.
+  text-editing:
+    name: Test text editing on iOS ${{ matrix.name }}
+    needs: text-editing-changes
+    if: needs.text-editing-changes.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: oldest
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+            pick: oldest
+          - name: newest
+            runner: xcode-27
+            xcode: ""
+            pick: newest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      # The oldest or the newest iOS runtime on the image, and its first available iPhone. A missing simulator fails
+      # the job rather than skipping the tests.
+      - name: Choose an iPhone simulator
+        id: simulator
+        env:
+          PICK: ${{ matrix.pick }}
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          def version(name):
+              match = re.search(r"SimRuntime\.iOS-([0-9-]+)$", name)
+              return tuple(int(part) for part in match.group(1).split("-")) if match else None
+          ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
+                       key=lambda runtime: runtime[0])
+          chosen = (ios[0] if os.environ["PICK"] == "oldest" else ios[-1]) if ios else None
+          phones = [device for device in (chosen[1] if chosen else []) if device["name"].startswith("iPhone")]
+          if phones:
+              print("iOS " + ".".join(map(str, chosen[0])) + ", " + phones[0]["name"], file=sys.stderr)
+          print(phones[0]["udid"] if phones else "")
+          ')
+          if [ -z "$udid" ]; then
+            echo "::error::No available iPhone simulator on the $PICK iOS runtime of this image."
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      # The summary must report at least one passed test, so a run that finds none fails.
+      - name: Run the text-editing UI tests
+        working-directory: tests/swift/TextEditing
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
+            | tee "$RUNNER_TEMP/text-editing.log"
+          grep -Eq "Executed [1-9][0-9]* tests?, with 0 failures" "$RUNNER_TEMP/text-editing.log"
+
   format-and-pack:
     name: Format and pack
     runs-on: ubuntu-latest
