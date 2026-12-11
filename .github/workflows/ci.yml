@@ -271,7 +271,7 @@ jobs:
           fi
           # The iOS host and the Swift runtime with their tests, the probe and every project and vector it builds
           # from, the core, the SDK and build settings, and this workflow.
-          inputs='^(src/ios/|src/swift/|tests/ios/|src/core/|src/analyzers/|src/testing/|tests/analyzers/RegistrationProbe/|tests/analyzers/AdamE\.Oahu\.Generated\.Vectors/|tests/conformance/contract-model/states-of-a-record-and-a-row/|\.github/workflows/ci\.yml$|global\.json$|NuGet\.config$|Directory\.(Build|Packages)\.props$)'
+          inputs='^(src/ios/|src/swift/|tests/ios/|src/core/|src/analyzers/|src/testing/|tests/analyzers/RegistrationProbe/|tests/analyzers/AdamE\.Oahu\.Generated\.Vectors/|tests/conformance/contract-model/|\.github/workflows/ci\.yml$|global\.json$|NuGet\.config$|Directory\.(Build|Packages)\.props$|\.editorconfig$)'
           changed=$(git diff --name-only HEAD^1 HEAD)
           if matched=$(grep -E "$inputs" <<< "$changed"); then
             printf 'The pull request changes:\n%s\n' "$matched"
@@ -286,7 +286,8 @@ jobs:
     needs: ios-changes
     if: needs.ios-changes.outputs.run == 'true'
     # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
-    runs-on: macos-26
+    # The image that has Xcode 27, which the .NET 11 iOS workload requires; macos-26 stops at Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       PROBE: tests/analyzers/RegistrationProbe
