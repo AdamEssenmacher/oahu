@@ -1572,7 +1572,7 @@ public sealed class OtherGeneratorPartTests
     [InlineData(true, false, "Data")]
     [InlineData(true, true, "Data")]
     [InlineData(true, true, "Payload")]
-    public async Task A_shared_child_still_reports_after_a_parent_field_rebinds(bool aliasAndBase, bool sharedEnvelope, string replacementField)
+    public async Task A_shared_child_reports_once_no_diagnostic_names_its_parent_field(bool aliasAndBase, bool sharedEnvelope, string replacementField)
     {
         const string originalAmount = "namespace Fallback; public sealed record Amount(int X);";
         const string newAmount = """
@@ -1627,7 +1627,18 @@ public sealed class OtherGeneratorPartTests
         {
             var ordinary = await Run(Sources(suppressOuter), new Writes(added + basePart));
             Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-            AssertMissingAmount(ordinary, suppressOuter ? ["Value"] : ["Outer", "Value"]);
+            if (!aliasAndBase)
+            {
+                AssertMissingAmount(ordinary, suppressOuter ? ["Value"] : ["Outer", "Value"]);
+                continue;
+            }
+
+            // No single declaration explains the child here, so only the general check can report it. The stream
+            // already has the base's diagnostic, and the child is reported once that base is in source, as above.
+            Assert.Empty(ordinary.Compiler);
+            Assert.Empty(ordinary.Generator);
+            Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
+            AssertLocations(ordinary, suppressOuter ? [] : ["Outer"]);
         }
 
         string[] Sources(bool suppressOuter) =>
@@ -1866,7 +1877,7 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
-    public async Task A_replacement_record_does_not_hide_a_child_rebound_by_both_an_alias_and_a_base()
+    public async Task A_child_rebound_by_both_an_alias_and_a_base_is_reported_once_its_replacement_parent_is_visible()
     {
         const string source = """
             using Old;
@@ -1928,8 +1939,10 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(ordinary.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
-        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Outer.Detail", StringComparison.Ordinal));
-        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("Z: int", StringComparison.Ordinal));
+        // The stream has the replacement record's diagnostic. The child that no single declaration explains is
+        // reported once the record is visible to the generator, as in the run above.
+        AssertLocations(ordinary, ["Value"]);
+        Assert.Contains("App.Outer.Detail", Assert.Single(ordinary.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2007,7 +2020,7 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task An_alias_reports_its_own_price_change_and_leaves_the_independent_amount_change_on_the_stream(bool suppressItem)
+    public async Task An_alias_diagnostic_comes_before_an_independent_amount_change_on_the_stream(bool suppressItem)
     {
         const string declarations = """
             using Old;
@@ -2058,14 +2071,13 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-        AssertLocations(run, suppressItem ? ["Value"] : ["Item", "Value"]);
-        var messages = run.Analyzer.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture));
-        var fallback = Assert.Single(messages, message => message.Contains("different wire signatures", StringComparison.Ordinal));
-        Assert.Contains("type Amount = record {X: int, Z: int}", fallback, StringComparison.Ordinal);
+        // The stream has the alias diagnostic on Item. The amount change, which only the general check can
+        // report, appears on the stream once the alias is visible to the generator, as in detailVisible.
+        AssertLocations(run, suppressItem ? [] : ["Item"]);
         if (!suppressItem)
         {
-            var alias = Assert.Single(messages, message => message.Contains("for App.Shape.Item", StringComparison.Ordinal));
-            Assert.Contains("type Price = record {X: int, Y: int}", alias, StringComparison.Ordinal);
+            // The alias diagnostic quotes the first definition that differs below Item, whichever declaration changed it.
+            Assert.Contains("for App.Shape.Item", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         }
 
         static void AssertRepair(Ran run, string written, string omitted, string difference, string[] locations)

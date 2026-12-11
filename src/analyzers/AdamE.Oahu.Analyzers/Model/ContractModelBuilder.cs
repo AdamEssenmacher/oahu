@@ -215,43 +215,6 @@ internal sealed partial class ContractModelBuilder
         return (type, definitions);
     }
 
-    internal static Dictionary<string, NamedTypeModel>? NamedCodec(INamedTypeSymbol contract, INamedTypeSymbol type,
-        ContractValues values, CancellationToken cancellationToken)
-    {
-        var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
-        return builder.Named(type, type) is null ? null : builder.CodecDefinitions();
-    }
-
-    // A replacement record can contain both a readable child and an unrelated field whose
-    // type only exists in ordinary generator output. Keep the child definitions we can verify.
-    internal static Dictionary<string, NamedTypeModel> SelectedDefinitions(INamedTypeSymbol contract, INamedTypeSymbol selected,
-        ContractValues values, CancellationToken cancellationToken)
-    {
-        var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
-        builder.Named(selected, selected);
-        if (builder.CodecDefinitions() is { } complete)
-            return complete;
-
-        var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
-        var byName = builder._order.ToLookup(type => type.Name, StringComparer.Ordinal);
-        foreach (var group in byName)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (group.Key == selected.Name || definitions.ContainsKey(group.Key) || group.Count() != 1)
-                continue;
-
-            if (NamedCodec(contract, group.First(), values, cancellationToken) is { } readable)
-            {
-                foreach (var entry in readable)
-                {
-                    if (byName[entry.Key].Count() == 1 && entry.Key != selected.Name)
-                        definitions[entry.Key] = entry.Value;
-                }
-            }
-        }
-        return definitions;
-    }
-
     private Dictionary<string, NamedTypeModel>? CodecDefinitions()
     {
         if (_problems.Count > 0 || _unfound.Count > 0 || _left.Count > 0)

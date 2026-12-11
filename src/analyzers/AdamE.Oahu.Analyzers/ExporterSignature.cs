@@ -19,7 +19,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _withoutBindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
@@ -32,11 +31,11 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal sealed record CodecChange(ISymbol Use, ISymbol Declaration, string Message, string WireUse, string? Holder,
-        ValueTypeModel? Before, ValueTypeModel? After, Dictionary<string, NamedTypeModel>? SelectedInInputs, string? Definition = null, string Rule = ContractRules.UnseenParts);
+        string? Definition = null, string Rule = ContractRules.UnseenParts);
 
     internal IEnumerable<CodecChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        string inputs, bool sameSignature, CancellationToken cancellationToken, WireComparison comparison)
+        string inputs, bool sameSignature, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
         var conversions = WriterConversions.Find(compilation, codecs, types, cancellationToken);
@@ -51,7 +50,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
-        var selectedCodecs = new Dictionary<string, Dictionary<string, NamedTypeModel>>(StringComparer.Ordinal);
         if (bases is { IsEmpty: false })
         {
             var withoutBases = bases.WithoutAll();
@@ -190,7 +188,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     return new CodecChange(current, current,
                         $"The writer for {location} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
                         $"The wire definitions match. The conversion can change the value or throw. If another generator supplies {alias}, " +
-                        "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, old, now, null, Rule: ContractRules.ConvertedField);
+                        "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, Rule: ContractRules.ConvertedField);
                 }
                 if (sameSignature)
                     return null;
@@ -201,7 +199,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 previousCodec ??= ContractModelBuilder.ValueCodec(previousContract, former, previousValues, cancellationToken);
                 if (previousCodec is not { } codec || (codec.Type is null) != (old is null) ||
                     Difference(codec.Type, codec.Definitions, now, built, cancellationToken) is null ||
-                    Difference(old, before, now, built, cancellationToken, checkBases ? null : ExplainedByAlias) is not { } difference)
+                    Difference(old, before, now, built, cancellationToken) is not { } difference)
                     return null;
 
                 if (checkBases)
@@ -217,44 +215,14 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var message = $"The exporter of {model.NativeName} was written for {formerType.ToDisplayString()} at {location}, " +
                         $"but the built contract uses {currentType.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
                         $"Declare the base {(responsible.Count == 1 ? "class" : "classes")} ({declarations}) in source or post-initialization output so Oahu sees the same field type.";
-                    return new CodecChange(current, responsible[0], message, wireUse, rootType, old, now, SelectedInInputs());
+                    return new CodecChange(current, responsible[0], message, wireUse, rootType);
                 }
 
                 return new CodecChange(current, current,
                     $"The exporter uses {difference.Old} for {location}, but the built contract uses " +
                     $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, old, now, SelectedInInputs(), difference.Definition);
-
-                bool ExplainedByAlias(string name, string recordedLine, string builtLine)
-                {
-                    if (WireComparison.NamedItem(old) is not { } root || !codec.Definitions.TryGetValue(name, out var original))
-                        return false;
-                    var selected = SelectedInInputs();
-                    var selectedMatches = WireComparison.ContainsLine(selected, name, builtLine);
-                    // At the contract member the alias diagnostic itself describes this difference.
-                    // On a field, leave a separate child change for the enclosing stream or method.
-                    if (rootType is not null && !WireComparison.BindingCanExplain(selected, WireComparison.NamedItem(now), name, builtLine))
-                        return false;
-                    return (comparison.RestoredCodec(root) is { } restored && WireComparison.ContainsLine(restored, name, recordedLine)) ||
-                        (selectedMatches && ContractSignature.Line(original) == recordedLine);
-                }
-
-                Dictionary<string, NamedTypeModel> SelectedInInputs() =>
-                    WireComparison.NamedItem(now) is { } name ? SelectedCodecInInputs(name) : [];
+                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, difference.Definition);
             }
-        }
-
-        Dictionary<string, NamedTypeModel> SelectedCodecInInputs(string root)
-        {
-            if (!selectedCodecs.TryGetValue(root, out var codec))
-            {
-                var (generatorInputs, inputValues) = InputsFor(inputs);
-                codec = inputValues is not null && ResolveType(contract, generatorInputs) is { } inputContract &&
-                    ResolveType(uses[root].Type, generatorInputs) is { } selected
-                    ? ContractModelBuilder.SelectedDefinitions(inputContract, selected, inputValues, cancellationToken) : [];
-                selectedCodecs.Add(root, codec);
-            }
-            return codec;
         }
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
@@ -335,26 +303,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
 
-    internal Dictionary<string, NamedTypeModel>? DefinitionsWithoutUnseenBindings(INamedTypeSymbol contract, INamedTypeSymbol selected,
-        string inputs, CancellationToken cancellationToken)
-    {
-        if (!_withoutBindings.TryGetValue(inputs, out var comparison))
-        {
-            // Keep the generated replacement declaration so its fields still have a binding. Remove
-            // late bases and aliases together because either one may supply the same child type.
-            var files = InputFiles(inputs);
-            var withoutBases = GeneratedBases.ReadAddedToInputs(compilation, this, files, cancellationToken).WithoutAll();
-            var (previous, _) = WithoutUnseenAliases(withoutBases, [], files, cancellationToken);
-            comparison = (previous, previous == compilation ? null : ContractValues.Create(previous));
-            _withoutBindings.Add(inputs, comparison);
-        }
-        if (comparison.Compilation == compilation)
-            return null;
-        return comparison.Values is { } values && ResolveType(contract, comparison.Compilation) is { } previousContract &&
-            ResolveType(selected, comparison.Compilation) is { } previousType
-            ? ContractModelBuilder.SelectedDefinitions(previousContract, previousType, values, cancellationToken) : [];
-    }
-
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
     private (Compilation Compilation, string Aliases) WithoutUnseenAliases(
@@ -402,10 +350,9 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     }
 
     // A named field keeps its wire name when an alias selects another record of the same name. Compare every
-    // definition its codec reaches, visiting recursive types once. For an alias, keep looking
-    // if another generated change explains the first differing line.
+    // definition its codec reaches, visiting recursive types once. The first difference gives the diagnostic its text.
     private static (string Old, string New, string? Definition)? Difference(ValueTypeModel? old, Dictionary<string, NamedTypeModel> before,
-        ValueTypeModel? now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken, Func<string, string, string, bool>? explains = null)
+        ValueTypeModel? now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
     {
         const string token = "the screen's cancellation token";
         if (old is null)
@@ -432,7 +379,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             {
                 var previous = ContractSignature.Line(original);
                 var current = ContractSignature.Line(type);
-                if (previous != current && (explains is null || explains(name, previous, current)))
+                if (previous != current)
                     return (previous, current, name);
             }
 
@@ -456,17 +403,17 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     // An edit can preserve the wire signature but change the generated C# (for instance by adding a
     // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch.
-    internal Dictionary<string, INamedTypeSymbol>? TypesOfCurrentExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter,
+    internal bool IsCurrentExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         string signature, string inputs, CancellationToken cancellationToken)
     {
         var (previous, values) = InputsFor(inputs);
         if (values is null || exporter.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is not { } tree ||
             previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
-            return null;
+            return false;
 
         var input = ContractModelBuilder.BuildWithTypes(inputContract, values, recordCaseCandidates: true, cancellationToken);
         if (input.Model is not { } model || model.Signature != signature)
-            return null;
+            return false;
 
         if (!_inputMetadata.TryGetValue(inputs, out var metadata))
         {
@@ -477,24 +424,8 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             _inputMetadata.Add(inputs, metadata);
         }
         var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
-        if (expected != tree.GetText(cancellationToken).ToString())
-            return null;
-
-        // Read the original declaration in the final compilation even if the contract now uses
-        // another type with the same name. A forwarded type belongs to its defining assembly.
-        var types = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        foreach (var (original, _) in input.Types)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (ResolveType(original, compilation) is { } current)
-                types.Add(original.Name, current);
-        }
-        return types;
+        return expected == tree.GetText(cancellationToken).ToString();
     }
-
-    private static INamedTypeSymbol? ResolveType(INamedTypeSymbol original, Compilation target) =>
-        target.GetTypesByMetadataName(ExporterGenerator.MetadataName(original)).FirstOrDefault(type =>
-            Equals(type.ContainingAssembly.Identity, original.ContainingAssembly.Identity) && type.ContainingModule.MetadataName == original.ContainingModule.MetadataName);
 
     internal (Compilation Compilation, ContractValues? Values) InputsFor(string inputs)
     {
