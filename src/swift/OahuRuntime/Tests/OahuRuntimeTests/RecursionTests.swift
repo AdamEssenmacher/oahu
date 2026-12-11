@@ -89,28 +89,48 @@ private struct Tree: Equatable {
     }
 }
 
-// A generated codec recurses through each record and each list around it. Unoptimized, reading the deepest
-// Node takes about 660 KiB of stack, more than the 512 KiB of a Swift Testing thread; optimized, about
-// 170 KiB. So the Node tests run on 1 MiB, the stack of an iOS app's main thread, and check what they found
-// on the test's own thread. Tree, with one list, reads in about 130 KiB unoptimized on the test's own stack.
-private func onCodecStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
-    try onThread(stackSize: 1 << 20, body)
+// The codecs recurse on the call stack once for each record and each list around it. At entry to the 64th
+// level of chain(64), writing has used about 431 KiB of stack and reading about 425 KiB unoptimized, and
+// 172 KiB and 117 KiB optimized. 512 KiB, the default stack of a secondary thread on Apple platforms, holds
+// either direction in a debug or a release build, so the tests of the deepest Node run on a thread of exactly
+// that size and check what they found on the test's own thread.
+private let guaranteedStack = 512 << 10
+
+private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
+    try onThread(stackSize: guaranteedStack, body)
+}
+
+/// The bytes of `levels` Nodes, each the only item of the one before, built without recursion.
+private func chainBytes(_ levels: Int32) throws -> [UInt8] {
+    try OahuWriter.encode { writer throws(OahuWriteError) in
+        for number in 1...levels {
+            writer.writeInt(number)
+            for _ in 0..<(number == levels ? 1 : 8) { try writer.writeCount(number == levels ? 0 : 1) }
+        }
+    }
 }
 
 struct RecursionTests {
-    @Test func roundTripsTheWholeValueAtTheRecordNestingLimit() throws {
-        let (same, remaining) = try onCodecStack {
-            let node = chain(64)
-            let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in try writeNode(&writer, node) }
+    @Test func writesTheDeepestNodeOnA512KiBStack() throws {
+        let node = chain(64)
+        let bytes = try onGuaranteedStack {
+            try OahuWriter.encode { writer throws(OahuWriteError) in try writeNode(&writer, node) }
+        }
+        #expect(bytes == (try chainBytes(64)))
+    }
+
+    @Test func readsTheDeepestNodeOnA512KiBStack() throws {
+        let bytes = try chainBytes(64)
+        let (same, remaining) = try onGuaranteedStack {
             var reader = OahuReader(bytes)
-            return (try readNode(&reader) == node, reader.remaining)
+            return (try readNode(&reader) == chain(64), reader.remaining)
         }
         #expect(same)
         #expect(remaining == 0)
     }
 
     @Test func eachItemOfAListStartsAgainFromTheListsDepth() throws {
-        let (same, remaining) = try onCodecStack {
+        let (same, remaining) = try onGuaranteedStack {
             let nodes = [chain(64), chain(64)]
             let bytes = try OahuWriter.encode { writer throws(OahuWriteError) in try writer.writeList(nodes, writeNode) }
             var reader = OahuReader(bytes)
@@ -121,18 +141,13 @@ struct RecursionTests {
     }
 
     @Test func rejectsTheNextRecordBeforeReadingItsFields() throws {
-        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
-            // Write 65 levels by hand: the writer refuses the last one.
-            for number in Int32(1)...65 {
-                writer.writeInt(number)
-                for _ in 0..<(number == 65 ? 1 : 8) { try writer.writeCount(number == 65 ? 0 : 1) }
-            }
-        }
+        let message = try chainBytes(65)
+        // The 65th Node is its number and an empty outer list.
         let lastRecordSize = try OahuWriter.encode { writer throws(OahuWriteError) in
             writer.writeInt(65)
             try writer.writeCount(0)
         }.count
-        let failure = try onCodecStack {
+        let failure = try onGuaranteedStack {
             rejection(message) { reader throws(OahuFormatError) in _ = try readNode(&reader) }.map { ($0.error, $0.remaining) }
         }
         let (error, remaining) = try #require(failure)
@@ -141,12 +156,8 @@ struct RecursionTests {
         #expect(remaining == lastRecordSize)
     }
 
-    @Test func refusesARecordAtDepth65BeforeAnyOfItsBytes() throws {
-        let lastRecordSize = try OahuWriter.encode { writer throws(OahuWriteError) in
-            writer.writeInt(64)
-            try writer.writeCount(0)
-        }.count
-        let (refusal, written, sixtyFourLevels, encoded) = try onCodecStack {
+    @Test func refusesARecordAtDepth65() throws {
+        let (refusal, encoded) = try onGuaranteedStack {
             let deepest = chain(64)
             var writer = OahuWriter()
             var refusal: OahuWriteError?
@@ -155,17 +166,14 @@ struct RecursionTests {
             } catch {
                 refusal = error
             }
-            let sixtyFourLevels = try OahuWriter.encode { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in
                     try? writer.nested { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
                 }
             }
-            return (refusal, writer.withUnsafeBytes { Array($0) }, sixtyFourLevels, encoded)
+            return (refusal, encoded)
         }
         #expect(refusal == .tooDeep)
-        // Every level before the 65th is written, and none of the 65th record's fields.
-        #expect(written == Array(sixtyFourLevels.dropLast(lastRecordSize)))
         #expect(throws: OahuWriteError.tooDeep) { try encoded.get() }
     }
 

@@ -9,7 +9,7 @@ struct StringTests {
         for text in values { try writer.writeString(text) }
         writer.writeLong(-65)
 
-        try writer.withUnsafeBytes { buffer in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
             var reader = OahuReader(buffer)
             #expect(try reader.readBool())
             for expected in values {
@@ -27,7 +27,7 @@ struct StringTests {
         let prefix: [UInt8] = length == 16_383 ? [0xff, 0x7f] : [0x80, 0x80, 1]
         var writer = OahuWriter()
         try writer.writeString(text)
-        try writer.withUnsafeBytes { buffer in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
             #expect(buffer.starts(with: prefix))
             #expect(buffer.dropFirst(prefix.count).elementsEqual(text.utf8))
             var reader = OahuReader(buffer)

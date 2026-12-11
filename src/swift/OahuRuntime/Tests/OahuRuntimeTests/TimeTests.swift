@@ -6,7 +6,7 @@ struct TimeTests {
     private func writtenMilliseconds(_ date: Date) throws -> Int64 {
         var writer = OahuWriter()
         try writer.writeInstant(date)
-        return try writer.withUnsafeBytes { bytes in
+        return try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { bytes in
             var reader = OahuReader(bytes)
             let milliseconds = try reader.readLong()
             try reader.ensureEnd()
@@ -21,7 +21,7 @@ struct TimeTests {
     func datesImmediatelyAroundADecodedMillisecond(_ milliseconds: Int64) throws {
         var writer = OahuWriter()
         writer.writeLong(milliseconds)
-        try writer.withUnsafeBytes { bytes in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { bytes in
             var reader = OahuReader(bytes)
             let date = try reader.readInstant()
             let seconds = date.timeIntervalSinceReferenceDate
@@ -40,22 +40,27 @@ struct TimeTests {
                 == 253_402_300_799_999)
     }
 
-    @Test func invalidDatesLeavePreviousFieldsIntact() throws {
+    @Test func invalidDatesAreRefusedAndStopTheMessage() throws {
         let first = Date(timeIntervalSince1970: -62_135_596_800)
         let end = Date(timeIntervalSince1970: 253_402_300_800)
-        var writer = OahuWriter()
-        writer.writeBool(true)
         for seconds in [
             first.timeIntervalSinceReferenceDate.nextDown, end.timeIntervalSinceReferenceDate,
             .infinity, -.infinity, .nan, .greatestFiniteMagnitude, -.greatestFiniteMagnitude,
         ] {
+            var writer = OahuWriter()
+            writer.writeBool(true)
             #expect(throws: OahuWriteError.instantOutOfRange) {
                 try writer.writeInstant(Date(timeIntervalSinceReferenceDate: seconds))
             }
+            try writer.writeInstant(first)
+            #expect(throws: OahuWriteError.instantOutOfRange) { try writer.withUnsafeBytes { Array($0) } }
         }
+
+        var writer = OahuWriter()
+        writer.writeBool(true)
         try writer.writeInstant(first)
         writer.writeDurationTicks(.min)
-        try writer.withUnsafeBytes { bytes in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { bytes in
             var reader = OahuReader(bytes)
             #expect(try reader.readBool())
             #expect(try reader.readInstant() == first)

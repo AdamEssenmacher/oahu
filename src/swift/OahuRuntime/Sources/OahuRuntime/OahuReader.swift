@@ -256,8 +256,11 @@ public struct OahuReader {
         let count = try readSequenceCount(isBatch: false)
         var items: [Item] = []
         items.reserveCapacity(count)
+        // The item check is written out here, not called, to keep a frame out of each level of recursion.
         for _ in 0..<count {
-            items.append(try readItem(read))
+            let before = remaining
+            items.append(try read(&self))
+            precondition(remaining < before, "A list item must consume at least one byte.")
         }
         return items
     }

@@ -48,17 +48,6 @@ public struct OahuWriter {
         return error
     }
 
-    // Records an error a codec callback throws, which may not have come from this writer.
-    private mutating func forwarding(
-        _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
-    ) throws(OahuWriteError) {
-        do throws(OahuWriteError) {
-            try write(&self)
-        } catch {
-            throw refuse(error)
-        }
-    }
-
     /// Writes the shortest unsigned LEB128 encoding of the value.
     public mutating func writeVarUInt(_ value: UInt64) {
         var rest = value
@@ -69,7 +58,7 @@ public struct OahuWriter {
         } while rest != 0
     }
 
-    /// Writes a length or item count. An invalid count leaves the buffer unchanged.
+    /// Writes a length or item count. An invalid count is refused before any of its bytes.
     public mutating func writeCount(_ count: Int) throws(OahuWriteError) {
         try checkCount(count)
         writeVarUInt(UInt64(count))
@@ -113,7 +102,7 @@ public struct OahuWriter {
         Swift.withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
-    /// Writes the UTF-8 byte count and payload. An oversized count leaves the buffer unchanged.
+    /// Writes the UTF-8 byte count and payload. An oversized count is refused before any of its bytes.
     public mutating func writeString(_ value: String) throws(OahuWriteError) {
         let utf8 = value.utf8
         try writeCount(utf8.count)
@@ -121,7 +110,7 @@ public struct OahuWriter {
     }
 
     /// Writes Unix milliseconds, rounding down between representable wire instants.
-    /// A nonfinite or out-of-range date leaves the buffer unchanged.
+    /// A nonfinite or out-of-range date is refused before any of its bytes.
     public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {
         do throws(OahuWriteError) {
             try writeLong(WireInstant.milliseconds(value))
@@ -153,8 +142,13 @@ public struct OahuWriter {
         _ value: Value?, _ write: (inout OahuWriter, Value) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         writePresence(value != nil)
-        if let value {
-            try forwarding { writer throws(OahuWriteError) in try write(&writer, value) }
+        guard let value else { return }
+        // Record an error the codec throws, which may not have come from this writer. Calling `write`
+        // directly, not through another closure, keeps a recursive codec's frames few.
+        do throws(OahuWriteError) {
+            try write(&self, value)
+        } catch {
+            throw refuse(error)
         }
     }
 
@@ -162,7 +156,11 @@ public struct OahuWriter {
         _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         let before = bytes.count
-        try forwarding { writer throws(OahuWriteError) in try write(&writer, item) }
+        do throws(OahuWriteError) {
+            try write(&self, item)
+        } catch {
+            throw refuse(error)
+        }
         precondition(bytes.count > before, "A list item must occupy at least one byte.")
     }
 
@@ -171,8 +169,15 @@ public struct OahuWriter {
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         try writeCount(items.count)
+        // The item check is written out here, not called, to keep a frame out of each level of recursion.
         for item in items {
-            try writeItem(item, write)
+            let before = bytes.count
+            do throws(OahuWriteError) {
+                try write(&self, item)
+            } catch {
+                throw refuse(error)
+            }
+            precondition(bytes.count > before, "A list item must occupy at least one byte.")
         }
     }
 
@@ -225,12 +230,17 @@ public struct OahuWriter {
         guard depth < maxNestingDepth else { throw refuse(.tooDeep) }
         depth += 1
         defer { depth -= 1 }
-        try forwarding(write)
+        do throws(OahuWriteError) {
+            try write(&self)
+        } catch {
+            throw refuse(error)
+        }
     }
 
-    /// Lends the bytes written so far to the caller for the duration of the closure, without checking for an
-    /// earlier refusal. Use `encode` to get a whole message.
-    public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
-        try bytes.withUnsafeBytes(body)
+    /// Lends the written bytes to the caller for the duration of the closure. After any refused write, even one
+    /// the codec caught, throws that refusal instead, so a partly written value is never lent.
+    public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) -> Result) throws(OahuWriteError) -> Result {
+        if let failure { throw failure }
+        return bytes.withUnsafeBytes(body)
     }
 }

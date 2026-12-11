@@ -61,6 +61,7 @@ struct WriterFailureTests {
                 }
             }
         }
-        #expect(writer.withUnsafeBytes { Array($0) } == [1, 1])
+        // The presence byte and the list's count were written, but the writer no longer lends them.
+        #expect(throws: OahuWriteError.instantOutOfRange) { try writer.withUnsafeBytes { Array($0) } }
     }
 }

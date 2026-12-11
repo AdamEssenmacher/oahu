@@ -12,7 +12,7 @@ struct PrimitiveTests {
         writer.writeLong(.max)
         writer.writeBool(false)
 
-        try writer.withUnsafeBytes { buffer in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
             var reader = OahuReader(buffer)
             for _ in 0..<offset { #expect(try reader.readBool()) }
             #expect(try reader.readDouble().bitPattern == bits)
@@ -31,7 +31,7 @@ struct PrimitiveTests {
         writer.writeColor(opaque)
         writer.writeColor(transparent)
         writer.writeInt(-65)
-        try writer.withUnsafeBytes { buffer in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { buffer in
             #expect(buffer.elementsEqual([1, 0x12, 0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0, 0x81, 1]))
             var reader = OahuReader(buffer)
             #expect(try reader.readBool())
@@ -52,7 +52,7 @@ struct PrimitiveTests {
             if let color { writer.writeColor(color) }
         }
         writer.writeInt(-65)
-        try writer.withUnsafeBytes { bytes in
+        try writer.withUnsafeBytes { Array($0) }.withUnsafeBytes { bytes in
             #expect(bytes.elementsEqual([1, 0, 1, 0, 0, 0, 0, 0, 0x81, 1]))
             var reader = OahuReader(bytes)
             #expect(try reader.readBool())
@@ -118,16 +118,16 @@ struct PrimitiveTests {
         var wide = OahuWriter()
         wide.writeLong(Int64(value))
 
-        let expected = narrow.withUnsafeBytes { Array($0) }
-        #expect(native.withUnsafeBytes { Array($0) } == expected)
-        #expect(wide.withUnsafeBytes { Array($0) } == expected)
+        let expected = try narrow.withUnsafeBytes { Array($0) }
+        #expect(try native.withUnsafeBytes { Array($0) } == expected)
+        #expect(try wide.withUnsafeBytes { Array($0) } == expected)
     }
 
     @Test(arguments: [Int.min, Int(Int32.min) - 1, Int(Int32.max) + 1, Int.max])
-    func outOfRangeSwiftIntLeavesEarlierFieldsIntact(_ value: Int) {
+    func outOfRangeSwiftIntIsRefusedAndStopsTheMessage(_ value: Int) {
         var writer = OahuWriter()
         writer.writeBool(true)
         #expect(throws: OahuWriteError.intOverflow) { try writer.writeInt(exactly: value) }
-        #expect(writer.withUnsafeBytes { Array($0) } == [1])
+        #expect(throws: OahuWriteError.intOverflow) { try writer.withUnsafeBytes { Array($0) } }
     }
 }
