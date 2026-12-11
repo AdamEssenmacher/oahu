@@ -831,6 +831,42 @@ public sealed class NotificationStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void A_signal_during_a_derived_states_first_replay_is_delivered_to_its_observer()
+    {
+        using var host = new LoopHarness();
+        var value = 1;
+        Action? signal = null;
+        var state = OahuState.FromNotification(
+            () =>
+            {
+                var read = value;
+                if (signal is not null && value == 1)
+                {
+                    // The other system changes as the derived state's first replay reads, and says so.
+                    value = 2;
+                    signal();
+                }
+
+                return read;
+            },
+            action =>
+            {
+                signal = action;
+                return new Stop(() => signal = null);
+            });
+        var derived = OahuState.Derive(state, current => current);
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = derived.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        // No other change follows.
+        Assert.Equal(2, derived.Current);
+        Assert.Equal([1, 2], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // k diamonds over the input: each is two states over the one below and one over those two, so the value doubles.
     private static IOahuState<int> Diamonds(IOahuState<int> input, int count, int[] computes)
     {
