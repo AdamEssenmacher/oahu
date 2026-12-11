@@ -639,6 +639,107 @@ public sealed class OahuTestLoopMountTests
         test.Finish();
     }
 
+    // Work posted to the synchronization context, and the delivery turn the loop posts, run in the native call's own
+    // run before it returns, even nested in a core call: only what the core holds for that call waits.
+    [Fact]
+    public void A_native_call_from_a_method_the_core_runs_outside_a_run_runs_what_it_posted_to_the_context()
+    {
+        using var test = new OahuTestLoop();
+        var caller = new Child();
+        var callerMount = test.Mount<IChild>(caller);
+        var source = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        source.Subscribe(observer);
+        var posted = false;
+        bool? postedOnReturn = null;
+        int[] deliveredOnReturn = [];
+        caller.Calling = () =>
+        {
+            test.RunAsNativeCall(() =>
+            {
+                SynchronizationContext.Current!.Post(_ => posted = true, null);
+                source.Set(1);
+            });
+            postedOnReturn = posted;
+            deliveredOnReturn = [.. observer.Values];
+        };
+
+        caller.Exporter!.Run(Child.CallsBack, []);
+
+        // The delivery turn the loop posted for the change is posted work too, and ran in that run.
+        Assert.True(postedOnReturn);
+        Assert.Equal([0, 1], deliveredOnReturn);
+        Assert.Equal([0, 1], observer.Values);
+        callerMount.Dispose();
+        test.Finish();
+    }
+
+    // A bare loop the test creates after disposing Loop directly is the thread's loop now.
+    [Fact]
+    public void Mount_after_a_bare_loop_replaced_the_test_loops_loop_throws_and_binds_nothing_to_it()
+    {
+        using var test = new OahuTestLoop();
+        test.Loop.Dispose();
+        var host = new BareHost();
+        using var bare = new OahuLoop(host, host, host);
+        var child = new Child();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<ObjectDisposedException>(() => test.Mount<IChild>(child, owned));
+
+        Assert.Equal(NotInForceMessage, thrown.Message);
+        Assert.Null(child.Exporter);
+        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(0, host.Posts);
+        Assert.Empty(host.Failures);
+    }
+
+    [Fact]
+    public void A_native_call_after_a_bare_loop_replaced_the_test_loops_loop_throws_and_runs_no_action()
+    {
+        using var test = new OahuTestLoop();
+        test.Loop.Dispose();
+        var host = new BareHost();
+        using var bare = new OahuLoop(host, host, host);
+        var ran = false;
+
+        var thrown = Assert.Throws<ObjectDisposedException>(() => test.RunAsNativeCall(() => ran = true));
+
+        Assert.Equal(NotInForceMessage, thrown.Message);
+        Assert.False(ran);
+        Assert.Equal(0, host.Posts);
+        Assert.Empty(host.Failures);
+    }
+
+    // With no loop on the thread at all.
+    [Fact]
+    public void Mount_and_a_native_call_after_Loop_was_disposed_directly_throw()
+    {
+        using var test = new OahuTestLoop();
+        test.Loop.Dispose();
+        var ran = false;
+
+        Assert.Equal(NotInForceMessage,
+            Assert.Throws<ObjectDisposedException>(() => test.RunAsNativeCall(() => ran = true)).Message);
+        Assert.Equal(NotInForceMessage,
+            Assert.Throws<ObjectDisposedException>(() => test.Mount<IChild>(new Child())).Message);
+        Assert.False(ran);
+    }
+
+    // The probe that asks whether Loop is in force leaves nothing on it.
+    [Fact]
+    public void Asking_whether_the_loop_is_in_force_leaves_no_work_failure_or_fault()
+    {
+        using var test = new OahuTestLoop();
+
+        test.RunAsNativeCall(() => { });
+        test.Mount<IChild>(new Child()).Dispose();
+
+        Assert.Empty(test.TakeFailures());
+        Assert.Null(test.Loop.GetFirstFault());
+        test.Finish();
+    }
+
     // A test loop whose Loop was disposed directly, and whose thread then got another test loop, is superseded.
     [Fact]
     public void Mount_on_a_superseded_test_loop_throws_and_binds_nothing_to_the_new_loop()
@@ -824,9 +925,11 @@ public sealed class OahuTestLoopMountTests
         test.Finish();
     }
 
-    private const string SupersededMessage =
-        "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
-        "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.";
+    private const string SupersededMessage = NotInForceMessage;
+
+    private const string NotInForceMessage =
+        "The test loop's loop was disposed directly, so it is no longer the thread's loop. Mount and RunAsNativeCall " +
+        "are refused, as they would reach the thread's other loop, if it has one.";
 
     /// <summary>
     /// Requests the mount's close inside a native call whose action throws, so the run leaves the queued close in place.
@@ -887,6 +990,28 @@ public sealed class OahuTestLoopMountTests
         }
 
         public void Dispose() => _book?.Dispose();
+    }
+
+    /// <summary>The host of a bare loop: it records what its loop posts and reports.</summary>
+    private sealed class BareHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
+    {
+        private readonly Thread _thread = Thread.CurrentThread;
+
+        public int Posts { get; private set; }
+
+        public List<Exception> Failures { get; } = [];
+
+        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+
+        public bool TryPost(Action action)
+        {
+            Posts++;
+            return true;
+        }
+
+        public void HandleFatalFault(Exception cause) => Failures.Add(cause);
+
+        public void ReportFailure(Exception exception) => Failures.Add(exception);
     }
 
     private sealed class Sink : IOahuSink
