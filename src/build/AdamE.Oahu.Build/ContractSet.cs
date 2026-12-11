@@ -71,7 +71,10 @@ internal sealed record ContractSet(
     /// </para>
     /// </remarks>
     /// <param name="paths">The paths of the assemblies to read.</param>
-    /// <param name="cancellationToken">Cancels the reads and the checks.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the set: it is checked before each path is read and before each contract is checked, and the graph's
+    /// check takes it. A read of one assembly runs to its end.
+    /// </param>
     internal static ContractSet Read(IEnumerable<string> paths, CancellationToken cancellationToken = default) =>
         Read(paths, StampReader.Read, cancellationToken);
 
