@@ -40,7 +40,8 @@ public struct OahuWriter: ~Copyable {
     private var failure: OahuWriteError?
     // The record and union values entered and not yet left. Only `nested` changes it.
     private var depth = 0
-    // The lists from writeListCount whose end nextItem has not yet reported.
+    // The open list levels: the lists from writeListCount whose end nextItem has not yet reported, and the list items
+    // and batch rows whose callback is running.
     private var openLists = 0
     // The stack of the thread the outermost value was entered on.
     private var stack = StackFloor()
@@ -183,13 +184,27 @@ public struct OahuWriter: ~Copyable {
     private mutating func writeItem<Item>(
         _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
+        let level = openLists
         let before = bytes.count
+        openLists += 1
         do throws(OahuWriteError) {
             try write(&self, item)
         } catch {
             throw refuse(error)
         }
         try checkItemWrote(after: before)
+        try checkItemLeftLists(level: level)
+        openLists = level
+    }
+
+    /// After an item's callback, which ran one list level deeper than its list, refuses the message if the callback
+    /// left the lists other than it found them: a cursor opened inside it and left open, or an outer one gone on
+    /// with, `.unfinishedList`.
+    private mutating func checkItemLeftLists(level: Int) throws(OahuWriteError) {
+        guard openLists == level + 1 else {
+            openLists = level + 1
+            throw refuse(.unfinishedList)
+        }
     }
 
     /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
@@ -206,8 +221,9 @@ public struct OahuWriter: ~Copyable {
     public mutating func writeList<Items: Collection>(
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
-        // No cursor: the list cannot be left early, and a closure that throws leaves no list open. The items are
-        // counted and checked by calls of their own, which keeps writeList's frame small in an unoptimized build.
+        // No cursor: the list cannot be left early. Each item is a list level of its own while `write` runs, as a
+        // cursor's list is, so an outer cursor cannot go on inside it. The items are counted and checked by calls of
+        // their own, which keeps writeList's frame small in an unoptimized build.
         var left = try ItemsLeft(of: items, writtenBy: &self)
         // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
         while let item = try nextListItem(&left) {
@@ -230,19 +246,30 @@ public struct OahuWriter: ~Copyable {
         private var left: Int
         // Where the item handed out last began, or -1 before the first.
         private var itemStart = -1
+        // The writer's open list levels outside the list.
+        private let level: Int
 
         init(of items: Items, writtenBy writer: inout OahuWriter) throws(OahuWriteError) {
             left = items.count
             try writer.writeCount(left)
             iterator = items.makeIterator()
+            level = writer.openLists
+            writer.openLists += 1
         }
 
         /// Checks the item before, then returns the next item, or nil after the last. An item that wrote nothing
         /// is checked as a batch row is, and a collection that disagrees with its count is refused.
         mutating func next(after writer: inout OahuWriter) throws(OahuWriteError) -> Items.Element? {
-            if itemStart >= 0 { try writer.checkItemWrote(after: itemStart) }
+            if itemStart >= 0 {
+                try writer.checkItemWrote(after: itemStart)
+                try writer.checkItemLeftLists(level: level)
+            }
             let item = iterator.next()
             guard (item != nil) == (left > 0) else { throw writer.refuse(.listCountMismatch) }
+            guard item != nil else {
+                writer.openLists = level
+                return nil
+            }
             left -= 1
             itemStart = writer.bytes.count
             return item

@@ -67,7 +67,147 @@ struct CodecMisuseTests {
         }
     }
 
-    @Test func aListItemClosureCanPutAReaderOverTheUnreadRestInPlace() throws {
+    // Each item of a closure list, and each row of a batch, is a list level while its callback runs, as a cursor's
+    // list is. An outer cursor that goes on inside one would read the next outer item ahead of the rest of the inner.
+    @Test func anOuterCursorThatGoesOnInsideAClosureListsItemIsRejected() throws {
+        // An outer list of two: a closure list of one int, then an int, which the item's callback reads ahead.
+        var reader = OahuReader([2, 1, 2, 4])
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            _ = try reader.readList { reader throws(OahuFormatError) in
+                let item = try reader.readInt()
+                if reader.nextItem(&outer) { _ = try reader.readInt() }
+                return item
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideAClosureListsItemIsRefused() {
+        // Without the check, the second outer value went ahead of the first's inner one: [2, 1, 4, 2].
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1), 2])
+                while let value = writer.nextItem(&outer) {
+                    try writer.writeList([value]) { writer, item throws(OahuWriteError) in
+                        if let next = writer.nextItem(&outer) { writer.writeInt(next) }
+                        writer.writeInt(item)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideABatchRowIsRejected() throws {
+        // An outer list of one: a batch inserting one int row.
+        var reader = OahuReader([1, 1, 0, 0, 2])
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            _ = try reader.readBatch { reader throws(OahuFormatError) in
+                let row = try reader.readInt()
+                _ = reader.nextItem(&outer)
+                return row
+            }
+        }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func anOuterCursorThatGoesOnInsideABatchRowIsRefused() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                var outer = try writer.writeListCount([Int32(1)])
+                while let value = writer.nextItem(&outer) {
+                    try writer.writeBatch([ListOp.insert(index: 0, item: value)], key: { "\($0)" }) {
+                        writer, row throws(OahuWriteError) in
+                        writer.writeInt(row)
+                        _ = writer.nextItem(&outer)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aCursorLeftOpenWhenAClosureListsItemReturnsIsRejected() throws {
+        // A closure list of one item: a cursor list of two ints, left after the first.
+        var reader = OahuReader([1, 2, 2, 4])
+        _ = try reader.readList { reader throws(OahuFormatError) in
+            var inner = try reader.readListCount()
+            _ = reader.nextItem(&inner)
+            return try reader.readInt()
+        }
+        _ = try reader.readInt()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+        // The same in a batch row.
+        reader = OahuReader([1, 0, 0, 2, 2, 4])
+        _ = try reader.readBatch { reader throws(OahuFormatError) in
+            var inner = try reader.readListCount()
+            _ = reader.nextItem(&inner)
+            return try reader.readInt()
+        }
+        _ = try reader.readInt()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func aCursorLeftOpenWhenAClosureListsItemReturnsIsRefused() {
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeList([[Int32(1), 2]]) { writer, items throws(OahuWriteError) in
+                    var inner = try writer.writeListCount(items)
+                    if let first = writer.nextItem(&inner) { writer.writeInt(first) }
+                }
+            }
+        }
+        #expect(throws: OahuWriteError.unfinishedList) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch([ListOp.insert(index: 0, item: [Int32(1), 2])], key: { _ in "" }) {
+                    writer, items throws(OahuWriteError) in
+                    var inner = try writer.writeListCount(items)
+                    if let first = writer.nextItem(&inner) { writer.writeInt(first) }
+                }
+            }
+        }
+    }
+
+    // Lists of either form inside the other's items, each run to its end, are read and written as they are.
+    @Test func listsOfEitherFormNestInsideTheOthersItems() throws {
+        let lists: [[Int32]] = [[1, 2], [3]]
+        let closureInCursor = try OahuWriter.encode { writer throws(OahuWriteError) in
+            var outer = try writer.writeListCount(lists)
+            while let items = writer.nextItem(&outer) {
+                try writer.writeList(items) { writer, item throws(OahuWriteError) in writer.writeInt(item) }
+            }
+        }
+        let cursorInClosure = try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeList(lists) { writer, items throws(OahuWriteError) in
+                var inner = try writer.writeListCount(items)
+                while let item = writer.nextItem(&inner) { writer.writeInt(item) }
+            }
+        }
+        #expect(closureInCursor == [2, 2, 2, 4, 1, 6])
+        #expect(cursorInClosure == closureInCursor)
+
+        var reader = OahuReader(closureInCursor)
+        var read: [[Int32]] = []
+        var outer = try reader.readListCount()
+        while reader.nextItem(&outer) {
+            read.append(try reader.readList { reader throws(OahuFormatError) in try reader.readInt() })
+        }
+        try reader.ensureEnd()
+        reader = OahuReader(cursorInClosure)
+        let readBack = try reader.readList { reader throws(OahuFormatError) -> [Int32] in
+            var items: [Int32] = []
+            var inner = try reader.readListCount()
+            while reader.nextItem(&inner) { items.append(try reader.readInt()) }
+            return items
+        }
+        try reader.ensureEnd()
+        #expect(read == lists)
+        #expect(readBack == lists)
+    }
+
+    // A reader put in place inside a list item has no list open, so the item leaves the lists other than it found
+    // them and the message is rejected. The item's progress is counted in bytes left, so it is read, not stopped on.
+    @Test func aListItemClosureThatPutsAReaderOverTheUnreadRestInPlaceIsRejected() throws {
         // A list of one int, then a boolean. The closure reads the int and puts in place a reader over [1] alone.
         var reader = OahuReader([1, 2, 1])
         let items = try reader.readList { reader throws(OahuFormatError) in
@@ -77,10 +217,10 @@ struct CodecMisuseTests {
         }
         #expect(items == [1])
         #expect(try reader.readBool())
-        try reader.ensureEnd()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
     }
 
-    @Test func aListItemClosureCanPutAnotherReaderAtTheSameOffsetInPlace() throws {
+    @Test func aListItemClosureThatPutsAnotherReaderAtTheSameOffsetInPlaceIsRejected() throws {
         let bytes: [UInt8] = [1, 2]
         var reader = OahuReader(bytes)
         let items = try reader.readList { reader throws(OahuFormatError) in
@@ -92,7 +232,7 @@ struct CodecMisuseTests {
             return item
         }
         #expect(items == [1])
-        try reader.ensureEnd()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
     }
 
     // A reader swapped in from inside a value at another depth: each value's exit finds a reader at a depth other

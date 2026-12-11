@@ -62,8 +62,9 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-// openLists once a cursor was used where it was not the innermost open list, or a value was left on a reader other
-// than the one that entered it: far enough below zero that no list opened after it brings the count back to zero.
+// openLists once a cursor was used where it was not the innermost open list, a list item's callback left the lists
+// other than it found them, or a value was left on a reader other than the one that entered it: far enough below
+// zero that no list opened after it brings the count back to zero.
 private let misusedList = Int.min / 2
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
@@ -76,8 +77,8 @@ public struct OahuReader: ~Copyable {
     private var offset = 0
     // The record and union values entered and not yet left. Only `nested` changes it.
     private var depth = 0
-    // The lists opened by readListCount whose end nextItem has not yet reported, or below zero for good after a
-    // misused list.
+    // The open list levels: the lists opened by readListCount whose end nextItem has not yet reported, and the list
+    // items and batch rows whose callback is running. Below zero for good after a misused list.
     private var openLists = 0
     private var stack = StackFloor()
 
@@ -268,9 +269,12 @@ public struct OahuReader: ~Copyable {
     private mutating func readItem<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> Item {
-        let before = remaining
+        let level = openLists
+        openLists += 1
+        let before = bytesLeft()
         let item = try read(&self)
-        precondition(remaining < before, "A list item must consume at least one byte.")
+        endItem(before: before, level: level)
+        endList(level: level)
         return item
     }
 
@@ -279,28 +283,41 @@ public struct OahuReader: ~Copyable {
     public mutating func readList<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> [Item] {
-        // A counted loop and no cursor: the list cannot be left early, and a closure that throws leaves no list open.
+        // A counted loop and no cursor: the list cannot be left early. Each item is a list level of its own while
+        // `read` runs, as a cursor's list is, so an outer cursor cannot go on inside it.
         let count = try readSequenceCount(isBatch: false)
+        let level = openLists
+        openLists += 1
         var items: [Item] = []
         items.reserveCapacity(count)
         var left = count
         while left > 0 {
             let before = bytesLeft()
             items.append(try read(&self))
-            checkItemRead(before: before)
+            endItem(before: before, level: level)
             left -= 1
         }
+        endList(level: level)
         return items
     }
 
-    // Calls of their own, and mutating, which keeps a copy of the reader and other temporaries out of readList's
-    // frame in an unoptimized build.
+    // Calls of their own, and mutating, which keeps their temporaries out of readList's frame in an unoptimized
+    // build, and out of line, which keeps them out of it in an optimized one. The list is one level deeper than `level` until it ends, and each item's callback must leave the lists
+    // as it found them: a cursor opened inside it and left open, or an outer one gone on with, leaves the count
+    // below zero for good.
+    @inline(never)
     private mutating func bytesLeft() -> Int {
         input.count - offset
     }
 
-    private mutating func checkItemRead(before: Int) {
-        precondition(bytesLeft() < before, "A list item must consume at least one byte.")
+    @inline(never)
+    private mutating func endItem(before: Int, level: Int) {
+        precondition(input.count - offset < before, "A list item must consume at least one byte.")
+        if openLists != level + 1 { openLists = misusedList }
+    }
+
+    private mutating func endList(level: Int) {
+        if openLists == level + 1 { openLists = level }
     }
 
     /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one

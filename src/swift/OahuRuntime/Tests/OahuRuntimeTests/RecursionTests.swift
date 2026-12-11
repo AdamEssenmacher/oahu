@@ -197,11 +197,11 @@ private enum Codec: CaseIterable, Sendable {
 }
 
 // The codecs recurse on the call stack. The deepest point of the thread's stack reached, from its top, found by filling
-// the unused stack with a pattern: for chain(64), the closure codec reaches 369 KiB to write and 358 KiB to read
-// unoptimized, and 192 KiB and 115 KiB optimized; the inline codec 146 KiB and 142 KiB unoptimized, and 38 KiB and
-// 35 KiB optimized. For wrappedChain(64), the closure codec reaches 488 KiB and 486 KiB unoptimized, and 288 KiB and
-// 117 KiB optimized; the inline codec 260 KiB and 201 KiB unoptimized, and 38 KiB and 34 KiB optimized. 512 KiB,
-// the default stack of a secondary thread on Apple platforms, holds each of them, with 143 KiB to spare at least,
+// the unused stack with a pattern: for chain(64), the closure codec reaches 377 KiB to write and 366 KiB to read
+// unoptimized, and 200 KiB and 123 KiB optimized; the inline codec 146 KiB and 142 KiB unoptimized, and 38 KiB and
+// 35 KiB optimized. For wrappedChain(64), the closure codec reaches 496 KiB and 494 KiB unoptimized, and 296 KiB and
+// 125 KiB optimized; the inline codec 260 KiB and 201 KiB unoptimized, and 38 KiB and 34 KiB optimized. 512 KiB,
+// the default stack of a secondary thread on Apple platforms, holds each of them, with 135 KiB to spare at least,
 // except the unoptimized closure codec of Wrapped: its last records start within the reader's and writer's 64 KiB
 // reserve, so the floor refuses them. The tests of the deepest values run on a thread asked for that size and check
 // what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here.
