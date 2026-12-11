@@ -2,9 +2,14 @@ using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
 
+[assembly: AdamE.Oahu.Tests.Hosting.ExporterLookupTests.HandWrittenRegistrationAttribute]
+
 namespace AdamE.Oahu.Tests.Hosting;
 
-/// <summary>Exporter lookup for a contract that has no registration: the generator does not run in this project.</summary>
+/// <summary>
+/// Exporter lookup for a contract that has no registration, and for one the project registered itself: the generator
+/// does not run in this project.
+/// </summary>
 public sealed class ExporterLookupTests
 {
     private const string Unregistered =
@@ -24,6 +29,20 @@ public sealed class ExporterLookupTests
         Assert.Equal(Unregistered, Assert.IsType<InvalidOperationException>(withoutLoop).Message);
     }
 
+    // A registration need not record a signature: the build reads it, and the lookup does not.
+    [Fact]
+    public void A_registration_that_records_no_signature_registers_its_exporter_and_has_an_empty_signature()
+    {
+        using var host = new LoopHarness();
+
+        using var exporter = OahuExporter.Create<IHandWrittenViewModel>(new HandWritten());
+
+        Assert.IsType<HandWrittenExporter>(exporter);
+        var registration = Assert.Single(
+            typeof(ExporterLookupTests).Assembly.GetCustomAttributes(typeof(OahuExporterRegistrationAttribute<IHandWrittenViewModel>), false));
+        Assert.Equal("", Assert.IsType<HandWrittenRegistrationAttribute>(registration).Signature);
+    }
+
     [OahuContract]
     public interface IUnregisteredViewModel
     {
@@ -33,5 +52,23 @@ public sealed class ExporterLookupTests
     private sealed class ViewModel : IUnregisteredViewModel
     {
         public IOahuState<string> Title { get; } = new StateSource<string>("");
+    }
+
+    public interface IHandWrittenViewModel;
+
+    internal sealed class HandWrittenRegistrationAttribute : OahuExporterRegistrationAttribute<IHandWrittenViewModel>
+    {
+        public override OahuExporter CreateExporter(IHandWrittenViewModel viewModel) => new HandWrittenExporter();
+    }
+
+    private sealed class HandWritten : IHandWrittenViewModel;
+
+    private sealed class HandWrittenExporter() : OahuExporter("HandWrittenViewModel", 0x48414E4457524954UL)
+    {
+        protected override IDisposable? OpenStream(int stream) => null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
     }
 }
