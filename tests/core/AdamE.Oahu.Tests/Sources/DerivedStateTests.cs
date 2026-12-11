@@ -1984,6 +1984,39 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_subscribe_made_and_left_inside_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var third = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        // The inner subscribe finishes, and its observer leaves, while the outer one is still computing its value:
+        // the outer subscriber still counts.
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            hooked.Subscribe(third).Dispose();
+        };
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Equal([2], Numbers(third));
+        Assert.Equal(1, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_new_subscribers_comparison_that_disposes_the_other_observer_and_throws_leaves_nothing_watched()
     {
         using var host = new LoopHarness();
