@@ -656,78 +656,6 @@ public sealed class ValueDeclarationTests
         Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028", diagnostic.Id));
     }
 
-    // No constructor of a union or a case takes a variable argument list, called or not. A case can pass one
-    // to its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
-    // generated code reaches the call by building the case. Each is reported once, on the constructor.
-    [Theory]
-    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
-        "public sealed record One() : Choice(__arglist()); }", "Choice")]
-    [InlineData("public abstract record Choice() { protected Choice(__arglist) : this() { } " +
-        "public sealed record One() : Choice(__arglist()); }", "Choice")]
-    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(int code, __arglist) : this() { } " +
-        "public sealed record One : Choice { public One() : base(42, __arglist()) { } } }", "Choice")]
-    [InlineData("public abstract record Choice() { protected Choice(int code, __arglist) : this() { } " +
-        "public sealed record One : Choice { public One() : this(1) { } private One(int n) : base(n, __arglist()) { } } }", "Choice")]
-    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
-        "public sealed record One() : Choice(); }", "Choice")]
-    [InlineData("public abstract record Choice() { private Choice(__arglist) : this() { } public sealed record One() : Choice(); }", "Choice")]
-    [InlineData("public abstract record Choice(string Name) { protected Choice(string Name, __arglist) : this(Name) { } " +
-        "public sealed record One(string Name) : Choice(Name, __arglist()); }", "Choice")]
-    [InlineData("public abstract record Choice { public sealed record One(int N) : Choice { public One(int N, __arglist) : this(N) { } } }", "One")]
-    public async Task A_constructor_with_a_variable_argument_list_is_refused(string declaration, string on)
-    {
-        var source = $$"""
-            using System.Runtime.CompilerServices;
-            using AdamE.Oahu;
-
-            [OahuContract]
-            public interface IScreen { void Submit(Choice Value); }
-
-            {{declaration}}
-            """;
-        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-
-        var diagnostic = Assert.Single(await Diagnostics(source));
-        Assert.Equal($"OAHU028 {on}", Described(diagnostic));
-        Assert.Contains("which takes a variable argument list. A case can reach such a constructor",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
-        var run = Generated.Run(source);
-        Assert.Empty(run.Files);
-        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
-    }
-
-    [Theory]
-    [InlineData(Referenced.AsProject)]
-    [InlineData(Referenced.AsAssembly)]
-    [InlineData(Referenced.AsReferenceAssembly)]
-    public async Task A_visible_vararg_constructor_of_a_referenced_union_is_refused(Referenced how)
-    {
-        var values = Library("""
-            namespace Referenced;
-
-            public abstract record Choice()
-            {
-                protected Choice(int n, __arglist) : this() { }
-
-                public sealed record One() : Choice(0, __arglist());
-            }
-            """, how);
-
-        var diagnostics = await Diagnostics("""
-            using AdamE.Oahu;
-
-            [OahuContract]
-            public interface IScreen { void Submit(Referenced.Choice Value); }
-            """, values);
-
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 Value", Described(diagnostic));
-        Assert.Contains("Choice(int, __arglist), which takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
-    }
-
     // The property of a row's Key follows its parameter: with the parameter refused for its modifier, neither a row's
     // own Key property nor the one a keyed case inherits from its union is read.
     [Theory]
@@ -902,26 +830,21 @@ public sealed class ValueDeclarationTests
         Assert.StartsWith(expected, $"{Described(diagnostic)}: {diagnostic.GetMessage(CultureInfo.InvariantCulture)}", StringComparison.Ordinal);
     }
 
-    // A referenced record has an accessible constructor taking its fields by name and type. A vararg overload
-    // that does not take the fields or is inaccessible gives no reason to suppress the missing-constructor problem.
+    // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
+    // name and type. One whose only marked Deconstruct gives a field no constructor takes is refused.
     [Theory]
-    [InlineData("public Item(int Other)", false)]
-    [InlineData("public Item(int Other)", true)]
-    [InlineData("public Item(string Length)", false)]
-    [InlineData("public Item(string Length)", true)]
-    [InlineData("public Item(int Other, __arglist)", false)]
-    [InlineData("public Item(int Other, __arglist)", true)]
-    [InlineData("private Item(int Length, __arglist)", false)]
-    [InlineData("private Item(int Length, __arglist)", true)]
-    public async Task A_referenced_record_with_no_constructor_that_takes_its_fields_is_refused(
-        string constructor, bool referenceOnly)
+    [InlineData("int Other", false)]
+    [InlineData("int Other", true)]
+    [InlineData("string Length", false)]
+    [InlineData("string Length", true)]
+    public async Task A_referenced_record_with_no_constructor_that_takes_its_fields_is_refused(string parameter, bool referenceOnly)
     {
         var values = Library($$"""
             namespace Referenced;
 
             public sealed record Item
             {
-                {{constructor}} { }
+                public Item({{parameter}}) { }
 
                 public int Length { get; init; }
 
@@ -946,98 +869,6 @@ public sealed class ValueDeclarationTests
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(Referenced.AsProject, "string Name, __arglist")]
-    [InlineData(Referenced.AsProject, "__arglist")]
-    [InlineData(Referenced.AsAssembly, "string Name, __arglist")]
-    [InlineData(Referenced.AsAssembly, "__arglist")]
-    [InlineData(Referenced.AsReferenceAssembly, "string Name, __arglist")]
-    [InlineData(Referenced.AsReferenceAssembly, "__arglist")]
-    public async Task A_referenced_vararg_primary_constructor_is_reported_once(Referenced how, string parameters)
-    {
-        var values = Library($$"""
-            namespace Referenced;
-            public sealed record Item({{parameters}});
-            """, how);
-
-        var diagnostics = await Diagnostics("""
-            using AdamE.Oahu;
-
-            [OahuContract]
-            public interface IScreen { void Submit(Referenced.Item Value); }
-            """, values);
-
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 Value", Described(diagnostic));
-        Assert.Contains("takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData(Referenced.AsProject)]
-    [InlineData(Referenced.AsAssembly)]
-    [InlineData(Referenced.AsReferenceAssembly)]
-    public async Task A_higher_priority_ordinary_fallback_for_a_referenced_vararg_primary_is_refused(Referenced how)
-    {
-        var values = Library("""
-            using System.Runtime.CompilerServices;
-
-            namespace Referenced;
-
-            public sealed partial record Item(string Name, __arglist);
-
-            public sealed partial record Item
-            {
-                [OverloadResolutionPriority(1)]
-                public Item(string Name) : this("different", __arglist()) { }
-            }
-            """, how);
-
-        var diagnostics = await Diagnostics("""
-            using AdamE.Oahu;
-
-            [OahuContract]
-            public interface IScreen { void Submit(Referenced.Item Value); }
-            """, values);
-
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 Value", Described(diagnostic));
-        Assert.Contains("with [OverloadResolutionPriority(1)], above the constructor that takes its fields",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("public sealed partial record Item(string Name, __arglist); " +
-        "public sealed partial record Item { [OverloadResolutionPriority(1)] " +
-        "public Item(string Name) : this(\"different\", __arglist()) { } }")]
-    [InlineData("public sealed record Item(string Name, __arglist);")]
-    [InlineData("public sealed record Item(__arglist) { public Item() : this(__arglist()) { } }")]
-    [InlineData("public abstract record Item(__arglist) { protected Item() : this(__arglist()) { } " +
-        "public sealed record One() : Item(); }")]
-    [InlineData("public abstract record Item(__arglist) { public sealed record One() : Item(__arglist()); }")]
-    public async Task A_vararg_primary_constructor_is_refused_in_source(string record)
-    {
-        var source = $$"""
-            using System.Runtime.CompilerServices;
-            using AdamE.Oahu;
-
-            [OahuContract]
-            public interface IScreen { void Submit(Item Value); }
-
-            {{record}}
-            """;
-        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-
-        var diagnostic = Assert.Single(await Diagnostics(source));
-        Assert.Equal("OAHU028 Item", Described(diagnostic));
-        Assert.Contains("Item's primary constructor takes a variable argument list",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
-        var run = Generated.Run(source);
-        Assert.Empty(run.Files);
-        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
-    }
-
     // Generated code builds a record by position, each argument of exactly its field's type, so a record may declare
     // other constructors beside its primary one: none of them takes the call. Each record here keeps the rules, and the
     // call that generated code writes binds to the primary constructor, in source and over a compiled assembly.
@@ -1048,8 +879,6 @@ public sealed class ValueDeclarationTests
     [InlineData("public Item(string Name, int N, int Extra = 0) : this(Name, N) { }")]
     [InlineData("public Item(string Name, params int[] N) : this(Name, N.Length) { }")]
     [InlineData("public Item(in string Name, in int N, bool Twice = false) : this(Name, N) { }")]
-    [InlineData("[System.Runtime.CompilerServices.OverloadResolutionPriority(1)] " +
-        "public Item(string Name, int N, __arglist) : this(Name, N) { }")]
     public async Task A_record_with_other_constructors_is_built_by_its_primary_one(string constructor)
     {
         var record = $$"""
@@ -1088,7 +917,6 @@ public sealed class ValueDeclarationTests
             var tree = compilation.SyntaxTrees.Single();
             var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
             var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
-            Assert.False(bound.IsVararg);
             Assert.Equal(["string Name", "int N"], bound.Parameters.Select(parameter => $"{parameter.Type} {parameter.Name}"));
             Assert.All(bound.Parameters, parameter => Assert.Equal(RefKind.None, parameter.RefKind));
         }
