@@ -234,7 +234,12 @@ jobs:
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
-      # Keep Swift in the required macOS check and run it even if a .NET step failed.
+      # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
+      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both.
+      - name: Test Swift runtime with the debug build
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuRuntime
+
       - name: Test Swift runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
