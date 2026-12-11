@@ -154,6 +154,25 @@ public sealed class OtherGeneratorPartTests
         Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
     }
 
+    // The same when the part's field is the only one in the contract: the exporter carries the signature compared
+    // whether or not a type the generator read has a field.
+    [Fact]
+    public async Task A_generated_part_with_the_only_field_and_a_generated_row_interface_are_reported_apart()
+    {
+        var run = await Run([Contract(), "namespace App; public sealed partial record Shape : IRow;"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape(string Key);"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("OahuSignature = \"oahu 1 contract Screen\\nstream 0 state Value: Shape\\ntype Shape = record {}\";", run.Exporter, StringComparison.Ordinal);
+        var messages = run.Analyzer.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).OrderBy(text => text, StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, messages.Length);
+        Assert.Contains("its exporter was written without its field Key. ", messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
+        AssertLocations(run, ["Shape", "Shape"]);
+    }
+
     [Fact]
     public async Task A_rebound_record_keeps_its_wire_name_but_changes_its_nested_codec()
     {
