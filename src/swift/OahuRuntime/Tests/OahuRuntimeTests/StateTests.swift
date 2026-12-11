@@ -39,7 +39,9 @@ struct StateTests {
 
     @Test func aReplayedNilIsACurrentValue() {
         port.replay = { [port] stream in
-            port.send(stream) { writer throws(OahuWriteError) in try writer.writeNullable(nil as Int32?) { $0.writeInt($1) } }
+            port.send(stream) { writer throws(OahuWriteError) in
+                try writer.writeNullable(nil as Int32?) { $0.writeInt($1) }
+            }
         }
         let opened = connection.openState(4) { reader throws(OahuFormatError) in
             try reader.readNullable { reader throws(OahuFormatError) in try reader.readInt() }

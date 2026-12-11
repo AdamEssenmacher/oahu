@@ -36,7 +36,8 @@ extension OahuConnection {
                 finish: { target.finish() }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
-            fatalError("Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
+            fatalError(
+                "Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
         }
         return OahuOpened(initial: initial, target: target)
     }
