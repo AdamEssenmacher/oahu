@@ -4517,6 +4517,161 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(found).Id);
     }
 
+    // A host can give the saved inventory and this run's different separators, and the analyzer config still gives both
+    // the Compile item's options. This run's inventory is still the one read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_inventory_compiled_again_with_other_separators_is_not_read(bool savedWithBackslashes)
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        // Both spellings are made from the path the run gives, whichever separator the platform uses there.
+        var slashed = inventory.FilePath.Replace('\\', '/');
+        var backslashed = inventory.FilePath.Replace('/', '\\');
+        Assert.NotEqual(slashed, backslashed);
+        Assert.DoesNotContain('\\', slashed);
+        Assert.DoesNotContain('/', backslashed);
+        var (savedPath, freshPath) = savedWithBackslashes ? (backslashed, slashed) : (slashed, backslashed);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var stale = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, savedPath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(stale);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)stale.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.NotSame(stale, fresh);
+        output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(freshPath));
+        Assert.Equal([savedPath, freshPath],
+            output.SyntaxTrees.Select(tree => tree.FilePath).Where(path => path.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal)));
+
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
+    // Two paths are one inventory path exactly when the analyzer config gives both the options of one section: asked of a
+    // real analyzer config with one absolute section, the compiler's own matching decides, and PathOf agrees with it.
+    [Theory]
+    [InlineData("{root}work/generated/{inventory}", true)]
+    [InlineData("{root}work\\generated\\{inventory}", true)]
+    [InlineData("{root}work/generated//{inventory}", true)]
+    [InlineData("{root}work/generated/./{inventory}", true)]
+    [InlineData("{root}work/other/../generated/{inventory}", true)]
+    [InlineData("{lower}work/generated/{inventory}", true)]
+    [InlineData("{root}work/Generated/{inventory}", false)]
+    [InlineData("work/generated/{inventory}", false)]
+    [InlineData("{root}other/generated/{inventory}", false)]
+    public void An_inventory_path_is_matched_as_the_analyzer_config_matches_it(string spelling, bool marked)
+    {
+        // A global section's name is an absolute path: under a drive on Windows, under '/' elsewhere.
+        var root = OperatingSystem.IsWindows() ? "C:/" : "/";
+        var lower = OperatingSystem.IsWindows() ? "c:/" : "/";
+        const string Inventory = "AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.Generation.ExporterGenerator/Oahu.ContractDiscovery.g.cs";
+        var section = root + "work/generated/" + Inventory;
+        var path = spelling.Replace("{root}", root, StringComparison.Ordinal).Replace("{lower}", lower, StringComparison.Ordinal)
+            .Replace("{inventory}", Inventory, StringComparison.Ordinal);
+        var config = AnalyzerConfig.Parse($"is_global = true\n[{section}]\nbuild_metadata.Compile.OahuProjectSource = true\n", root + "work/.globalconfig");
+        var options = AnalyzerConfigSet.Create(new[] { config }).GetOptionsForSourcePath(path).AnalyzerOptions;
+
+        Assert.Equal(marked, options.ContainsKey("build_metadata.Compile.OahuProjectSource"));
+        Assert.Equal(marked, ContractDiscovery.PathOf(path) == ContractDiscovery.PathOf(section));
+    }
+
+    // Reading the inventory looks at every tree's path, so it costs little for a tree that is no inventory: only paths that
+    // end with the inventory's file name are normalised.
+    [Fact]
+    public async Task Reading_the_inventory_normalises_only_inventory_paths()
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var options = (CSharpParseOptions)inventory.Options;
+        var plain = Enumerable.Range(0, 5000).Select(index => CSharpSyntaxTree.ParseText("", options, $"/work/src/./Folder{index}//File{index}.cs",
+            cancellationToken: TestContext.Current.CancellationToken)).ToArray();
+        var compilation = GeneratorCompilations.Create("namespace App;").AddSyntaxTrees(plain).AddSyntaxTrees(inventory);
+        var provider = new ProjectSourceOptions(plain, [], build: true);
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocated, 0, 256 * 1024);
+    }
+
+    // A project that targets two frameworks, each with its own generated-files folder, and compiles both folders again has
+    // two saved inventories at different paths, each a Compile item alone at its path. Without Oahu's generator neither
+    // is this run's, so nothing is read.
+    [Fact]
+    public async Task Saved_inventories_at_two_paths_without_one_from_this_run_are_not_read()
+    {
+        var (compilation, _) = await WithSavedInventories(["namespace App;"]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
+    // The same two saved inventories, which list the contract, with Oahu's generator run: this run's inventory, at its own
+    // path or at one of theirs, is the one read, and it does not list the contract another generator writes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Of_saved_inventories_at_two_paths_this_runs_is_read(bool atSavedPath)
+    {
+        var (compilation, saved) = await WithSavedInventories([Contract("IOahuState<int> Value { get; }")]);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        var fresh = output.SyntaxTrees.Last(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(fresh, saved);
+        if (atSavedPath)
+            output = output.ReplaceSyntaxTree(fresh, fresh.WithFilePath(saved[1].FilePath));
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
+    // A compilation with the inventory of a build of these sources saved under two framework folders, as Compile items.
+    private static async Task<(Compilation Compilation, SyntaxTree[] Saved)> WithSavedInventories(string[] sources)
+    {
+        var before = await RunWithDiscovery(sources, null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        SyntaxTree[] saved = [.. new[] { "net8.0", "net9.0" }.Select(framework => CSharpSyntaxTree.ParseText(
+            inventory.GetText(TestContext.Current.CancellationToken), (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
+            $"Generated/{framework}/" + inventory.FilePath.Replace('\\', '/'), TestContext.Current.CancellationToken))];
+        return (compilation.AddSyntaxTrees(saved), saved);
+    }
+
+    // An analyzer run without Oahu's generator, as a host that runs analyzers alone, over a project that compiles the
+    // generator's output folder again: the only inventory is the previous build's, a Compile item. Discovery did not
+    // run, so nothing is compared, as with no inventory at all.
+    [Fact]
+    public async Task A_saved_inventory_without_one_from_this_run_is_not_read()
+    {
+        var before = await RunWithDiscovery(["namespace App;"], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain("// App.", inventory.GetText(TestContext.Current.CancellationToken).ToString(), StringComparison.Ordinal);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var saved = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, inventory.FilePath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(saved);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)saved.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, compilation.SyntaxTrees, build: true));
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {
@@ -5026,15 +5181,18 @@ public sealed class OtherGeneratorPartTests
 // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
 internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources, bool build = false) : AnalyzerConfigOptionsProvider
 {
-    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+    // As the analyzer config does, a path matches with either separator.
+    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
+    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => Path(tree)).ToHashSet(StringComparer.Ordinal);
     private static readonly AnalyzerConfigOptions ProjectFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "true");
     private static readonly AnalyzerConfigOptions OtherFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "false");
     public override AnalyzerConfigOptions GlobalOptions { get; } = build
         ? new SingleOption("build_property.OahuCheckContractDiscovery", "true")
         : new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
-        _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
+        _projectFiles.Contains(Path(tree)) ? ProjectFile : _otherFiles.Contains(Path(tree)) ? OtherFile : GlobalOptions;
+
+    private static string Path(SyntaxTree tree) => tree.FilePath.Replace('\\', '/');
     public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
     private sealed class SingleOption(string option, string setting) : AnalyzerConfigOptions
