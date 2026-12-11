@@ -1,4 +1,8 @@
 import groovy.xml.MarkupBuilder
+import java.io.DataInputStream
+import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     kotlin("jvm") version "2.4.0"
@@ -6,6 +10,9 @@ plugins {
 
 repositories {
     mavenCentral()
+    google {
+        content { includeModule("com.android.tools", "r8") }
+    }
 }
 
 java {
@@ -23,12 +30,15 @@ kotlin {
 
 val animalSniffer = configurations.create("animalSniffer")
 val androidSignature = configurations.create("androidSignature")
+val r8 = configurations.create("r8")
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
     animalSniffer("org.apache.ant:ant:1.10.15")
     animalSniffer("org.codehaus.mojo:animal-sniffer-ant-tasks:1.29")
     androidSignature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
+    // The R8 release that the .NET Android SDK 37.2 workload runs for Release builds.
+    r8("com.android.tools:r8:9.5.26")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
@@ -79,6 +89,181 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
 }
 
 tasks.check { dependsOn(animalsnifferMain) }
+
+// A consumer app that references nothing in the runtime, so only the runtime JAR's own rules can keep the ABI.
+val keepRulesConsumer = sourceSets.create("keepRulesConsumer")
+
+val keepRulesConsumerJar = tasks.register<Jar>("keepRulesConsumerJar") {
+    archiveClassifier.set("keep-rules-consumer")
+    destinationDirectory.set(layout.buildDirectory.dir("tmp/jniKeepRules"))
+    from(keepRulesConsumer.output)
+}
+
+// The negative control: the same runtime JAR without its embedded keep rules.
+val jniKeepRulesControlJar = tasks.register<Jar>("jniKeepRulesControlJar") {
+    archiveClassifier.set("without-keep-rules")
+    destinationDirectory.set(layout.buildDirectory.dir("tmp/jniKeepRules"))
+    from(zipTree(tasks.jar.flatMap { it.archiveFile })) {
+        exclude("META-INF/proguard/**", "META-INF/com.android.tools/**")
+    }
+}
+
+/**
+ * Shrinks the runtime JAR with a consumer that adds no rules of its own, using R8 in full mode with obfuscation, and
+ * checks that every class in the ABI package keeps its name and the name and descriptor of each public method. The
+ * .NET Android build adds its own rules for bound interfaces, so only this standalone run tests the shipped ones.
+ */
+abstract class JniKeepRulesCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Classpath abstract val r8: ConfigurableFileCollection
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val runtimeJar: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val controlJar: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val consumerJar: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val consumerRules: RegularFileProperty
+    @get:Classpath abstract val runtimeDependencies: ConfigurableFileCollection
+    @get:Input abstract val abiPackage: Property<String>
+    @get:OutputDirectory abstract val workDirectory: DirectoryProperty
+
+    @TaskAction
+    fun check() {
+        val work = workDirectory.get().asFile
+        work.deleteRecursively()
+        work.mkdirs()
+        val prefix = abiPackage.get().replace('.', '/') + "/"
+        val classes = ZipFile(runtimeJar.get().asFile).use { jar ->
+            jar.entries().asSequence().map { it.name }
+                .filter { it.startsWith(prefix) && it.endsWith(".class") && '/' !in it.removePrefix(prefix) }
+                .map { it.removeSuffix(".class").replace('/', '.') }
+                .sorted().toList()
+        }
+        check(classes.isNotEmpty()) { "The runtime JAR has no classes in ${abiPackage.get()}." }
+
+        val expected = classes.associateWith { methods(runtimeJar.get().asFile, it) ?: emptySet() }
+        check(expected.values.all { it.isNotEmpty() }) { "An ABI class has no public methods: $expected" }
+
+        val kept = shrink(runtimeJar.get().asFile, work.resolve("shipped.jar"))
+        val lost = expected.flatMap { (type, members) ->
+            val shrunk = methods(kept, type) ?: return@flatMap listOf("$type (class removed or renamed)")
+            (members - shrunk).map { "$type.$it" }
+        }
+        if (lost.isNotEmpty()) {
+            throw GradleException(
+                "R8 removed or renamed JNI entry points that the managed binding resolves by name. " +
+                    "Check META-INF/proguard/oahu-jni.pro in the runtime JAR:\n  " + lost.joinToString("\n  ")
+            )
+        }
+
+        // Without the embedded rules, R8 must lose every entry point. Otherwise something else keeps it and
+        // this check could not see the shipped rule for it go missing.
+        val control = shrink(controlJar.get().asFile, work.resolve("control.jar"))
+        val masked = expected.flatMap { (type, members) ->
+            val shrunk = methods(control, type) ?: return@flatMap emptyList()
+            members.intersect(shrunk).map { "$type.$it" }
+        }
+        if (masked.isNotEmpty()) {
+            throw GradleException(
+                "R8 kept these entry points without the runtime JAR's keep rules, so this check cannot test the " +
+                    "rules for them:\n  " + masked.joinToString("\n  ")
+            )
+        }
+        logger.lifecycle("The shipped keep rules preserve ${expected.values.sumOf { it.size }} methods in $classes.")
+    }
+
+    private fun shrink(input: File, output: File): File {
+        val log = output.resolveSibling(output.nameWithoutExtension + "-r8.log")
+        val result = log.outputStream().use { stream ->
+            exec.javaexec {
+                isIgnoreExitValue = true
+                classpath = r8
+                mainClass.set("com.android.tools.r8.R8")
+                // R8's command line runs in full mode unless given --pg-compat. Shrinking and obfuscation are on.
+                args("--release", "--classfile", "--lib", System.getProperty("java.home"))
+                runtimeDependencies.forEach { args("--classpath", it.absolutePath) }
+                args("--pg-conf", consumerRules.get().asFile.absolutePath, "--output", output.absolutePath)
+                args(input.absolutePath, consumerJar.get().asFile.absolutePath)
+                standardOutput = stream
+                errorOutput = stream
+            }
+        }
+        if (result.exitValue != 0) {
+            // R8 reports the error after any warnings, then a Java stack trace. Show the end of the diagnostics.
+            val diagnostics = log.readLines().takeWhile { !it.startsWith("Exception in thread ") }
+            throw GradleException(
+                "R8 failed for ${input.name}. The last lines of its diagnostics follow; the full output is in $log:\n" +
+                    diagnostics.takeLast(30).joinToString("\n")
+            )
+        }
+        return output
+    }
+
+    /**
+     * Public method names with JVM descriptors, or null when the JAR has no class file under this name. The class file
+     * is read from the JAR directly, so no tool has to split a class path that might contain a path separator.
+     */
+    private fun methods(jar: File, type: String): Set<String>? = ZipFile(jar).use { zip ->
+        val entry = type.replace('.', '/') + ".class"
+        val bytes = zip.getEntry(entry)?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
+            ?: return null
+        try {
+            publicMethods(DataInputStream(bytes.inputStream()))
+        } catch (failure: Exception) {
+            throw GradleException("Could not read $entry in $jar: $failure", failure)
+        }
+    }
+
+    // The class file layout is in chapter 4 of the Java Virtual Machine Specification.
+    private fun publicMethods(input: DataInputStream): Set<String> {
+        check(input.readInt() == 0xCAFEBABE.toInt()) { "not a class file" }
+        input.skipBytes(4) // minor_version, major_version
+        val count = input.readUnsignedShort()
+        val utf8 = arrayOfNulls<String>(count)
+        var index = 1
+        while (index < count) {
+            when (val tag = input.readUnsignedByte()) {
+                1 -> utf8[index] = input.readUTF()
+                7, 8, 16, 19, 20 -> input.skipBytes(2)
+                15 -> input.skipBytes(3)
+                3, 4, 9, 10, 11, 12, 17, 18 -> input.skipBytes(4)
+                5, 6 -> { input.skipBytes(8); index++ } // A long or double takes two entries.
+                else -> error("unknown constant pool tag $tag")
+            }
+            index++
+        }
+        input.skipBytes(6) // access_flags, this_class, super_class
+        input.skipBytes(2 * input.readUnsignedShort()) // interfaces
+        fun skipAttributes() = repeat(input.readUnsignedShort()) {
+            input.skipBytes(2)
+            input.skipBytes(input.readInt())
+        }
+        repeat(input.readUnsignedShort()) { // fields
+            input.skipBytes(6)
+            skipAttributes()
+        }
+        return buildSet {
+            repeat(input.readUnsignedShort()) {
+                val access = input.readUnsignedShort()
+                val name = utf8[input.readUnsignedShort()] ?: error("method name is not a UTF-8 constant")
+                val descriptor = utf8[input.readUnsignedShort()] ?: error("method descriptor is not a UTF-8 constant")
+                skipAttributes()
+                if (access and 0x0001 != 0) add(name + descriptor) // ACC_PUBLIC
+            }
+        }
+    }
+}
+
+val jniKeepRulesCheck = tasks.register<JniKeepRulesCheck>("jniKeepRulesCheck") {
+    group = "verification"
+    description = "Check with R8 that the runtime JAR's own keep rules preserve the JNI interfaces."
+    r8.from(configurations["r8"])
+    runtimeJar.set(tasks.jar.flatMap { it.archiveFile })
+    controlJar.set(jniKeepRulesControlJar.flatMap { it.archiveFile })
+    consumerJar.set(keepRulesConsumerJar.flatMap { it.archiveFile })
+    consumerRules.set(layout.projectDirectory.file("src/keepRulesConsumer/consumer.pro"))
+    runtimeDependencies.from(configurations.runtimeClasspath)
+    abiPackage.set("com.adamessenmacher.oahu.abi")
+    workDirectory.set(layout.buildDirectory.dir("verification/jniKeepRulesCheck"))
+}
+
+tasks.check { dependsOn(jniKeepRulesCheck) }
 
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))

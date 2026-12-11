@@ -756,6 +756,132 @@ public sealed class ExporterMatchesBuildTests
             $"Exporter of {length} characters: reading the model {build:F3} ms, writing and comparing the exporter {compare:F3} ms.");
     }
 
+    // The exporter's signature constant is internal, so that the registration attribute can name it. A referenced
+    // assembly that lets the consumer see its internals shows the consumer the signature its exporter recorded, where a
+    // private constant showed nothing. Whether the consumer uses the referenced contract or has a contract whose
+    // exporter has the same full name, its generator writes and its analyzer reports the same with that access as
+    // without it, whether the assembly is referenced compiled or as a project.
+    [Theory]
+    [InlineData("public", "uses", false)]
+    [InlineData("public", "uses", true)]
+    [InlineData("public", "same exporter name", false)]
+    [InlineData("public", "same exporter name", true)]
+    [InlineData("internal", "same exporter name", false)]
+    [InlineData("internal", "same exporter name", true)]
+    public async Task A_referenced_contract_s_signature_seen_through_InternalsVisibleTo_changes_nothing_of_the_consumer(
+        string access, string consumer, bool compiled)
+    {
+        var source = consumer switch
+        {
+            "uses" => """
+                namespace Consumer
+                {
+                    public sealed class Host
+                    {
+                        public App.IScreen? Screen { get; set; }
+
+                        public OahuExporter Lookup(App.IScreen screen) => OahuExporter.Create<App.IScreen>(screen);
+
+                        public OahuExporter Direct(App.IScreen screen) => new App.ScreenExporter(screen);
+                    }
+
+                    public sealed record Holder(App.Shape Shape, App.Row Row);
+
+                    [OahuContract]
+                    public interface IPanel
+                    {
+                        IOahuState<App.Shape> Shape { get; }
+                        IOahuKeyedList<App.Row> Rows { get; }
+                        void Pick(App.Shape shape);
+                    }
+                }
+                """,
+            "same exporter name" => """
+                namespace App
+                {
+                    [OahuContract]
+                    public interface Screen
+                    {
+                        IOahuState<Shape> Shape { get; }
+                        void Pick(Shape shape);
+                    }
+                }
+                """,
+            _ => throw new ArgumentOutOfRangeException(nameof(consumer)),
+        };
+
+        // A project's symbols are its source, whose private members the consumer's compilation has, as before.
+        var without = await Seen(source, ReferencedContract(access, friend: false, compiled), seesSignature: !compiled);
+        var with = await Seen(source, ReferencedContract(access, friend: true, compiled), seesSignature: true);
+
+        Assert.NotEmpty(without);
+        Assert.Equal(without, with);
+    }
+
+    // The library's contract with its exporter, as Oahu's generator writes it in the library's build.
+    private static MetadataReference ReferencedContract(string access, bool friend, bool compiled)
+    {
+        var library = Generated.Run(GeneratorCompilations.Create(
+            Usings + (friend ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts\")]\n" : "") + $$"""
+            namespace App
+            {
+                public abstract record Shape
+                {
+                    public sealed record Circle(double Radius) : Shape;
+                    public sealed record Square(double Side) : Shape;
+                }
+
+                public sealed record Row(string Key, string Name) : IOahuKeyed;
+
+                [OahuContract]
+                {{access}} interface IScreen
+                {
+                    IOahuState<Shape> Shape { get; }
+                    IOahuKeyedList<Row> Rows { get; }
+                    void Pick(Shape shape);
+                }
+            }
+            """).WithAssemblyName("Lib"));
+        library.AssertCompilesClean();
+        if (!compiled)
+            return library.Output.ToMetadataReference();
+
+        using var image = new MemoryStream();
+        Assert.True(library.Output.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    // What the consumer's build gives: the files Oahu's generator writes, its diagnostics, the compiler's and the analyzer's.
+    private static async Task<string[]> Seen(string consumer, MetadataReference library, bool seesSignature)
+    {
+        var run = await Run([Usings + "using AdamE.Oahu.Hosting;\n" + consumer], null, library);
+
+        // The case is the one in question: the consumer sees the library's exporter, and of a compiled library its
+        // signature only as a friend.
+        var referenced = (IAssemblySymbol)run.Output.GetAssemblyOrModuleSymbol(library)!;
+        var exporter = referenced.GetTypeByMetadataName("App.ScreenExporter")!;
+        Assert.True(ExporterEmitter.IsExporter(exporter));
+        Assert.Equal(seesSignature, ExporterSignature.Recorded(exporter, ExporterSignature.Signature).Length > 0);
+
+        var sources = run.ProjectSources.ToHashSet();
+        return
+        [
+            .. run.Output.SyntaxTrees.Where(tree => !sources.Contains(tree))
+                .Select(tree => $"{tree.FilePath}\n{tree.GetText(TestContext.Current.CancellationToken)}"),
+            .. run.Generator.Select(id => "generator " + id),
+            .. Shown("compiler", run.Output.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity != DiagnosticSeverity.Hidden)),
+            .. Shown("analyzer", run.Analyzer),
+            .. Shown("suppressed", run.Suppressed),
+        ];
+
+        // In no particular order, as the compiler and the analyzer give them.
+        static IEnumerable<string> Shown(string from, IEnumerable<Diagnostic> diagnostics) => diagnostics
+            .Select(diagnostic => $"{from} {diagnostic.Id} {diagnostic.Location.GetLineSpan()} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}")
+            .Order(StringComparer.Ordinal);
+
+    }
+
     // The general comparison's error, on the contract.
     private static void AssertNotAsBuilt(Diagnostic error)
     {

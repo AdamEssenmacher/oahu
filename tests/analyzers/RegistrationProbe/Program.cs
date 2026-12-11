@@ -16,14 +16,24 @@ internal static class Program
         if (exporter.ContractName != "ItemViewModel" || exporter.ContractHash != expectedHash)
             throw new InvalidOperationException(
                 $"Unexpected exporter {exporter.ContractName} {exporter.ContractHash:x16}; expected ItemViewModel {expectedHash:x16}.");
+
+        // The registration's signature, a named argument of the attribute, is kept through trimming.
+        var registration = typeof(IItemViewModel).Assembly.GetCustomAttributes(typeof(OahuExporterRegistrationAttribute<IItemViewModel>), false)
+            .Cast<OahuExporterRegistrationAttribute<IItemViewModel>>().Single();
+        string expectedSignature = ReadResource("ContractSignature").TrimEnd('\n');
+        if (registration.Signature != expectedSignature)
+            throw new InvalidOperationException($"Unexpected signature '{registration.Signature}'; expected '{expectedSignature}'.");
     }
 
-    private static ulong ReadContractHash()
+    private static ulong ReadContractHash() =>
+        ulong.Parse(ReadResource("ContractHash").Trim(), System.Globalization.NumberStyles.HexNumber);
+
+    private static string ReadResource(string name)
     {
-        using var stream = typeof(Program).Assembly.GetManifestResourceStream("ContractHash")
-            ?? throw new InvalidOperationException("The probe has no ContractHash resource.");
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"The probe has no {name} resource.");
         using var reader = new StreamReader(stream);
-        return ulong.Parse(reader.ReadToEnd().Trim(), System.Globalization.NumberStyles.HexNumber);
+        return reader.ReadToEnd();
     }
 
 #if !ANDROID

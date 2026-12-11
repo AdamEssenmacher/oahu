@@ -29,7 +29,10 @@ public sealed class OahuMount : IDisposable
     /// The registry issues a positive ID and never issues it again within the process, so a stale ID never names
     /// another screen. The core refuses an ID that is not positive; that it is not repeated is the registry's duty.
     /// The ID is a plain value: it can be copied anywhere, including into a contract value as a <see langword="long"/>,
-    /// and it carries no authority. Only the mount, the screen's owner or its exporter closes the screen.
+    /// and it carries no authority. Only the mount, the screen's owner or its exporter closes the screen. Oahu calls
+    /// the host's <c>unregister</c> callback once, when the screen's close is requested, or, if the close was requested
+    /// before <c>register</c> returned, when the close runs. The ID stops resolving once that callback has removed the
+    /// registry entry: Oahu does not call it again after it throws, so an entry it left in place still resolves.
     /// </remarks>
     public long Id { get; }
 
@@ -60,11 +63,12 @@ public sealed class OahuMount : IDisposable
     /// </summary>
     /// <remarks>
     /// Call on the UI thread; a call on another thread reports a fault and closes nothing. Once the mount has seen its
-    /// screen closed, this does nothing. Inside a native call the close waits for a later UI pass and
-    /// <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then. If shutdown leaves no dispatcher pass to run it, call Dispose
-    /// again on the UI thread after the loop ends and native calls return. Work that must follow teardown belongs in
-    /// the resource given to <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last.
-    /// Cleanup failures reach the loop's failure sink; a broken seam rule follows the loop's fault path.
+    /// screen closed, this does nothing. Inside a native call the unregister callback runs at once, the rest of the
+    /// close waits for a later UI pass, and <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then.
+    /// If shutdown leaves no dispatcher pass to run it, call Dispose again on the UI thread after the loop ends and
+    /// native calls return. Work that must follow teardown belongs in the resource given to
+    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. Cleanup failures reach
+    /// the loop's failure sink; a broken seam rule follows the loop's fault path.
     /// </remarks>
     public void Dispose()
     {
