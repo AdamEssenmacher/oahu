@@ -269,9 +269,9 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The iOS host and the Swift runtime with their tests, the probe and every project and vector it builds
+          # The iOS host, the source it shares with the Android host, the Swift runtime, their tests, the probe and every project and vector it builds
           # from, the core, the SDK and build settings, and this workflow.
-          inputs='^(src/ios/|src/swift/|tests/ios/|src/core/|src/analyzers/|src/testing/|tests/analyzers/RegistrationProbe/|tests/analyzers/AdamE\.Oahu\.Generated\.Vectors/|tests/conformance/contract-model/|\.github/workflows/ci\.yml$|global\.json$|NuGet\.config$|Directory\.(Build|Packages)\.props$|\.editorconfig$)'
+          inputs='^(src/ios/|src/hosts/|src/swift/|tests/ios/|src/core/|src/analyzers/|src/testing/|tests/analyzers/RegistrationProbe/|tests/analyzers/AdamE\.Oahu\.Generated\.Vectors/|tests/conformance/contract-model/|\.github/workflows/ci\.yml$|global\.json$|NuGet\.config$|Directory\.(Build|Packages)\.props$|\.editorconfig$)'
           changed=$(git diff --name-only HEAD^1 HEAD)
           if matched=$(grep -E "$inputs" <<< "$changed"); then
             printf 'The pull request changes:\n%s\n' "$matched"
