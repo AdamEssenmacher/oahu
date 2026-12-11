@@ -22,7 +22,6 @@
 
     <ItemGroup>
         <Compile Include="$(ModelDirectory)ContractModel.cs" Link="Model/%(Filename)%(Extension)" />
-        <Compile Include="$(ModelDirectory)ContractRules.cs" Link="Model/%(Filename)%(Extension)" />
         <Compile Include="$(ModelDirectory)ContractSignature.cs" Link="Model/%(Filename)%(Extension)" />
         <Compile Include="$(ModelDirectory)ContractSignature.Parse.cs" Link="Model/%(Filename)%(Extension)" />
         <Compile Include="$(ModelDirectory)CSharpOnlyAttribute.cs" Link="Model/%(Filename)%(Extension)" />
