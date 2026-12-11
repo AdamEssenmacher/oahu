@@ -313,7 +313,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     // The compilation's values. A compilation that does not reference the core has none, and then nothing is read
     // in it, so nothing later in the pipeline asks.
     private static ContractValues? ValuesIn(Compilation compilation) =>
-        Values.GetValue(compilation, static compilation => new ValuesOf(ContractValues.Create(compilation))).Values;
+        Values.GetValue(compilation, static compilation => new ValuesOf(ContractValues.Create(compilation, exportersWritten: false))).Values;
 
     // A class to hold what may be null: a compilation that does not reference the core has no values.
     private sealed class ValuesOf(ContractValues? values)

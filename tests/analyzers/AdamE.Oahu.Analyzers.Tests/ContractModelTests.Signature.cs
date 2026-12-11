@@ -557,6 +557,7 @@ public sealed partial class ContractModelTests
         [ContractRules.UnseenCase] = "which nested records and base names the generator saw before a base bound to the union",
         [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
+        [ContractRules.ExporterName] = "the other types and namespaces of the contract's assembly",
     };
 
     // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;
