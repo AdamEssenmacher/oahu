@@ -35,7 +35,9 @@
         <KotlinRuntimeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
         <KotlinRuntimeStamp>$(BaseIntermediateOutputPath)kotlin-runtime.stamp</KotlinRuntimeStamp>
-        <KotlinRuntimeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinRuntimeGradleRoot>
+        <!-- Per-run Gradle directories, one tree per configuration, so a clean of one configuration leaves another's
+             running build alone. -->
+        <KotlinRuntimeGradleRoot>$(BaseIntermediateOutputPath)$(Configuration)/kotlin-gradle/</KotlinRuntimeGradleRoot>
     </PropertyGroup>
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
@@ -76,8 +78,14 @@
          matches. Either reruns Gradle in the next build. The jars are touched so that they are newer than the
          input list whatever time Gradle gave them. -->
     <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
+        <!-- A short name keeps Gradle's deepest paths under Windows' limit. A name that is already taken fails the run
+             before it writes anything, rather than share another run's directory, and the next run picks another. -->
         <PropertyGroup>
-            <_KotlinRuntimeGradleDir>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinRuntimeGradleRoot)', $([System.Guid]::NewGuid().ToString('N'))))</_KotlinRuntimeGradleDir>
+            <_KotlinRuntimeGradleCandidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinRuntimeGradleRoot)', $([System.Guid]::NewGuid().ToString('N').Substring(0, 8))))</_KotlinRuntimeGradleCandidate>
+        </PropertyGroup>
+        <Error Condition="Exists('$(_KotlinRuntimeGradleCandidate)')" Text="The Gradle directory '$(_KotlinRuntimeGradleCandidate)' already exists. Build again to use another." />
+        <PropertyGroup>
+            <_KotlinRuntimeGradleDir>$(_KotlinRuntimeGradleCandidate)</_KotlinRuntimeGradleDir>
         </PropertyGroup>
         <ItemGroup>
             <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime.jar;$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" />
@@ -101,7 +109,8 @@
         <OnError ExecuteTargets="RemoveKotlinRuntimeGradleDir" />
     </Target>
 
-    <!-- Removes the directory of a failed run, which no later build reads; clean removes one this cannot. -->
+    <!-- Removes the directory of a failed run, which no later build reads; a clean of the run's configuration
+         removes one this cannot. A run that failed on a taken name has none of its own. -->
     <Target Name="RemoveKotlinRuntimeGradleDir">
         <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>

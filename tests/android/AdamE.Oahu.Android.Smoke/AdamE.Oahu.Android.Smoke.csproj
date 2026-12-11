@@ -31,7 +31,9 @@
         <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
         <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
-        <KotlinProbeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinProbeGradleRoot>
+        <!-- Per-run Gradle directories, one tree per configuration, so a clean of one configuration leaves another's
+             running build alone. -->
+        <KotlinProbeGradleRoot>$(BaseIntermediateOutputPath)$(Configuration)/kotlin-gradle/</KotlinProbeGradleRoot>
     </PropertyGroup>
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
@@ -72,8 +74,14 @@
          Gradle in the next build. The jar is touched so that it is newer than the input list whatever time Gradle gave
          it. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
+        <!-- A short name keeps Gradle's deepest paths under Windows' limit. A name that is already taken fails the run
+             before it writes anything, rather than share another run's directory, and the next run picks another. -->
         <PropertyGroup>
-            <_KotlinProbeGradleDir>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinProbeGradleRoot)', $([System.Guid]::NewGuid().ToString('N'))))</_KotlinProbeGradleDir>
+            <_KotlinProbeGradleCandidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinProbeGradleRoot)', $([System.Guid]::NewGuid().ToString('N').Substring(0, 8))))</_KotlinProbeGradleCandidate>
+        </PropertyGroup>
+        <Error Condition="Exists('$(_KotlinProbeGradleCandidate)')" Text="The Gradle directory '$(_KotlinProbeGradleCandidate)' already exists. Build again to use another." />
+        <PropertyGroup>
+            <_KotlinProbeGradleDir>$(_KotlinProbeGradleCandidate)</_KotlinProbeGradleDir>
         </PropertyGroup>
         <ItemGroup>
             <_KotlinProbeGradleJar Include="$(_KotlinProbeGradleDir)/libs/oahu-runtime-smoke.jar" />
@@ -97,7 +105,8 @@
         <OnError ExecuteTargets="RemoveKotlinProbeGradleDir" />
     </Target>
 
-    <!-- Removes the directory of a failed run, which no later build reads; clean removes one this cannot. -->
+    <!-- Removes the directory of a failed run, which no later build reads; a clean of the run's configuration
+         removes one this cannot. A run that failed on a taken name has none of its own. -->
     <Target Name="RemoveKotlinProbeGradleDir">
         <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
