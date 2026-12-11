@@ -47,8 +47,6 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing partial classes that could acquire a base after generation.</summary>
     internal const string ClassesWithoutBase = "OahuClassesWithoutBase";
 
-    internal const string CaseCandidates = "OahuCaseCandidates";
-
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -158,11 +156,6 @@ internal static class ExporterEmitter
             code.Line();
         }
 
-        if (provenance.CaseCandidates.Length > 0)
-        {
-            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(provenance.CaseCandidates, true)};");
-            code.Line();
-        }
 
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
@@ -775,7 +768,7 @@ internal static class ExporterEmitter
 /// it. Each is empty when the exporter has no such constant.
 /// </summary>
 internal sealed record Provenance(
-    string ReferencedTypes, string ClassesWithoutBase, string InputFiles, string GlobalAliases, string PartsRead, string CaseCandidates)
+    string ReferencedTypes, string ClassesWithoutBase, string InputFiles, string GlobalAliases, string PartsRead)
 {
     /// <summary>What the generator records of the model it read.</summary>
     internal static Provenance Of(ContractModel model) => new(
@@ -783,6 +776,5 @@ internal sealed record Provenance(
         string.Join(",", model.ClassesWithoutBase),
         model.InputFiles,
         model.GlobalAliases,
-        Model.PartsRead.Of(model) ?? "",
-        string.Join("\n", model.Types.SelectMany(type => type.CaseCandidates)));
+        Model.PartsRead.Of(model) ?? "");
 }

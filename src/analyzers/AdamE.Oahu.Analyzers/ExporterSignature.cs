@@ -414,7 +414,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             !values.IsContract(inputContract))
             return false;
 
-        var input = ContractModelBuilder.BuildWithTypes(inputContract, values, recordCaseCandidates: true, cancellationToken);
+        var input = ContractModelBuilder.BuildWithTypes(inputContract, values, cancellationToken);
         if (input.Model is not { } model || model.Signature != signature)
             return false;
 
@@ -441,7 +441,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             if (InputsFor(inputs).Values is { } values)
             {
                 var read = values.Contracts(cancellationToken)
-                    .Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, recordCaseCandidates: false, cancellationToken).Types))
+                    .Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, cancellationToken).Types))
                     .ToList();
                 foreach (var (each, _) in ContractModelBuilder.NativeNameClashes(read))
                     clashing.Add(ExporterGenerator.MetadataName(each));

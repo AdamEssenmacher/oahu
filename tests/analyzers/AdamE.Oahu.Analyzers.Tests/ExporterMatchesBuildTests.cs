@@ -1012,7 +1012,7 @@ public sealed class ExporterMatchesBuildTests
         var run = Generated.Run(contract.Append("}\n").ToString(), types.ToString());
         var values = ContractValues.Create(run.Output)!;
         var screen = run.Output.GetTypeByMetadataName("App.IScreen")!;
-        var read = ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        var read = ContractModelBuilder.BuildWithTypes(screen, values, TestContext.Current.CancellationToken);
         Assert.True(read.Model is not null, string.Join(" ", read.Problems.Select(problem => problem.Message)));
         var model = read.Model;
         var exporter = ExporterMatch.Find(screen, model.NativeName)!;
@@ -1021,7 +1021,7 @@ public sealed class ExporterMatchesBuildTests
         const int Rounds = 200;
         var clock = Stopwatch.StartNew();
         for (var i = 0; i < Rounds; i++)
-            ContractModelBuilder.BuildWithTypes(screen, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+            ContractModelBuilder.BuildWithTypes(screen, values, TestContext.Current.CancellationToken);
         var build = clock.Elapsed.TotalMilliseconds / Rounds;
         clock.Restart();
         for (var i = 0; i < Rounds; i++)
@@ -1310,7 +1310,7 @@ internal static class ExporterPurity
         var token = TestContext.Current.CancellationToken;
         foreach (var contract in values.Contracts(token))
         {
-            var (model, problems, _, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, token);
+            var (model, problems, _, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, token);
             if (ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name)) is not { } exporter ||
                 !exporter.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree)))
                 continue;

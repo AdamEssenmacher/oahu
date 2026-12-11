@@ -50,7 +50,6 @@ OAHU045 | Contracts | Error | A type that a contract's rules read, written by a 
 OAHU046 | Contracts | Error | A type a contract uses has no name in generated C#: under neither global:: nor an extern alias of the project's references does its name bind to it.
 OAHU047 | Contracts | Error | A partial record or union a contract uses has a part another source generator writes, which Oahu's generator does not see, so the exporter was written without it; or the exporter is not the one Oahu's generator writes for the contract as built.
 OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record constructions.
-OAHU049 | Contracts | Error | A union case resolved after generation is missing from the exporter.
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
 OAHU052 | Contracts | Warning | An unseen global alias makes a field writer use a user-defined conversion between wire-equivalent types.

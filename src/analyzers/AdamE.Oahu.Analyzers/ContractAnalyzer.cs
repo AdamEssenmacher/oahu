@@ -159,9 +159,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor UnseenPartsRule = new(
         ContractRules.UnseenParts, "Oahu's generator sees every part of a type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private static readonly DiagnosticDescriptor UnseenCaseRule = new(
-        ContractRules.UnseenCase, "The exporter includes every union case", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
-
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -227,7 +224,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
-        UnseenCaseRule,
         MinimumWireDepthRule,
         UnseenContractRule,
         ConvertedFieldRule,
@@ -308,7 +304,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var exported = new List<(INamedTypeSymbol Contract, INamedTypeSymbol Exporter, ContractModel? Model, ImmutableArray<ModelProblem> Problems, System.Lazy<bool> Current)>();
         foreach (var contract in contracts)
         {
-            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
 
             // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
@@ -394,7 +390,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem, (ISymbol On, Location Location, string Message)? shown = null)
         {
-            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
+            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation));
             // A generated base is reported on the derived class, including when lookup reached a
@@ -742,55 +738,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
         var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-        if (entries is null && parts is null && rowErrors.Count == 0)
+        if (parts is null && rowErrors.Count == 0)
             yield break;
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
-        if (entries is not null)
-        {
-            var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
-            Compilation? inputCompilation = null;
-            foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
-            {
-                var use = uses[union.Name];
-                if (!values.Declares(use.Type))
-                    continue;
-
-                foreach (var @case in ContractValues.UnionCases(use.Type))
-                {
-                    if (values.ReadCaseBase(union.QualifiedName, @case, cancellationToken) is not { } @base)
-                        continue;
-
-                    // An ordinary generator can add a global alias. It cannot edit an existing alias target
-                    // or add a using directive to one of the project's own files.
-                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !GeneratorInputs.IsProjectSource(alias.SyntaxTree, options);
-                    if (!candidates.Contains(@base.Entry) && !(couldBeNewAlias && candidates.Contains(@base.Declaration)))
-                        continue;
-
-                    // Rebind in the current project with only the other inputs the generator saw (including
-                    // post-initialization sources). If source edits now make the case visible, regeneration
-                    // will include it. A case that still needs ordinary generator output remains an error.
-                    inputCompilation ??= exporterSignature.InputsFor(inputs).Compilation;
-                    var rebound = inputCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
-                    if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
-                        continue;
-
-                    foreach (var member in comparison.OwnersOf(union.Name))
-                    {
-                        member.HasSpecificDiagnostic = true;
-                        yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
-                            $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                            "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
-                            "If the case is still missing, name the union directly in the case's base list " +
-                            "or make the base name available in source or generator post-initialization output.", [member.Location]);
-                    }
-                }
-            }
-        }
-
         var read = parts is null ? null : PartsRead.Read(parts);
         if (read is null && rowErrors.Count == 0)
             yield break;
