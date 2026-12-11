@@ -341,6 +341,106 @@ public sealed class ExporterMatchesBuildTests
         Assert.Empty(run.Analyzer);
     }
 
+    private const string StopContract = "namespace App;\n[OahuContract] public interface IScreen { Task Stop(); }";
+
+    private const string GeneratedTask = "namespace App; public class Task : System.Threading.Tasks.Task { public Task() : base(() => { }) { } }";
+
+    // A contract with no value still names the type its method returns, which another generator's type can take. The
+    // exporter records the generator's inputs for it too, so the interface in post-initialization output is one of them.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task A_contract_with_no_value_whose_return_type_another_generator_takes_is_reported(bool initialization, bool suppressed)
+    {
+        var contract = (suppressed ? "#pragma warning disable OAHU012\n" : "") + Usings + StopContract;
+        var run = initialization
+            ? await Run([Usings], new Writes(GeneratedTask, initialization: contract))
+            : await Run([contract], new Writes(GeneratedTask));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.NotEqual("", run.Exporter);
+        Assert.Equal(suppressed ? [ContractRules.UnseenParts] : [ContractRules.MethodReturns, ContractRules.UnseenParts],
+            run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+    }
+
+    private const string ItemScreen = "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Item> Value { get; } }\npublic sealed record Item(int N);";
+
+    private const string ItemContract = "namespace Other;\n[OahuContract] public interface IItem { void Go(); }";
+
+    // A contract another generator writes can take a name of the module the contracts share: the generator, which
+    // compares the contracts it reads, writes no exporter for either when it sees both. The exporter it wrote is for a
+    // contract the build refuses.
+    [Fact]
+    public async Task An_exporter_for_a_contract_whose_names_clash_with_a_late_contract_is_reported()
+    {
+        var late = await Run([Usings + ItemScreen], new Writes(Usings + ItemContract));
+        Assert.Empty(late.Compiler);
+        Assert.NotEqual("", late.Exporter);
+        Assert.Contains(ContractRules.NativeNames, late.Analyzer.Select(diagnostic => diagnostic.Id));
+        var error = Assert.Single(late.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts);
+        Assert.Equal("IScreen", Spanned(error));
+        Assert.StartsWith("Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var initial = await Run([Usings + ItemScreen], new Writes("", initialization: Usings + ItemContract));
+        Assert.Equal("", initial.Exporter);
+        Assert.DoesNotContain(ContractRules.UnseenParts, initial.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // The same contract added in source while the exporter written before it is still in the compilation: the next run
+    // writes none, and only the clash is reported.
+    [Fact]
+    public async Task A_pending_edit_that_adds_a_clashing_contract_reports_only_the_clash()
+    {
+        var run = await Run([Usings + ItemScreen]);
+        Assert.Empty(run.Analyzer);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Usings + ItemScreen + "\n[OahuContract] public interface IItem { void Go(); }",
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        var found = (await Analyze(stale, [edited])).Select(diagnostic => diagnostic.Id).ToArray();
+        Assert.Contains(ContractRules.NativeNames, found);
+        Assert.DoesNotContain(ContractRules.UnseenParts, found);
+    }
+
+    // Oahu's generator does not see its own output: the exporter it writes for one contract can take a type name that
+    // another contract's parameter had from an import. The message names that exporter, and the qualified type.
+    [Fact]
+    public async Task A_parameter_type_that_one_of_Oahu_s_own_exporters_takes_is_reported_with_the_exporter()
+    {
+        var library = GeneratorCompilations.Create("namespace Lib; public sealed record DetailExporter(int X);").WithAssemblyName("Lib").ToMetadataReference();
+        const string Screen = "using Lib;\nnamespace App;\n[OahuContract] public interface IScreen { void Take(DetailExporter value); }\n" +
+            "[OahuContract] public interface IDetail { void Go(); }\n" +
+            "public static class Extensions { public static void Take(this IScreen screen, Lib.DetailExporter value) { } }";
+        var run = await Run([Usings + Screen], null, library);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Exporter ScreenExporter was written for App.IScreen when App.IScreen.Take parameter value named Lib.DetailExporter. In the build that name is " +
+            "App.DetailExporter, the exporter Oahu's generator writes for App.IDetail, which no generator sees when it reads a contract. " +
+            "Qualify the type, as in Lib.DetailExporter, so that it does not name the exporter.",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
+
+        var qualified = await Run([Usings + Screen.Replace("Take(DetailExporter", "Take(Lib.DetailExporter", StringComparison.Ordinal)], null, library);
+        Assert.Empty(qualified.Compiler);
+        Assert.Empty(qualified.Analyzer);
+    }
+
+    // Another generator's type takes the name of the namespace alias a case's base is written with, so the compiler
+    // binds the base to nothing. The union's missing case is left to the compiler's error at that base, so no rule of
+    // the builder's is reported, and nothing is said beside it, though the exporter writes the case.
+    [Fact]
+    public async Task An_exporter_for_a_union_left_to_the_compilers_error_at_a_nested_base_is_not_reported()
+    {
+        var union = "using X = App;\nnamespace App;\npublic abstract record Shape { public sealed record End : X.Shape; }";
+        var run = await Run([Contract("IOahuState<Shape> Value { get; }"), union], new Writes("namespace App; public class X { }"));
+        Assert.Contains("case global::App.Shape.End _:", run.Exporter, StringComparison.Ordinal);
+        Assert.NotEmpty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
     // A type of the project's with the exporter's name that the contract uses is the compiler's error in the generated
     // file. The builder leaves the contract to the compiler, with no rule of its own broken: nothing is said beside it.
     [Fact]
@@ -443,9 +543,9 @@ public sealed class ExporterMatchesBuildTests
         return (int)item.GetType().GetProperty("Amount")!.GetValue(item)!;
     }
 
-    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null)
+    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
     {
-        var compilation = GeneratorCompilations.Create(sources);
+        var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
@@ -533,7 +633,8 @@ internal static class ExporterPurity
                 continue;
 
             // With no model and no problem, the builder left the contract to the compiler, whose error is in the build.
-            Assert.True(model is not null || problems.IsEmpty,
+            // A type name of the contract's that one of Oahu's own exporters takes is said by the general check itself.
+            Assert.True(model is not null || problems.IsEmpty || ExporterMatch.TakenByExporter(problems) is not null,
                 $"Exporter {exporter.Name} has no model of {contract.ToDisplayString()} as built: {string.Join(", ", problems.Select(problem => problem.Rule))}.");
             if (model is null)
                 continue;

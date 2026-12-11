@@ -1162,8 +1162,9 @@ public sealed class ExporterGeneratorTests
             Assert.Equal(21337, snapshot.Length);
             Assert.True(expected.SetEquals(GeneratorInputs.Parse(snapshot)));
         }
+        // A contract with no value records them too: its interface and the types its methods return can rebind.
         var parameterless = run.Output.GetTypeByMetadataName("B.TwoExporter")!;
-        Assert.Empty(GeneratorInputs.Read(parameterless));
+        Assert.True(expected.SetEquals(GeneratorInputs.Parse(GeneratorInputs.Read(parameterless))));
         Assert.Equal("oahu 1 contract Two\nmember 0 method Stop()", ExporterSignature.Recorded(parameterless, ExporterSignature.Signature));
     }
 

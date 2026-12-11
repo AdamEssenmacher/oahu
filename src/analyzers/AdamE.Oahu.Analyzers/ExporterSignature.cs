@@ -22,6 +22,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _inputClashes = new(StringComparer.Ordinal);
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -425,6 +426,42 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         }
         var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
         return expected == tree.GetText(cancellationToken).ToString();
+    }
+
+    // Whether the contract's names clash with another contract's in the compilation of the generator's inputs, so that
+    // the generator, which compares the contracts it reads, writes no exporter for it. Read once for each snapshot.
+    internal bool ClashesInInputs(INamedTypeSymbol contract, string inputs, CancellationToken cancellationToken)
+    {
+        if (!_inputClashes.TryGetValue(inputs, out var clashing))
+        {
+            clashing = new HashSet<string>(StringComparer.Ordinal);
+            if (InputsFor(inputs).Values is { } values)
+            {
+                var read = values.Contracts(cancellationToken)
+                    .Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, recordCaseCandidates: false, cancellationToken).Types))
+                    .ToList();
+                foreach (var (each, _) in ContractModelBuilder.NativeNameClashes(read))
+                    clashing.Add(ExporterGenerator.MetadataName(each));
+            }
+            _inputClashes.Add(inputs, clashing);
+        }
+        return clashing.Contains(ExporterGenerator.MetadataName(contract));
+    }
+
+    // The type the declaration of a stream, parameter or field had in the generator's inputs, or null when they do
+    // not have its declaration.
+    internal ITypeSymbol? TypeInInputs(ISymbol symbol, string inputs, CancellationToken cancellationToken)
+    {
+        var (previous, _) = InputsFor(inputs);
+        if (symbol.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !previous.ContainsSyntaxTree(declaration.SyntaxTree))
+            return null;
+        return previous.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) switch
+        {
+            IParameterSymbol parameter => parameter.Type,
+            IPropertySymbol property => property.Type,
+            IFieldSymbol field => field.Type,
+            _ => null,
+        };
     }
 
     internal (Compilation Compilation, ContractValues? Values) InputsFor(string inputs)

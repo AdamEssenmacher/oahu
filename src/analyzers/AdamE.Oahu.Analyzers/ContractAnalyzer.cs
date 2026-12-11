@@ -297,6 +297,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         var discovered = contracts.Length == 0 ? null : ContractDiscovery.Read(compilation, options, cancellationToken);
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
+        var exported = new List<(INamedTypeSymbol Contract, INamedTypeSymbol Exporter, ContractModel? Model, ImmutableArray<ModelProblem> Problems, System.Lazy<bool> Current)>();
         foreach (var contract in contracts)
         {
             var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
@@ -309,10 +310,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             var exporter = ExporterMatch.Find(contract, model?.NativeName ?? ContractModelBuilder.NativeName(contract.Name));
             var explained = false;
+            // Whether the generator's inputs as they are now give the exporter in the build: asked at most once.
+            var current = exporter is null ? null : new System.Lazy<bool>(() => exporterSignature.IsCurrentExporter(contract, exporter,
+                ExporterSignature.Recorded(exporter, ExporterSignature.Signature), GeneratorInputs.Read(exporter), cancellationToken));
             if (model is not null && exporter is not null)
             {
                 // A conversion's warning names no cause of a different exporter: the general error below still applies.
-                foreach (var problem in ExporterOmissions(contract, exporter, model, types, values, exporterSignature, options, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, exporter, model, types, values, exporterSignature, options, current!, cancellationToken))
                 {
                     explained |= problem.Rule != ContractRules.ConvertedField;
                     Add(contract, problem);
@@ -327,16 +331,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     "project source or in the other generator's post-initialization output.", [contract]));
             }
 
-            // Last, when no diagnostic above names a cause: the exporter is the one Oahu's generator writes for the
-            // contract as built, whatever changed the contract after the generator read it. A part of the contract
-            // itself that the generator did not see is the rule that a contract is one declaration, which reads every
-            // part, and the compiler's error too when the contract is not partial. With no model and no problem reported,
-            // the builder left the contract to the compiler, whose error is in the build: nothing is said beside it.
+            // Last, when no diagnostic above names a cause, and once the contracts are compared with each other: the
+            // exporter is the one Oahu's generator writes for the contract as built. A part of the contract itself that the
+            // generator did not see is the rule that a contract is one declaration, which reads every part, and the
+            // compiler's error too when the contract is not partial. With no model and no problem reported, the builder
+            // left the contract to the compiler, whose error is in the build: nothing is said beside it.
             if (!explained && exporter is not null && (model is not null || problems.Any(problem => problem.Unbound.IsEmpty)) &&
-                !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration) &&
-                NotAsBuilt(contract, exporter, model, exporterSignature, cancellationToken) is { } unlike)
+                !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration))
             {
-                Add(contract, unlike);
+                exported.Add((contract, exporter, model, problems, current!));
             }
         }
 
@@ -344,8 +347,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         // is one thing across the contracts of the compilation too. The model reads one contract, so these problems are
         // asked for here, with all of them, and each is its own contract's. The native code generator compares the
         // contracts of an app's assemblies.
+        var clashing = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var (contract, problem) in ContractModelBuilder.NativeNameClashes(read))
+        {
+            clashing.Add(contract);
             Add(contract, problem);
+        }
+
+        // The generator writes an exporter for a contract with a model whose names clash with no other contract's.
+        foreach (var (contract, exporter, model, problems, current) in exported)
+        {
+            if (NotAsBuilt(contract, exporter, clashing.Contains(contract) ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
+                Add(contract, unlike);
+        }
 
         return owned;
 
@@ -368,21 +382,36 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     }
 
     // The exporter in the build, when it is not the one Oahu's generator writes for the contract as built: written from
-    // the analyzer's model with what the exporter recorded of the generator's view, or none at all when the contract as
-    // built breaks a rule. Equal text is the common case, and needs nothing more. A difference is reported only when the
-    // generator's inputs as they are now still give the exporter in the build, as the diagnostics above check: then a
-    // fresh run writes it again, and what changed the contract is output the generator does not see. Otherwise a source
-    // edit is pending, and the next run writes another exporter.
+    // the analyzer's model with what the exporter recorded of the generator's view, or none at all when the build refuses
+    // the contract, which a null model here says: it breaks a rule, or its names clash with another contract's. Equal
+    // text is the common case, and needs nothing more. A difference is reported only when the generator's inputs as
+    // they are now still give the exporter in the build, as the diagnostics above check, and their contracts do not
+    // clash: then a fresh run writes it again, and what changed the contract is output the generator does not see, or,
+    // where a type name of the contract's is an exporter's, its own. Otherwise a source edit is pending, and the next
+    // run writes another exporter, or none.
     private static ModelProblem? NotAsBuilt(INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
-        ExporterSignature exporterSignature, CancellationToken cancellationToken)
+        ImmutableArray<ModelProblem> problems, System.Lazy<bool> current, ExporterSignature exporterSignature, CancellationToken cancellationToken)
     {
         (string Exporter, string Built)? difference = null;
         if (model is not null && (difference = ExporterMatch.FirstDifference(exporter, model, cancellationToken)) is null)
             return null;
 
-        var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
-        if (!exporterSignature.IsCurrentExporter(contract, exporter, signature, GeneratorInputs.Read(exporter), cancellationToken))
+        var inputs = GeneratorInputs.Read(exporter);
+        if (!current.Value || (model is null && exporterSignature.ClashesInInputs(contract, inputs, cancellationToken)))
             return null;
+
+        if (difference is null && ExporterMatch.TakenByExporter(problems) is var (use, taken))
+        {
+            var former = exporterSignature.TypeInInputs(use, inputs, cancellationToken)?.ToDisplayString();
+            var where = use is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
+                ? $"{method.ContainingType.ToDisplayString()}.{method.Name} parameter {parameter.Name}"
+                : $"{use.ContainingType.ToDisplayString()}.{use.Name}";
+            return new ModelProblem(ContractRules.UnseenParts, contract,
+                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when {where} named " +
+                $"{former ?? "another type"}. In the build that name is {taken.ToDisplayString()}, the exporter Oahu's generator writes for " +
+                $"{ExporterMatch.ContractOf(taken)?.ToDisplayString() ?? "another contract"}, which no generator sees when it reads a contract. " +
+                $"Qualify the type{(former is null ? "" : $", as in {former},")} so that it does not name the exporter.", [contract]);
+        }
 
         var what = difference is { } first
             ? $"Exporter {exporter.Name} is not the one Oahu's generator writes for {contract.ToDisplayString()} as built. " +
@@ -422,13 +451,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // that says what it read, there is nothing to compare: the generator did not run, or gave the contract no exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, System.Lazy<bool> current, CancellationToken cancellationToken)
     {
         var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
         var original = signature == built ? model : signature.Length > 0 ? ContractSignature.Parse(signature).Model : null;
-        var current = new System.Lazy<bool>(() => exporterSignature.IsCurrentExporter(contract, exporter, signature, inputs, cancellationToken));
         var comparison = new WireComparison(contract, original ?? model, model, cancellationToken);
         var explained = false;
         foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,

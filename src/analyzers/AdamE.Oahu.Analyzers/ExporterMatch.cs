@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
@@ -21,10 +22,54 @@ internal static class ExporterMatch
     /// name is another, which can be file-local, in a file of its own, beside the exporter.
     /// </remarks>
     internal static INamedTypeSymbol? Find(INamedTypeSymbol contract, string nativeName) =>
-        contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(nativeName), 0).FirstOrDefault(type =>
-            !type.IsFileLocal &&
-            type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-            type.GetAttributes().Any(GeneratedByOahu));
+        contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(nativeName), 0).FirstOrDefault(IsExporter);
+
+    /// <summary>Whether the type is an exporter Oahu's generator wrote.</summary>
+    internal static bool IsExporter(INamedTypeSymbol type) =>
+        !type.IsFileLocal &&
+        type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
+        type.GetAttributes().Any(GeneratedByOahu);
+
+    /// <summary>
+    /// A problem of the contract as built whose stream, parameter or field has the type of an exporter Oahu's generator
+    /// wrote, with that exporter, or null when there is none. The generator does not see its own output, so a type name
+    /// that an exporter takes in the build named another type when it read the contract.
+    /// </summary>
+    internal static (ISymbol Use, INamedTypeSymbol Exporter)? TakenByExporter(IEnumerable<ModelProblem> problems)
+    {
+        foreach (var problem in problems)
+        {
+            var type = problem.Symbol switch
+            {
+                IParameterSymbol parameter => parameter.Type,
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null,
+            };
+            if (Exporter(type) is { } exporter)
+                return (problem.Symbol, exporter);
+        }
+
+        return null;
+
+        static INamedTypeSymbol? Exporter(ITypeSymbol? type)
+        {
+            if (type is not INamedTypeSymbol named)
+                return null;
+            if (IsExporter(named))
+                return named;
+            foreach (var argument in named.TypeArguments)
+            {
+                if (Exporter(argument) is { } exporter)
+                    return exporter;
+            }
+            return null;
+        }
+    }
+
+    /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
+    internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>
+        exporter.GetTypeMembers("RegistrationAttribute").FirstOrDefault()?.BaseType?.TypeArguments.FirstOrDefault();
 
     /// <summary>What the exporter recorded of the generator's view of the compilation.</summary>
     internal static Provenance Recorded(INamedTypeSymbol exporter) => new(
