@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -319,5 +320,44 @@ class OahuApplyOrderTest {
         assertTrue(port.faults.single().startsWith("Stream 5 failed during delivery"))
         assertFalse(after)
         assertTrue(connection.isClosed)
+    }
+
+    @Test(timeout = 60_000)
+    fun aBatchCallbackThatReopensItsStreamOnEveryReplayFaultsAtTheDeliveryLimit() {
+        // A timeout runs the test on another thread, so the connection is made here.
+        val host = TestPort()
+        val screen = OahuConnection(host)
+        host.replay = { stream ->
+            host.send(stream) { it.writeBatch(listOf(ListOp.Clear), { row: String -> row }, OahuWriter::writeString) }
+        }
+        var callbacks = 0
+        fun open() {
+            screen.subscribeKeyedList(3, { it }, OahuReader::readString) { _, _ ->
+                callbacks++
+                screen.unsubscribe(3)
+                open()
+            }
+        }
+        // A host ends the process inside the report. This test port returns, so the outermost open fails.
+        assertThrows(IllegalStateException::class.java) { open() }
+        assertEquals(1_000_000, callbacks)
+        assertEquals(
+            listOf("Stream 3 exceeded the limit of 1,000,000 messages applied in one delivery."),
+            host.faults,
+        )
+        assertTrue(screen.isClosed)
+    }
+
+    @Test
+    fun aLargeNestedBurstBelowTheLimitAppliesInArrivalOrder() {
+        val seen = mutableListOf<Int>()
+        connection.subscribe(5, OahuReader::readInt) { seen += it }
+        connection.subscribe(6, OahuReader::readInt) { seen += it }
+        connection.subscribe(0, OahuReader::readInt) {
+            for (value in 0 until 200_000) port.send(5 + value % 2) { it.writeInt(value) }
+        }
+        sendPlain(0)
+        assertEquals((0 until 200_000).toList(), seen)
+        assertTrue(port.faults.isEmpty())
     }
 }

@@ -182,9 +182,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         // A message that arrives while another is being applied waits for it, in arrival order.
         if (applying) return
         applying = true
+        var taken = 0
         try {
             while (!isClosed) {
                 val next = queue.removeFirstOrNull() ?: break
+                // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
+                if (++taken > MAX_APPLIES_PER_DRAIN) {
+                    fault(host, "Stream ${next.stream} exceeded the limit of 1,000,000 messages applied in one delivery.")
+                    break
+                }
                 try {
                     next.apply()
                 } catch (failure: Throwable) {
@@ -278,5 +284,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         if (!isClosed) port.get()?.let { fault(it, message) }
         // If the test port returns, still keep this thread out of the connection's state.
         throw IllegalStateException(message)
+    }
+
+    private companion object {
+        // The managed loop's limit on observer deliveries in one turn.
+        const val MAX_APPLIES_PER_DRAIN = 1_000_000
     }
 }
