@@ -252,3 +252,23 @@ public class SmokeUnmountableScreenProvider : OahuScreenProvider {
         }
     }
 }
+
+// oahu 1 contract SmokeStaticInitFails
+// stream 0 state Count: int
+// A provider whose static initialization throws, the first time the host creates one. The JVM then reports only that
+// the class could not be initialized, so the host must keep the first cause.
+public class SmokeStaticInitFailsScreenProvider : OahuScreenProvider {
+    private companion object {
+        init {
+            failStaticInitialization()
+        }
+    }
+
+    override val contractHash: Long get() = error("The host read the hash of a provider whose class failed to initialize.")
+
+    override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle =
+        error("The host asked a provider whose class failed to initialize for a screen.")
+}
+
+private fun failStaticInitialization(): Unit =
+    throw IllegalStateException("The smoke provider's static initialization failed on purpose.")
