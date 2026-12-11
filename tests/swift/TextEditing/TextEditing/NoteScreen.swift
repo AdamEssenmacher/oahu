@@ -3,7 +3,9 @@ import SwiftUI
 import UIKit
 
 /// The screen under test. The field is SwiftUI's own `TextField` on a plain binding to the model's editable: the
-/// harness measures what that does, so that any wrapper the SwiftUI library adds answers something it shows.
+/// harness measures what that does, so that any wrapper the SwiftUI library adds answers something it shows. A
+/// `Toggle` on a plain binding to an editable whose every edit is refused checks the same for a control that is not
+/// text.
 ///
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's field holds into the
 /// `state` label, `field=<text> caret=<offset or -> marked=<bool> title=<model's title>`, and every edit the screen
@@ -19,11 +21,14 @@ struct NoteScreen: View {
     var body: some View {
         // The revision is read so that a settled value that differs from the proposal draws the screen again.
         let _ = model.titleRevision
+        let _ = model.notifyRevision
         Form {
             TextField("Title", text: $model.title, axis: vertical ? .vertical : .horizontal)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .accessibilityIdentifier("title")
+            Toggle("Notify", isOn: $model.notify).accessibilityIdentifier("notify")
+            Text(verbatim: "notify=\(model.notify)").accessibilityIdentifier("notifyValue")
             HStack {
                 Button("Read") { read() }.accessibilityIdentifier("read")
                 Button("Caret 2") { moveCaret(to: 2) }.accessibilityIdentifier("caret2")

@@ -8,6 +8,7 @@ import OahuRuntime
 //     {
 //         IOahuEditable<string> Title { get; }   // stream 0, edited by member 0
 //         IOahuState<int> Counter { get; }       // stream 1
+//         IOahuEditable<bool> Notify { get; }    // stream 2, edited by member 1
 //     }
 //
 // It uses only the runtime's public API, as generated code does. The editable follows the approved design: the getter
@@ -20,7 +21,17 @@ final class Note {
     private var settledTitle: String
     private(set) var titleRevision = 0
     private(set) var counter: Int32
+    private var settledNotify: Bool
+    private(set) var notifyRevision = 0
     let connection: OahuConnection
+
+    var notify: Bool {
+        get { settledNotify }
+        set {
+            connection.run(1) { writer in writer.writeBool(newValue) }
+            if settledNotify != newValue { notifyRevision += 1 }
+        }
+    }
 
     var title: String {
         get { settledTitle }
@@ -34,9 +45,12 @@ final class Note {
         self.connection = connection
         let title = connection.openState(0) { reader throws(OahuFormatError) in try reader.readString() }
         let counter = connection.openState(1) { reader throws(OahuFormatError) in try reader.readInt() }
+        let notify = connection.openState(2) { reader throws(OahuFormatError) in try reader.readBool() }
         settledTitle = title.initial
         self.counter = counter.initial
+        settledNotify = notify.initial
         title.onChange { [weak self] in self?.settledTitle = $0 }
+        notify.onChange { [weak self] in self?.settledNotify = $0 }
         counter.onChange { [weak self] in self?.counter = $0 }
     }
 
@@ -87,6 +101,9 @@ final class Exporter {
     init(answer: Answer, title: String) {
         setTitle(title)
         setCounter(0)
+        port.setState(2) { writer in writer.writeBool(false) }
+        // Notifications cannot be turned on: every edit is refused, so the value stays false.
+        port.on(1, read: { reader throws(OahuFormatError) in try reader.readBool() }) { _, _ in }
         port.on(0, read: { reader throws(OahuFormatError) in try reader.readString() }) { [weak self] port, proposed in
             guard let self else { return }
             proposals.append(proposed)

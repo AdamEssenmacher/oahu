@@ -119,6 +119,17 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertEqual(state(), "field=a日本 caret=3 marked=false title=a日本")
     }
 
+    // MARK: Controls that are not text
+
+    /// A refused edit of a `Toggle` on a plain binding: the switch shows the settled value, off, not the tap.
+    func testARefusedToggleShowsTheSettledValue() {
+        launch()
+        let toggle = app.switches["notify"]
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["notifyValue"].label, "notify=false")
+        XCTAssertEqual(toggle.value as? String, "0", "the switch must show the refusal, not the tap")
+    }
+
     // MARK: Decision 26
 
     /// An edit made while another message is being applied settles before the setter returns, but its result waits
