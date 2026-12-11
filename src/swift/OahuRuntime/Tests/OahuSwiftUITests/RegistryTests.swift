@@ -22,11 +22,14 @@ struct RegistryTests {
     }
 
     @Test func anUnknownIdResolvesToNothingAndUnregistersQuietly() {
-        let unknown = OahuMounts.register(OahuScreen(onClose: {}) { EmptyView() }) + 1_000
+        let id = OahuMounts.register(OahuScreen(onClose: {}) { EmptyView() })
+        let unknown = id + 1_000
         #expect(OahuMounts.resolve(unknown) == nil)
         OahuMounts.unregister(unknown)
         OahuMounts.unregister(-1)
         #expect(OahuMounts.resolve(unknown) == nil)
+        #expect(OahuMounts.resolve(id) != nil)
+        OahuMounts.unregister(id)
     }
 
     @Test func closeRemovesAStillRegisteredMountAndRunsTheCloseActionOnce() {
@@ -66,11 +69,54 @@ struct RegistryTests {
 
     @Test func droppingAHandleClosesNothing() async {
         var closes = 0
+        let id: Int64
         do {
             let screen = OahuScreen(onClose: { closes += 1 }) { EmptyView() }
-            _ = OahuMounts.register(screen)
+            id = OahuMounts.register(screen)
         }
         #expect(closes == 0)
+        OahuMounts.unregister(id)
+        #expect(closes == 0)
+    }
+
+    // The registry is the last owner of a screen's content, whose deinitializer unregisters another mount.
+    @Test func unregisteringCanReleaseContentThatUnregistersAnotherMount() {
+        let other = OahuMounts.register(OahuScreen(onClose: {}) { EmptyView() })
+        let id = OahuMounts.register(OahuScreen(onClose: {}) {
+            TripwireView(tripwire: Tripwire { OahuMounts.unregister(other) })
+        })
+        var tripped = false
+        Tripwire.onRelease = { tripped = true }
+        OahuMounts.unregister(id)
+        #expect(tripped)
+        #expect(OahuMounts.resolve(other) == nil)
+    }
+
+    // Close lets the content and close action go only once the screen is final, so their deinitializers can close
+    // it again, register a mount or unregister another.
+    @Test func closeCanReleaseContentThatCallsBackIntoTheRegistryAndTheScreen() {
+        let other = OahuMounts.register(OahuScreen(onClose: {}) { EmptyView() })
+        var screen: OahuScreen?
+        var registered: Int64?
+        var closes = 0
+        screen = OahuScreen(onClose: { closes += 1 }) {
+            TripwireView(tripwire: Tripwire {
+                screen?.close()
+                OahuMounts.unregister(other)
+                registered = OahuMounts.register(OahuScreen(onClose: {}) { EmptyView() })
+            })
+        }
+        let id = OahuMounts.register(screen!)
+        var tripped = false
+        Tripwire.onRelease = { tripped = true }
+        screen?.close()
+        #expect(tripped)
+        #expect(closes == 1)
+        #expect(OahuMounts.resolve(id) == nil)
+        #expect(OahuMounts.resolve(other) == nil)
+        #expect(registered.map { OahuMounts.resolve($0) != nil } == true)
+        registered.map(OahuMounts.unregister)
+        screen = nil
     }
 
     @available(macOS 14, iOS 17, *)
@@ -114,4 +160,28 @@ struct RegistryTests {
         #expect(await released { model == nil && connection == nil })
         withExtendedLifetime(screen) {}
     }
+}
+
+/// Runs `action` when it is released, on the main thread, where the tests release it.
+private final class Tripwire {
+    @MainActor static var onRelease: () -> Void = {}
+    private let action: @MainActor () -> Void
+
+    init(_ action: @escaping @MainActor () -> Void) {
+        self.action = action
+    }
+
+    deinit {
+        let action = action
+        MainActor.assumeIsolated {
+            action()
+            Tripwire.onRelease()
+        }
+    }
+}
+
+private struct TripwireView: View {
+    let tripwire: Tripwire
+
+    var body: some View { EmptyView() }
 }

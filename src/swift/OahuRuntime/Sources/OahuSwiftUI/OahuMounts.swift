@@ -52,7 +52,10 @@ public final class OahuMounts: NSObject {
     }
 
     @MainActor static func remove(_ id: Int64) {
-        entries[id] = nil
+        // The entry may be the last owner of the screen's content. It is let go once the dictionary's mutation has
+        // ended, so a deinitializer it runs can register or unregister another mount.
+        let removed = entries.removeValue(forKey: id)
+        withExtendedLifetime(removed) {}
     }
 
     /// The content registered under `id`, or nil when the ID is not registered, never or no longer.

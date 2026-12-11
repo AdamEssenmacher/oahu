@@ -32,7 +32,10 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
 
     private func closeOnMain() {
         guard let finish else { return }
+        // The screen's state is final before any of the app's values goes: a deinitializer they run may call back into
+        // this screen or the registry. The content and the close action are let go only after the close action ran.
         self.finish = nil
+        let dropped = content
         content = nil
         if let id = mountID {
             mountID = nil
@@ -40,7 +43,7 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
             // gone and this does nothing.
             OahuMounts.remove(id)
         }
-        finish()
+        withExtendedLifetime(dropped) { finish() }
     }
 
     /// Gives the content to the mount registry under `id`. A screen is presented once.
