@@ -26,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +66,20 @@ class OahuPresentationTest {
         ui.onNodeWithText("Detail 1").assertDoesNotExist()
         ui.runOnIdle { active = id }
         ui.onNodeWithText("Detail 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun mountIdsDoNotStartFromTheSameSmallNumberInEachProcess() {
+        val handle = OahuComposeScreen(ui.activity, {}) {}
+        ui.runOnIdle {
+            val id = OahuMounts.register(handle)
+            try {
+                // The start is drawn from 2^62 values. A counter from zero stays far below this bound.
+                assertTrue("Mount ID $id is in the sequential range.", id > 1_000_000_000L)
+            } finally {
+                handle.close()
+            }
+        }
     }
 
     @Test
