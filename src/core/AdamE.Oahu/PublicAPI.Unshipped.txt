@@ -277,9 +277,12 @@ static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, 
 static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, System.Func<T1, T2, T3, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, T4, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, AdamE.Oahu.IOahuState<T4>! fourth, System.Func<T1, T2, T3, T4, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Func<System.Action!, System.IDisposable!>! listen) -> AdamE.Oahu.IOahuState<T>!
 static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
 static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
 static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
+AdamE.Oahu.Hosting.OahuContractLookupAttribute
+AdamE.Oahu.Hosting.OahuContractLookupAttribute.OahuContractLookupAttribute() -> void
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.OahuExporterRegistrationAttribute() -> void
 abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateExporter(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!

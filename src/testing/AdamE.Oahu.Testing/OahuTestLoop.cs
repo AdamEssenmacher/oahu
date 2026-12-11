@@ -405,7 +405,7 @@ public sealed class OahuTestLoop : IDisposable
     /// The test loop is over; or its <see cref="Loop"/> was disposed directly, so it is no longer the thread's loop,
     /// whether the thread has another test loop, a loop created directly, or none.
     /// </exception>
-    public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
+    public OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
     {
         if (viewModel is null)
             throw NullArgument(nameof(viewModel));

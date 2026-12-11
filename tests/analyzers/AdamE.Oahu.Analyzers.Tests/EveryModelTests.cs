@@ -118,6 +118,10 @@ public sealed class EveryModelTests
         var (read, problem) = ContractSignature.Parse(model.Signature);
         Assert.Null(problem);
         Assert.Empty(ContractChecks.CheckGraph(ContractChecks.GraphOf(read!), TestContext.Current.CancellationToken));
+
+        // Nor does it break a rule of its shape, read either way.
+        Assert.Empty(ContractChecks.CheckShape(model));
+        Assert.Empty(ContractChecks.CheckShape(read!));
     }
 
     // Every contract of the sources, read as the generator reads it.
