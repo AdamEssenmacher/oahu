@@ -36,24 +36,34 @@
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
          target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
-         and not for a file that was only touched. -->
+         and not for a file that was only touched.
+         The stamp holds the list as the build that wrote it captured it. A stamp for other inputs is deleted, which
+         reruns Gradle, so an overlapping older build cannot mark a newer list as built. -->
     <Target Name="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
         <GetFileHash Files="@(KotlinProbeInput)">
             <Output TaskParameter="Items" ItemName="_KotlinProbeInputHash" />
         </GetFileHash>
-        <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeInputHash->'%(Identity)|%(FileHash)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <_KotlinProbeCaptured Include="@(_KotlinProbeInputHash->'%(Identity)|%(FileHash)')" />
+        </ItemGroup>
+        <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ReadLinesFromFile File="$(KotlinProbeStamp)" Condition="Exists('$(KotlinProbeStamp)')">
+            <Output TaskParameter="Lines" ItemName="_KotlinProbeBuilt" />
+        </ReadLinesFromFile>
+        <Delete Files="$(KotlinProbeStamp)" Condition="'@(_KotlinProbeBuilt)' != '@(_KotlinProbeCaptured)'" />
     </Target>
 
     <!-- The build consumes copies in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
-         them look current. The stamp is deleted first and written last: a failed or interrupted run leaves no stamp,
-         and the next build reruns Gradle. The copies are touched because a copy can keep Gradle's older time. -->
+         them look current. The stamp is deleted first and written last, with the inputs this build captured: a failed
+         or interrupted run leaves no stamp, and the next build reruns Gradle. The copies are touched because a copy
+         can keep Gradle's older time. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
         <Delete Files="$(KotlinProbeStamp)" />
         <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
         <Copy SourceFiles="@(KotlinProbeGradleJar)" DestinationFolder="$(KotlinProbeJarDir)" />
         <Touch Files="@(KotlinProbeJar)" />
-        <Touch Files="$(KotlinProbeStamp)" AlwaysCreate="true" />
+        <WriteLinesToFile File="$(KotlinProbeStamp)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" />
     </Target>
 
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
