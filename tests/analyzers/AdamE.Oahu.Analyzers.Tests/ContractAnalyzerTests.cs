@@ -530,6 +530,34 @@ public sealed class ContractAnalyzerTests
         Assert.Empty(await InDocument(analyzed, shared));
     }
 
+    // The assembly a problem at a use names is quoted as OAHU035 quotes one, so that a name with the message's marks
+    // reads as one name.
+    [Fact]
+    public async Task The_assembly_a_problem_at_a_use_names_is_quoted_where_it_has_the_message_s_marks()
+    {
+        var library = Compile("Library, Widget.Scale", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        var contracts = CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Widget> Widget { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [contracts]).AddReferences(library.ToMetadataReference()).WithAnalyzers([new ContractAnalyzer()]);
+
+        var diagnostics = await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["OAHU019 Contracts.cs Widget"], Described(diagnostics));
+        Assert.Equal(
+            "Widget.Ratio, in \"Library, Widget.Scale\": float is not a type a contract value may have. A value is a bool, an " +
+            "int, a long, a double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an " +
+            "OahuList<T> of values, or a nullable value of one of them.",
+            diagnostics[0].GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // Two problems of a referenced record at one use are two diagnostics, each saying which field breaks the rule.
     [Theory]
     [InlineData(Referenced.AsProject)]

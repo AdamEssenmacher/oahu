@@ -11,8 +11,11 @@ public enum OahuMountState
     Open,
 
     /// <summary>
-    /// A close was requested inside a native call and waits for a later dispatcher pass. Until that pass runs it, the
-    /// screen works as before. If the loop has ended and no pass is left to run it, call <see cref="OahuMount.Dispose"/>
+    /// A close was requested inside a native call and waits for a later dispatcher pass. The host's unregister callback
+    /// ran at the request, so the ID no longer resolves if it removed the registry entry; one it left in place before
+    /// throwing still resolves, as the callback is not called again. Until that pass runs the close, the screen
+    /// otherwise works as before.
+    /// If the loop has ended and no pass is left to run it, call <see cref="OahuMount.Dispose"/>
     /// again on the UI thread after native calls return.
     /// </summary>
     Closing,

@@ -101,8 +101,8 @@ public sealed class ExporterGeneratorTests
     [InlineData("namespace A { internal static class Outer { [OahuContract] public interface IScreen { void Go(); } } }", "namespace A\n{\n", "    internal sealed class ScreenExporter :", "global::A.Outer.IScreen")]
     [InlineData("namespace A { public static class Outer { [OahuContract] internal interface IScreen { void Go(); } } }", "namespace A\n{\n", "    internal sealed class ScreenExporter :", "global::A.Outer.IScreen")]
     [InlineData("namespace @namespace.Deep.@class { [OahuContract] public interface IScreen { void Go(); } }", "namespace @namespace.Deep.@class\n{\n", "    public sealed class ScreenExporter :", "global::@namespace.Deep.@class.IScreen")]
-    [InlineData("[OahuContract] public interface IScreen { void Go(); }", "[assembly: global::ScreenExporter.RegistrationAttribute]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::IScreen")]
-    [InlineData("public static class Outer { [OahuContract] public interface IScreen { void Go(); } }", "[assembly: global::ScreenExporter.RegistrationAttribute]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::Outer.IScreen")]
+    [InlineData("[OahuContract] public interface IScreen { void Go(); }", "[assembly: global::ScreenExporter.RegistrationAttribute(Signature = global::ScreenExporter.OahuSignature)]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::IScreen")]
+    [InlineData("public static class Outer { [OahuContract] public interface IScreen { void Go(); } }", "[assembly: global::ScreenExporter.RegistrationAttribute(Signature = global::ScreenExporter.OahuSignature)]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::Outer.IScreen")]
     public void The_exporter_is_at_the_top_of_its_contracts_namespace_and_as_visible_as_its_contract(
         string source, string opening, string declaration, string contract)
     {
@@ -1339,8 +1339,9 @@ public sealed class ExporterGeneratorTests
             Assert.Equal(21337, snapshot.Length);
             Assert.True(expected.SetEquals(GeneratorInputs.Parse(snapshot)));
         }
+        // A contract with no value records them too: its interface and the types its methods return can rebind.
         var parameterless = run.Output.GetTypeByMetadataName("B.TwoExporter")!;
-        Assert.Empty(GeneratorInputs.Read(parameterless));
+        Assert.True(expected.SetEquals(GeneratorInputs.Parse(GeneratorInputs.Read(parameterless))));
         Assert.Equal("oahu 1 contract Two\nmember 0 method Stop()", ExporterSignature.Recorded(parameterless, ExporterSignature.Signature));
     }
 
@@ -1552,6 +1553,7 @@ internal sealed record Generated(
             compilation, out var output, out var diagnostics, TestContext.Current.CancellationToken);
         var result = driver.GetRunResult().Results.Single();
         Assert.Null(result.Exception);
+        ExporterPurity.Check(output, result.GeneratedSources.Select(file => file.SyntaxTree));
         return new Generated(
             compilation,
             (CSharpCompilation)output,
