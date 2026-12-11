@@ -102,46 +102,37 @@ internal sealed partial class ContractModelBuilder
             type => parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
                 .Where(held => !built.Contains(held)));
 
-        // The unions each union that cannot be built rests on: each union with a nested type whose base the compiler
-        // cannot bind, which it reaches through what cannot be built, as fixing that base may give it a case that
-        // ends the way. Found back from each such union, which are few, over who holds what cannot be built. Only what
-        // cannot be built is held here, so the walk stops at whatever can be built, and what it finds that can be
-        // built, or is a record, is never asked for.
-        var restsOn = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
-        var unboundUnions = parts.Keys.Where(type => type.IsAbstract && Unbound(type).Any())
+        // A union with a nested type whose base the compiler cannot bind may have its case once that base is fixed. A
+        // union that cannot be built rests on such unions when it can be built with each of them taken as built: fixing
+        // their bases may end it. One that cannot be built even so is stuck however those bases are fixed, and is
+        // reported beside the compiler's error.
+        var unboundUnions = parts.Keys.Where(type => type.IsAbstract && Unbound(type).Length > 0)
             .OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).ToArray();
+        var rescued = unboundUnions.Length > 0
+            ? Closure(parts, cycles.Concat(unboundUnions), HeldFields)
+            : new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        // The nested types each union that rests on them names: those of every such union it reaches through what can
+        // be built only with them taken as built. Types that hold each other reach the same ones, so each set of them is
+        // found once, after every set it holds, and shared by its types, and by a set that holds only it and has none of
+        // its own: a ring of unions, each with such a type, finds them once, not once for each union.
+        var restsOn = new Dictionary<INamedTypeSymbol, ImmutableArray<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         if (unboundUnions.Length > 0)
         {
-            var holders = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
-            foreach (var holder in parts.Keys)
+            bool Fixable(INamedTypeSymbol type) => rescued.Contains(type) && !built.Contains(type);
+            IEnumerable<INamedTypeSymbol> FixableHeld(INamedTypeSymbol type) =>
+                parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>().Where(Fixable);
+            OnCycles(parts.Keys.Where(Fixable), FixableHeld, members =>
             {
-                foreach (var held in parts[holder].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
-                    .Where(held => !built.Contains(held)))
-                {
-                    if (!holders.TryGetValue(held, out var those))
-                        holders.Add(held, those = []);
-                    those.Add(holder);
-                }
-            }
-
-            foreach (var unboundUnion in unboundUnions)
-            {
-                var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default) { unboundUnion };
-                var next = new Stack<INamedTypeSymbol>([unboundUnion]);
-                while (next.Count > 0)
-                {
-                    var type = next.Pop();
-                    if (!restsOn.TryGetValue(type, out var unions))
-                        restsOn.Add(type, unions = []);
-                    unions.Add(unboundUnion);
-
-                    foreach (var holder in holders.TryGetValue(type, out var those) ? those : [])
-                    {
-                        if (seen.Add(holder))
-                            next.Push(holder);
-                    }
-                }
-            }
+                var own = members.Where(member => member.IsAbstract).SelectMany(member => Unbound(member)).ToArray();
+                var held = members.SelectMany(FixableHeld).Where(restsOn.ContainsKey).Select(type => restsOn[type]).Distinct().ToArray();
+                ImmutableArray<INamedTypeSymbol> reach = own.Length == 0 && held.Length == 1
+                    ? held[0]
+                    : [.. own.Concat(held.SelectMany(nested => nested)).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                        .OrderBy(nested => nested.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal)];
+                foreach (var member in members)
+                    restsOn.Add(member, reach);
+            });
         }
 
         foreach (var type in parts.Keys)
@@ -173,7 +164,7 @@ internal sealed partial class ContractModelBuilder
                     $"Union {type.Name} has no case that can be built: each holds a value that cannot be built, through " +
                     $"{string.Join(", ", blocked)}. No value of it could ever be sent. Add a case that ends it, or make a " +
                     "field on the way nullable or a list.",
-                    restsOn.TryGetValue(type, out var unions) ? unions : []);
+                    restsOn.TryGetValue(type, out var unbound) ? unbound : []);
             }
         }
 
@@ -304,9 +295,11 @@ internal sealed partial class ContractModelBuilder
 
     // The types on a cycle of the graph whose edges next gives, each with the number of its cycle: the types that each
     // reach the others, Tarjan's strongly connected components of more than one type, or of one that holds itself.
-    // Found in one walk, which keeps its own stack, so that a long chain of types does not overflow the thread's.
+    // Found in one walk, which keeps its own stack, so that a long chain of types does not overflow the thread's. Every
+    // component, of one type or more, is given to completed as it is found, after each component it reaches.
     private Dictionary<INamedTypeSymbol, int> OnCycles(
-        IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, IEnumerable<INamedTypeSymbol>> next)
+        IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, IEnumerable<INamedTypeSymbol>> next,
+        Action<List<INamedTypeSymbol>>? completed = null)
     {
         var index = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
         var low = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
@@ -349,6 +342,8 @@ internal sealed partial class ContractModelBuilder
                     members.Add(member);
                 }
                 while (!SymbolEqualityComparer.Default.Equals(member, type));
+
+                completed?.Invoke(members);
 
                 if (members.Count > 1 || next(type).Contains(type, SymbolEqualityComparer.Default))
                 {

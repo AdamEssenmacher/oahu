@@ -845,10 +845,21 @@ public sealed partial class OneProblemPerCauseTests
         "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record Circle(int R) : Shap; public sealed record Square(int S) : Ap.Shape; }", "CS0246", "OAHU030",
         "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: their bases are compiler errors here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, and Shape.C, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 1 more nested type are not read as cases: their bases are compiler errors here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record A(int N) : Shap; public sealed record B(int N) : Shap; public sealed record C(int N) : Shap; public sealed record D(int N) : Shap; public sealed record E(int N) : Shap; }", "CS0246", "OAHU030",
+        "Shape.A, which derives from Shap, Shape.B, which derives from Shap, Shape.C, which derives from Shap, and 2 more nested types are not read as cases: their bases are compiler errors here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record Circle(int R); public sealed partial record Circle : Shape<int>; }", "CS0308", "OAHU030",
+        "Shape.Circle, which derives from Shape<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
         "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
         "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record Loop(Holder Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +
+        "public sealed record Holder(Shape Inner) { public sealed record Junk(int N) : Shap; }",
+        "CS0246", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(Shape In) : Shap(0); }",
         "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
     public async Task A_union_with_no_case_that_ends_it_beside_a_nested_type_whose_base_cannot_be_found_is_the_compiler_s_error_and_the_generator_names_it(
@@ -896,8 +907,33 @@ public sealed partial class OneProblemPerCauseTests
         }
     }
 
+    // A union that rests on more than one such union, or on its own nested type and another union's, names each: the
+    // names found for what it holds are joined, not taken from one of them.
+    [Theory]
+    [InlineData("public abstract record A { public sealed record Loop(A Inner) : A; public sealed record Both(B Held, C Other) : A; }\n" +
+        "public abstract record B { public sealed record Again(B Inner) : B; public sealed record End(int N) : Shap; }\n" +
+        "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", 3,
+        "B.End, which derives from Shap, and C.End, which derives from Shap, are not read as cases: their bases are compiler errors here.")]
+    [InlineData("public abstract record A { public sealed record Loop(A Inner) : A; public sealed record HoldsC(C Held) : A; public sealed record Mine(int N) : Shap; }\n" +
+        "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", 2,
+        "A.Mine, which derives from Shap, and C.End, which derives from Shap, are not read as cases: their bases are compiler errors here.")]
+    public async Task A_union_that_rests_on_several_unions_names_the_nested_types_of_each(string types, int problems, string named)
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(A value); }\n" + types);
+
+        Assert.Equal(["CS0246"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains($" The contract has {problems} problems.", text, StringComparison.Ordinal);
+        Assert.Matches("OAHU034 on record App\\.A at [^:]*: Union A has no case that can be built: [^:]*?\\. No value of it could ever be sent\\. " +
+            "Add a case that ends it, or make a field on the way nullable or a list\\. " + System.Text.RegularExpressions.Regex.Escape(named), text);
+    }
+
     // A union that cannot be built rests only on the unions it reaches through what cannot be built, and only on their
-    // nested types: another union that cannot be built, which reaches none of them, a union that holds one that can be
+    // nested types: another union that cannot be built, which reaches none of them, one that cannot be built however
+    // they are, as each of its cases needs it again, a union that holds one that can be
     // built, whatever that one's nested types, or a type nested in a record they hold, which is no case, leaves its own
     // verdict standing, and the analyzer reports it beside the compiler's error.
     [Theory]
@@ -910,6 +946,9 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
         "public abstract record A { public sealed record Both(A Inner, X Held) : A; }\n" +
         "public abstract record X { public sealed record End(int N) : X; public sealed record Typo(int N) : Shap; }", "OAHU034 A")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record Loop(A Inner, B Held) : A; }\n" +
+        "public abstract record B { public sealed record Again(B Inner) : B; public sealed record End(int N) : Missing; }", "OAHU034 A")]
     public async Task A_union_that_cannot_be_built_apart_from_a_nested_type_whose_base_cannot_be_found_is_still_reported(string source, string diagnostic)
     {
         var compilation = Compile(Head + "namespace App;\n" + source);
