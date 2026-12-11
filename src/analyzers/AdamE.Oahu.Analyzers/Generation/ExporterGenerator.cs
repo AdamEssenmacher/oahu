@@ -193,10 +193,10 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     internal static string FormatAliases(IEnumerable<string> names) =>
         string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
 
+    // Every exporter records them, as the analyzer reads them to tell whether the generator's inputs as they are now write
+    // it again: a contract with no value still names its interface and the types its methods return.
     internal static ContractModel WithInputs(ContractModel model, string aliases, string inputs) =>
-        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken)
-            ? model with { GlobalAliases = aliases, InputFiles = inputs }
-            : model;
+        model with { GlobalAliases = aliases, InputFiles = inputs };
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
     // only their text goes on. A failure in the reading is that contract's error, and the others are read.
