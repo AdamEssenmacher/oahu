@@ -4,6 +4,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers;
 
@@ -31,45 +32,63 @@ internal static class ExporterMatch
         type.GetAttributes().Any(GeneratedByOahu);
 
     /// <summary>
-    /// A problem of the contract as built whose stream, parameter or field has the type of an exporter Oahu's generator
-    /// wrote, with that exporter, or null when there is none. The generator does not see its own output, so a type name
-    /// that an exporter takes in the build named another type when it read the contract.
+    /// Where a type of the build has one of Oahu's exporters, the type the generator's inputs bound at the same place,
+    /// when that is another type: the exporter took the name. Null when no exporter is in the type, or the inputs bound
+    /// nothing, or the same type, there.
     /// </summary>
-    internal static (ISymbol Use, INamedTypeSymbol Exporter)? TakenByExporter(IEnumerable<ModelProblem> problems)
+    internal static (INamedTypeSymbol Exporter, INamedTypeSymbol Former)? Shadowed(ITypeSymbol built, ITypeSymbol former)
     {
-        foreach (var problem in problems)
-        {
-            var type = problem.Symbol switch
-            {
-                IParameterSymbol parameter => parameter.Type,
-                IPropertySymbol property => property.Type,
-                IFieldSymbol field => field.Type,
-                _ => null,
-            };
-            if (Exporter(type) is { } exporter)
-                return (problem.Symbol, exporter);
-        }
-
-        return null;
-
-        static INamedTypeSymbol? Exporter(ITypeSymbol? type)
-        {
-            if (type is not INamedTypeSymbol named)
-                return null;
-            if (IsExporter(named))
-                return named;
-            foreach (var argument in named.TypeArguments)
-            {
-                if (Exporter(argument) is { } exporter)
-                    return exporter;
-            }
+        if (built is not INamedTypeSymbol named || former is not INamedTypeSymbol before)
             return null;
+        if (IsExporter(named))
+        {
+            return before.TypeKind != TypeKind.Error &&
+                before.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) != named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                ? (named, before) : null;
         }
+        if (named.TypeArguments.Length != before.TypeArguments.Length)
+            return null;
+        for (var i = 0; i < named.TypeArguments.Length; i++)
+        {
+            if (Shadowed(named.TypeArguments[i], before.TypeArguments[i]) is { } shadowed)
+                return shadowed;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The spelling of a type that binds to it alone where the node is: its full name from the global namespace, or from
+    /// the extern alias of a reference that has it only under aliases, with the alias's declaration when the node's
+    /// file does not declare it there.
+    /// </summary>
+    internal static string Unambiguous(INamedTypeSymbol type, Compilation compilation, SyntaxNode at)
+    {
+        var aliases = type.ContainingAssembly is { } assembly && compilation.GetMetadataReference(assembly) is { } reference
+            ? reference.Properties.Aliases : [];
+        if (aliases.IsDefaultOrEmpty || aliases.Contains(MetadataReferenceProperties.GlobalAlias))
+            return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        var declared = at.AncestorsAndSelf()
+            .SelectMany(node => node switch
+            {
+                CompilationUnitSyntax unit => unit.Externs,
+                BaseNamespaceDeclarationSyntax space => space.Externs,
+                _ => [],
+            })
+            .Select(directive => directive.Identifier.ValueText)
+            .ToList();
+        var alias = aliases.FirstOrDefault(declared.Contains) ?? aliases[0];
+        var spelling = alias + "::" + type.ToDisplayString(
+            SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
+        return declared.Contains(alias) ? spelling : $"{spelling}, with extern alias {alias}; at the top of the file";
     }
 
     /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
     internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>
-        exporter.GetTypeMembers("RegistrationAttribute").FirstOrDefault()?.BaseType?.TypeArguments.FirstOrDefault();
+        exporter.GetTypeMembers("RegistrationAttribute").FirstOrDefault()?.BaseType is
+        { IsGenericType: true, TypeArguments.Length: 1 } registration &&
+        registration.ConstructedFrom.ToDisplayString() == "AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>"
+            ? registration.TypeArguments[0] : null;
 
     /// <summary>What the exporter recorded of the generator's view of the compilation.</summary>
     internal static Provenance Recorded(INamedTypeSymbol exporter) => new(
@@ -97,14 +116,38 @@ internal static class ExporterMatch
         if (written == built)
             return null;
 
+        return FirstDifference(written, built);
+    }
+
+    /// <summary>
+    /// The first lines of two different texts that differ apart from indentation, trimmed. When only whitespace
+    /// differs, the first lines that differ as they are, with a carriage return or tab escaped, so that the quotes show
+    /// the spaces.
+    /// </summary>
+    internal static (string Exporter, string Built) FirstDifference(string written, string built)
+    {
         var writtenLines = written.Split('\n');
         var builtLines = built.Split('\n');
-        var line = 0;
-        while (line < writtenLines.Length && line < builtLines.Length && writtenLines[line] == builtLines[line])
-            line++;
-        return (Line(writtenLines, line), Line(builtLines, line));
+        if (First(line => writtenLines[line].Trim() == builtLines[line].Trim()) is var trimmed &&
+            (trimmed < writtenLines.Length || trimmed < builtLines.Length))
+        {
+            return (Line(writtenLines, trimmed, line => line.Trim()), Line(builtLines, trimmed, line => line.Trim()));
+        }
+        var raw = First(line => writtenLines[line] == builtLines[line]);
+        return (Line(writtenLines, raw, Escaped), Line(builtLines, raw, Escaped));
 
-        static string Line(string[] lines, int line) => line < lines.Length ? lines[line].Trim() : "(end of file)";
+        int First(System.Func<int, bool> same)
+        {
+            var line = 0;
+            while (line < writtenLines.Length && line < builtLines.Length && same(line))
+                line++;
+            return line;
+        }
+
+        static string Line(string[] lines, int line, System.Func<string, string> shown) =>
+            line < lines.Length ? shown(lines[line]) : "(end of file)";
+
+        static string Escaped(string line) => line.Replace("\r", "\\r").Replace("\t", "\\t");
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

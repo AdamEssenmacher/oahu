@@ -334,10 +334,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // Last, when no diagnostic above names a cause, and once the contracts are compared with each other: the
             // exporter is the one Oahu's generator writes for the contract as built. A part of the contract itself that the
             // generator did not see is the rule that a contract is one declaration, which reads every part, and the
-            // compiler's error too when the contract is not partial. With no model and no problem reported, the builder
-            // left the contract to the compiler, whose error is in the build: nothing is said beside it.
-            if (!explained && exporter is not null && (model is not null || problems.Any(problem => problem.Unbound.IsEmpty)) &&
-                !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration))
+            // compiler's error too when the contract is not partial.
+            if (!explained && exporter is not null && !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration))
             {
                 exported.Add((contract, exporter, model, problems, current!));
             }
@@ -354,10 +352,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             Add(contract, problem);
         }
 
-        // The generator writes an exporter for a contract with a model whose names clash with no other contract's.
+        // The generator writes an exporter for a contract with a model whose names clash with no other contract's. With
+        // no model, no clash and no problem reported, the builder left the contract to the compiler, whose error is in the
+        // build: nothing is said beside it.
         foreach (var (contract, exporter, model, problems, current) in exported)
         {
-            if (NotAsBuilt(contract, exporter, clashing.Contains(contract) ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
+            var refused = clashing.Contains(contract);
+            if (!refused && model is null && !problems.Any(problem => problem.Unbound.IsEmpty))
+                continue;
+            if (NotAsBuilt(contract, exporter, refused ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
                 Add(contract, unlike);
         }
 
@@ -400,17 +403,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!current.Value || (model is null && exporterSignature.ClashesInInputs(contract, inputs, cancellationToken)))
             return null;
 
-        if (difference is null && ExporterMatch.TakenByExporter(problems) is var (use, taken))
+        if (difference is null && Shadowed(problems, inputs, exporterSignature, cancellationToken) is var (use, taken, former, compilation))
         {
-            var former = exporterSignature.TypeInInputs(use, inputs, cancellationToken)?.ToDisplayString();
             var where = use is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
-                ? $"{method.ContainingType.ToDisplayString()}.{method.Name} parameter {parameter.Name}"
+                ? method.MethodKind == MethodKind.Constructor
+                    ? $"parameter {parameter.Name} of {method.ContainingType.ToDisplayString()}"
+                    : $"parameter {parameter.Name} of {method.ContainingType.ToDisplayString()}.{method.Name}"
                 : $"{use.ContainingType.ToDisplayString()}.{use.Name}";
+            var whose = ExporterMatch.ContractOf(taken) is { } other ? $", the exporter Oahu's generator writes for {other.ToDisplayString()}" : "";
             return new ModelProblem(ContractRules.UnseenParts, contract,
-                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when {where} named " +
-                $"{former ?? "another type"}. In the build that name is {taken.ToDisplayString()}, the exporter Oahu's generator writes for " +
-                $"{ExporterMatch.ContractOf(taken)?.ToDisplayString() ?? "another contract"}, which no generator sees when it reads a contract. " +
-                $"Qualify the type{(former is null ? "" : $", as in {former},")} so that it does not name the exporter.", [contract]);
+                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when the type of {where} bound to " +
+                $"{former.ToDisplayString()}. In the build that name binds to {taken.ToDisplayString()}{whose}, which no generator sees " +
+                $"when it reads a contract. Write the type as " +
+                $"{ExporterMatch.Unambiguous(former, compilation, use.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken))}, which binds to it alone.", [contract]);
         }
 
         var what = difference is { } first
@@ -422,6 +427,29 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             "Another source generator's ordinary output changed the contract after Oahu's generator read it, and no generator sees that output. " +
             "Declare the part, type, base class or alias it adds in project source, or have that generator write it in its " +
             "post-initialization output, which every generator sees.", [contract]);
+    }
+
+    // A problem's stream, parameter or field whose type in the build has one of Oahu's exporters where the same
+    // declaration, as the generator read it, bound another type.
+    private static (ISymbol Use, INamedTypeSymbol Exporter, INamedTypeSymbol Former, Compilation Inputs)? Shadowed(
+        ImmutableArray<ModelProblem> problems, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
+    {
+        foreach (var problem in problems)
+        {
+            var built = problem.Symbol switch
+            {
+                IParameterSymbol parameter => parameter.Type,
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null,
+            };
+            if (built is not null && exporterSignature.TypeInInputs(problem.Symbol, inputs, cancellationToken) is var (type, compilation) &&
+                ExporterMatch.Shadowed(built, type) is var (exporter, former))
+            {
+                return (problem.Symbol, exporter, former, compilation);
+            }
+        }
+        return null;
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type

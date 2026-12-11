@@ -409,7 +409,8 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     {
         var (previous, values) = InputsFor(inputs);
         if (values is null || exporter.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is not { } tree ||
-            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
+            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+            !values.IsContract(inputContract))
             return false;
 
         var input = ContractModelBuilder.BuildWithTypes(inputContract, values, recordCaseCandidates: true, cancellationToken);
@@ -448,18 +449,18 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         return clashing.Contains(ExporterGenerator.MetadataName(contract));
     }
 
-    // The type the declaration of a stream, parameter or field had in the generator's inputs, or null when they do
-    // not have its declaration.
-    internal ITypeSymbol? TypeInInputs(ISymbol symbol, string inputs, CancellationToken cancellationToken)
+    // The type the declaration of a stream, parameter or field had in the generator's inputs, with their compilation,
+    // or null when they do not have its declaration.
+    internal (ITypeSymbol Type, Compilation Inputs)? TypeInInputs(ISymbol symbol, string inputs, CancellationToken cancellationToken)
     {
         var (previous, _) = InputsFor(inputs);
         if (symbol.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !previous.ContainsSyntaxTree(declaration.SyntaxTree))
             return null;
         return previous.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) switch
         {
-            IParameterSymbol parameter => parameter.Type,
-            IPropertySymbol property => property.Type,
-            IFieldSymbol field => field.Type,
+            IParameterSymbol parameter => (parameter.Type, previous),
+            IPropertySymbol property => (property.Type, previous),
+            IFieldSymbol field => (field.Type, previous),
             _ => null,
         };
     }
