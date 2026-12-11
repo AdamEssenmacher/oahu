@@ -79,6 +79,55 @@ internal sealed record OutputPath(EquatableArray<string> Directories, string Ste
             yield return (EmitRules.UnusablePath, $"the source file's extension \"{Extension}\" is not one of {string.Join(", ", Extensions)}");
     }
 
+    /// <summary>
+    /// The relative paths of a plan, in ordinal order, that are one with a path before them, each with the index of that
+    /// path and what makes them one: the same path planned twice; a path in a folder that is planned as a file, or the
+    /// reverse; or the same path in other letter case, a folder on it included, which is one path on a file system that
+    /// ignores case, as the defaults of macOS and Windows are. A path that is one with a path before it is compared with
+    /// none after it.
+    /// </summary>
+    /// <param name="paths">The paths, as <see cref="Relative"/> gives them, in ordinal order.</param>
+    internal static IEnumerable<(int At, int Other, string Problem)> Clashes(IReadOnlyList<string> paths)
+    {
+        var named = new Dictionary<string, (string Path, bool IsFile, int At)>(StringComparer.OrdinalIgnoreCase);
+        for (var at = 0; at < paths.Count; at++)
+        {
+            var path = paths[at];
+            (string Path, bool IsFile, bool Exact, int At)? clash = null;
+            foreach (var folder in FoldersOf(path))
+            {
+                if (named.TryGetValue(folder, out var other) && (other.IsFile || !string.Equals(other.Path, folder, StringComparison.Ordinal)))
+                    clash ??= (other.Path, other.IsFile, string.Equals(other.Path, folder, StringComparison.Ordinal), other.At);
+            }
+
+            if (named.TryGetValue(path, out var same))
+                clash ??= (same.Path, same.IsFile, string.Equals(same.Path, path, StringComparison.Ordinal), same.At);
+            if (clash is { } match)
+            {
+                yield return (at, match.At, match switch
+                {
+                    { Exact: true, Path: var other } when other == path && match.IsFile => $"the output path {path} is planned twice",
+                    { Exact: true, IsFile: true } => $"the output path {path} is in {match.Path}, which is planned as a file",
+                    { Exact: true } => $"the output path {path} is planned as a file and as a folder of other output paths",
+                    _ => $"the output path {path} is the path {match.Path} on a file system that ignores letter case, " +
+                        "as the defaults of macOS and Windows do",
+                });
+                continue;
+            }
+
+            foreach (var folder in FoldersOf(path))
+                named.TryAdd(folder, (folder, false, at));
+            named.Add(path, (path, true, at));
+        }
+    }
+
+    // The folders a relative path is in, outermost first.
+    private static IEnumerable<string> FoldersOf(string path)
+    {
+        for (var slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0; slash = path.IndexOf('/', slash + 1))
+            yield return path[..slash];
+    }
+
     private static bool IsFolderName(string name)
     {
         static bool IsEnd(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
