@@ -273,55 +273,100 @@ internal static class StampReader
 
     // The tool a GeneratedCodeAttribute names, as the analyzer reads it from the constructor's arguments: the first
     // argument when it is a string, declared as a string or an object; or, when the constructor has one argument and
-    // that is an array, declared as one or as an object, its first item when that is a string. Null otherwise. Only that
-    // value is read from the blob, so arguments after it, of an enum type too, are not.
+    // that is an array, declared as one or as an object, its first item when that is a string. Null otherwise. Nothing
+    // past that is read: no argument after the first, no item after the first, and no array inside one, which cannot
+    // be the tool. There is no recursion, and nothing is allocated but the strings read.
     private static string? ToolOf(MetadataReader metadata, CustomAttribute attribute)
     {
-        var parameters = attribute.Constructor.Kind == HandleKind.MethodDefinition
-            ? metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).DecodeSignature(ArgumentTypes.Instance, null).ParameterTypes
-            : metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).DecodeMethodSignature(ArgumentTypes.Instance, null).ParameterTypes;
-        if (parameters.IsEmpty)
+        var (count, first) = Parameters(metadata, attribute.Constructor);
+        if (count == 0)
             return null;
 
+        var blob = Prolog(metadata, attribute);
+        SerializationTypeCode items;
+        switch (first)
+        {
+            case Parameter.String:
+                return blob.ReadSerializedString();
+            case Parameter.Object:
+                var tag = (SerializationTypeCode)blob.ReadByte();
+                if (tag == SerializationTypeCode.String)
+                    return blob.ReadSerializedString();
+                if (tag != SerializationTypeCode.SZArray)
+                    return null;
+                items = (SerializationTypeCode)blob.ReadByte();
+                break;
+            case Parameter.StringArray:
+                items = SerializationTypeCode.String;
+                break;
+            case Parameter.ObjectArray:
+                items = SerializationTypeCode.TaggedObject;
+                break;
+            default:
+                return null;
+        }
+
+        // An array is read for its first item only when it is the constructor's one argument; an item that is an
+        // object is read for its tag, and only a string is read further.
+        if (count != 1 || blob.ReadUInt32() is 0 or uint.MaxValue)
+            return null;
+        if (items == SerializationTypeCode.TaggedObject)
+            items = (SerializationTypeCode)blob.ReadByte();
+        return items == SerializationTypeCode.String ? blob.ReadSerializedString() : null;
+    }
+
+    // A constructor's parameter count, and what its first parameter is, as far as ToolOf tells it apart. Only the
+    // signature's header, its return type and its first parameter are read, each with its modifiers, and an array's
+    // item type: no type inside another is read.
+    private static (int Count, Parameter First) Parameters(MetadataReader metadata, EntityHandle constructor)
+    {
+        var blob = metadata.GetBlobReader(constructor.Kind == HandleKind.MethodDefinition
+            ? metadata.GetMethodDefinition((MethodDefinitionHandle)constructor).Signature
+            : metadata.GetMemberReference((MemberReferenceHandle)constructor).Signature);
+        var header = blob.ReadSignatureHeader();
+        if (header.Kind != SignatureKind.Method)
+            throw new BadImageFormatException("An attribute's constructor has no method signature.");
+        if (header.IsGeneric)
+            blob.ReadCompressedInteger();
+
+        var count = blob.ReadCompressedInteger();
+        if (ReadType(ref blob) != SignatureTypeCode.Void || count == 0)
+            return (count, Parameter.Other);
+
+        return (count, ReadType(ref blob) switch
+        {
+            SignatureTypeCode.String => Parameter.String,
+            SignatureTypeCode.Object => Parameter.Object,
+            SignatureTypeCode.SZArray => ReadType(ref blob) switch
+            {
+                SignatureTypeCode.String => Parameter.StringArray,
+                SignatureTypeCode.Object => Parameter.ObjectArray,
+                _ => Parameter.Other,
+            },
+            _ => Parameter.Other,
+        });
+    }
+
+    // A type's code in a signature, past its modifiers. Each modifier takes bytes of the blob, so the loop ends with
+    // the blob at the latest.
+    private static SignatureTypeCode ReadType(ref BlobReader blob)
+    {
+        while (true)
+        {
+            var code = blob.ReadSignatureTypeCode();
+            if (code is not (SignatureTypeCode.RequiredModifier or SignatureTypeCode.OptionalModifier))
+                return code;
+            blob.ReadTypeHandle();
+        }
+    }
+
+    // An attribute's value, past its prolog.
+    private static BlobReader Prolog(MetadataReader metadata, CustomAttribute attribute)
+    {
         var blob = metadata.GetBlobReader(attribute.Value);
         if (blob.ReadUInt16() != 1)
             throw new BadImageFormatException("An attribute's value does not start with its prolog.");
-
-        var first = ReadArgument(ref blob, parameters[0]);
-        if (parameters.Length == 1 && first is Items items)
-            first = items.First;
-        return first is Text text ? text.Value : null;
-    }
-
-    // An argument of the type, as far as ToolOf tells it apart: a string, an array with its first item, or another.
-    private static Argument ReadArgument(ref BlobReader blob, ArgumentType type) => type switch
-    {
-        ArgumentType.String => new Text(blob.ReadSerializedString()),
-        ArgumentType.Object => ReadBoxed(ref blob),
-        ArgumentType.StringArray => ReadItems(ref blob, ArgumentType.String),
-        ArgumentType.ObjectArray => ReadItems(ref blob, ArgumentType.Object),
-        ArgumentType.OtherArray => new Items(Argument.Other),
-        _ => Argument.Other,
-    };
-
-    // An argument declared as an object, after the tag of its type: a string, or an array of strings or objects.
-    private static Argument ReadBoxed(ref BlobReader blob) => (SerializationTypeCode)blob.ReadByte() switch
-    {
-        SerializationTypeCode.String => new Text(blob.ReadSerializedString()),
-        SerializationTypeCode.SZArray => (SerializationTypeCode)blob.ReadByte() switch
-        {
-            SerializationTypeCode.String => ReadItems(ref blob, ArgumentType.String),
-            SerializationTypeCode.TaggedObject => ReadItems(ref blob, ArgumentType.Object),
-            _ => new Items(Argument.Other),
-        },
-        _ => Argument.Other,
-    };
-
-    // An array's first item; none for an empty array or a null one.
-    private static Items ReadItems(ref BlobReader blob, ArgumentType item)
-    {
-        var count = blob.ReadUInt32();
-        return new Items(count is 0 or uint.MaxValue ? null : ReadArgument(ref blob, item));
+        return blob;
     }
 
     private static bool IsNamed(MetadataReader metadata, EntityHandle handle, string space, string name) => handle.Kind switch
@@ -334,20 +379,27 @@ internal static class StampReader
     };
 
     // The contract a registration's class registers, when its base is the core's registration of a type: the type's
-    // full name and its assembly's name. Otherwise null.
+    // full name and its assembly's name. Otherwise null. The base's signature is read for the generic type, the count
+    // of its arguments and the first argument's code: a type that is not a named one is not read into.
     private static (string FullName, string Assembly)? ContractOf(MetadataReader metadata, EntityHandle baseType, string self)
     {
         if (baseType.Kind != HandleKind.TypeSpecification)
             return null;
 
-        var shape = metadata.GetTypeSpecification((TypeSpecificationHandle)baseType).DecodeSignature(Shapes.Instance, null);
-        if (shape.Arguments is not [var argument] || !IsCoreType(metadata, shape.Type, RegistrationBase))
+        var blob = metadata.GetBlobReader(metadata.GetTypeSpecification((TypeSpecificationHandle)baseType).Signature);
+        if (ReadType(ref blob) != SignatureTypeCode.GenericTypeInstance ||
+            blob.ReadSignatureTypeCode() != SignatureTypeCode.TypeHandle ||
+            !IsCoreType(metadata, blob.ReadTypeHandle(), RegistrationBase) ||
+            blob.ReadCompressedInteger() != 1)
+        {
             return null;
+        }
 
-        if (argument.Type.IsNil || !argument.Arguments.IsEmpty)
+        var argument = ReadType(ref blob) == SignatureTypeCode.TypeHandle ? blob.ReadTypeHandle() : default;
+        if (argument.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference))
             throw new NotReadable("it registers a type that is not a named type, as a contract's interface is.");
 
-        return Named(metadata, argument.Type, self);
+        return Named(metadata, argument, self);
     }
 
     // A type's full metadata name, nested types after a +, and the name of the assembly that defines it, as the
@@ -408,25 +460,81 @@ internal static class StampReader
 
     private static string Qualified(string space, string name) => space.Length == 0 ? name : space + "." + name;
 
-    // The registration's Signature, a string property set by name; null when it is not set. The constructor's own
-    // arguments, which the generated one has none of, are read past.
+    // The registration's Signature, a string property set by name; null when it is not set. The generated registration's
+    // constructor takes nothing, so there is nothing before the named arguments: one that takes arguments is not read.
+    // The other named arguments are read past, each a value or an array of values, a value being a number, a string,
+    // a type's name or an object tagged with one of those; anything inside that, which no registration sets, is not
+    // read. Each argument takes bytes of the blob, so the loops end with the blob at the latest.
     private static string? SignatureOf(MetadataReader metadata, CustomAttribute attribute)
     {
-        var value = attribute.DecodeValue(AttributeTypes.Instance);
+        if (Parameters(metadata, attribute.Constructor).Count != 0)
+            throw new NotReadable("its constructor takes arguments, and the generated one takes none.");
+
+        var blob = Prolog(metadata, attribute);
         string? signature = null;
         var set = false;
-        foreach (var argument in value.NamedArguments)
+        for (int named = blob.ReadUInt16(); named > 0; named--)
         {
-            if (argument.Kind != CustomAttributeNamedArgumentKind.Property || argument.Name != SignatureArgument)
-                continue;
-            if (set || argument.Type != AttributeTypes.String || argument.Value is not (string or null))
-                throw new NotReadable("it sets its signature more than once, or to what is not a string.");
+            var kind = (CustomAttributeNamedArgumentKind)blob.ReadByte();
+            if (kind is not (CustomAttributeNamedArgumentKind.Field or CustomAttributeNamedArgumentKind.Property))
+                throw new BadImageFormatException("An attribute's named argument is neither a field nor a property.");
 
-            set = true;
-            signature = (string?)argument.Value;
+            var type = (SerializationTypeCode)blob.ReadByte();
+            var item = type == SerializationTypeCode.SZArray ? (SerializationTypeCode)blob.ReadByte() : SerializationTypeCode.Invalid;
+            if (type == SerializationTypeCode.Enum || item == SerializationTypeCode.Enum)
+                throw new NotReadable("it has an argument of an enum type, whose size is in an assembly that is not read.");
+
+            var name = blob.ReadSerializedString();
+            if (kind == CustomAttributeNamedArgumentKind.Property && name == SignatureArgument)
+            {
+                if (set || type != SerializationTypeCode.String)
+                    throw new NotReadable("it sets its signature more than once, or to what is not a string.");
+
+                set = true;
+                signature = blob.ReadSerializedString();
+            }
+            else if (type == SerializationTypeCode.SZArray)
+            {
+                var count = blob.ReadUInt32();
+                if (count != uint.MaxValue && count > blob.RemainingBytes)
+                    throw new BadImageFormatException("An attribute's array is longer than its value.");
+                for (var index = 0u; count != uint.MaxValue && index < count; index++)
+                    SkipTagged(ref blob, item);
+            }
+            else
+            {
+                SkipTagged(ref blob, type);
+            }
         }
 
         return signature;
+    }
+
+    // Reads past a value of the type, or, for an object, its tag and a value of the tag's type.
+    private static void SkipTagged(ref BlobReader blob, SerializationTypeCode type)
+    {
+        if (type == SerializationTypeCode.TaggedObject)
+            type = (SerializationTypeCode)blob.ReadByte();
+        Skip(ref blob, type);
+    }
+
+    // Reads past a value that is a number, a string or a type's name.
+    private static void Skip(ref BlobReader blob, SerializationTypeCode type)
+    {
+        var size = type switch
+        {
+            SerializationTypeCode.Boolean or SerializationTypeCode.SByte or SerializationTypeCode.Byte => 1,
+            SerializationTypeCode.Char or SerializationTypeCode.Int16 or SerializationTypeCode.UInt16 => 2,
+            SerializationTypeCode.Int32 or SerializationTypeCode.UInt32 or SerializationTypeCode.Single => 4,
+            SerializationTypeCode.Int64 or SerializationTypeCode.UInt64 or SerializationTypeCode.Double => 8,
+            SerializationTypeCode.String or SerializationTypeCode.Type => 0,
+            SerializationTypeCode.Enum => throw new NotReadable("it has an argument of an enum type, whose size is in an assembly that is not read."),
+            _ => throw new NotReadable("it has an argument inside another, as no registration has."),
+        };
+        if (size == 0)
+            blob.ReadSerializedString();
+        else
+            blob.ReadBytes(size);
     }
 
     private static AssemblyStamps Unreadable(string path, string reason) =>
@@ -437,134 +545,13 @@ internal static class StampReader
     // Metadata that is not as a compiler writes it, and why. Each is thrown while one assembly attribute is read.
     private sealed class NotReadable(string reason) : Exception(reason);
 
-    private abstract record Argument
-    {
-        public static readonly Argument Other = new Unread();
-    }
-
-    private sealed record Text(string? Value) : Argument;
-
-    private sealed record Items(Argument? First) : Argument;
-
-    private sealed record Unread : Argument;
-
-    private enum ArgumentType
+    // A constructor's first parameter, as far as ToolOf tells it apart.
+    private enum Parameter
     {
         Other,
         String,
         Object,
         StringArray,
         ObjectArray,
-        OtherArray,
-    }
-
-    // A constructor parameter's type, as far as ToolOf tells it apart.
-    private sealed class ArgumentTypes : ISignatureTypeProvider<ArgumentType, object?>
-    {
-        public static readonly ArgumentTypes Instance = new();
-
-        public ArgumentType GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
-        {
-            PrimitiveTypeCode.String => ArgumentType.String,
-            PrimitiveTypeCode.Object => ArgumentType.Object,
-            _ => ArgumentType.Other,
-        };
-
-        public ArgumentType GetSZArrayType(ArgumentType elementType) => elementType switch
-        {
-            ArgumentType.String => ArgumentType.StringArray,
-            ArgumentType.Object => ArgumentType.ObjectArray,
-            _ => ArgumentType.OtherArray,
-        };
-
-        public ArgumentType GetModifiedType(ArgumentType modifier, ArgumentType unmodifiedType, bool isRequired) => unmodifiedType;
-
-        public ArgumentType GetGenericInstantiation(ArgumentType genericType, ImmutableArray<ArgumentType> typeArguments) => ArgumentType.Other;
-
-        public ArgumentType GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => ArgumentType.Other;
-
-        public ArgumentType GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) => ArgumentType.Other;
-
-        public ArgumentType GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) => ArgumentType.Other;
-
-        public ArgumentType GetArrayType(ArgumentType elementType, ArrayShape shape) => ArgumentType.Other;
-
-        public ArgumentType GetByReferenceType(ArgumentType elementType) => ArgumentType.Other;
-
-        public ArgumentType GetPointerType(ArgumentType elementType) => ArgumentType.Other;
-
-        public ArgumentType GetPinnedType(ArgumentType elementType) => ArgumentType.Other;
-
-        public ArgumentType GetFunctionPointerType(MethodSignature<ArgumentType> signature) => ArgumentType.Other;
-
-        public ArgumentType GetGenericMethodParameter(object? genericContext, int index) => ArgumentType.Other;
-
-        public ArgumentType GetGenericTypeParameter(object? genericContext, int index) => ArgumentType.Other;
-    }
-
-    // A type in a signature, as far as a registration's base is told apart: the type definition or reference, and the
-    // type arguments of a generic instantiation. Every other type has no handle.
-    private sealed record Shape(EntityHandle Type, ImmutableArray<Shape> Arguments);
-
-    private sealed class Shapes : ISignatureTypeProvider<Shape, object?>
-    {
-        public static readonly Shapes Instance = new();
-
-        private static readonly Shape Other = new(default, []);
-
-        public Shape GetGenericInstantiation(Shape genericType, ImmutableArray<Shape> typeArguments) =>
-            genericType with { Arguments = typeArguments };
-
-        public Shape GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => new(handle, []);
-
-        public Shape GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) => new(handle, []);
-
-        public Shape GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) => Other;
-
-        public Shape GetPrimitiveType(PrimitiveTypeCode typeCode) => Other;
-
-        public Shape GetArrayType(Shape elementType, ArrayShape shape) => Other;
-
-        public Shape GetSZArrayType(Shape elementType) => Other;
-
-        public Shape GetByReferenceType(Shape elementType) => Other;
-
-        public Shape GetPointerType(Shape elementType) => Other;
-
-        public Shape GetPinnedType(Shape elementType) => Other;
-
-        public Shape GetModifiedType(Shape modifier, Shape unmodifiedType, bool isRequired) => Other;
-
-        public Shape GetFunctionPointerType(MethodSignature<Shape> signature) => Other;
-
-        public Shape GetGenericMethodParameter(object? genericContext, int index) => Other;
-
-        public Shape GetGenericTypeParameter(object? genericContext, int index) => Other;
-    }
-
-    // The types of an attribute's arguments, by name, as far as the reader compares them. An enum's underlying type
-    // is in an assembly that is not read, so an argument of an enum type is metadata this does not read.
-    private sealed class AttributeTypes : ICustomAttributeTypeProvider<string>
-    {
-        public static readonly AttributeTypes Instance = new();
-
-        public const string String = "string";
-
-        public string GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode == PrimitiveTypeCode.String ? String : typeCode.ToString();
-
-        public string GetSystemType() => "System.Type";
-
-        public string GetSZArrayType(string elementType) => elementType + "[]";
-
-        public string GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => "";
-
-        public string GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) => "";
-
-        public string GetTypeFromSerializedName(string name) => name;
-
-        public PrimitiveTypeCode GetUnderlyingEnumType(string type) =>
-            throw new NotReadable("it has an argument of an enum type, whose size is in an assembly that is not read.");
-
-        public bool IsSystemType(string type) => type == "System.Type";
     }
 }
