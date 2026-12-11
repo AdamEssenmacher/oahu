@@ -3,7 +3,8 @@ import Foundation
 /// One screen's connection to its port: the sink that receives every stream, and the calls the model makes.
 ///
 /// Create it on the main thread and use it there. The host owns the port until the screen closes; the connection
-/// holds it weakly, because the managed exporter owns the sink. Each message is decoded whole, with its end checked,
+/// holds it weakly, because the managed exporter owns the sink. A preview port has no host, so the connection holds
+/// it strongly until the screen closes, and the preview port holds the connection weakly. Each message is decoded whole, with its end checked,
 /// before it is applied. A message that arrives while another is being applied is decoded at once and applied after
 /// that one returns, in arrival order.
 ///
@@ -22,15 +23,26 @@ public final class OahuConnection: NSObject, OahuSink {
     private var head = 0
     private var applying = false
     private var closed = false
+    // A preview has no host to own its port, so the connection keeps it until close. The port holds this connection
+    // weakly, so the model alone keeps both.
+    private var previewPort: OahuPreviewPort?
 
     /// Connects to the port, which receives this connection as the screen's sink.
     public convenience init(port: OahuPort) {
         self.init(port: port, stop: { message in fatalError(message) })
     }
 
+    /// Connects to a preview port, which receives this connection as the screen's sink. The connection keeps the
+    /// port alive until the screen closes. A fault is reported to the port, which keeps it, and then stops the process
+    /// with `fatalError`.
+    public convenience init(previewPort: OahuPreviewPort) {
+        self.init(port: previewPort, stop: previewPort.stop)
+    }
+
     /// `stop` runs after a fault has been reported. A test passes one that returns; the connection stays faulted.
     init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
         faultLine = FaultLine(port: port, stop: stop)
+        previewPort = port as? OahuPreviewPort
         super.init()
         port.connect(self)
     }
@@ -127,6 +139,8 @@ public final class OahuConnection: NSObject, OahuSink {
         for registration in ending { remove(registration) }
         // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
         clearPending()
+        // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
+        previewPort = nil
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.

@@ -1,0 +1,338 @@
+import Foundation
+@testable import OahuRuntime
+import Testing
+
+/// A preview port whose stop logs and returns, so the test can look at what happened. A connection created with
+/// `OahuConnection(previewPort:)` stops the same way.
+@MainActor
+func previewPort(_ log: ConnectionLog) -> OahuPreviewPort {
+    OahuPreviewPort(stop: { log.add("stop \($0)") })
+}
+
+extension TasksModel {
+    /// What the fixture's `preview(…)` factory does, on a port the test made.
+    static func preview(
+        on port: OahuPreviewPort, title: String = "Inbox", tasks: [TaskRow] = rows("a", "b")
+    ) -> (TasksModel, Preview) {
+        let preview = Preview(port)
+        preview.setTitle(title)
+        preview.setTasks(tasks)
+        return (TasksModel(connection: OahuConnection(previewPort: port)), preview)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct PreviewPortTests {
+    let log = ConnectionLog()
+
+    // MARK: Standing a model up
+
+    @Test func theFactoryStandsTheModelUpFromItsValues() {
+        let model = TasksModel.preview(title: "Inbox", tasks: rows("a", "b"))
+        #expect(model.title == "Inbox")
+        #expect(Array(model.tasks) == rows("a", "b"))
+        #expect(!model.connection.isClosed)
+    }
+
+    @Test func eachSubscribeIsAnsweredWithItsReplayWithinTheCall() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(7) }
+        port.setRows(2, rows("a"), writeRow: TaskRow.write)
+        let connection = OahuConnection(previewPort: port)
+        #expect(connection.openIntState(0).initial == 7)
+        #expect(Array(connection.openTasks(2).initial) == rows("a"))
+        // An events stream has no replay, and needs none.
+        _ = connection.openIntEvents(1)
+        #expect(port.reportedFault == nil)
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func anEmptyListIsReplayedAsAClear() {
+        let (model, _) = TasksModel.preview(on: previewPort(log), tasks: [])
+        #expect(model.tasks.isEmpty)
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func aStreamGivenNoValueIsAFaultNamingTheStream() {
+        let port = previewPort(log)
+        let connection = OahuConnection(previewPort: port)
+        connection.open(stream: 4, requiresReplay: true, handler: StreamHandler(decode: { _ in {} }))
+        #expect(port.reportedFault == "Stream 4 received no current value during subscribe.")
+        #expect(log.all == ["stop Stream 4 received no current value during subscribe."])
+        #expect(connection.isClosed)
+    }
+
+    // MARK: Driving it
+
+    @Test func aNewStateValueReachesTheModelThroughTheSink() {
+        let (model, preview) = TasksModel.preview(on: previewPort(log))
+        preview.setTitle("Done")
+        #expect(model.title == "Done")
+        preview.setTitle("Done")
+        #expect(model.title == "Done")
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func anOccurrenceReachesTheFirstCollectorAndEachLaterOne() async {
+        let (model, preview) = TasksModel.preview(on: previewPort(log))
+        // Before any collector: held for the first.
+        preview.emitMessage("one")
+        var first = model.messages.makeAsyncIterator()
+        #expect(await first.next() == "one")
+        var second = model.messages.makeAsyncIterator()
+        preview.emitMessage("two")
+        #expect(await first.next() == "two")
+        #expect(await second.next() == "two")
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func anAcceptedBatchReachesTheModelAsOneChange() {
+        let port = previewPort(log)
+        port.setRows(2, rows("a", "b"), writeRow: TaskRow.write)
+        let connection = OahuConnection(previewPort: port)
+        let model = ListModel(connection.openTasks(2))
+        port.updateRows(
+            2, [.insert(index: 2, item: TaskRow("c")), .move(from: 0, to: 2), .replace(index: 0, item: TaskRow("b", "B"))],
+            writeRow: TaskRow.write)
+        #expect(model.seen == [[TaskRow("b", "B"), TaskRow("c"), TaskRow("a")]])
+        #expect(port.rows(of: 2, as: TaskRow.self) == model.current)
+        #expect(log.all.isEmpty)
+        withExtendedLifetime(connection) {}
+    }
+
+    @Test func newRowsWhileSubscribedReplaceTheRowsInOneBatch() {
+        let (model, preview) = TasksModel.preview(on: previewPort(log))
+        preview.setTasks(rows("x", "a"))
+        #expect(Array(model.tasks) == rows("x", "a"))
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func aRefusedBatchIsDeliveredSoTheConnectionRefusesAndReportsIt() {
+        let port = previewPort(log)
+        let (model, preview) = TasksModel.preview(on: port)
+        preview.updateTasks([.remove(index: 0), .insert(index: 0, item: TaskRow("b"))])
+        let report = "Stream 2 refused a message: Batch operation at position 1 failed with list size 1. Insert repeats an existing key."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        // Neither the screen nor the port applied any of it.
+        #expect(Array(model.tasks) == rows("a", "b"))
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a", "b"))
+        #expect(model.connection.isClosed)
+    }
+
+    @Test func aRefusedBatchTheWriterCannotWriteIsReportedByThePortInTheSameWords() {
+        let port = previewPort(log)
+        let (model, preview) = TasksModel.preview(on: port)
+        preview.updateTasks([.insert(index: 2, item: TaskRow("c")), .remove(index: -1)])
+        let report = "Stream 2 refused a message: Batch operation at position 1 failed with list size 3. Remove index -1 is out of range."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(Array(model.tasks) == rows("a", "b"))
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a", "b"))
+    }
+
+    @Test func aRefusedBatchForAStreamNotSubscribedIsReportedByThePortAndKeepsItsRows() {
+        let port = previewPort(log)
+        port.setRows(2, rows("a", "b"), writeRow: TaskRow.write)
+        port.updateRows(2, [.insert(index: 2, item: TaskRow("c")), .replace(index: 5, item: TaskRow("x"))], writeRow: TaskRow.write)
+        let report = "Stream 2 refused a message: Batch operation at position 1 failed with list size 3. Replace index 5 is out of range."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a", "b"))
+    }
+
+    @Test func aResubscribeReplaysTheRowsAfterEveryAcceptedBatch() {
+        let port = previewPort(log)
+        port.setRows(2, rows("a"), writeRow: TaskRow.write)
+        let connection = OahuConnection(previewPort: port)
+        _ = connection.openTasks(2)
+        port.updateRows(2, [.insert(index: 1, item: TaskRow("b"))], writeRow: TaskRow.write)
+        connection.unsubscribe(2)
+        // Kept for the next subscribe while nothing is subscribed.
+        port.updateRows(2, [.remove(index: 0)], writeRow: TaskRow.write)
+        #expect(Array(connection.openTasks(2).initial) == rows("b"))
+        #expect(log.all.isEmpty)
+    }
+
+    // MARK: Members
+
+    @Test func aMemberIsRecordedAndItsAnswerArrivesBeforeTheCallReturns() async {
+        var preview: TasksModel.Preview?
+        var count = 1
+        let model = TasksModel.preview(title: "Inbox", tasks: rows("a")) { configured in
+            preview = configured
+            configured.onAdd { preview, title in
+                preview.updateTasks([.insert(index: count, item: TaskRow(title))])
+                count += 1
+                preview.emitMessage("Added \(title)")
+            }
+        }
+        var messages = model.messages.makeAsyncIterator()
+        model.add(title: "b")
+        #expect(Array(model.tasks) == rows("a", "b"))
+        #expect(preview?.addCalls == ["b"])
+        model.add(title: "c")
+        #expect(Array(model.tasks) == rows("a", "b", "c"))
+        #expect(preview?.addCalls == ["b", "c"])
+        #expect(await model.messages.next(&messages, count: 2) == ["Added b", "Added c"])
+    }
+
+    @Test func eachCallKeepsItsMemberAndArgumentBytesAndReadsBackTyped() throws {
+        let port = previewPort(log)
+        let (model, _) = TasksModel.preview(on: port)
+        model.add(title: "hi")
+        #expect(port.calls == [OahuPreviewCall(member: 0, argument: [2, 0x68, 0x69])])
+        #expect(try port.calls[0].read(TasksModel.readAddArgument) == "hi")
+        #expect(throws: OahuFormatError(reason: .leftoverBytes, offset: 0)) {
+            try port.calls[0].read { _ throws(OahuFormatError) in () }
+        }
+    }
+
+    @Test func aMemberWithNoValueIsAnswered() {
+        let port = previewPort(log)
+        let connection = OahuConnection(previewPort: port)
+        var ran = 0
+        port.on(3) { _ in ran += 1 }
+        connection.run(3) { _ in }
+        #expect(ran == 1)
+        #expect(port.calls == [OahuPreviewCall(member: 3, argument: [])])
+    }
+
+    @Test func anArgumentThatDoesNotDecodeIsAFault() {
+        let port = previewPort(log)
+        let (model, _) = TasksModel.preview(on: port)
+        var ran = false
+        port.on(0) { _ in ran = true }
+        model.add(title: "x")
+        let report = "Member 0 has an argument that does not decode: leftoverBytes at byte 0."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(!ran)
+        // The port does nothing more after a fault.
+        model.add(title: "y")
+        #expect(port.calls.count == 1)
+    }
+
+    @Test func aWriterThatCallsThePortIsAFault() {
+        let port = previewPort(log)
+        port.setState(0) { [port] writer throws(OahuWriteError) in
+            port.emit(1) { $0.writeInt(1) }
+            writer.writeInt(1)
+        }
+        let report = "The preview called the port, emitting on stream 1, from inside stream 0's writer."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+    }
+
+    @Test func aValueTheWireFormatRefusesIsAFault() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+        let report = "Stream 0 has a value the wire format refuses: negativeCount."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+    }
+
+    // MARK: After unsubscribe and close
+
+    @Test func afterUnsubscribeTheStreamReceivesNothing() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
+        let connection = OahuConnection(previewPort: port)
+        let opened = connection.openIntState(0)
+        var changes: [Int32] = []
+        opened.onChange { changes.append($0) }
+        let events = connection.openIntEvents(1)
+        connection.unsubscribe(0)
+        connection.unsubscribe(1)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(2) }
+        var wrote = false
+        port.emit(1) { writer throws(OahuWriteError) in
+            wrote = true
+            writer.writeInt(3)
+        }
+        #expect(changes.isEmpty)
+        #expect(!wrote)
+        #expect(port.reportedFault == nil)
+        #expect(log.all.isEmpty)
+        _ = events
+    }
+
+    @Test func afterCloseDrivingThePortChangesNothing() async {
+        let port = previewPort(log)
+        let (model, preview) = TasksModel.preview(on: port)
+        var messages = model.messages.makeAsyncIterator()
+        model.close()
+        preview.setTitle("Later")
+        preview.emitMessage("Later")
+        preview.updateTasks([.insert(index: 2, item: TaskRow("c"))])
+        model.add(title: "x")
+        #expect(model.title == "Inbox")
+        #expect(Array(model.tasks) == rows("a", "b"))
+        #expect(await messages.next() == nil)
+        #expect(port.calls.isEmpty)
+        #expect(port.reportedFault == nil)
+        #expect(log.all.isEmpty)
+    }
+
+    // MARK: Lifetime
+
+    @Test func theConnectionAloneKeepsThePortAliveWithoutACycle() {
+        weak var weakModel: TasksModel?
+        weak var weakConnection: OahuConnection?
+        weak var weakPort: OahuPreviewPort?
+        var model: TasksModel?
+        var preview: TasksModel.Preview?
+        autoreleasepool {
+            let port = OahuPreviewPort()
+            let made = TasksModel.preview(on: port)
+            model = made.0
+            preview = made.1
+            weakModel = made.0
+            weakConnection = made.0.connection
+            weakPort = port
+        }
+        #expect(weakPort != nil)
+        // The port is still connected: what it is given reaches the model.
+        preview?.setTitle("Later")
+        #expect(model?.title == "Later")
+        autoreleasepool { model = nil }
+        #expect(weakModel == nil)
+        #expect(weakConnection == nil)
+        #expect(weakPort == nil)
+        // The handle holds the port weakly, so it does nothing now.
+        preview?.setTitle("Gone")
+    }
+
+    @Test func twoPreviewsAtOnceShareNothing() {
+        let (first, firstPreview) = TasksModel.preview(on: previewPort(log), title: "One", tasks: rows("a"))
+        let (second, secondPreview) = TasksModel.preview(on: previewPort(log), title: "Two", tasks: rows("x"))
+        firstPreview.setTitle("One more")
+        secondPreview.updateTasks([.insert(index: 1, item: TaskRow("y"))])
+        first.add(title: "z")
+        #expect(first.title == "One more")
+        #expect(second.title == "Two")
+        #expect(Array(first.tasks) == rows("a"))
+        #expect(Array(second.tasks) == rows("x", "y"))
+        #expect(firstPreview.addCalls == ["z"])
+        #expect(secondPreview.addCalls.isEmpty)
+    }
+
+    // MARK: The shipped stop
+
+    #if compiler(>=6.2)
+    @Test func aPreviewFaultStopsWithItsMessageAfterThePortKeepsIt() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let port = OahuPreviewPort()
+                port.setState(0) { writer throws(OahuWriteError) in try writer.writeString("Inbox") }
+                // No rows for stream 2: its subscribe has no replay.
+                _ = TasksModel(connection: OahuConnection(previewPort: port))
+            }
+        }
+        let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(output.contains("Stream 2 received no current value during subscribe."))
+    }
+    #endif
+}
+
