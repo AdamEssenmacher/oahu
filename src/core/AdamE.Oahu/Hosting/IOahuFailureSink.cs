@@ -38,8 +38,12 @@ public interface IOahuFailureSink
     /// <see cref="Task"/> that failed with several exceptions, the first of them. A fault the loop has already
     /// reported, which the method let go, is not a failure, so the first exception that is not one is reported instead,
     /// if there is one. Once the screen's token is cancelled, for a method that takes it, the same holds for an
-    /// <see cref="OperationCanceledException"/>. Or what a callback registered on the screen's token threw when the
-    /// exporter was disposed, as <see cref="OahuExporter.Dispose()"/> says.
+    /// <see cref="OperationCanceledException"/>. For a <see cref="Task"/> cancelled without an exception of its own,
+    /// the runtime makes one as it is awaited, with a message that reads the UI culture: if that throws, a
+    /// <see cref="TaskCanceledException"/> with what the culture threw inside. A culture that itself throws an
+    /// <see cref="OperationCanceledException"/> cannot be told from the task's own cancellation, and is reported as it
+    /// is. Or what a callback registered on the screen's token threw when the exporter was disposed, as
+    /// <see cref="OahuExporter.Dispose()"/> says.
     /// </param>
     void ReportFailure(Exception exception);
 }

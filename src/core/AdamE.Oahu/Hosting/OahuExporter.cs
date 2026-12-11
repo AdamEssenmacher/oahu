@@ -1281,14 +1281,11 @@ public abstract class OahuExporter : IDisposable
         var closed = closing is { IsCancellationRequested: true };
         if (task.IsCanceled)
         {
-            // What awaiting it throws, which is a cancellation of the runtime's, never a fault. For a task that holds
-            // no exception of its own, as Task.FromCanceled makes, the runtime builds that exception, and its message
-            // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. No
-            // public API gives the cancellation without building it. After the close, the cancellation is expected,
-            // and nothing in its place is reported. Dispose, which always cancels the token, has a rule of its own for
-            // what the culture throws as it builds the token's wrapper.
+            // What awaiting it throws, which is a cancellation, never a fault. After the close, the cancellation is
+            // expected, the task is not awaited, and nothing is reported. Dispose, which always cancels the token, has
+            // a rule of its own for what the culture throws as it builds the token's wrapper.
             if (!closed)
-                loop.ReportFailure(Thrown(task));
+                loop.ReportFailure(Cancellation(task));
 
             return;
         }
@@ -1325,6 +1322,18 @@ public abstract class OahuExporter : IDisposable
                 return;
             }
         }
+    }
+
+    // What awaiting a cancelled task throws. For a task that holds no exception of its own, as Task.FromCanceled
+    // makes, the runtime builds a TaskCanceledException, and its message reads the UI culture: if the culture throws,
+    // a cancellation with its own message is reported in its place, with what the culture threw inside. A culture
+    // that throws an OperationCanceledException cannot be told from the task's own cancellation, and is reported as it
+    // is: no public API asks a cancelled task whether it holds an exception of its own, and awaiting it again to find
+    // out rewrites the stack trace of the one it holds.
+    private static Exception Cancellation(Task task)
+    {
+        var thrown = Thrown(task);
+        return thrown is OperationCanceledException ? thrown : new TaskCanceledException("A task was canceled.", thrown);
     }
 
     // A fault this loop already reported, which the method let go, and a cancellation after the close.
