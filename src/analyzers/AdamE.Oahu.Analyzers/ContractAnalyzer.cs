@@ -6,6 +6,7 @@ using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
@@ -268,7 +269,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
                 // A class that acquired a generated base has both its original and generated declarations.
                 var splitClass = type.TypeKind == TypeKind.Class && type.DeclaringSyntaxReferences.Length > 1;
-                if (!splitClass && !type.IsRecord && type.TypeKind != TypeKind.Enum && !values.IsContract(type))
+                // An interface that is no contract in the build can have an exporter Oahu's generator wrote for it.
+                if (!splitClass && !type.IsRecord && type.TypeKind is not (TypeKind.Enum or TypeKind.Interface))
                     return;
 
                 foreach (var diagnostic in Owned(type, symbolContext.CancellationToken))
@@ -384,6 +386,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (NotAsBuilt(compilation, contract, exporter, refused ? null : model, problems, current, exporterSignature, options, cancellationToken) is { } unlike)
                 Add(contract, unlike);
         }
+
+        foreach (var (contract, problem) in ExportersOfNoContract(compilation, values, exporterSignature, options, cancellationToken))
+            Add(contract, problem);
 
         return owned;
 
@@ -504,6 +509,111 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             return null;
 
         return ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellationToken));
+    }
+
+    // An exporter this run of Oahu's generator wrote and registered for an interface that is no contract in the build:
+    // the attribute that made it one in the generator's inputs binds to another type now. Start from the registrations
+    // the compiler has on the assembly, as the contracts of the build cannot list it. Reported only where the
+    // generator's inputs as they are now write the exporter again, so an edit that removes the attribute is quiet. A
+    // file at the exporter's path that the project compiles is no exporter of this run where it is a Compile item, as
+    // the package's props mark every one. Without the props, such a file carries the record of the run that wrote it,
+    // from before it was compiled again, and is not told from the generator's own.
+    private static IEnumerable<(INamedTypeSymbol Interface, ModelProblem Problem)> ExportersOfNoContract(
+        Compilation compilation, ContractValues values, ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options,
+        CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var registration in compilation.Assembly.GetAttributes())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (registration.AttributeClass is not { Name: "RegistrationAttribute", ContainingType: { } exporter } ||
+                !ExporterEmitter.IsExporter(exporter) || !seen.Add(exporter) ||
+                ExporterMatch.ContractOf(exporter) is not INamedTypeSymbol { TypeKind: TypeKind.Interface } contract ||
+                values.IsContract(contract) ||
+                ExporterMatch.WrittenTree(exporter) is not { } written || !ExporterMatch.WrittenByThisRun(written, contract, options))
+            {
+                continue;
+            }
+
+            var inputs = GeneratorInputs.Read(exporter);
+            if (!exporterSignature.IsCurrentExporter(contract, exporter, ExporterSignature.Recorded(exporter, ExporterSignature.Signature), inputs,
+                    cancellationToken) ||
+                MarkedInInputs(contract, inputs, exporterSignature, cancellationToken) is not { } marked ||
+                BoundNow(compilation, contract, marked, exporterSignature, inputs, cancellationToken) is not { } now)
+            {
+                continue;
+            }
+
+            yield return (contract, new ModelProblem(ContractRules.UnseenParts, contract,
+                $"Exporter {exporter.Name} was written for {contract.ToDisplayString()}, which is not a contract in the build: Oahu's " +
+                $"generator read its [{marked.Name}] as Oahu's contract attribute, and in the build it binds to {now.Bound}. The build " +
+                "registers the exporter for an interface that no contract describes. " +
+                (now.Generated
+                    ? "If the interface is a contract, rename that type or alias. If it is not, have that generator write it in its " +
+                      "post-initialization output, which every generator sees, so that Oahu's generator writes no exporter for it."
+                    : "If the interface is a contract, make its attribute bind to AdamE.Oahu.OahuContractAttribute."), [contract]));
+        }
+    }
+
+    // The attribute of the contract, as the generator's inputs have it, that binds to Oahu's: its name as written.
+    private static AttributeSyntax? MarkedInInputs(
+        INamedTypeSymbol contract, string inputs, ExporterSignature exporterSignature, CancellationToken cancellationToken)
+    {
+        var (previous, values) = exporterSignature.InputsFor(inputs);
+        return values is not null && previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is { } before
+            ? values.ContractAttributes(before).Select(attribute => attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken))
+                .OfType<AttributeSyntax>().FirstOrDefault()
+            : null;
+    }
+
+    // What the attribute binds to in the build: the class of the interface's attribute there, as the compiler bound it,
+    // and the alias it binds through. A declaration in a file the generator's inputs do not have is in another
+    // generator's ordinary output, the only source of the build beside those inputs and Oahu's own output; a class of a
+    // referenced assembly is named with it. An attribute that binds to no class is the compiler's error, at its cause:
+    // nothing is said beside it.
+    private static (string Bound, bool Generated)? BoundNow(
+        Compilation compilation, INamedTypeSymbol contract, AttributeSyntax marked, ExporterSignature exporterSignature, string inputs,
+        CancellationToken cancellationToken)
+    {
+        var bound = contract.GetAttributes().FirstOrDefault(attribute =>
+            attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken) == marked)?.AttributeClass;
+        if (bound is null || bound.TypeKind == TypeKind.Error)
+            return null;
+
+        var (previous, _) = exporterSignature.InputsFor(inputs);
+#pragma warning disable RS1030 // The attribute's tree is the interface's, which only the symbol action of the interface has.
+        var alias = compilation.GetSemanticModel(marked.SyntaxTree).GetAliasInfo(Leftmost(marked.Name), cancellationToken);
+#pragma warning restore RS1030
+        // The global namespace's alias, as in global::, is declared nowhere and takes nothing.
+        if (alias is { DeclaringSyntaxReferences.IsEmpty: true })
+            alias = null;
+        var through = alias is null ? "" : $"through the {(alias.Target is INamespaceSymbol ? "namespace alias" : "alias")} {alias.Name}";
+        const string Generated = "declared in another generator's ordinary output, which Oahu's generator does not read";
+        var name = bound.ContainingAssembly is { } assembly && !SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly)
+            ? $"{bound.ToDisplayString()} of assembly {assembly.Identity.Name}"
+            : bound.ToDisplayString();
+        var (classGenerated, aliasGenerated) = (OnlyInBuild(bound), alias is not null && OnlyInBuild(alias));
+        return (alias, classGenerated, aliasGenerated) switch
+        {
+            (null, true, _) => ($"{name}, {Generated}", true),
+            (null, false, _) => (name, false),
+            (_, true, true) => ($"{name}, {through}, both {Generated}", true),
+            (_, false, true) => ($"{name}, {through} {Generated}", true),
+            (_, true, false) => ($"{name}, {Generated}, {through}", true),
+            _ => ($"{name}, {through}", false),
+        };
+
+        // The alias a name binds through is its leftmost part's: the type alias of a simple name, or the alias that
+        // qualifies a dotted or alias-qualified one.
+        static NameSyntax Leftmost(NameSyntax name) => name switch
+        {
+            QualifiedNameSyntax qualified => Leftmost(qualified.Left),
+            AliasQualifiedNameSyntax qualified => qualified.Alias,
+            _ => name,
+        };
+
+        bool OnlyInBuild(ISymbol symbol) => symbol.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is { } tree &&
+            compilation.ContainsSyntaxTree(tree) && !previous.ContainsSyntaxTree(tree);
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
