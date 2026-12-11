@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -11,25 +12,37 @@ internal static class ExporterLookup
 {
     internal static readonly DiagnosticDescriptor Rule = new(
         "OAHU100", "Select the registered contract interface",
-        "OahuExporter.Create infers the class '{0}', which has no exporter registration. Specify the contract interface as the type argument.",
+        "{0} infers the class '{1}', which has no exporter registration. Specify the contract interface as the type argument.",
         "Hosting", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    internal static void Check(SyntaxNodeAnalysisContext context, INamedTypeSymbol exporter, INamedTypeSymbol registration)
+    // The methods that look up the exporter registered for their type argument, of those the compilation references:
+    // OahuExporter.Create, and the test loop's Mount, which calls it.
+    internal static ImmutableArray<IMethodSymbol> Methods(Compilation compilation, INamedTypeSymbol exporter)
     {
-        // An inferred Create is an identifier in both an invocation and a method-group conversion.
-        // An explicit Create<TContract> is a GenericName instead.
+        var methods = ImmutableArray.CreateBuilder<IMethodSymbol>();
+        methods.AddRange(exporter.GetMembers("Create").OfType<IMethodSymbol>()
+            .Where(method => method is { IsStatic: true, Arity: 1, Parameters.Length: 1 }));
+        if (compilation.GetTypeByMetadataName("AdamE.Oahu.Testing.OahuTestLoop") is { } testLoop)
+            methods.AddRange(testLoop.GetMembers("Mount").OfType<IMethodSymbol>().Where(method => method.Arity == 1));
+        return methods.ToImmutable();
+    }
+
+    internal static void Check(SyntaxNodeAnalysisContext context, ImmutableArray<IMethodSymbol> methods, INamedTypeSymbol registration)
+    {
+        // An inferred call is an identifier in both an invocation and a method-group conversion. An explicit type
+        // argument, as in Create<TContract>, is a GenericName instead.
         var name = (IdentifierNameSyntax)context.Node;
-        if (name.Identifier.ValueText != "Create")
+        if (!methods.Any(method => method.Name == name.Identifier.ValueText))
             return;
 
-        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol
-            { IsStatic: true, Arity: 1, Parameters.Length: 1 } method &&
+        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol { Arity: 1 } method &&
+            methods.Contains(method.OriginalDefinition, SymbolEqualityComparer.Default) &&
             method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } inferred &&
-            SymbolEqualityComparer.Default.Equals(method.ContainingType, exporter) &&
             !IsOpen(inferred) &&
             !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(), inferred.ToDisplayString()));
+            context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(),
+                method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
         }
     }
 

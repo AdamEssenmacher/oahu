@@ -361,7 +361,11 @@ public sealed class OahuTestLoop : IDisposable
     /// disposes its exporter at once, or, inside a native call, waits for a later pass as any close does there.
     /// </para>
     /// </remarks>
-    /// <typeparam name="TContract">The contract whose registered exporter the mount's screen uses.</typeparam>
+    /// <typeparam name="TContract">
+    /// The contract whose registered exporter the mount's screen uses. Inferred from the view model, it is the view
+    /// model's class. OAHU100 warns at build time of an inferred class that has no exporter registration, unless the
+    /// class names a type parameter of the calling code.
+    /// </typeparam>
     /// <param name="viewModel">The child view model the mount's exporter exposes.</param>
     /// <param name="owned">An optional resource for the child, disposed last when the mount closes.</param>
     /// <returns>The mount. Dispose it to close it.</returns>
