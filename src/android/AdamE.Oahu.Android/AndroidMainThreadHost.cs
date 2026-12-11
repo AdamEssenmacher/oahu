@@ -86,145 +86,13 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
     // The defaults call no virtual member of the exception, which can be the app's code and could throw, block, or
     // raise another fault inside the failure or fault path, and format no stack trace, whose text reads the UI culture.
     // They write the types of the exception and of its inner exceptions, and the message of an exception of Oahu's
-    // own, which Oahu wrote. The fault default leaves the stack out: the process ends at once after it.
+    // own, which Oahu wrote, as every host's defaults do. The fault default leaves the stack out: the process ends at
+    // once after it.
     internal static void LogFailure(Exception exception) =>
-        Log.Error(LogTag, "An Oahu method failed: " + Describe(exception));
+        Log.Error(LogTag, "An Oahu method failed: " + OahuExceptionDescription.Describe(exception));
 
     internal static void LogFault(Exception cause) =>
-        Log.Error(LogTag, "An Oahu fault ends the app: " + Describe(cause));
-
-    private const int MaxInnerDepth = 4;
-    private const int MaxInnerCount = 16;
-
-    /// <summary>
-    /// The most UTF-8 bytes of a description, omission notice included: well under the 4 KB at which Android cuts a log
-    /// entry, with room for the tag and the line's prefix.
-    /// </summary>
-    internal const int DescriptionBudget = 3000;
-
-    // The most bytes of one type name and of one message of Oahu's, so that one long generic name cannot fill the budget.
-    internal const int MaxNameBytes = 256;
-    private const int MaxMessageBytes = 1024;
-
-    // Room kept for the omission notice, which always fits.
-    private const int NoticeBytes = 80;
-
-    private const string Cut = "\u2026";
-
-    /// <summary>
-    /// The exception's type, the message of an exception of Oahu's own, and the same for its inner exceptions, within
-    /// <see cref="DescriptionBudget"/> bytes. Reads no virtual member of an exception.
-    /// </summary>
-    /// <remarks>
-    /// Inner exceptions are listed breadth first, each labelled with its path, such as <c>inner 3.2</c> for the second
-    /// inner exception of the third, so that every inner exception of a level is listed before any of the next. At most
-    /// <see cref="MaxInnerCount"/> of each exception's inner exceptions and <see cref="MaxInnerDepth"/> levels are
-    /// listed. A last line counts the inner exceptions known but not listed, not counting their own.
-    /// </remarks>
-    internal static string Describe(Exception exception)
-    {
-        var text = new System.Text.StringBuilder(Entry(exception));
-        var bytes = System.Text.Encoding.UTF8.GetByteCount(text.ToString());
-        var omitted = 0;
-        var pending = new Queue<(Exception Exception, string Path, int Depth)>();
-        Enqueue(pending, exception, "", 0, ref omitted);
-        while (pending.TryDequeue(out var item))
-        {
-            var line = "\n  inner " + item.Path + ": " + Entry(item.Exception);
-            var size = System.Text.Encoding.UTF8.GetByteCount(line);
-            if (bytes + size > DescriptionBudget - NoticeBytes)
-            {
-                omitted += 1 + pending.Count;
-                break;
-            }
-
-            text.Append(line);
-            bytes += size;
-            if (item.Depth < MaxInnerDepth)
-                Enqueue(pending, item.Exception, item.Path, item.Depth, ref omitted);
-            else
-                omitted += InnerExceptions(item.Exception).Count;
-        }
-
-        if (omitted > 0)
-            text.Append("\n  ").Append(Cut).Append(' ').Append(omitted).Append(" more inner exceptions not listed");
-        return text.ToString();
-    }
-
-    private static void Enqueue(
-        Queue<(Exception, string, int)> pending, Exception parent, string path, int depth, ref int omitted)
-    {
-        var inner = InnerExceptions(parent);
-        var listed = Math.Min(inner.Count, MaxInnerCount);
-        for (var index = 0; index < listed; index++)
-            pending.Enqueue((inner[index], path.Length == 0 ? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : path + "." + (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), depth + 1));
-        omitted += inner.Count - listed;
-    }
-
-    // InnerExceptions and InnerException are not virtual.
-    private static IReadOnlyList<Exception> InnerExceptions(Exception exception)
-    {
-        try
-        {
-            return exception is AggregateException aggregate
-                ? aggregate.InnerExceptions
-                : exception.InnerException is { } single ? [single] : [];
-        }
-        catch (Exception)
-        {
-            return [];
-        }
-    }
-
-    // The type, and for a sealed exception that only Oahu creates, the message Oahu wrote; each bounded.
-    private static string Entry(Exception exception)
-    {
-        var entry = Bounded(TypeName(exception), MaxNameBytes);
-        if (exception is OahuFaultException or Wire.OahuFormatException)
-            entry += ": " + Bounded(Guarded(() => exception.Message) ?? "", MaxMessageBytes);
-        return entry;
-    }
-
-    // The text, cut to at most maxBytes UTF-8 bytes with a marker, never inside a surrogate pair.
-    internal static string Bounded(string text, int maxBytes)
-    {
-        var encoding = System.Text.Encoding.UTF8;
-        if (encoding.GetByteCount(text) <= maxBytes)
-            return text;
-
-        var room = maxBytes - encoding.GetByteCount(Cut);
-        var length = 0;
-        var bytes = 0;
-        while (length < text.Length)
-        {
-            var step = char.IsHighSurrogate(text[length]) && length + 1 < text.Length ? 2 : 1;
-            var size = encoding.GetByteCount(text.AsSpan(length, step));
-            if (bytes + size > room)
-                break;
-            bytes += size;
-            length += step;
-        }
-
-        return string.Concat(text.AsSpan(0, length), Cut);
-    }
-
-    private static string TypeName(Exception exception)
-    {
-        var type = exception.GetType();
-        return type.FullName ?? type.Name;
-    }
-
-    private static string? Guarded(Func<string?> read)
-    {
-        try
-        {
-            return read();
-        }
-        catch (Exception unexpected)
-        {
-            return "(reading it threw " + TypeName(unexpected) + ")";
-        }
-    }
+        Log.Error(LogTag, "An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
 
     // A backstop for a posted action that throws. The loop's actions catch what the code they run throws and raise it
     // as a fault, so this is reached only through a defect of the core's. It is kept because on .NET Android an
@@ -241,7 +109,8 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
         catch (Exception sinkFailure)
         {
             _failFast(
-                "An Oahu fault ended the app: " + TypeName(fault) + ". The fault sink threw " + TypeName(sinkFailure) +
+                "An Oahu fault ended the app: " + OahuExceptionDescription.TypeName(fault) + ". The fault sink threw " +
+                OahuExceptionDescription.TypeName(sinkFailure) +
                 " as it handled it.");
         }
     }

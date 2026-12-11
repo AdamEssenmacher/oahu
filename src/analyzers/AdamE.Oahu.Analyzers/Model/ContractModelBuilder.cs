@@ -126,7 +126,8 @@ internal sealed partial class ContractModelBuilder
 
     private readonly ContractValues _values;
     private readonly CancellationToken _cancellationToken;
-    // Each referenced project's CS0246 words, and the projects whose builds give them, read once for the model (Saying).
+    // Each referenced project's words for a name it could not find (NameNotFound), and the projects whose builds give
+    // them, read once for the model (Saying).
     private Dictionary<string, List<IAssemblySymbol>>? _saying;
     private readonly List<ModelProblem> _problems = [];
 
