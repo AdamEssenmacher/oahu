@@ -14,6 +14,12 @@ public sealed class ProbeActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        _ = RunChecksAsync();
+    }
+
+    // Starts inside OnCreate on the main thread; after an await it resumes there through the runtime's context.
+    private async Task RunChecksAsync()
+    {
         try
         {
             VerifyCalls();
@@ -23,6 +29,9 @@ public sealed class ProbeActivity : Activity
             VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
             VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
             VerifyDisposedPortActivates();
+            // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
+            await HostLoopChecks.VerifyBeforeInitializeAsync();
+            await HostLoopChecks.VerifyProcessLoopAsync();
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)

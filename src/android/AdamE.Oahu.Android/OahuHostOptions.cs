@@ -1,0 +1,45 @@
+namespace AdamE.Oahu;
+
+/// <summary>What the Android host does with the failures and faults its loop reports.</summary>
+/// <remarks>
+/// <para>
+/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
+/// default, which writes the exception to logcat at error level under the tag <c>Oahu</c>.
+/// </para>
+/// <para>
+/// A failure is the view model's own code going wrong, and the app goes on. A fault is a broken rule of the seam, and
+/// the app ends. The core's <see cref="Hosting.IOahuFailureSink"/> and <see cref="Hosting.IOahuFaultSink"/> say which
+/// is which.
+/// </para>
+/// </remarks>
+public sealed class OahuHostOptions
+{
+    /// <summary>Receives each failure the loop reports. <see langword="null"/> writes it to logcat.</summary>
+    /// <remarks>
+    /// <para>
+    /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
+    /// whose <see cref="Task"/> failed or was cancelled, or a callback on a screen's token that threw as the screen
+    /// closed. The exception is the one <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes; a screen's
+    /// cleanup failures arrive together in one <see cref="AggregateException"/>.
+    /// </para>
+    /// <para>
+    /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
+    /// </para>
+    /// </remarks>
+    public Action<Exception>? OnFailure { get; init; }
+
+    /// <summary>Receives a fault just before the process ends. <see langword="null"/> writes it to logcat.</summary>
+    /// <remarks>
+    /// <para>
+    /// It runs on the thread where the fault was raised, which is usually the main thread and can be another, once for
+    /// each fault. When it returns, the host ends the process with <see cref="Hosting.OahuLoop.EndProcess"/>, on the
+    /// same thread. Use it to record the fault, for example for crash reporting; it cannot keep the app running.
+    /// </para>
+    /// <para>
+    /// It must not wait for other threads, and what it reads of the fault, such as its
+    /// <see cref="Exception.Message"/>, can be the app's own code. If it throws, the loop ends the process itself,
+    /// with a message that names the fault's type and what the handler threw.
+    /// </para>
+    /// </remarks>
+    public Action<Exception>? OnFault { get; init; }
+}

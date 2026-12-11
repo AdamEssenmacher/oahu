@@ -127,6 +127,8 @@ The class is the native **mount registry**, which issues positive `long` mount I
 
 The host finds an app's screen provider by a class name derived from the contract, so an app's native library is never bound. Android has the same shapes over JNI, with a `ByteBuffer` in place of the pointer.
 
+The Android host runs the loop on the app's main thread. `OahuScreens.Initialize`, called once on that thread, as in `Application.OnCreate`, creates the process's loop. Its dispatcher posts to the main looper through a `Handler` and never runs work inside the call that posts it. The host installs no synchronization context of its own: the runtime's main-thread context stays. A failure reaches `OahuHostOptions.OnFailure` on the main thread. A fault runs `OnFault` on the thread where it was raised, and then the process ends. Both handlers write to logcat by default.
+
 ### The Kotlin connection
 
 The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.
