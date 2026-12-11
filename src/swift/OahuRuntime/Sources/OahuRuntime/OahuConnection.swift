@@ -17,10 +17,13 @@ public final class OahuConnection: NSObject, OahuSink {
     private var order: [Int32] = []
     // Messages in arrival order. Each takes its slot before it is decoded, so one delivered by a decoder applies
     // after the message being decoded.
-    // Slots before `head` have been taken; the queue compacts when a drain ends.
+    // Slots before `head` have been taken; the queue compacts as a drain goes and when it ends.
     private var pending: [Slot?] = []
     private var head = 0
     private var applying = false
+    // Whether a sink call is running, and how many messages the outermost one has taken from the queue.
+    private var delivering = false
+    private var taken = 0
     private var closed = false
 
     /// Connects to the port, which receives this connection as the screen's sink.
@@ -34,6 +37,9 @@ public final class OahuConnection: NSObject, OahuSink {
         super.init()
         port.connect(self)
     }
+
+    /// The length of the queue's storage, taken slots included, for tests of its compaction.
+    var queueStorageCount: Int { pending.count }
 
     /// Whether the screen has closed or the connection has faulted. After close the connection calls the port only
     /// to report a fault, and after a fault not at all.
@@ -145,6 +151,13 @@ public final class OahuConnection: NSObject, OahuSink {
 
     private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
         guard !isClosed, faultLine.port != nil else { return }
+        // The limit on applied messages counts per outermost sink call, as the managed loop counts per turn.
+        let outermost = !delivering
+        if outermost {
+            delivering = true
+            taken = 0
+        }
+        defer { if outermost { delivering = false } }
         guard let message else {
             fault(length < 0
                 ? "Stream \(stream) arrived with a negative length, \(length)."
@@ -158,6 +171,15 @@ public final class OahuConnection: NSObject, OahuSink {
         // A stream being unsubscribed ignores its messages.
         guard registration.isLive else { return }
 
+        guard enqueue(message, for: registration) else { return }
+        guard !applying else { return }
+        applyPending()
+    }
+
+    /// Takes the message's slot in arrival order, then decodes the message into it, or abandons the slot. Returns
+    /// false after a fault. A separate function, so that while the queue runs only the queue holds the slot and
+    /// its decoded apply, and a value the apply holds is released when the drain takes it or drops the queue.
+    private func enqueue(_ message: [UInt8], for registration: Registration) -> Bool {
         let slot = Slot(registration)
         pending.append(slot)
         // A refusal is reported here, inside the delivery that carried the message, even when it is nested.
@@ -170,14 +192,14 @@ public final class OahuConnection: NSObject, OahuSink {
             switch error {
             case .format(let error):
                 let place = "\(error.reason) at byte \(error.offset)"
-                fault("Stream \(stream) received a message that does not decode: \(place).")
+                fault("Stream \(registration.stream) received a message that does not decode: \(place).")
             case .refused(let detail):
-                fault("Stream \(stream) refused a message: \(detail)")
+                fault("Stream \(registration.stream) refused a message: \(detail)")
             }
-            return
+            return false
         }
         // A fault during the decode has already emptied the queue.
-        guard !faultLine.isFaulted else { return }
+        guard !faultLine.isFaulted else { return false }
         if registration.isLive {
             registration.received = true
             slot.apply = apply
@@ -185,8 +207,7 @@ public final class OahuConnection: NSObject, OahuSink {
             // The decoder ended its stream or closed the screen. Messages queued behind this one must not wait for it.
             slot.isAbandoned = true
         }
-        guard !applying else { return }
-        applyPending()
+        return true
     }
 
     /// Runs `apply` for `stream` as the connection runs a message's apply, for a value a typed opener holds until the
@@ -219,8 +240,20 @@ public final class OahuConnection: NSObject, OahuSink {
             guard !faultLine.isFaulted else { return clearPending() }
             // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
             guard slot.apply != nil || slot.isAbandoned else { return }
+            // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
+            // Every message taken counts, a replay or one whose stream has ended included.
+            taken += 1
+            if taken > maxAppliesPerDelivery {
+                let stream = slot.registration.stream
+                return fault("Stream \(stream) exceeded the limit of 1,000,000 messages applied in one delivery.")
+            }
             pending[head] = nil
             head += 1
+            // Taken slots hold nothing, so dropping them here runs no deinitializer.
+            if head >= minCompaction, head * 2 >= pending.count {
+                pending.removeFirst(head)
+                head = 0
+            }
             // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
             // was reopened, or whose screen closed since the message arrived.
             guard slot.registration.isLive, let apply = slot.apply else { continue }
@@ -260,6 +293,12 @@ public final class OahuConnection: NSObject, OahuSink {
         clearPending()
     }
 }
+
+/// The managed loop's limit on observer deliveries in one turn, applied to the messages of one outermost sink call.
+let maxAppliesPerDelivery = 1_000_000
+
+// The fewest taken slots worth dropping while a drain runs.
+private let minCompaction = 1_024
 
 /// Applies one decoded message. It runs after every message that arrived before it, and cannot refuse it.
 typealias StreamApply = @MainActor () -> Void
