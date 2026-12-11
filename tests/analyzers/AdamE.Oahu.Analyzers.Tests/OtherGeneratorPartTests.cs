@@ -3357,8 +3357,9 @@ public sealed class OtherGeneratorPartTests
     }
 
     // The exporter as the generator writes it, with its body left out: the analyzer reads its constant. The compiler's
-    // errors in a class with no body do not stop the analyzer. Its file, the last, is the generator's output, which is
-    // not the project's source: one in the project's source is a copy, which takes the exporter's name, OAHU053.
+    // errors in a class with no body do not stop the analyzer. Its file, the last, is the generator's output: where the
+    // generator writes it, and not the project's source. One anywhere else is a copy, which takes the exporter's name,
+    // OAHU053.
     private const string ExporterClass = "internal sealed class ScreenExporter : global::AdamE.Oahu.Hosting.OahuExporter";
     private const string Exporter = "[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"AdamE.Oahu\", \"1.0.0.0\")]\n" + ExporterClass;
 
@@ -3378,6 +3379,7 @@ public sealed class OtherGeneratorPartTests
         var compilation = GeneratorCompilations.Create(
             Contract(), Declared, Fields, $"namespace App;\n{declaration} {{ private const string OahuRead = \"1 global::App.Shape type Shape = record {{}}\"; }}");
 
+        compilation = AsGenerated(compilation);
         var analyzed = await Analyze(compilation, SourcesBeforeTheExporter(compilation));
 
         Assert.Equal(reported is null ? [] : [reported], analyzed.Select(diagnostic => diagnostic.Id));
@@ -3472,6 +3474,7 @@ public sealed class OtherGeneratorPartTests
         var compilation = GeneratorCompilations.Create(
             Contract(), Declared, Fields, $"namespace App;\n{Exporter} {{ {constant} }}");
 
+        compilation = AsGenerated(compilation);
         var analyzed = await Analyze(compilation, SourcesBeforeTheExporter(compilation));
 
         Assert.Equal(reported ? [ContractRules.UnseenParts] : [], analyzed.Select(diagnostic => diagnostic.Id));
@@ -4763,6 +4766,13 @@ public sealed class OtherGeneratorPartTests
 
     // Each file of the compilation but the last, as the project's source.
     private static IEnumerable<SyntaxTree> SourcesBeforeTheExporter(Compilation compilation) => compilation.SyntaxTrees.SkipLast(1);
+
+    // The compilation with its last file where Oahu's generator writes the exporter, as the compiler names that file.
+    private static CSharpCompilation AsGenerated(CSharpCompilation compilation)
+    {
+        var last = compilation.SyntaxTrees.Last();
+        return compilation.ReplaceSyntaxTree(last, last.WithFilePath($"AdamE.Oahu.Analyzers/{typeof(ExporterGenerator).FullName}/ScreenExporter.g.cs"));
+    }
 
     private static async Task<IReadOnlyList<Diagnostic>> Analyze(
         Compilation compilation, IEnumerable<SyntaxTree>? projectSources = null, SyntaxTree? document = null,

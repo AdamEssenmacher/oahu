@@ -244,6 +244,70 @@ public sealed class ExporterNameTests
         Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
     }
 
+    // A generated file the compiler wrote to disk, which the project then compiles, is where the generator writes the
+    // exporter, but it is the project's source, which the generator reads: it is a copy all the same.
+    [Fact]
+    public async Task A_generated_exporter_the_project_compiles_from_where_the_generator_writes_it_takes_the_name()
+    {
+        var generated = Generated.Run(Contract("IOahuState<int> Count { get; }")).Files.Single().Text;
+
+        var run = await Run(
+            [Contract("IOahuState<int> Count { get; }"), generated],
+            arrange: compilation => compilation.ReplaceSyntaxTree(
+                compilation.SyntaxTrees.Last(),
+                compilation.SyntaxTrees.Last().WithFilePath($"obj/generated/AdamE.Oahu.Analyzers/{typeof(ExporterGenerator).FullName}/ScreenExporter.g.cs")));
+
+        Assert.Empty(run.Files);
+        Assert.Contains("Problem: OAHU053 ", Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A copy that another generator writes at its initialization is one Oahu's generator reads, whatever the copy
+    // records of what it was generated from: no exporter is written, and both report the name taken. One that another
+    // generator writes in its ordinary output is one it does not read: it writes the exporter beside the copy, the
+    // compiler reports CS0101, and the analyzer reports the name taken, as for any type of the name written there.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_generated_exporter_copied_by_another_generator_takes_the_name_where_it_is_read(bool initialization)
+    {
+        var generated = Generated.Run(Contract("IOahuState<int> Count { get; }")).Files.Single().Text;
+
+        var run = await Run([Contract("IOahuState<int> Count { get; }")], new Writes(generated, initialization));
+
+        Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        if (initialization)
+        {
+            Assert.Equal(["Other.g.cs"], run.Files);
+            Assert.Empty(run.Compiler);
+            Assert.Contains("Problem: OAHU053 ", Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(["Other.g.cs", "ScreenExporter.g.cs"], run.Files);
+            Assert.Empty(run.Generator);
+            Assert.Contains("CS0101", run.Compiler);
+        }
+    }
+
+    // A linked module's type or namespace of one exporter's name is no type of the project's beside every exporter
+    // when another contract's value is named through it: that exporter is not written, so the other contract's value
+    // keeps its name, and its exporter is written and compiles.
+    [Theory]
+    [InlineData("namespace A.ScreenExporter { public enum Point { X } }")]
+    [InlineData("namespace A { public sealed class ScreenExporter { public enum Point { X } } }")]
+    public async Task A_linked_modules_type_of_one_exporters_name_names_another_contracts_value(string module)
+    {
+        var run = await Run(
+            [Contract(), Usings + "namespace A { [OahuContract] public interface IOther { IOahuState<ScreenExporter.Point> At { get; } } }"],
+            module: module);
+
+        Assert.Equal(["OtherExporter.g.cs"], run.Files);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("Problem: OAHU053 ", Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
     // The exporter the generator wrote is not in its input, as a file the project's source has: it takes no name, before
     // an edit the generator has not run on yet as after it.
     [Fact]
@@ -388,9 +452,12 @@ public sealed class ExporterNameTests
 
     // The generator's run, the compiler's errors after it, and the analyzer's diagnostics, with the given sources marked
     // as the project's, as a build marks them, and the files generators write not.
-    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, string library = "", string module = "")
+    private static async Task<Ran> Run(
+        string[] sources, IIncrementalGenerator? other = null, string library = "", string module = "",
+        Func<CSharpCompilation, CSharpCompilation>? arrange = null)
     {
         var input = GeneratorCompilations.Create(sources);
+        input = arrange?.Invoke(input) ?? input;
         if (module.Length > 0)
         {
             var compiled = CSharpCompilation.Create(

@@ -541,12 +541,38 @@ internal sealed partial class ContractModelBuilder
     internal static ImmutableArray<(ISymbol Taker, Location At)> ExporterNameTakers(
         INamedTypeSymbol contract, bool exportersWritten, CancellationToken cancellationToken)
     {
-        var name = NoExporter.Exporter(NativeName(contract.Name));
-        var own = "/" + typeof(ExporterGenerator).FullName + "/" + name + ".g.cs";
+        var own = OwnFile(contract);
         var takers = new List<(ISymbol Taker, Location At)>();
+        foreach (var member in ExporterNameMembers(contract))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (exportersWritten && member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
+                continue;
 
-        // The contract's namespace as its assembly has it, across the assembly's modules: the source module's alone
-        // does not have what a linked module declares.
+            // A member of the assembly's namespace is declared in its source or in a linked module, whose place is in
+            // metadata. Of a namespace in both, the place in source is given.
+            var places = member.Locations;
+            takers.Add((member, places.FirstOrDefault(location => location.SourceTree is { } tree && !IsOwnFile(tree, own)) ?? places[0]));
+        }
+
+        return
+        [
+            .. takers.OrderBy(taker => taker.At.IsInSource ? 0 : 1)
+                .ThenBy(taker => taker.At.SourceTree?.FilePath ?? ModuleOf(taker.Taker, taker.At), StringComparer.Ordinal)
+                .ThenBy(taker => taker.At.SourceSpan.Start),
+        ];
+    }
+
+    /// <summary>
+    /// What the contract's assembly declares with the full name of the contract's exporter, which the exporter's file
+    /// would see beside it: a namespace of that name, or a type of it with no type parameters that is not file-local,
+    /// the exporter itself among them where it is written. A generic type's name has its arity, and a file-local type
+    /// is seen in its own file alone. The contract's namespace is read as its assembly has it, across the assembly's
+    /// modules: the source module's alone does not have what a linked module declares. A type or namespace of a
+    /// referenced assembly is not the assembly's.
+    /// </summary>
+    internal static IEnumerable<ISymbol> ExporterNameMembers(INamedTypeSymbol contract)
+    {
         var spaces = new Stack<string>();
         for (var space = contract.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
             spaces.Push(space.Name);
@@ -557,29 +583,20 @@ internal sealed partial class ContractModelBuilder
             assembly = assembly.GetNamespaceMembers().FirstOrDefault(each => each.Name == part);
         }
 
-        foreach (var member in assembly?.GetMembers(name) ?? [])
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (member is not (INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ||
-                exportersWritten && member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
-            {
-                continue;
-            }
-
-            // A member of the assembly's namespace is declared in its source or in a linked module, whose place is in
-            // metadata. Of a namespace in both, the place in source is given.
-            var places = member.Locations;
-            takers.Add((member, places.FirstOrDefault(location => location.SourceTree is { } tree &&
-                !tree.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal)) ?? places[0]));
-        }
-
-        return
-        [
-            .. takers.OrderBy(taker => taker.At.IsInSource ? 0 : 1)
-                .ThenBy(taker => taker.At.SourceTree?.FilePath ?? ModuleOf(taker.Taker, taker.At), StringComparer.Ordinal)
-                .ThenBy(taker => taker.At.SourceSpan.Start),
-        ];
+        return assembly?.GetMembers(NoExporter.Exporter(NativeName(contract.Name)))
+            .Where(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ?? [];
     }
+
+    /// <summary>
+    /// The end of the path of the file Oahu's generator writes the contract's exporter in: its generator's name and the
+    /// file's name, as the compiler names a generated file.
+    /// </summary>
+    internal static string OwnFile(INamedTypeSymbol contract) =>
+        "/" + typeof(ExporterGenerator).FullName + "/" + NoExporter.Exporter(NativeName(contract.Name)) + ".g.cs";
+
+    /// <summary>Whether the file's path ends as the one Oahu's generator writes the exporter in.</summary>
+    internal static bool IsOwnFile(SyntaxTree tree, string own) =>
+        tree.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal);
 
     // The name of the module that declares what has no place in source: its place's module, which a namespace in
     // more than one module has as well.

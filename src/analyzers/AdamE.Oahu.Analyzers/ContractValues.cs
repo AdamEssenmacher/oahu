@@ -348,12 +348,9 @@ internal sealed class ContractValues
         private static string Exporter(INamedTypeSymbol contract) =>
             NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name));
 
-        // Whether the project declares a namespace, or a type the generated file would see, with the full name of the
-        // contract's exporter. A contract's namespace is its assembly's, and holds the project's own members alone. A
-        // generic type's name has its arity, and a file-local type is seen in its own file alone.
-        private static bool Declared(INamedTypeSymbol contract) =>
-            contract.ContainingNamespace.GetMembers(Exporter(contract))
-                .Any(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false });
+        // Whether the contract's assembly, in its source or a linked module, declares a namespace, or a type the
+        // generated file would see, with the full name of the contract's exporter, as OAHU053 reads it.
+        private static bool Declared(INamedTypeSymbol contract) => ContractModelBuilder.ExporterNameMembers(contract).Any();
 
         // The assembly's type of the given one's namespaces, containing types and metadata name, which one assembly
         // declares once at most. The metadata name carries the arity, and a file-local type's is its own, though its

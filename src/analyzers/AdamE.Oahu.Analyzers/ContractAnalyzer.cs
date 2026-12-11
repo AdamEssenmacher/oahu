@@ -308,7 +308,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             foreach (var problem in problems)
                 Add(contract, problem);
             if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
-                CopiedExporter(contract, compilation, exporterSignature, options, cancellationToken) is { } copied)
+                CopiedExporter(contract, options, cancellationToken) is { } copied)
             {
                 // No exporter was written, so there is nothing of one to compare.
                 Add(contract, copied);
@@ -356,27 +356,27 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // A class that looks like the exporter, of one declaration, is the one the generator wrote only where its file is
-    // not one the generator read. One in a file it read, as a generated file copied into the project's source, takes
-    // the exporter's name in the generator's input, which never has the exporter it writes, and the generator wrote no
-    // exporter. So the names are asked there, as the generator asks them, and that problem is the analyzer's too.
-    private static ModelProblem? CopiedExporter(
-        INamedTypeSymbol contract, Compilation compilation, ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options,
-        CancellationToken cancellationToken)
+    // A class that looks like the exporter, of one declaration, is the one Oahu's generator wrote only where it is in
+    // the file the generator writes it in, by that file's path, and that file is not the project's source. One anywhere
+    // else came from somewhere the generator read: the project's source, as a generated file copied into it or one the
+    // compiler wrote to disk and the project then compiles, or another generator's post-initialization output. Neither
+    // the copy's own record of what the generator read, which is the one it was copied from, nor the files the
+    // generator reads now, which the analyzer cannot list, tells this: where the class is does. The generator, which
+    // read it, took it for a type of the exporter's name and wrote no exporter, so the names are asked as the generator
+    // asks them, with no exporter written. A copy in another generator's ordinary output is one the generator did not
+    // read: it wrote the exporter beside it, and the compiler made one class of the two, which is not of one declaration.
+    private static ModelProblem? CopiedExporter(INamedTypeSymbol contract, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name)), 0)
+        var exporter = ContractModelBuilder.ExporterNameMembers(contract).OfType<INamedTypeSymbol>()
             .FirstOrDefault(type => type.DeclaringSyntaxReferences.Length == 1 && ExporterEmitter.IsExporter(type));
         if (exporter is null)
             return null;
 
-        var inputs = GeneratorInputs.Read(exporter);
-        if (!GeneratorInputs.IsInput(compilation, exporter.DeclaringSyntaxReferences[0].SyntaxTree, exporterSignature.InputFiles(inputs), options))
+        var tree = exporter.DeclaringSyntaxReferences[0].SyntaxTree;
+        if (ContractModelBuilder.IsOwnFile(tree, ContractModelBuilder.OwnFile(contract)) && !GeneratorInputs.IsProjectSource(tree, options))
             return null;
 
-        var (generatorInputs, values) = exporterSignature.InputsFor(inputs);
-        return values is not null && generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is { } read
-            ? ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(read, values.ExportersWritten, cancellationToken))
-            : null;
+        return ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellationToken));
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
