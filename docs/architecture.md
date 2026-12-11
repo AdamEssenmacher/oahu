@@ -140,6 +140,18 @@ The [Swift package](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuPort.swift)
 | `OAHUPort` | `reportFault:` | `func reportFault(_ message: String)` |
 | `OAHUSink` | `receiveStream:bytes:length:` | `func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int)` |
 
+### The Swift connection
+
+The [connection](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuConnection.swift) is a main-actor class and the screen's one sink. Creating it with `OahuConnection(port:)` gives the port the connection as its sink. The host must own the port until the screen closes. The connection holds the port weakly, as in Kotlin, so the managed exporter can own the sink without keeping itself alive through the screen. Once the port is gone, the connection calls nothing and ignores messages.
+
+The connection installs each stream's handler before subscribing, so replay can arrive within the subscribe call. A stream whose kind has a current value, a state or a keyed list, must receive its replay during that call; if none arrives, that is a fault. Opening a stream that is already open is a fault too. The connection copies each message, decodes the whole of it and checks for trailing bytes before applying it. A message that arrives while another is being applied, as when a handler runs a member and the port delivers within that call, is decoded at once and applied after the current apply returns, in the order the messages arrived. A message waiting to be applied is dropped if its stream is unsubscribed or the screen closes first.
+
+`run(_:_:)` encodes each call into its own buffer, so a nested call cannot overwrite the outer call's argument. A write the wire format refuses is a fault in the codec: the member does not run. After close, `run` does nothing.
+
+`unsubscribe(_:)` ends the stream's handler at once and then detaches the stream from the port; a message for the stream during that call is ignored. A message for a stream that is not open, never opened or already detached, is a fault, as in Kotlin. `close()` ends every handler, then runs each stream's finishing step, then unsubscribes the streams in the order they were subscribed, and drops the port. `isClosed` then returns true. A second close, and a close from the port during an unsubscribe, do nothing more. After close, messages are ignored.
+
+The connection reports each fault once: a message for a stream that is not open, a message that does not decode or has bytes left over, null bytes with a nonzero length, a negative length, a missing replay, a refused argument, and a message received off the main thread. The sink's entry point is not isolated to the main actor, so it checks the thread itself and can report from the wrong thread before anything traps. The report gives stream or member numbers, the reason and the byte offset, never a value's content. The connection latches the fault, calls the port's `reportFault` on the thread where it detected the fault, and then stops the process there with `fatalError`. Nothing is applied after the fault, including messages waiting to be applied, and the port is not called again.
+
 ### The Kotlin connection
 
 The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.
