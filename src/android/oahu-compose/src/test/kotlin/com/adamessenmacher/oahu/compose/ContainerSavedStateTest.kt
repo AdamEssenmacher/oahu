@@ -135,23 +135,74 @@ class ContainerSavedStateTest {
         assertEquals(1, closes)
     }
 
+    @Test
+    fun replacementUnderTheSameIdRestoresAfterAThrowingDisposalWhileDetached() {
+        val failure = IllegalStateException("dispose")
+        replaceUnderTheSameId(
+            disposal = { throw failure },
+            placement = Placement.Detached,
+            closeFirst = { first ->
+                assertSame(failure, assertThrows(IllegalStateException::class.java) { first.close() })
+            },
+        )
+    }
+
+    @Test
+    fun replacementUnderTheSameIdRestoresAfterACloseBeforeTheFirstComposition() {
+        var disposals = 0
+        replaceUnderTheSameId(disposal = { disposals++ }, placement = Placement.NeverAttached, closeFirst = { it.close() })
+        assertEquals(0, disposals)
+    }
+
+    @Test
+    fun aThrowingCloseLeavesTheSlotOfALiveContainerWithTheSameId() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        val live = ui.runOnIdle { counter("live", 10, id).also { host.addView(it.view) } }
+        ui.onNodeWithText("live 10").performClick()
+        ui.onNodeWithText("live 11").assertExists()
+        val duplicate = ui.runOnIdle { throwingScreen(id) { throw failure } }
+        val duplicateView = ui.runOnIdle { duplicate.view.also { host.addView(it) } }
+        ui.onNodeWithText("duplicate 1").assertExists()
+        ui.runOnIdle {
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { duplicate.close() })
+            host.removeView(duplicateView)
+        }
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            live.close()
+            counter("live", -1, id).also { ui.activity.setContentView(it.view) }
+        }
+        ui.onNodeWithText("live 11").assertExists()
+        ui.runOnIdle { restored.close() }
+    }
+
+    private enum class Placement { Attached, Detached, NeverAttached }
+
+    private fun throwingScreen(id: Int, onClose: () -> Unit = {}, disposal: () -> Unit) =
+        OahuComposeScreen(ui.activity, onClose) {
+            var value by rememberSaveable { mutableIntStateOf(1) }
+            DisposableEffect(Unit) { onDispose(disposal) }
+            BasicText("duplicate $value", Modifier.clickable { value++ })
+        }.also { it.view.id = id }
+
     private fun replaceUnderTheSameId(
         disposal: () -> Unit,
         onClose: () -> Unit = {},
+        placement: Placement = Placement.Attached,
         closeFirst: (OahuComposeScreen) -> Unit,
         afterReplacement: (OahuComposeScreen) -> Unit = {},
     ) {
         val id = android.R.id.text1
         val host = ui.runOnIdle { host() }
-        val first = ui.runOnIdle {
-            OahuComposeScreen(ui.activity, onClose) {
-                var value by rememberSaveable { mutableIntStateOf(1) }
-                DisposableEffect(Unit) { onDispose(disposal) }
-                BasicText("first $value", Modifier.clickable { value++ })
-            }
+        val first = ui.runOnIdle { throwingScreen(id, onClose, disposal) }
+        val firstView = ui.runOnIdle { first.view }
+        if (placement != Placement.NeverAttached) {
+            ui.runOnIdle { host.addView(firstView) }
+            ui.onNodeWithText("duplicate 1").assertExists()
+            if (placement == Placement.Detached) ui.runOnIdle { host.removeView(firstView) }
         }
-        val firstView = ui.runOnIdle { first.view.also { it.id = id; host.addView(it) } }
-        ui.onNodeWithText("first 1").assertExists()
         val next = ui.runOnIdle {
             closeFirst(first)
             host.removeView(firstView)

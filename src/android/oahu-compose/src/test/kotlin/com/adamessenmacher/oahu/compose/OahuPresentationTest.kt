@@ -128,9 +128,14 @@ class OahuPresentationTest {
     fun cachedViewNoLongerDrawsProviderContentAfterClose() {
         val handle = OahuComposeScreen(ui.activity, {}) { BasicText("provider content") }
         val cached = ui.runOnIdle { handle.view as ComposeView }
+        // The container sets its content on first attach.
+        val host = ui.runOnIdle { FrameLayout(ui.activity).also { ui.activity.setContentView(it); it.addView(cached) } }
         // Exercise the content retained by the view independently of its destroyed lifecycle.
         var draw by mutableStateOf(true)
-        ui.setContent { if (draw) cached.Content() }
+        ui.runOnIdle {
+            host.removeView(cached)
+            host.addView(ComposeView(ui.activity).apply { setContent { if (draw) cached.Content() } })
+        }
         ui.onNodeWithText("provider content").assertExists()
         ui.runOnIdle {
             handle.close()
