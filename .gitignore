@@ -7,8 +7,8 @@ artifacts/
 TestResults/
 
 # Kotlin and Gradle output
-/src/android/.gradle/
-/src/android/.kotlin/
+/src/android/**/.gradle/
+/src/android/**/.kotlin/
 /src/android/**/build/
 /src/android/**/local.properties
 
