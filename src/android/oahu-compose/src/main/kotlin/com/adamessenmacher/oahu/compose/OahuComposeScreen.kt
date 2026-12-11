@@ -62,11 +62,14 @@ public class OahuComposeScreen(
 
     private fun compose(view: ComposeView) {
         // Compose skips registering when the slot is taken, so only a slot free before composition is this one's.
-        val claim = view.findViewTreeSavedStateRegistryOwner()?.savedStateRegistry?.let { SavedStateSlot.claim(it, view.id) }
+        var claim = view.findViewTreeSavedStateRegistryOwner()?.savedStateRegistry?.let { SavedStateSlot.claim(it, view.id) }
         // A host can retain the view after close. Read the content through its clearable owner.
         view.setContent {
-            if (claim != null && savedStateSlot == null && claim.registry === LocalSavedStateRegistryOwner.current.savedStateRegistry) {
-                savedStateSlot = claim.recorded()
+            // Only the first composition follows Compose's registration. Use the claim up then, whatever it finds.
+            val pending = claim
+            claim = null
+            if (pending != null && pending.registry === LocalSavedStateRegistryOwner.current.savedStateRegistry) {
+                savedStateSlot = pending.recorded()
             }
             draw?.invoke()
         }
@@ -114,10 +117,12 @@ public class OahuComposeScreen(
 }
 
 /**
- * The saved-state provider Compose registered for a container, under the key Compose uses. Compose registers it
- * before the content runs, and its own disposal unregisters it unless an effect throws first. If the host set
- * `R.id.compose_view_saveable_id_tag` on the container, Compose uses another key, nothing is recorded under this one,
- * and release does nothing.
+ * The saved-state provider Compose registered for a container. Compose registers it before the content runs, and its
+ * own disposal unregisters it unless an effect throws first. The key copies a Compose internal: in ui 1.11.3,
+ * `DisposableSaveableStateRegistry` uses "SaveableStateRegistry:" and then the view's
+ * `R.id.compose_view_saveable_id_tag` string, or its ID when no tag is set. If that changes, the tests that replace a
+ * container after a throwing disposal fail. If the host set the tag, Compose uses another key, nothing is recorded
+ * under this one, and release does nothing.
  */
 private class SavedStateSlot private constructor(val registry: SavedStateRegistry, private val key: String) {
     private var provider: SavedStateRegistry.SavedStateProvider? = null
@@ -130,6 +135,7 @@ private class SavedStateSlot private constructor(val registry: SavedStateRegistr
 
     /** Free the slot for a replacement with the same ID, unless a different provider holds it now. */
     fun release() {
+        // Defensive: the provider holds the slot until its own disposal, which threw, unless the host edits the registry.
         if (registry.getSavedStateProvider(key) === provider) registry.unregisterSavedStateProvider(key)
     }
 

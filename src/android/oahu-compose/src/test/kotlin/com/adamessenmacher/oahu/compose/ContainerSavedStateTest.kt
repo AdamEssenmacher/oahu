@@ -13,6 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -176,6 +181,64 @@ class ContainerSavedStateTest {
         }
         ui.onNodeWithText("live 11").assertExists()
         ui.runOnIdle { restored.close() }
+    }
+
+    @Test
+    fun aRecompositionAfterMovingDoesNotClaimTheSlotOfALiveContainerWithTheSameId() {
+        val id = android.R.id.text1
+        val failure = IllegalStateException("dispose")
+        val host = ui.runOnIdle { host() }
+        val elsewhere = ui.runOnIdle {
+            FrameLayout(ui.activity).also { it.setViewTreeSavedStateRegistryOwner(DetachedOwner()); host.addView(it) }
+        }
+        // The tag moves this container's registration to another key, so its own slot claim records nothing.
+        val tagged = ui.runOnIdle {
+            throwingScreen(id) { throw failure }.also {
+                it.view.setTag(androidx.compose.ui.R.id.compose_view_saveable_id_tag, "tagged")
+                host.addView(it.view)
+            }
+        }
+        val taggedView = ui.runOnIdle { tagged.view }
+        val live = ui.runOnIdle { counter("live", 10, id).also { host.addView(it.view) } }
+        ui.onNodeWithText("live 10").performClick()
+        ui.onNodeWithText("live 11").assertExists()
+        // Moving under another owner and back recomposes the tagged container while the live one holds the slot.
+        ui.runOnIdle {
+            host.removeView(taggedView)
+            elsewhere.addView(taggedView)
+        }
+        ui.runOnIdle {
+            elsewhere.removeView(taggedView)
+            host.addView(taggedView)
+        }
+        ui.runOnIdle {
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { tagged.close() })
+            host.removeView(taggedView)
+            // The throwing disposal left Compose's provider under the tag's key. Drop it so the save runs.
+            ui.activity.savedStateRegistry.unregisterSavedStateProvider("SaveableStateRegistry:tagged")
+        }
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            live.close()
+            counter("live", -1, id).also { ui.activity.setContentView(it.view) }
+        }
+        ui.onNodeWithText("live 11").assertExists()
+        ui.runOnIdle { restored.close() }
+    }
+
+    /** A saved-state owner other than the activity's, already restored. */
+    private class DetachedOwner : SavedStateRegistryOwner {
+        private val registry = LifecycleRegistry(this)
+        private val controller = SavedStateRegistryController.create(this)
+
+        init {
+            controller.performAttach()
+            controller.performRestore(null)
+            registry.currentState = Lifecycle.State.RESUMED
+        }
+
+        override val lifecycle: Lifecycle get() = registry
+        override val savedStateRegistry get() = controller.savedStateRegistry
     }
 
     private enum class Placement { Attached, Detached, NeverAttached }
