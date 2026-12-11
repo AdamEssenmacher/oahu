@@ -2341,6 +2341,52 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    // The other stream already gives the exporter a writer for Parent.Detail, so the missing codec cannot show the
+    // rebinding. Only the field's own codec does: the exporter writes it as the duration the alias named.
+    [Fact]
+    public async Task A_generated_base_that_hides_an_alias_is_reported_when_another_stream_already_has_the_inherited_writer()
+    {
+        const string source = """
+            using Detail = System.TimeSpan;
+            namespace App;
+
+            public partial class Outer { public sealed record Shape(Detail Item); }
+
+            public class Parent
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator global::System.TimeSpan(Detail d) =>
+                        global::System.TimeSpan.FromTicks(d.X);
+                }
+            }
+            """;
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; } IOahuState<Parent.Detail> Other { get; }");
+        var ordinary = await Run([contract, source], new Writes(OuterBase));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(ordinary.Output.GetTypeByMetadataName("App.Outer+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Detail", item.Type.ToDisplayString());
+        Assert.Contains("writer.WriteDuration(value.Item)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.Contains("WriteDetail(global::AdamE.Oahu.Wire.OahuWriter writer, global::App.Parent.Detail value)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("The exporter of Screen was written for System.TimeSpan at App.Outer.Shape.Item, but the built contract uses App.Parent.Detail. " +
+            "The wire definition at this use differs from the exporter's. " +
+            "Declare the base class (Outer : Parent) in source or post-initialization output so Oahu sees the same field type.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(error.Location.SourceTree, ordinary.ProjectSources);
+        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var inSource = await Run([contract, source, OuterBase]);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Generator);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Contains("Codec.WriteDetail(writer, global::AdamE.Oahu.Wire.OahuWriter.NotNull<global::App.Parent.Detail>(value.Item, \"Shape.Item\"))", inSource.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteDuration(value.Item)", inSource.Exporter, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(Output.Ordinary, false)]
     [InlineData(Output.Ordinary, true)]
