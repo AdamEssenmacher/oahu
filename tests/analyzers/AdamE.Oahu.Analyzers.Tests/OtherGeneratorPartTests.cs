@@ -2843,10 +2843,35 @@ public sealed class OtherGeneratorPartTests
         AssertGeneral(Assert.Single(generated.Analyzer), "item", "member 0 method Apply()", "member 0 method Apply(item: CancellationToken)");
     }
 
-    [Theory]
-    [InlineData("", "CancellationToken item")]
-    [InlineData("System.Threading.CancellationToken token", "CancellationToken item, System.Threading.CancellationToken token")]
-    public async Task Adding_a_wire_parameter_in_an_editor_edit_is_not_a_rebound_screen_token(string original, string editedParameters)
+    // An edit that adds a parameter whose type another generator's record takes, beside the screen's token: the
+    // generator reads two tokens and would write no exporter, so the edit waits for it to run again.
+    [Fact]
+    public async Task Adding_a_wire_parameter_in_an_editor_edit_is_not_a_rebound_screen_token()
+    {
+        var (edit, output, edited, _) = await EditApply("System.Threading.CancellationToken token", "CancellationToken item, System.Threading.CancellationToken token");
+        Assert.Empty(await Analyze(output, [edited]));
+        Assert.Equal("", (await Run([edit], new Writes(NestedToken))).Exporter);
+    }
+
+    // An edit that adds a parameter whose type another generator's record takes: the generator reads it as the screen's
+    // token, so the exporter it writes for the edit is the one it wrote before, and the edit is reported as the build of
+    // the edit reports it, without waiting for the generator to run again.
+    [Fact]
+    public async Task An_editor_edit_that_adds_a_rebound_token_is_reported_as_its_build_reports_it()
+    {
+        var (edit, output, edited, exporter) = await EditApply("", "CancellationToken item");
+        var built = await Run([edit], new Writes(NestedToken));
+        Assert.Equal(exporter, built.Exporter);
+        Assert.Equal(built.Analyzer.Select(Shown), (await Analyze(output, [edited])).Select(Shown));
+        AssertGeneral(Assert.Single(built.Analyzer), "item", "member 0 method Apply()", "member 0 method Apply(item: CancellationToken)");
+
+        static string Shown(Diagnostic diagnostic) =>
+            $"{diagnostic.Id} {diagnostic.Location.SourceSpan} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}";
+    }
+
+    // The contract's Apply takes the original parameters when the generator runs, and the edited ones after an edit it
+    // has not run on yet.
+    private static async Task<(string Edit, Compilation Output, SyntaxTree Edited, string Exporter)> EditApply(string original, string editedParameters)
     {
         var extensionParameter = original.Length == 0 ? "" : ", " + original;
         var contract = $$"""
@@ -2870,7 +2895,7 @@ public sealed class OtherGeneratorPartTests
             cancellationToken: TestContext.Current.CancellationToken);
         var output = before.Output.ReplaceSyntaxTree(tree, edited);
         Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
-        Assert.Empty(await Analyze(output, [edited]));
+        return (edit, output, edited, before.Exporter);
     }
 
     [Theory]
