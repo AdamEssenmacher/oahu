@@ -373,8 +373,8 @@ internal sealed partial class ContractModelBuilder
     // its last, with the number of the steps between them. A record is named by its name alone, as long as no other
     // record the message names has that name: those that share one are each named in full, with their namespaces and
     // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
-    // not named, and so changes no name. Records of one full name, of two assemblies, keep the name alone: the full
-    // name does not tell them apart either.
+    // not named, and so changes no name. Records of one full name, of two assemblies, keep the name alone when no
+    // record of another full name shares it: the full name does not tell them apart either.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
