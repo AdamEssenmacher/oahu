@@ -182,7 +182,7 @@ public sealed partial class ContractModelTests
         var contract = compilation.GetTypeByMetadataName("Units.IScreen")!;
         var use = contract.GetMembers().SelectMany(member => member is IMethodSymbol method ? [.. method.Parameters] : new[] { member })
             .Single(member => member.Name == name);
-        var builder = new ContractModelBuilder(contract, ContractValues.Create(compilation)!, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+        var builder = new ContractModelBuilder(contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
         return (builder, use, ContractModelBuilder.ContractValueType(use)!);
     }
 }

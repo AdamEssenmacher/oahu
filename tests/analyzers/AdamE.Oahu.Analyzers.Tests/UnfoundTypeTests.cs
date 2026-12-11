@@ -61,7 +61,7 @@ public sealed partial class UnfoundTypeTests
         var values = ContractValues.Create(compilation)!;
         var contract = Assert.Single(values.Contracts(TestContext.Current.CancellationToken));
 
-        var (model, problems, types, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+        var (model, problems, types, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
 
         Assert.Null(model);
         Assert.Empty(problems);
@@ -82,7 +82,7 @@ public sealed partial class UnfoundTypeTests
         var values = ContractValues.Create(compilation)!;
         var contract = Assert.Single(values.Contracts(TestContext.Current.CancellationToken));
 
-        var (model, problems, _, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+        var (model, problems, _, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
 
         Assert.NotNull(model);
         Assert.Empty(problems);
@@ -99,7 +99,7 @@ public sealed partial class UnfoundTypeTests
         var values = ContractValues.Create(compilation)!;
         var contract = Assert.Single(values.Contracts(TestContext.Current.CancellationToken));
 
-        var (_, _, _, _, names) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+        var (_, _, _, _, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
 
         Assert.Equal(["Missing<Other>"], names);
     }
