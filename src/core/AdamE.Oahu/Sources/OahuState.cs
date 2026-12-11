@@ -13,16 +13,19 @@ namespace AdamE.Oahu;
 /// and neither changes a source nor subscribes to one. Oahu does not check this.
 /// </para>
 /// <para>
-/// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/>, a state made
-/// with <see cref="FromNotification{T}"/> and derived states over those, a derived state keeps its last value. Its function runs again at the next read of
+/// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and derived
+/// states over those, a derived state keeps its last value. Its function runs again at the next read of
 /// <see cref="IOahuState{T}.Current"/>, subscription replay or delivery after an input's value has changed, with
 /// the inputs' values at that time, and not before. So several changes between two reads run it once, with the
 /// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
 /// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it.
 /// So a function that reads anything but its inputs gives a stale value, and a derived state holds its last value
-/// until it computes another. Over a state made with <see cref="FromNotification{T}"/> it keeps its value only while
-/// it has observers, or a derived state over it does, since only then does that state listen: at other times each
-/// read computes afresh. If the function throws, or the result's own Equals does, nothing is kept and the next
+/// until it computes another. Over a state made with <see cref="FromNotification{T}"/>, a derived state keeps its
+/// value in the same way while it watches its inputs, since only then does that state listen. While nothing watches
+/// it, each outermost read, replay or delivery calls that state's read function again and runs the functions over
+/// it, and a result equal to the one before runs nothing further up; within one outermost read, including the reads
+/// its functions make, the read function runs at most once and each derived state is computed at most once. If the
+/// function throws, or the result's own Equals does, nothing is kept and the next
 /// read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
 /// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
@@ -292,10 +295,14 @@ public static class OahuState
     /// thread. When the last of them leaves, it disposes what <paramref name="listen"/> returned, and the action it
     /// was given changes nothing from then on, on the loop's thread; a later subscribe calls
     /// <paramref name="listen"/> again with a new action. The action may be called during <paramref name="listen"/>,
-    /// as a source that replays its value does. While the state does not listen, nothing can tell it of a change: a
-    /// derived state over it computes afresh at each read, and when the state starts to listen again, a derived state
-    /// that kept a value computes again before it gives one. The state listens whether or not its loop has ended, so
-    /// a derived state over it never keeps a stale value.
+    /// as a source that replays its value does. The state disposes what <paramref name="listen"/> returned only when
+    /// the last subscription or watch is disposed, also after its loop has ended: whoever subscribed disposes. While
+    /// the state does not listen, nothing can tell it of a change: each outermost read of a derived state over it
+    /// reads it again, once in that read, and a read of a derived state over it from the disposal of what
+    /// <paramref name="listen"/> returned reads it again too. When a derived state starts to watch it and that makes
+    /// it start listening, a value the derived state kept is computed again before it is given; if the state was
+    /// listening already, the value it kept stands unless the state changed since. The state listens whether or not
+    /// its loop has ended, so a derived state over it never keeps a stale value.
     /// </para>
     /// <para>
     /// <b>The loop and threads.</b> The state binds to a loop at its first subscribe, or as a derived state over it
@@ -323,8 +330,9 @@ public static class OahuState
     /// </para>
     /// <para>
     /// <b>In a graph and on a screen.</b> The state counts as a source: a derived state over it has a depth of 1. A
-    /// contract property typed <see cref="IOahuState{T}"/> may return it, and the exporter checks its loop as it does
-    /// for <see cref="StateSource{T}"/>.
+    /// contract property typed <see cref="IOahuState{T}"/> may return it, or a forwarding
+    /// <see cref="IOahuStateAdapter{T}"/> over it, and the exporter checks its loop as it does for
+    /// <see cref="StateSource{T}"/>.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>

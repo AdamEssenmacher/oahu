@@ -48,8 +48,9 @@ internal interface IOahuWatchedState
     /// <summary>
     /// Whether <see cref="CurrentVersion"/> can be relied on between two moves of <see cref="StateWatch.Changes"/>
     /// only while the state is watched: true for a state made with <see cref="OahuState.FromNotification{T}"/>, which
-    /// hears of its changes only while it listens, and for a derived state that keeps its value over one. A derived
-    /// state with such an input does not take its kept value on trust while it is not watching its inputs.
+    /// hears of its changes only while it listens, and for a derived state with such a state below it. A derived
+    /// state that keeps its value over one takes that value on trust only while it is watching its inputs, or once it
+    /// has checked them in the running <see cref="ReadEpoch"/>; a read of any such derived state enters an epoch.
     /// </summary>
     bool VersionedOnlyWhileWatched { get; }
 
@@ -147,6 +148,46 @@ internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, I
     // A cycle revisits the same object through the same closed interface, regardless of its own equality.
     public override bool Equals(object? obj) => obj is StateBacking<T> other && ReferenceEquals(State, other.State);
     public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(State);
+}
+
+/// <summary>
+/// The outermost read of a derived state over a state made with <see cref="OahuState.FromNotification{T}"/>, on this
+/// thread. While such a state does not listen, nothing tells it of a change, so each read must look at it afresh; but
+/// within one read every state of the graph is computed once. An epoch is that one read: it starts when the outermost
+/// <see cref="IOahuState{T}.Current"/> of such a derived state starts on the thread, including the read a replay or a
+/// delivery makes, and ends when it returns or throws. Reads nested in it, by the graph's own functions or by a
+/// notification state's read function, share it.
+/// </summary>
+/// <remarks>
+/// Its number is unique in the process, never 0, and never reused, so a state that recorded an epoch on one thread
+/// never mistakes it for a later read on this or another thread. Only reads of derived states with such an input
+/// below them enter an epoch: no other read pays for it.
+/// </remarks>
+internal static class ReadEpoch
+{
+    private static long s_last;
+
+    [ThreadStatic]
+    private static long t_current;
+
+    [ThreadStatic]
+    private static int t_depth;
+
+    /// <summary>The epoch of the read running on this thread, or 0 outside one.</summary>
+    internal static long Current => t_current;
+
+    /// <summary>Enters a read: the outermost one starts a new epoch. Pair with <see cref="Exit"/> in a finally.</summary>
+    internal static void Enter()
+    {
+        if (t_depth++ == 0)
+            t_current = Interlocked.Increment(ref s_last);
+    }
+
+    internal static void Exit()
+    {
+        if (--t_depth == 0)
+            t_current = 0;
+    }
 }
 
 internal static class StateWatch

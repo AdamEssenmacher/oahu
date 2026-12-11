@@ -752,9 +752,19 @@ public abstract class OahuExporter : IDisposable
     }
 
     private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
-        source is IOahuExporterSource<T> builtIn
+        BuiltInSource(source) is { } builtIn
             ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
             : source.Subscribe(observer);
+
+    // A forwarding state adapter is subscribed at the state it forwards to, as a derived state over it would be, so
+    // that a built-in state behind it has its loop checked. Resolving it throws what building a derived state over it
+    // would throw, which is a fault here.
+    private static IOahuExporterSource<T>? BuiltInSource<T>(IObservable<T> source) => source switch
+    {
+        IOahuExporterSource<T> builtIn => builtIn,
+        IOahuStateAdapter<T> adapter => StateWatch.ResolveInput<T>(adapter) as IOahuExporterSource<T>,
+        _ => null,
+    };
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or

@@ -50,8 +50,15 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     private OahuLoop? _loop;
 
     // Moves on every signal while the state listens, and when it starts to listen. While it does not listen, nothing
-    // tells it of a change, so every ask for the version moves it: a derived state over it then computes afresh.
+    // tells it of a change, so the first ask for the version in each read epoch moves it, and every ask outside one:
+    // a derived state over it then computes afresh once in each outermost read.
     private long _version;
+    private long _versionEpoch;
+
+    // The value read in a read epoch, at a version, so that one outermost read calls read once.
+    private T _epochValue = default!;
+    private long _valueEpoch;
+    private long _valueVersion;
 
     // The loop's thread only. The watchers are the derived states over this one that have observers.
     private List<IOahuStateWatcher>? _watchers;
@@ -76,8 +83,30 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     /// <summary>Whether the state listens now. For tests.</summary>
     internal bool IsListening => _registration is not null;
 
-    // Read afresh every time: while the state does not listen, no signal can have said that the value changed.
-    public T Current => _read();
+    // From when it takes its listener to release it, a signal changes nothing, so the state no longer listens.
+    private bool Listens => _registration is { Stale: false };
+
+    // Read afresh at every read outside a read epoch: while the state does not listen, no signal can have said that
+    // the value changed. Inside one, the graph reads it once at each version.
+    public T Current
+    {
+        get
+        {
+            var epoch = ReadEpoch.Current;
+            if (epoch == 0)
+                return _read();
+
+            var version = CurrentVersion();
+            if (_valueEpoch == epoch && _valueVersion == version)
+                return _epochValue;
+
+            var value = _read();
+            _epochValue = value;
+            _valueVersion = version;
+            _valueEpoch = epoch;
+            return value;
+        }
+    }
 
     public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, null);
 
@@ -122,7 +151,22 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
 
     bool IOahuWatchedState.VersionedOnlyWhileWatched => true;
 
-    long IOahuWatchedState.CurrentVersion() => _registration is not null ? _version : ++_version;
+    long IOahuWatchedState.CurrentVersion() => CurrentVersion();
+
+    private long CurrentVersion()
+    {
+        if (Listens)
+            return _version;
+
+        var epoch = ReadEpoch.Current;
+        if (epoch == 0 || _versionEpoch != epoch)
+        {
+            _version++;
+            _versionEpoch = epoch;
+        }
+
+        return _version;
+    }
 
     void IOahuWatchedState.CheckReadThread(long readToken) =>
         SourceLoop.CheckDerivedReadThread(Volatile.Read(ref _loop));

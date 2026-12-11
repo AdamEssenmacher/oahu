@@ -58,8 +58,10 @@ internal sealed class DerivedState<T>
     private readonly long[]? _seen;
 
     // Whether an input below it hears of its changes only while it is watched. Then the kept value is taken on trust
-    // only while this state watches its inputs, which makes every such input below it listen.
+    // only while this state watches its inputs, which makes every such input below it listen, or once it has been
+    // checked in the running read epoch. A read of this state enters an epoch.
     private readonly bool _versionedOnlyWhileWatched;
+    private long _checkedEpoch;
     private bool _kept;
     private T _value = default!;
     private long _checked;
@@ -114,7 +116,6 @@ internal sealed class DerivedState<T>
             _builtInInputs = Array.ConvertAll(inputs, static input => (IOahuWatchedState)input);
             _seen = new long[inputs.Length];
             _derivedInputs = [];
-            _versionedOnlyWhileWatched = Array.Exists(_builtInInputs, static input => input.VersionedOnlyWhileWatched);
         }
         else
         {
@@ -125,6 +126,8 @@ internal sealed class DerivedState<T>
             _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
         }
 
+        _versionedOnlyWhileWatched = Array.Exists(_builtInInputs, static input => input.VersionedOnlyWhileWatched);
+
         // A state that keeps its value has no derived inputs here, so it is a leaf of its own.
         _leafRange = DerivedLeafRange.ForInputs(_derivedInputs);
     }
@@ -134,12 +137,28 @@ internal sealed class DerivedState<T>
         get
         {
             CheckReadThread(SourceLoop.ReadToken);
-            if (_seen is not null)
-                return UpToDate(out _);
+            if (!_versionedOnlyWhileWatched)
+                return Read();
 
-            var evaluation = new DerivedEvaluation(_hasSharedInputs);
-            return Compute(ref evaluation);
+            ReadEpoch.Enter();
+            try
+            {
+                return Read();
+            }
+            finally
+            {
+                ReadEpoch.Exit();
+            }
         }
+    }
+
+    private T Read()
+    {
+        if (_seen is not null)
+            return UpToDate(out _);
+
+        var evaluation = new DerivedEvaluation(_hasSharedInputs);
+        return Compute(ref evaluation);
     }
 
     ReadOnlySpan<IDerivedStateNode> IDerivedStateNode.Inputs => _derivedInputs;
@@ -178,7 +197,7 @@ internal sealed class DerivedState<T>
         while (true)
         {
             var changes = StateWatch.Changes;
-            if (_kept && _checked == changes && (!_versionedOnlyWhileWatched || _inputs is not null))
+            if (_kept && _checked == changes && (!_versionedOnlyWhileWatched || TrustsKeptValue()))
             {
                 version = _version;
                 return _value;
@@ -212,6 +231,7 @@ internal sealed class DerivedState<T>
                 }
 
                 _checked = changes;
+                _checkedEpoch = ReadEpoch.Current;
                 version = _version;
                 settled = true;
                 return _value;
@@ -226,6 +246,18 @@ internal sealed class DerivedState<T>
                 }
             }
         }
+    }
+
+    // For a state with an input that hears of its changes only while it is watched. While this state watches its
+    // inputs, and is not starting or stopping to, every such input listens, and a change of one moves the count of
+    // changes. Otherwise a value checked in this read stands for the rest of it.
+    private bool TrustsKeptValue()
+    {
+        if (_inputs is not null && !_switching)
+            return true;
+
+        var epoch = ReadEpoch.Current;
+        return epoch != 0 && _checkedEpoch == epoch;
     }
 
     void IOahuWatchedState.CheckReadThread(long readToken) => CheckReadThread(readToken);

@@ -518,6 +518,197 @@ public sealed class NotificationStateTests
         Assert.Equal(1, bound.Listens);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void One_outermost_read_of_unobserved_diamonds_reads_the_base_once_and_computes_each_state_at_most_once(bool changed)
+    {
+        var notifier = new Notifier<int>(1);
+        var computes = new int[3 * 10];
+        var top = Diamonds(notifier.State(), 10, computes);
+        Assert.Equal(1024, top.Current);
+        var reads = notifier.Reads;
+        Array.Clear(computes);
+
+        if (changed)
+            notifier.Value = 2;
+        Assert.Equal(changed ? 2048 : 1024, top.Current);
+
+        Assert.Equal(1, notifier.Reads - reads);
+
+        // Each state at most once. An equal value stops at the first level, as an equal result does over a source.
+        for (var i = 0; i < computes.Length; i++)
+            Assert.Equal(changed || i < 2 ? 1 : 0, computes[i]);
+    }
+
+    [Fact]
+    public void One_outermost_read_of_an_unobserved_chain_of_64_computes_each_level_once()
+    {
+        var notifier = new Notifier<int>(0);
+        var computes = new int[64];
+        IOahuState<int> state = notifier.State();
+        for (var level = 0; level < computes.Length; level++)
+        {
+            var index = level;
+            state = OahuState.Derive(state, value =>
+            {
+                computes[index]++;
+                return value + 1;
+            });
+        }
+
+        Assert.Equal(64, state.Current);
+        Assert.All(computes, count => Assert.Equal(1, count));
+        Assert.Equal(1, notifier.Reads);
+
+        notifier.Value = 10;
+        Assert.Equal(74, state.Current);
+        Assert.All(computes, count => Assert.Equal(2, count));
+        Assert.Equal(2, notifier.Reads);
+    }
+
+    [Fact]
+    public void Two_outermost_reads_with_a_silent_change_between_them_see_the_change()
+    {
+        var notifier = new Notifier<int>(1);
+        var computes = new int[3 * 3];
+        var top = Diamonds(notifier.State(), 3, computes);
+
+        Assert.Equal(8, top.Current);
+        notifier.Value = 3;
+        Assert.Equal(24, top.Current);
+        notifier.Value = 1;
+        Assert.Equal(8, top.Current);
+    }
+
+    [Fact]
+    public void Observed_diamonds_read_the_base_once_for_their_replay_and_once_for_each_delivery()
+    {
+        using var host = new LoopHarness();
+        var notifier = new Notifier<int>(1);
+        var computes = new int[3 * 10];
+        var top = Diamonds(notifier.State(), 10, computes);
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = top.Subscribe(observer);
+        Assert.Equal(1, notifier.Reads);
+        Assert.All(computes, count => Assert.Equal(1, count));
+
+        // Observed: a read takes the kept value, and a silent change is not seen.
+        notifier.Value = 3;
+        Assert.Equal(1024, top.Current);
+        Assert.Equal(1, notifier.Reads);
+
+        notifier.Signal();
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1024, 3072], observer.Values);
+        Assert.Equal(2, notifier.Reads);
+        Assert.All(computes, count => Assert.Equal(2, count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_read_of_a_graph_with_no_notification_state_enters_no_read_epoch()
+    {
+        var source = new StateSource<int>(1);
+        var epochs = new List<long>();
+        var doubled = OahuState.Derive(source, value =>
+        {
+            epochs.Add(ReadEpoch.Current);
+            return value * 2;
+        });
+
+        Assert.Equal(2, doubled.Current);
+        Assert.Equal([0L], epochs);
+    }
+
+    [Fact]
+    public void A_listener_that_reads_a_derived_state_over_it_as_it_is_disposed_reads_afresh()
+    {
+        using var host = new LoopHarness();
+        var value = 1;
+        IOahuState<int>? doubled = null;
+        var seen = new List<int>();
+        var state = OahuState.FromNotification(() => value, _ => new Stop(() => seen.Add(doubled!.Current)));
+        doubled = OahuState.Derive(state, current => current * 2);
+        var subscription = doubled.Subscribe(new RecordingObserver<int>());
+
+        value = 5;
+        subscription.Dispose();
+
+        Assert.Equal([10], seen);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // k diamonds over the input: each is two states over the one below and one over those two, so the value doubles.
+    private static IOahuState<int> Diamonds(IOahuState<int> input, int count, int[] computes)
+    {
+        var state = input;
+        for (var i = 0; i < count; i++)
+        {
+            var below = state;
+            var at = 3 * i;
+            var left = OahuState.Derive(below, value =>
+            {
+                computes[at]++;
+                return value;
+            });
+            var right = OahuState.Derive(below, value =>
+            {
+                computes[at + 1]++;
+                return value;
+            });
+            state = OahuState.Derive(left, right, (a, b) =>
+            {
+                computes[at + 2]++;
+                return a + b;
+            });
+        }
+
+        return state;
+    }
+
+    [Theory]
+    [InlineData("over a state made from notifications")]
+    [InlineData("over a state source")]
+    public void A_screen_checks_the_loop_of_the_state_an_adapter_forwards_to(string over)
+    {
+        var notifier = new Notifier<int>(1);
+        var source = new StateSource<int>(1);
+        IOahuState<int> backing = over == "over a state source" ? source : notifier.State();
+        var adapter = new Forwarding(backing);
+        using (var first = new LoopHarness())
+        {
+            var exporter = new NotificationExporter(adapter);
+            var sink = new IntSink();
+            exporter.Connect(sink);
+            exporter.Subscribe(0);
+            Assert.Equal([(0, 1)], sink.Messages);
+            exporter.Dispose();
+            Assert.Empty(first.Sink.Faults);
+        }
+
+        using var replacement = new LoopHarness();
+        var stale = new NotificationExporter(adapter);
+        var staleSink = new IntSink();
+        stale.Connect(staleSink);
+        stale.Subscribe(0);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(replacement.Sink.Faults));
+        Assert.Contains("different loop", fault.Message, StringComparison.Ordinal);
+        Assert.Empty(staleSink.Messages);
+    }
+
+    // A forwarding adapter, as the recommended adapter shape is.
+    private sealed class Forwarding(IOahuState<int> backing) : IOahuStateAdapter<int>
+    {
+        public IOahuState<int> BackingState => backing;
+
+        public int Current => backing.Current;
+
+        public IDisposable Subscribe(IObserver<int> observer) => backing.Subscribe(observer);
+    }
+
     private sealed class ReadFailed : Exception;
 
     private sealed class Stop(Action stop) : IDisposable
@@ -537,6 +728,8 @@ public sealed class NotificationStateTests
         public bool SignalsAsItListens { get; set; }
 
         public int Listens { get; private set; }
+
+        public int Reads { get; private set; }
 
         public int Stops { get; private set; }
 
@@ -558,7 +751,11 @@ public sealed class NotificationStateTests
                 listener();
         }
 
-        private T Read() => Throws ? throw new ReadFailed() : Value;
+        private T Read()
+        {
+            Reads++;
+            return Throws ? throw new ReadFailed() : Value;
+        }
 
         private IDisposable Listen(Action signal)
         {
