@@ -15,9 +15,9 @@ internal static class HostLoopChecks
     private static bool OnMainThread => Looper.MainLooper!.IsCurrentThread;
 
     /// <summary>Checks that need no process loop: run them before <see cref="VerifyProcessLoopAsync"/>.</summary>
-    internal static async Task VerifyBeforeInitializeAsync()
+    internal static async Task VerifyBeforeInitializeAsync(global::Android.Content.Context context)
     {
-        VerifyOwnLoopBlocksInitialize();
+        VerifyOwnLoopBlocksInitialize(context);
         VerifyFailureHandlerThrowIsFault();
         await VerifyDefaultHandlersAsync();
         VerifyDescribeLimits();
@@ -56,11 +56,26 @@ internal static class HostLoopChecks
     }
 
     // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and works once it is gone.
-    private static void VerifyOwnLoopBlocksInitialize()
+    // CreateContainer, which initializes first, throws Initialize's exception, even when the owned it then disposes
+    // throws too, and disposes it once. With no host yet, what owned threw goes to logcat.
+    private static void VerifyOwnLoopBlocksInitialize(global::Android.Content.Context context)
     {
         var own = new AndroidMainThreadHost(null, static _ => { }, NoFailFast);
+        var log = new List<string>();
+        var ownedFailure = new NotSupportedException("owned threw");
+        Exception? creation;
         using (new OahuLoop(own, own, own))
+        {
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
+            creation = ContainerChecks.Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(
+                context, new ContainerChecks.GreetingModel(log, "Hello"), new ContainerChecks.Owned(log, ownedFailure)));
+        }
+        if (creation is not InvalidOperationException || string.Join('|', log) != "owned")
+        {
+            throw new InvalidOperationException(
+                "CreateContainer on a thread with the app's own loop did not keep Initialize's exception and dispose " +
+                "owned once: " + string.Join('|', log), creation);
+        }
         if (OahuScreens.Host is not null)
             throw new InvalidOperationException("A refused Initialize kept a host.");
     }

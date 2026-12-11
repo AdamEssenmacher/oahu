@@ -41,13 +41,28 @@ internal sealed class KotlinScreenProvider
     /// The provider for the contract, loaded by the application's class loader and created with its no-argument
     /// constructor the first time.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The app has no class of that name, or it is not a provider.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The app has no class of that name, or it cannot be loaded, is not a provider, cannot be created with a public
+    /// no-argument constructor, or does not give its hash. The inner exception is the Java one, if any.
+    /// </exception>
     internal static KotlinScreenProvider Find(Context context, string contractName)
     {
         if (s_found.TryGetValue(contractName, out var found))
             return found;
 
         var className = ClassNameFor(contractName);
+        found = Create(context, contractName, className);
+        s_found.Add(contractName, found);
+        return found;
+    }
+
+    // Each step that can fail names the contract and the class, with the Java exception as the inner one, so a
+    // provider that is packaged but cannot be loaded, linked or created is reported as the lookup's failure.
+    private static KotlinScreenProvider Create(Context context, string contractName, string className)
+    {
+        InvalidOperationException Fail(string what, Exception? cause = null) =>
+            new($"Contract {contractName} has no usable screen provider: the class {className} {what}", cause);
+
         var loader = (context.ApplicationContext ?? context).ClassLoader
             ?? throw new InvalidOperationException("The application has no class loader.");
         Java.Lang.Class type;
@@ -62,30 +77,61 @@ internal sealed class KotlinScreenProvider
                 "The app's Gradle module for its native screens was probably not generated, or not packaged with the app.",
                 missing);
         }
+        catch (Exception failure)
+        {
+            throw Fail("could not be loaded. A library it needs, such as Oahu's Compose library, may not be packaged " +
+                "with the app.", failure);
+        }
 
         using (type)
         {
-            if (!JniEnvironment.Types.IsAssignableFrom(type.PeerReference, Abi.Provider.PeerReference))
-            {
-                throw new InvalidOperationException(
-                    $"The class {className} for contract {contractName} is not an OahuScreenProvider.");
-            }
-
-            var constructor = JniEnvironment.InstanceMethods.GetMethodID(type.PeerReference, "<init>", "()V");
-            var local = JniEnvironment.Object.NewObject(type.PeerReference, constructor);
+            bool isProvider;
             try
             {
-                var hash = JniEnvironment.InstanceMethods.CallLongMethod(local, Abi.GetContractHash);
-                found = new KotlinScreenProvider(className, local.NewGlobalRef(), unchecked((ulong)hash));
+                isProvider = JniEnvironment.Types.IsAssignableFrom(type.PeerReference, Abi.Provider.PeerReference);
+            }
+            catch (Exception failure)
+            {
+                throw Fail("could not be checked: the OahuScreenProvider interface could not be loaded. Oahu's Compose " +
+                    "library may not be packaged with the app.", failure);
+            }
+
+            if (!isProvider)
+                throw Fail("is not an OahuScreenProvider.");
+
+            // Through Java reflection, which finds only the class's own public constructor. A JNI lookup of
+            // <init>()V would also find a superclass's, such as Object's, and create the provider uninitialized.
+            JniObjectReference local;
+            try
+            {
+                using var constructor = type.GetConstructor()!;
+                using var instance = constructor.NewInstance()!;
+                local = instance.PeerReference.NewLocalRef();
+            }
+            catch (Exception failure)
+            {
+                throw Fail("could not be created with a public no-argument constructor.", failure);
+            }
+
+            try
+            {
+                long hash;
+                try
+                {
+                    hash = JniEnvironment.InstanceMethods.CallLongMethod(local, Abi.GetContractHash);
+                }
+                catch (Exception failure)
+                {
+                    throw Fail("did not give its contract hash.", failure);
+                }
+
+                return new KotlinScreenProvider(className, local.NewGlobalRef(), unchecked((ulong)hash));
             }
             finally
             {
                 JniObjectReference.Dispose(ref local);
             }
         }
-
-        s_found.Add(contractName, found);
-        return found;
     }
 
     /// <summary>Calls the provider's <c>createScreen</c>, and returns a global reference to the handle.</summary>
@@ -112,8 +158,9 @@ internal sealed class KotlinScreenProvider
         }
     }
 
-    // Reached only once a provider class has loaded, so an app without the Compose library fails at the lookup, with
-    // the lookup's message, rather than in this type's initialization.
+    // First reached after a provider class has loaded, inside the lookup, which wraps a failure of this type's
+    // initialization, such as an app without the Compose library, in its own exception. A failed initialization stays
+    // failed, so every later lookup reports it the same way.
     private static class Abi
     {
         internal static readonly JniType Provider = new("com/adamessenmacher/oahu/compose/abi/OahuScreenProvider");

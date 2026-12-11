@@ -42,7 +42,7 @@ public sealed class ProbeActivity : Activity
             VerifyDisposedPortActivates();
             VerifyRunAcceptsOnlyTheExporterPort();
             // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
-            await HostLoopChecks.VerifyBeforeInitializeAsync();
+            await HostLoopChecks.VerifyBeforeInitializeAsync(this);
             await HostLoopChecks.VerifyProcessLoopAsync();
             await ContainerChecks.VerifyAsync(this);
             Log.Info("OahuJniSmoke", "PASS");

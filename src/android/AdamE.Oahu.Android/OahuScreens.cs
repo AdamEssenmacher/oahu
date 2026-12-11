@@ -107,8 +107,9 @@ public static class OahuScreens
     /// <para>
     /// If an argument is null or the caller is not on the main thread, this throws and leaves
     /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's: if creating the screen
-    /// fails, the host disposes it before the exception reaches the caller. If disposing it throws then, that is
-    /// reported to <see cref="OahuHostOptions.OnFailure"/> and the creation's exception is thrown.
+    /// fails, the host disposes it before the exception reaches the caller. If disposing it throws then, the
+    /// creation's exception is still the one thrown, and what <paramref name="owned"/> threw is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
@@ -160,10 +161,15 @@ public static class OahuScreens
         {
             owned?.Dispose();
         }
-        catch (Exception failure) when (s_host is { } host)
+        catch (Exception failure)
         {
-            // As the core reports what an owner's resource throws as it closes. Without a loop it is thrown.
-            host.ReportCleanupFailure(failure);
+            // The creation's exception is the one that leaves. What owned threw is reported as the core reports what
+            // an owner's resource throws as it closes: to the failure handler, or, when creating the loop is what
+            // failed and there is none, to logcat as the default handler would.
+            if (s_host is { } host)
+                host.ReportCleanupFailure(failure);
+            else
+                AndroidMainThreadHost.LogFailure(failure);
         }
     }
 

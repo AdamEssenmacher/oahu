@@ -1,5 +1,5 @@
 // Screen providers for the .NET smoke app's test contracts. SmokeGreetingScreenProvider is written as the Kotlin
-// emitter writes a model and its provider; the other two break on purpose. SmokeProbe lets the smoke app read what
+// emitter writes a model and its provider; the others break on purpose. SmokeProbe lets the smoke app read what
 // they did, by JNI name. Each hash is the first 8 bytes of the SHA-256 of the contract's signature, in the comment.
 package com.adamessenmacher.oahu.screens
 
@@ -94,7 +94,12 @@ public class SmokeGreetingScreenProvider : OahuScreenProvider {
             SmokeProbe.port = port
             return screen
         } catch (failure: Throwable) {
-            model._close()
+            // The build failure is what the caller sees. A failure to close the model travels with it.
+            try {
+                model._close()
+            } catch (cleanup: Throwable) {
+                if (cleanup !== failure) failure.addSuppressed(cleanup)
+            }
             throw failure
         }
     }
@@ -126,4 +131,14 @@ public class SmokeThrowingScreenProvider : OahuScreenProvider {
         OahuConnection(port).openSubscription(0, OahuReader::readInt, { it }, requiresReplay = true) { _, _ -> }
         throw IllegalStateException("The smoke provider failed on purpose.")
     }
+}
+
+// oahu 1 contract SmokeUnconstructed
+// stream 0 state Count: int
+// A class of the provider's name that the host cannot create: it has no public no-argument constructor.
+public class SmokeUnconstructedScreenProvider private constructor(private val hash: Long) : OahuScreenProvider {
+    override val contractHash: Long get() = hash
+
+    override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle =
+        error("The host created a provider with no public no-argument constructor.")
 }

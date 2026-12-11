@@ -33,6 +33,12 @@ internal interface ISmokeMissing
     IOahuState<int> Count { get; }
 }
 
+[OahuContract]
+internal interface ISmokeUnconstructed
+{
+    IOahuState<int> Count { get; }
+}
+
 /// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(Context, TContract, IDisposable)"/>.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after <see cref="HostLoopChecks.VerifyProcessLoopAsync"/>. Each view model
@@ -47,6 +53,7 @@ internal static class ContainerChecks
         await VerifyContainerAsync(context);
         VerifyMissingProvider(context);
         VerifyHashMismatch(context);
+        VerifyUnconstructedProvider(context);
         VerifyThrowingProvider(context);
         VerifyThrowingOwnedIsReported(context, failures);
     }
@@ -148,9 +155,33 @@ internal static class ContainerChecks
         if (failure is not InvalidOperationException ||
             failure.Message != "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef.")
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
-        if (KotlinProbes.Screens.MismatchCreates() != 0 || KotlinProbes.Screens.Port().IsValid)
-            throw new InvalidOperationException("A provider whose hash differs was asked for a screen.");
+        var port = KotlinProbes.Screens.Port();
+        try
+        {
+            if (KotlinProbes.Screens.MismatchCreates() != 0 || port.IsValid)
+                throw new InvalidOperationException("A provider whose hash differs was asked for a screen.");
+        }
+        finally
+        {
+            JniObjectReference.Dispose(ref port);
+        }
         ExpectLog(log, "owned", "after a hash mismatch");
+    }
+
+    // A class of the provider's name that cannot be created: the lookup's exception names the contract and the class,
+    // with the Java error inside, and owned is disposed once.
+    private static void VerifyUnconstructedProvider(Context context)
+    {
+        var log = new List<string>();
+        var owned = new Owned(log);
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeUnconstructed>(context, new Counter(log), owned));
+        if (failure is not InvalidOperationException ||
+            !failure.Message.Contains("Contract SmokeUnconstructed", StringComparison.Ordinal) ||
+            !failure.Message.Contains("com.adamessenmacher.oahu.screens.SmokeUnconstructedScreenProvider", StringComparison.Ordinal) ||
+            !failure.Message.Contains("public no-argument constructor", StringComparison.Ordinal) ||
+            failure.InnerException is not Java.Lang.NoSuchMethodException)
+            throw new InvalidOperationException("A provider that cannot be created did not throw the lookup's exception.", failure);
+        ExpectLog(log, "owned", "after a provider that cannot be created");
     }
 
     // A provider that throws reaches the caller as a managed exception. It left its stream open, so only the host's
@@ -198,7 +229,7 @@ internal static class ContainerChecks
             throw new InvalidOperationException($"Expected {expected} {when}, saw {string.Join('|', log)}.");
     }
 
-    private static Exception? Catch(Action call)
+    internal static Exception? Catch(Action call)
     {
         try
         {
@@ -218,7 +249,7 @@ internal static class ContainerChecks
             throw new InvalidOperationException("CreateContainer did not throw " + typeof(TException).Name + " for " + what + ".");
     }
 
-    private sealed class GreetingModel : ISmokeGreeting
+    internal sealed class GreetingModel : ISmokeGreeting
     {
         private readonly List<string> _log;
 
@@ -246,7 +277,7 @@ internal static class ContainerChecks
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing
+    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }
@@ -273,7 +304,7 @@ internal static class ContainerChecks
         public void Dispose() => end();
     }
 
-    private sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
+    internal sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
     {
         public void Dispose()
         {
