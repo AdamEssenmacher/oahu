@@ -276,4 +276,52 @@ internal static partial class ContractChecks
             .Select(finding => new ModelNameFinding(ShapePlace.None, finding)));
         return findings.ToImmutable();
     }
+
+    /// <summary>The contracts of an app compared with each other, with the types they use.</summary>
+    /// <param name="Contracts">
+    /// The contracts, in the order given, each keyed by its assembly's name and its full name. Its index here is a
+    /// finding's <see cref="AcrossFinding.Contract"/> and <see cref="AcrossFinding.OtherContract"/>.
+    /// </param>
+    /// <param name="Types">
+    /// Each type the contracts use, once: a type is its signature line, so two models' types of one line are one type,
+    /// and two of one name and two lines are two. Its index here is a finding's <see cref="AcrossFinding.OtherType"/>.
+    /// </param>
+    /// <param name="Uses">For each contract, each of its types' index in <paramref name="Types"/>, in its model's order.</param>
+    /// <param name="Findings">The rules broken, as <see cref="NativeNames"/> gives them.</param>
+    internal sealed record AcrossContracts(
+        ImmutableArray<(string Assembly, string FullName, ContractModel Model)> Contracts,
+        ImmutableArray<NamedTypeModel> Types, ImmutableArray<ImmutableArray<int>> Uses, ImmutableArray<AcrossFinding> Findings);
+
+    /// <summary>
+    /// OAHU043 across the contracts of an app, each given with its assembly's name and its full name: the contracts are
+    /// ordered by assembly name and then full name, ordinal, and the types of one name by their signature lines, so the
+    /// findings, read through the indexes they give, are the same in whatever order the contracts are given, as long as
+    /// no two have one assembly and full name.
+    /// </summary>
+    /// <remarks>
+    /// The C# builder orders contracts by full name alone, as all are of one assembly, and the types of one name by their
+    /// full names, which a signature does not keep. So where three or more contracts or types clash, the one a finding
+    /// names first, and so the message, can differ from the analyzer's; which contracts and uses break the rule, and
+    /// the counts, are the same.
+    /// </remarks>
+    internal static AcrossContracts CheckAcrossContracts(IReadOnlyList<(string Assembly, string FullName, ContractModel Model)> contracts)
+    {
+        var lines = new Dictionary<string, int>(StringComparer.Ordinal);
+        var types = ImmutableArray.CreateBuilder<NamedTypeModel>();
+        var uses = contracts.Select(contract => contract.Model.Types.Select(type =>
+        {
+            var line = ContractSignature.Line(type);
+            if (!lines.TryGetValue(line, out var index))
+            {
+                lines.Add(line, index = types.Count);
+                types.Add(type);
+            }
+
+            return index;
+        }).ToImmutableArray()).ToImmutableArray();
+        var findings = NativeNames(
+            [.. contracts.Select((contract, index) => new AcrossContract(contract.Assembly + "\0" + contract.FullName, contract.Model.NativeName, uses[index]))],
+            [.. types.Select(type => new AcrossType(type.Name, ContractSignature.Line(type)))]);
+        return new AcrossContracts([.. contracts], types.ToImmutable(), uses, findings);
+    }
 }

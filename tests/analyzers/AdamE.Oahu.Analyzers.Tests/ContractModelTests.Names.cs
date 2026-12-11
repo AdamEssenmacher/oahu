@@ -71,6 +71,82 @@ public sealed partial class ContractModelTests
                     found.Place.Type == ContractChecks.Nothing ? model.Types[found.Finding.First].Name : model.Types[pet].Cases[found.Finding.First].Name)));
     }
 
+    private const string Other = """
+        oahu 1 contract Other
+        stream 0 state Person: Person
+        type Person = record {Name: string}
+        """;
+
+    private const string Third = """
+        oahu 1 contract Third
+        stream 0 state Shown: Screen
+        type Screen = record {Name: string}
+        """;
+
+    // Two contracts that use one type, its line the same in both, do not clash; two types of one name and two lines
+    // do, each at the contract that uses it; and a type with another contract's native name clashes with it.
+    [Fact]
+    public void Contracts_clash_by_their_types_lines_and_native_names()
+    {
+        var (sample, other, third) = (Parsed(Sample), Parsed(Other), Parsed(Third));
+        var same = Parsed(Other.Replace("contract Other", "contract Again", StringComparison.Ordinal)
+            .Replace("{Name: string}", "{First: string, Mood: Mood, Pet: Pet?}\ntype Mood = enum {Calm, Busy}\ntype Pet = union {Cat {Name: string}, Dog {}}", StringComparison.Ordinal));
+
+        Assert.Empty(ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("App", "App.IAgain", same)]).Findings);
+
+        var across = ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("Lib", "Lib.IOther", other), ("Lib", "Lib.IThird", third)]);
+
+        Assert.Equal(
+            [
+                (ContractChecks.AcrossProblem.OthersTypeName, "App.IScreen", "Person", "Lib.IOther"),
+                (ContractChecks.AcrossProblem.OthersTypeName, "Lib.IOther", "Person", "App.IScreen"),
+                (ContractChecks.AcrossProblem.OthersNativeName, "Lib.IThird", "Screen", "App.IScreen"),
+            ],
+            across.Findings.Select(finding => (finding.Problem, across.Contracts[finding.Contract].FullName,
+                across.Types[across.Uses[finding.Contract][finding.Use]].Name, across.Contracts[finding.OtherContract].FullName)));
+        Assert.All(across.Findings, finding => Assert.Equal(1, finding.Count));
+    }
+
+    // Contracts of one native name are ordered by assembly and then full name, whatever order they are given in, and
+    // each finding names the first of the others and counts the rest. Y and Z use one Person, of one line, and X and W
+    // each another; the Persons are ordered by their lines. V's Screen is its own native name, compared with nothing.
+    [Fact]
+    public void The_findings_across_contracts_do_not_depend_on_the_order_they_are_given_in()
+    {
+        (string Assembly, string FullName, ContractModel Model)[] contracts =
+        [
+            ("B", "Z.IScreen", Parsed(Sample)),
+            ("A", "Y.IScreen", Parsed(Sample)),
+            ("A", "X.IOther", Parsed(Other)),
+            ("B", "W.IOther", Parsed(Other.Replace("Name: string", "Name: int", StringComparison.Ordinal))),
+            ("A", "V.IScreen", Parsed(Third.Replace("contract Third", "contract SCREEN", StringComparison.Ordinal))),
+        ];
+
+        IEnumerable<string> Said(ContractChecks.AcrossContracts across) => across.Findings.Select(finding =>
+            $"{finding.Problem} {Named(across, finding.Contract)} {(finding.Use < 0 ? "" : across.Types[across.Uses[finding.Contract][finding.Use]].Name)} " +
+            $"{Named(across, finding.OtherContract)} {finding.Count}");
+        static string Named(ContractChecks.AcrossContracts across, int contract) =>
+            $"{across.Contracts[contract].Assembly}:{across.Contracts[contract].FullName}";
+
+        var forward = Said(ContractChecks.CheckAcrossContracts(contracts)).ToArray();
+
+        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([.. contracts.Reverse()])));
+        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([contracts[2], contracts[4], contracts[0], contracts[3], contracts[1]])));
+        Assert.Equal(
+            [
+                "SameNativeName A:V.IScreen  A:Y.IScreen 2",
+                "SameNativeName A:X.IOther  B:W.IOther 1",
+                "OthersTypeName A:X.IOther Person A:Y.IScreen 2",
+                "SameNativeName A:Y.IScreen  A:V.IScreen 2",
+                "OthersTypeName A:Y.IScreen Person B:W.IOther 2",
+                "SameNativeName B:W.IOther  A:X.IOther 1",
+                "OthersTypeName B:W.IOther Person A:Y.IScreen 2",
+                "SameNativeName B:Z.IScreen  A:V.IScreen 2",
+                "OthersTypeName B:Z.IScreen Person B:W.IOther 2",
+            ],
+            forward);
+    }
+
     private static ContractModel Parsed(string text)
     {
         var (model, problem) = ContractSignature.Parse(text);
