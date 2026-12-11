@@ -159,12 +159,14 @@ struct RecursionTests {
     @Test func refusesARecordAtDepth65() throws {
         let (refusal, encoded) = try onGuaranteedStack {
             let deepest = chain(64)
-            var writer = OahuWriter()
+            // What nested itself throws, before encode turns the refusal into the message's.
             var refusal: OahuWriteError?
-            do throws(OahuWriteError) {
-                try writer.nested { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
-            } catch {
-                refusal = error
+            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+                do throws(OahuWriteError) {
+                    try writer.nested { writer throws(OahuWriteError) in try writeNode(&writer, deepest) }
+                } catch {
+                    refusal = error
+                }
             }
             let encoded = Result { () throws(OahuWriteError) in
                 try OahuWriter.encode { writer throws(OahuWriteError) in

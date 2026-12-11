@@ -33,8 +33,8 @@ public struct OahuWriter {
 
     private var failure: OahuWriteError? { refusal.first }
 
-    /// Starts an empty message.
-    public init() {}
+    /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
+    init() {}
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned.
