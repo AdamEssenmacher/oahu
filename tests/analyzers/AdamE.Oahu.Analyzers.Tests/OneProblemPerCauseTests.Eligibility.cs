@@ -180,6 +180,27 @@ public sealed partial class OneProblemPerCauseTests
             "public abstract record Shape { public sealed record A(int N) : Shape { public A(Detail item) : this(item.N) { } } }"),
     ];
 
+    // A constructor that takes __arglist is refused, and the compiler still reads its signature to bind the call that
+    // builds the record where it could take that call with one more argument: with the fields' count of parameters before
+    // the __arglist. A type it takes that the contract's project cannot read is then the contract's one problem, as a
+    // missing type is before any rule. With another count the compiler does not read it, and the constructor is refused
+    // for its __arglist.
+    [Theory]
+    [InlineData(true, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU045 value")]
+    [InlineData(false, "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "OAHU045 value")]
+    [InlineData(true, "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }", "OAHU028 value")]
+    [InlineData(false, "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }", "OAHU028 value")]
+    public async Task A_vararg_constructor_s_missing_type_is_read_only_where_the_call_could_reach_it(bool compiled, string types, string expected)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([expected], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     public static TheoryData<string, bool> OverCalled => new(Called.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
 
     public static TheoryData<string, bool> OverNotCalled => new(NotCalled.SelectMany(row => new[] { (row.What, true), (row.What, false) }));

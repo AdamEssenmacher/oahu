@@ -756,6 +756,7 @@ public sealed class ValueDeclarationTests
         "public sealed record One(string Name) : Choice(Name + \"!\", __arglist()); }", "Choice")]
     [InlineData("public sealed record Choice { private Choice(__arglist) { } }", "Choice")]
     [InlineData("public sealed record Choice { public Choice(__arglist) { } }", "Choice")]
+    [InlineData("public sealed record Choice { private Choice(int code, __arglist) { } }", "Choice")]
     public async Task A_constructor_with_a_variable_argument_list_is_refused(string declaration, string on)
     {
         var source = $$"""
@@ -778,6 +779,28 @@ public sealed class ValueDeclarationTests
         var run = Generated.Run(source);
         Assert.Empty(run.Files);
         Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
+    // A record with no parameter list has the constructor without parameters only if it declares none. Beside a refused
+    // vararg constructor, another constructor it declares still keeps the compiler from writing that one: a second cause.
+    [Fact]
+    public async Task A_record_another_constructor_leaves_without_a_parameterless_one_is_reported_beside_its_vararg_constructor()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            public sealed record Choice { private Choice(__arglist) { } public Choice(int code) { } }
+            """);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028 Choice", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("which takes a variable argument list", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Contains("no parameter list and no accessible constructor without parameters", StringComparison.Ordinal));
     }
 
     // A referenced record shows its public and protected constructors, so one of those that takes __arglist is refused

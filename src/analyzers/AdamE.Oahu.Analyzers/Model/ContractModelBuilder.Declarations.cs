@@ -438,8 +438,9 @@ internal sealed partial class ContractModelBuilder
         // Generated code builds a value through its constructors, a case's can pass __arglist on to its union's from its
         // parameter list or from a constructor of its own, and not every .NET runtime can make that call. Of a record the
         // compilation does not declare, the ones a compiled assembly shows. One so refused is unknown to the checks
-        // below: it counts as taking the fields where it has their signature, whatever its access, so the record is not
-        // also said to have no constructor, and its priority is not read.
+        // below: its priority is not read, and a record with no parameter list is not also said to have no constructor
+        // without parameters where every constructor it declares is refused, as the compiler writes that one for a
+        // record that declares none.
         var refused = record.InstanceConstructors.Where(constructor =>
             constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))).ToArray();
         foreach (var constructor in refused)
@@ -451,8 +452,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            MatchesFieldParameters(constructor, positional) &&
-            (_values.IsAccessibleToGeneratedCode(constructor, _contract) || refused.Contains(constructor, SymbolEqualityComparer.Default))))
+            MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)) &&
+            !(positional.IsEmpty && refused.Length > 0 && _values.Declares(record) && record.InstanceConstructors.All(constructor =>
+                constructor.IsImplicitlyDeclared || refused.Contains(constructor, SymbolEqualityComparer.Default))))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
