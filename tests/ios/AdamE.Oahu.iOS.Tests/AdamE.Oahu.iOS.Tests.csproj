@@ -13,6 +13,7 @@
     <!-- The iOS host's platform-free parts, which an ordinary .NET build can test. -->
     <ItemGroup>
         <Compile Include="../../../src/ios/AdamE.Oahu.iOS/ActionRing.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../src/ios/AdamE.Oahu.iOS/LogEntries.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 
 </Project>

@@ -19,10 +19,15 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     private readonly int _threadId;
     private readonly ActionRing _ring;
 
-    // The main dispatch queue, and this host as the context of each callback. The handle is never freed: a host
-    // lives as long as the process, and only a test creates more than one.
+    // How many hosts have taken a handle to themselves. For tests.
+    private static int s_handles;
+
+    // The main dispatch queue, and this host as the context of each callback. The handle is taken by the first post,
+    // under the ring's lock, so a host that never posts, such as one whose Initialize was refused, takes none and can
+    // be collected. Once taken it is never freed: a host that posted lives as long as the process, and only a test
+    // creates more than one.
     private readonly IntPtr _mainQueue;
-    private readonly IntPtr _context;
+    private IntPtr _context;
 
     private readonly Action<Exception> _onFailure;
     private readonly Action<Exception> _onFault;
@@ -46,13 +51,15 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     {
         _threadId = Environment.CurrentManagedThreadId;
         _mainQueue = DispatchQueue.MainQueue.Handle;
-        _context = GCHandle.ToIntPtr(GCHandle.Alloc(this));
         _ring = new ActionRing(PostCallback);
         _onFailure = options?.OnFailure ?? LogFailure;
         _onFault = options?.OnFault ?? LogFault;
         _endProcess = endProcess;
         _failFast = failFast;
     }
+
+    /// <summary>How many hosts have taken a handle to themselves, which roots them. Any thread. For tests.</summary>
+    internal static int Handles => Volatile.Read(ref s_handles);
 
     /// <summary>How many actions <see cref="TryPost"/> has taken. Any thread. For tests.</summary>
     internal int Posts => Volatile.Read(ref _posts);
@@ -86,14 +93,29 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     // They write the types of the exception and of its inner exceptions, and the message of an exception of Oahu's
     // own, which Oahu wrote, as every host's defaults do. The fault default leaves the stack out: the process ends at
     // once after it.
+    // The unified log cuts an entry at about 1 KB, a third of the description's budget, so a longer one is written as
+    // numbered entries.
     internal static void LogFailure(Exception exception) =>
-        s_log.Log(OSLogLevel.Error, "An Oahu method failed: " + OahuExceptionDescription.Describe(exception));
+        Log("An Oahu method failed: " + OahuExceptionDescription.Describe(exception));
 
     internal static void LogFault(Exception cause) =>
-        s_log.Log(OSLogLevel.Error, "An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
+        Log("An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
 
+    private static void Log(string message)
+    {
+        foreach (var entry in LogEntries.Split(message))
+            s_log.Log(OSLogLevel.Error, entry);
+    }
+
+    // Runs under the ring's lock, so the handle is taken once, before the first callback that needs it is queued.
     private bool PostCallback()
     {
+        if (_context == IntPtr.Zero)
+        {
+            _context = GCHandle.ToIntPtr(GCHandle.Alloc(this));
+            Interlocked.Increment(ref s_handles);
+        }
+
         dispatch_async_f(_mainQueue, _context, &Run);
         return true;
     }

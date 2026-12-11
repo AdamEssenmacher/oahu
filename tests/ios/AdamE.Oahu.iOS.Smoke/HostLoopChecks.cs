@@ -22,6 +22,7 @@ internal static class HostLoopChecks
         passed &= await Check("Initialize refuses a main thread with a loop of its own", VerifyOwnLoopBlocksInitialize);
         passed &= await Check("a throwing failure handler is a fault", VerifyFailureHandlerThrowIsFault);
         passed &= await Check("the default handlers read no virtual member and end the process once", VerifyDefaultHandlersAsync);
+        passed &= await Check("the default handlers write a long description as numbered entries the log keeps whole", VerifyLongDescriptionAsync);
         passed &= await Check("a fault on a worker runs OnFault and ends there, once", VerifyWorkerFaultAsync);
         passed &= await Check("a throwing posted action is a fault", VerifyThrowingActionIsFaultAsync);
         passed &= await Check("a throwing fault handler fails fast naming both types", VerifyThrowingFaultHandlerFailsFastAsync);
@@ -38,14 +39,14 @@ internal static class HostLoopChecks
         return passed;
     }
 
-    internal static Task<bool> Check(string name, Action check) =>
+    private static Task<bool> Check(string name, Action check) =>
         Check(name, () =>
         {
             check();
             return Task.CompletedTask;
         });
 
-    internal static async Task<bool> Check(string name, Func<Task> check)
+    private static async Task<bool> Check(string name, Func<Task> check)
     {
         try
         {
@@ -80,12 +81,21 @@ internal static class HostLoopChecks
         created = host;
     }
 
-    // Code that installed a loop of its own on the main thread keeps it: Initialize throws.
+    // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and the host it made
+    // takes no handle to itself, so nothing roots it. A handle count is exact where a collection check on a
+    // conservatively scanned stack is not.
     private static void VerifyOwnLoopBlocksInitialize()
     {
         var own = new IosMainThreadHost(null, static _ => { }, NoFailFast);
         using (new OahuLoop(own, own, own))
+        {
+            var handles = IosMainThreadHost.Handles;
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
+            Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created, a second time");
+            if (IosMainThreadHost.Handles != handles)
+                throw new InvalidOperationException("A refused Initialize left its host rooted by a handle.");
+        }
+
         if (OahuScreens.Host is not null)
             throw new InvalidOperationException("A refused Initialize kept a host.");
     }
@@ -128,7 +138,7 @@ internal static class HostLoopChecks
             NoFailFast);
         if (!host.TryPost(() => throw thrown))
             throw new InvalidOperationException("The main queue refused a post.");
-        if (await Within(ended.Task) != "fault True|end True")
+        if (await Within(ended.Task, "the posted action's fault and the end") != "fault True|end True")
             throw new InvalidOperationException("A throwing posted action did not fault in order: " + string.Join('|', steps));
     }
 
@@ -145,7 +155,7 @@ internal static class HostLoopChecks
             ((IOahuFailureSink)host).ReportFailure(hostile);
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
-        }));
+        }), "the default handlers on a worker");
         if (Volatile.Read(ref ends) != 1)
             throw new InvalidOperationException("The default fault handler did not end the process once.");
         if (hostile.Reads != 0)
@@ -155,6 +165,73 @@ internal static class HostLoopChecks
             "\n  inner 2: " + typeof(HostileException).FullName;
         if (described != expected)
             throw new InvalidOperationException("The default handlers did not list the inner exceptions: " + described);
+    }
+
+    // The unified log cuts an entry at about 1 KB. A description longer than that, as of an AggregateException with
+    // many inner exceptions, is written as entries numbered 1/n to n/n, none cut, that put back together give the
+    // whole description, its notice of the inner exceptions left out included.
+    private static async Task VerifyLongDescriptionAsync()
+    {
+        var inners = Enumerable.Range(0, 200).Select(static _ => (Exception)new ArgumentOutOfRangeException()).ToArray();
+        var aggregate = new AggregateException(inners);
+        var expected = "An Oahu method failed: " + OahuExceptionDescription.Describe(aggregate);
+        if (System.Text.Encoding.UTF8.GetByteCount(expected) < 2500)
+            throw new InvalidOperationException("The description is too short to need several entries.");
+
+        using var store = OSLog.OSLogStore.CreateStore(OSLog.OSLogStoreScope.CurrentProcessIdentifier, out var error) ??
+            throw new InvalidOperationException("The log store did not open: " + error?.LocalizedDescription);
+        using var start = store.GetPosition(NSDate.Now.AddSeconds(-1));
+        IosMainThreadHost.LogFailure(aggregate);
+
+        var entries = new List<string>();
+        var deadline = DateTime.UtcNow + Timeout;
+        await Within(Task.Run(async () =>
+        {
+            while (DateTime.UtcNow < deadline)
+            {
+                entries = ReadEntries(store, start);
+                if (entries.Count > 0 && entries.Count == Total(entries[0]))
+                    return;
+                await Task.Delay(50);
+            }
+        }), "the numbered log entries");
+
+        var rebuilt = new System.Text.StringBuilder();
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var prefix = (index + 1) + "/" + entries.Count + " ";
+            var entry = entries[index];
+            if (!entry.StartsWith(prefix, StringComparison.Ordinal) || entry.Contains("<\u2026>", StringComparison.Ordinal) ||
+                System.Text.Encoding.UTF8.GetByteCount(entry) > LogEntries.MaxEntryBytes)
+                throw new InvalidOperationException("Log entry " + (index + 1) + " is out of order, cut or too long: " + entry);
+            if (rebuilt.Length > 0 && rebuilt.Length < expected.Length && expected[rebuilt.Length] == '\n')
+                rebuilt.Append('\n');
+            rebuilt.Append(entry, prefix.Length, entry.Length - prefix.Length);
+        }
+
+        if (entries.Count < 3 || rebuilt.ToString() != expected)
+            throw new InvalidOperationException($"The {entries.Count} log entries do not give the whole description.");
+
+        static int Total(string entry) =>
+            entry.IndexOf(' ', StringComparison.Ordinal) is var space and > 0 && entry.IndexOf('/', StringComparison.Ordinal) is var slash and > 0 &&
+            slash < space && int.TryParse(entry.AsSpan(slash + 1, space - slash - 1), out var total) ? total : -1;
+    }
+
+    // The host's entries since the position whose text starts with a number, as the long description's do.
+    private static List<string> ReadEntries(OSLog.OSLogStore store, OSLog.OSLogPosition start)
+    {
+        var entries = new List<string>();
+        using var predicate = NSPredicate.FromFormat(
+            "subsystem == %@ AND category == %@", new NSObject[] { new NSString(IosMainThreadHost.LogSubsystem), new NSString(IosMainThreadHost.LogCategory) });
+        using var enumerator = store.GetEntriesEnumerator(default(OSLog.OSLogEnumeratorOptions), start, predicate, out var error) ??
+            throw new InvalidOperationException("The log entries could not be read: " + error?.LocalizedDescription);
+        while (enumerator.NextObject() is OSLog.OSLogEntry entry)
+        {
+            if (char.IsAsciiDigit(entry.ComposedMessage.FirstOrDefault()))
+                entries.Add(entry.ComposedMessage);
+        }
+
+        return entries;
     }
 
     // A fault raised on a worker runs OnFault on that worker and ends the process there, once, with nothing posted.
@@ -200,7 +277,7 @@ internal static class HostLoopChecks
             endProcess: _ => ended = true,
             failFast: message => failedFast.TrySetResult(message));
         host.TryPost(static () => throw new ArithmeticException("A posted action threw."));
-        var message = await Within(failedFast.Task);
+        var message = await Within(failedFast.Task, "the fail-fast");
         if (ended || !message.Contains(typeof(ArithmeticException).FullName!, StringComparison.Ordinal) ||
             !message.Contains(typeof(NotSupportedException).FullName!, StringComparison.Ordinal))
             throw new InvalidOperationException("A throwing fault handler did not fail fast naming both types: " + message);
@@ -252,7 +329,7 @@ internal static class HostLoopChecks
             return onMain.Task;
         });
         host.TryPost(() => { order.Add(3); done.TrySetResult(); });
-        await Within(done.Task);
+        await Within(done.Task, "the last of three posts");
 
         if (!backgroundRanOnMain || string.Join(',', order) != "1,2,3")
             throw new InvalidOperationException("Posts did not run on the main thread in order: " + string.Join(',', order));
@@ -273,7 +350,7 @@ internal static class HostLoopChecks
         // Released on a worker after the call returned: without the main thread's context, the code after the await
         // would run on that worker, inside SetResult.
         await Task.Run(exporter.Gate.SetResult);
-        var resumed = await Within(exporter.Resumed.Task);
+        var resumed = await Within(exporter.Resumed.Task, "the method to resume after its await");
         var deadline = DateTime.UtcNow + Timeout;
         while (failures.Count < 2 && DateTime.UtcNow < deadline)
             await Task.Delay(20);
@@ -298,16 +375,16 @@ internal static class HostLoopChecks
         throw new InvalidOperationException("Initialize did not throw " + typeof(TException).Name + " for " + what + ".");
     }
 
-    private static async Task<T> Within<T>(Task<T> task)
+    internal static async Task<T> Within<T>(Task<T> task, string awaited)
     {
-        await Within((Task)task);
+        await Within((Task)task, awaited);
         return await task;
     }
 
-    private static async Task Within(Task task)
+    internal static async Task Within(Task task, string awaited)
     {
         if (await Task.WhenAny(task, Task.Delay(Timeout)) != task)
-            throw new TimeoutException("A posted action did not run within " + Timeout + ".");
+            throw new TimeoutException("Timed out after " + Timeout + " waiting for " + awaited + ".");
         await task;
     }
 
