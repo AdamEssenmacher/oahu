@@ -610,6 +610,119 @@ public sealed class ValueDeclarationTests
         Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU019", diagnostic.Id));
     }
 
+    // A positional parameter refused for its modifier is unknown as a whole: neither its nullability attribute nor its
+    // property's is reported beside the modifier.
+    [Theory]
+    [InlineData("[AllowNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull] ref readonly string Name", "OAHU028 Name")]
+    [InlineData("[property: AllowNull] in string Name", "OAHU028 Name")]
+    [InlineData("[property: MaybeNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull][property: AllowNull, MaybeNull] in string Name", "OAHU028 Name")]
+    [InlineData("[AllowNull] in string Key", "OAHU028 Key")]
+    public async Task A_nullability_attribute_on_a_positional_parameter_refused_for_its_modifier_is_not_reported(
+        string field, string expected)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen { IOahuState<Item> State { get; } }
+            public sealed record Item({{field}}){{(field.EndsWith("Key", StringComparison.Ordinal) ? " : IOahuKeyed" : "")}};
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        Assert.Equal(expected, Described(Assert.Single(await Diagnostics(source))));
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_nullability_attribute_on_a_referenced_parameter_refused_for_its_modifier_is_not_reported(Referenced how)
+    {
+        var values = Library("""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public sealed record Item([AllowNull] in string Name, [property: MaybeNull] in string Text);
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Item> Value { get; } }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028", diagnostic.Id));
+    }
+
+    // Generated code builds a case by its constructor, which calls the one of its union that the case names. A case of a
+    // union with no fields has nothing to pass, and can still name a constructor that takes a variable argument list.
+    [Theory]
+    [InlineData("[OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { }")]
+    [InlineData("protected Choice(__arglist) : this() { }")]
+    public async Task A_case_that_passes_a_variable_argument_list_to_its_union_is_refused(string constructor)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            public abstract record Choice()
+            {
+                {{constructor}}
+                public sealed record One() : Choice(__arglist());
+                public sealed record Two() : Choice();
+            }
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal("OAHU027 One", Described(diagnostic));
+        Assert.Contains("Case Choice.One passes a variable argument list to Choice. A case calls its union's constructor " +
+            "that takes just its fields, without __arglist.",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
+    // A constructor with a variable argument list that no case calls takes no call of generated code, whatever its
+    // priority. And a union whose own primary constructor takes one is refused once, for that.
+    [Theory]
+    [InlineData("public abstract record Choice() { [OverloadResolutionPriority(1)] protected Choice(__arglist) : this() { } " +
+        "public sealed record One() : Choice(); }", null)]
+    [InlineData("public abstract record Choice(__arglist) { public sealed record One() : Choice(__arglist()); }", "OAHU028 Choice")]
+    public async Task A_variable_argument_list_of_a_union_is_reported_only_where_a_case_passes_one(string union, string? expected)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Choice Value); }
+
+            {{union}}
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var diagnostics = await Diagnostics(source);
+        if (expected is null)
+        {
+            Assert.Empty(diagnostics);
+            Assert.Single(Generated.Run(source).Files);
+        }
+        else
+        {
+            Assert.Equal(expected, Described(Assert.Single(diagnostics)));
+        }
+    }
+
     [Theory]
     [InlineData(Referenced.AsProject, false)]
     [InlineData(Referenced.AsProject, true)]
