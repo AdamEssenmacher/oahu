@@ -69,7 +69,13 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// that run listed it. A <c>pending</c> entry alone is a file not yet written, and makes no folder the tool's: an empty
 /// folder carries no bytes to tell whose it is, so one the tool made for a file it never wrote is left, as is one
 /// someone else made. Leaving it is cheap: it holds nothing, a check finds no difference in it, Git does not track an
-/// empty folder, and the next run that plans a file in it uses it. Nothing else is the tool's: not a link, not a
+/// empty folder, and the next run that plans a file in it uses it. Whether a folder is the tool's to remove is not
+/// whether it stands in a planned path's way: a folder is clear when it is empty once the tool's to delete in it are
+/// deleted, whoever made it, as it then holds no bytes of anyone's; a clear folder whose name a planned folder has in
+/// other letter case is re-spelled, removed with each folder in it and made again as the plan spells it, as nothing
+/// is lost and the plan needs a folder there; so is a clear folder at a path planned as a file, in any letter case.
+/// Neither makes it the tool's: it gets no <c>folder</c> entry, and if the plan changes before it is removed, it is
+/// left. Nothing else is the tool's: not a link, not a
 /// file or folder the marker does not cover so, and not what now stands at a listed path that is no regular file.
 /// .NET does not tell a Unix FIFO, socket or device from a regular file, so the tool takes one as a file, and never
 /// opens an entry whose length is 0, which keeps a FIFO from blocking a read; deleting one loses no stored data.
@@ -87,8 +93,10 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>regular file; pending or stale and does not match, or nothing; planned</term><description>refused, <see cref="NativeRules.PathTaken"/>, and nothing is written / the same error</description></item>
 /// <item><term>regular file; pending or stale and does not match, or nothing; not planned</term><description>left, and named in a warning, <see cref="NativeRules.UnexpectedEntries"/> / Unexpected</description></item>
 /// <item><term>regular file at a pending path's staged name; any; any</term><description>deleted, as the marker's pending entry says the tool made it / Stale</description></item>
-/// <item><term>folder; any; planned as a file</term><description>when the tool's to remove, removed and the file written; else refused, PathTaken / Missing, or the same error</description></item>
-/// <item><term>folder; any; planned folder of a file</term><description>kept, when its name is the planned one in its letter case; else, unless the tool's to remove, refused, PathTaken / the same error</description></item>
+/// <item><term>folder, in any letter case; any; planned as a file</term><description>when the tool's to remove or clear, removed and the file written; else refused, PathTaken / Changed, or Missing when in other letter case, or the same error</description></item>
+/// <item><term>folder; any; planned folder of a file, in its letter case</term><description>kept, and what in it is the tool's to delete deleted / what is in it, as for each path</description></item>
+/// <item><term>folder in other letter case, clear: empty, or holding only the tool's staged files or files of the tool's to delete, and clear folders; any, the tool's or not; planned folder of a file</term><description>re-spelled: what is in it deleted, it removed, and made again as the plan spells it as the file is written, with no folder entry / Missing for each planned file in it, and Stale for what is in it</description></item>
+/// <item><term>folder in other letter case, not clear: holding something not the tool's to delete, or a folder that cannot be listed; any; planned folder of a file</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>folder; folder, or a file, stale or matching pending entry in it; not planned</term><description>removed when all it holds is the tool's to delete or remove; else left, and what is in it is named / nothing of its own</description></item>
 /// <item><term>folder; only pending entries in it whose bytes are not there; not planned</term><description>left, as an empty folder carries nothing to tell whose it is, the tool's staged files in it deleted / nothing, and current when empty</description></item>
 /// <item><term>folder; nothing in it; not planned</term><description>left, and what is in it is named / nothing of its own, and current when empty</description></item>
@@ -387,7 +395,7 @@ internal static class OwnedFolder
                 failed.Add(entry.Path);
         }
 
-        foreach (var emptied in state.Emptied.OrderByDescending(path => path, StringComparer.Ordinal))
+        foreach (var emptied in state.Removed.OrderByDescending(path => path, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (failed.Any(path => path.StartsWith(emptied + "/", StringComparison.OrdinalIgnoreCase)) ||
@@ -841,9 +849,27 @@ internal static class OwnedFolder
 
             Emptied = [.. emptied];
 
+            // Clear: a folder that is empty once the tool's to delete in it are deleted, whoever made it, as it carries no
+            // bytes of anyone's. One that stands in a planned path's way, a planned folder in other letter case or a
+            // planned file in any, is cleared: removed, with each folder in it, as nothing is lost and the plan needs the
+            // path; a planned folder is made again as the plan spells it. Clearing it makes it no folder of the tool's,
+            // so no folder entry is written for it; it is not the tool's to remove when the plan has nothing there.
+            var clear = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
+            {
+                if (!IsUnknown(folder.Path) && children[folder.Path].All(child => stale.Contains(child.Path) || clear.Contains(child.Path)))
+                    clear.Add(folder.Path);
+            }
+
+            var neededByFold = new HashSet<string>(keptFolders.Concat(plannedPaths), StringComparer.OrdinalIgnoreCase);
+            var respelled = clear.Where(path => !keptFolders.Contains(path) && neededByFold.Contains(path)).ToList();
+            var removed = new HashSet<string>(emptied, StringComparer.Ordinal);
+            removed.UnionWith(clear.Where(path => respelled.Any(folder => path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal))));
+            Removed = [.. removed];
+
             // Taken: at a planned path, or a folder on it, in any letter case, what is not going away and is not the
             // tool's file at that path or a folder of that name in its letter case.
-            bool Gone(Entry entry) => stale.Contains(entry.Path) || emptied.Contains(entry.Path);
+            bool Gone(Entry entry) => stale.Contains(entry.Path) || removed.Contains(entry.Path);
             var byFold = entries.ToLookup(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
             var taken = new List<(string Path, string Message)>();
             static string What(Entry entry, string name) => entry.Kind switch
@@ -910,7 +936,11 @@ internal static class OwnedFolder
 
         internal List<Entry> Stale { get; }
 
+        // Each folder the tool's to remove: listed as a folder in the first marker.
         internal List<string> Emptied { get; }
+
+        // Each folder a run removes: the tool's to remove, and each clear one in a planned path's way.
+        internal List<string> Removed { get; }
 
         internal List<NativeDiagnostic> Taken { get; }
 
