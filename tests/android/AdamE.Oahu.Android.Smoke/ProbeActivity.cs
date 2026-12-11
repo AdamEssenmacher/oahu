@@ -11,9 +11,26 @@ namespace AdamE.Oahu.Android.Smoke;
 [Activity(Name = "com.adamessenmacher.oahu.jnismoke.ProbeActivity", MainLauncher = true, Exported = true)]
 public sealed class ProbeActivity : Activity
 {
+    // The checks run once per process: the process's loop they create stays. A recreated activity only finishes, and
+    // logs nothing, so the runner sees one result.
+    private static bool s_started;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        if (s_started)
+        {
+            Finish();
+            return;
+        }
+
+        s_started = true;
+        _ = RunChecksAsync();
+    }
+
+    // Starts inside OnCreate on the main thread; after an await it resumes there through the runtime's context.
+    private async Task RunChecksAsync()
+    {
         try
         {
             VerifyCalls();
@@ -23,6 +40,9 @@ public sealed class ProbeActivity : Activity
             VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
             VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
             VerifyDisposedPortActivates();
+            // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
+            await HostLoopChecks.VerifyBeforeInitializeAsync();
+            await HostLoopChecks.VerifyProcessLoopAsync();
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)

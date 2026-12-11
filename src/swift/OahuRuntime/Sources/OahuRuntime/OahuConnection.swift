@@ -203,12 +203,17 @@ public final class OahuConnection: NSObject, OahuSink {
         applyPending()
     }
 
-    /// Runs `apply` as the connection runs a message's apply, for a value a typed opener holds until the model
-    /// registers. A message that arrives while it runs is decoded at once and applied after it returns, in arrival
-    /// order. Called during another apply, it runs at once, inside that one, ahead of the messages queued behind it,
-    /// which arrived later. After a fault it does nothing.
-    func runAsApply(_ apply: StreamApply) {
-        guard !faultLine.isFaulted else { return }
+    /// Runs `apply` for `stream` as the connection runs a message's apply, for a value a typed opener holds until the
+    /// model registers. A message that arrives while it runs is decoded at once and applied after it returns, in
+    /// arrival order. Called during another apply, it runs at once, inside that one, ahead of the messages queued
+    /// behind it, which arrived later.
+    ///
+    /// It does nothing once the stream has begun to end, as an apply waiting in the queue is then skipped: during its
+    /// unsubscribe, after it, and once the screen has closed or the connection has faulted. The stream's handler may
+    /// not have been finished yet, as while the port detaches it. A stream number names one opening here, because a
+    /// stream cannot be opened again until its handler has been finished.
+    func runAsApply(_ stream: Int32, _ apply: StreamApply) {
+        guard !isClosed, registrations[stream]?.isLive == true else { return }
         guard !applying else { return apply() }
         applying = true
         apply()
@@ -247,9 +252,13 @@ public final class OahuConnection: NSObject, OahuSink {
         }
     }
 
+    /// Empties the queue. The dropped slots are released only after the queue is consistent again, so a
+    /// deinitializer they run that calls back in finds an empty queue, not one being changed.
     private func clearPending() {
-        pending.removeAll()
+        let dropped = pending
+        pending = []
         head = 0
+        withExtendedLifetime(dropped) {}
     }
 
     private func remove(_ registration: Registration) {
@@ -259,9 +268,10 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     private func fault(_ message: String) {
-        // Nothing is applied after a fault, and the queue holds no handler past it.
-        clearPending()
         faultLine.raise(message)
+        // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
+        // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
+        clearPending()
     }
 }
 

@@ -39,7 +39,9 @@ struct StateTests {
 
     @Test func aReplayedNilIsACurrentValue() {
         port.replay = { [port] stream in
-            port.send(stream) { writer throws(OahuWriteError) in try writer.writeNullable(nil as Int32?) { $0.writeInt($1) } }
+            port.send(stream) { writer throws(OahuWriteError) in
+                try writer.writeNullable(nil as Int32?) { $0.writeInt($1) }
+            }
         }
         let opened = connection.openState(4) { reader throws(OahuFormatError) in
             try reader.readNullable { reader throws(OahuFormatError) in try reader.readInt() }
@@ -175,6 +177,22 @@ struct StateTests {
         }
         // The 2 the member sent was waiting behind the held value, and is dropped with its stream.
         #expect(writes == [1])
+        #expect(log.faults.isEmpty)
+    }
+
+    /// The port registers the change while it detaches the stream, before the stream's finishing step has run, and,
+    /// when `closes`, after closing the screen from inside that unsubscribe.
+    @Test(arguments: [false, true])
+    func aChangeRegisteredWhileTheStreamIsDetachedGetsNoHeldValue(_ closes: Bool) {
+        let opened = connection.openIntState(1)
+        port.sendInt(1, 1)
+        var writes: [Int32] = []
+        port.onUnsubscribe = { [connection] _ in
+            if closes { connection.close() }
+            opened.onChange { writes.append($0) }
+        }
+        connection.unsubscribe(1)
+        #expect(writes.isEmpty)
         #expect(log.faults.isEmpty)
     }
 

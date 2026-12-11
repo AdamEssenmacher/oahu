@@ -459,6 +459,76 @@ struct ConnectionTests {
         #expect(released == nil)
     }
 
+    /// Calls back into the connection from its deinitializer, as an app's value captured by an apply can.
+    private final class CallsBack {
+        let call: @MainActor @Sendable () -> Void
+        init(_ call: @escaping @MainActor @Sendable () -> Void) { self.call = call }
+        deinit {
+            let call = self.call
+            MainActor.assumeIsolated { call() }
+        }
+    }
+
+    /// Opens stream 2, whose each apply holds a value that calls `call` when it is released.
+    private func openReleasing(_ call: @escaping @MainActor @Sendable () -> Void) {
+        connection.open(
+            stream: 2, requiresReplay: false,
+            handler: StreamHandler(decode: { reader throws(StreamDecodeFailure) in
+                _ = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
+                let value = CallsBack(call)
+                return { _ = value }
+            }))
+    }
+
+    @Test func aValueReleasedByAFaultCannotRunAMember() {
+        openReleasing { [connection] in connection.run(9) { _ in } }
+        connection.openInts(1, log: log) { [port] _ in
+            port.sendInt(2, 20)
+            port.sendInt(8, 1)
+        }
+        port.sendInt(1, 1)
+        #expect(log.faults == ["fault Stream 8 received a message but is not open."])
+        #expect(!log.all.contains { $0.hasPrefix("run") })
+    }
+
+    @Test func aValueReleasedByCloseCannotRunAMember() {
+        openReleasing { [connection] in connection.run(9) { _ in } }
+        connection.openInts(1, log: log) { [port, connection] _ in
+            port.sendInt(2, 20)
+            connection.close()
+        }
+        port.sendInt(1, 1)
+        #expect(!log.all.contains { $0.hasPrefix("run") })
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aValueReleasedByAFaultCanCloseTheScreenWithoutThePort() {
+        openReleasing { [connection] in connection.close() }
+        connection.openInts(1, log: log) { [port] _ in
+            port.sendInt(2, 20)
+            port.sendInt(8, 1)
+        }
+        port.sendInt(1, 1)
+        #expect(log.all.suffix(3) == [
+            "fault Stream 8 received a message but is not open.", "stop Stream 8 received a message but is not open.",
+            "finish 1",
+        ])
+        #expect(!log.all.contains { $0.hasPrefix("unsubscribe") })
+        #expect(connection.isClosed)
+    }
+
+    @Test func aValueReleasedByCloseCanUnsubscribe() {
+        connection.openInts(3, log: log)
+        openReleasing { [connection] in connection.unsubscribe(3) }
+        connection.openInts(1, log: log) { [port, connection] _ in
+            port.sendInt(2, 20)
+            connection.close()
+        }
+        port.sendInt(1, 1)
+        #expect(log.all.filter { $0.hasPrefix("unsubscribe") } == ["unsubscribe 3", "unsubscribe 2", "unsubscribe 1"])
+        #expect(log.faults.isEmpty)
+    }
+
     @Test func aBurstReceivedDuringOneApplyAppliesInOrder() {
         var values: [Int32] = []
         connection.open(

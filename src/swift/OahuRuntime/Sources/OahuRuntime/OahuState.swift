@@ -56,7 +56,8 @@ extension OahuConnection {
                 }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
-            fatalError("Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
+            fatalError(
+                "Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
         }
         return OahuOpened(initial: initial, target: target)
     }
@@ -78,9 +79,10 @@ public struct OahuOpened<Value> {
     /// Register it once, as soon as the model can store a value. A value applied before then is not lost: the newest
     /// one is passed to `apply` within this call, applied as the connection applies a message. A message that arrives
     /// while it is applied, as when `apply` runs a member, is applied after it returns. Registered during another
-    /// stream's change, the held value is applied at once, ahead of the messages that arrived after that change. After the stream is unsubscribed or the screen closes, `apply` is not
-    /// called again. The connection keeps `apply` until then, so it should capture its model weakly. Registering a
-    /// second function for the same stream is a programming error and traps.
+    /// stream's change, the held value is applied at once, ahead of the messages that arrived after that change. Once
+    /// the stream's unsubscribe has begun, or the screen has closed, `apply` is not called again, not even with the
+    /// held value. The connection keeps `apply` until then, so it should capture its model weakly. Registering a second
+    /// function for the same stream is a programming error and traps.
     @MainActor
     public func onChange(_ apply: @escaping @MainActor (Value) -> Void) {
         target.register(apply)
@@ -146,12 +148,9 @@ final class StateTarget<Value> {
         guard let value = held else { return }
         held = nil
         // Under the connection's apply ordering, so a value delivered while this one is applied, as by a member it
-        // runs, is applied after it instead of being overwritten by it.
-        if let connection {
-            connection.runAsApply { apply(value) }
-        } else {
-            apply(value)
-        }
+        // runs, is applied after it instead of being overwritten by it. The connection also skips it once the stream
+        // has begun to end, before this target's finish has run; with no connection, no stream is open.
+        connection?.runAsApply(stream) { apply(value) }
     }
 
     func finish() {
