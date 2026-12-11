@@ -1,0 +1,416 @@
+import Foundation
+
+/// One screen's connection to its port: the sink that receives every stream, and the calls the model makes.
+///
+/// Create it on the main thread and use it there. The host owns the port until the screen closes; the connection
+/// holds it weakly, because the managed exporter owns the sink. Each message is decoded whole, with its end checked,
+/// before it is applied. A message that arrives while another is being applied is decoded at once and applied after
+/// that one returns, in arrival order.
+///
+/// A broken rule of the seam is a fault. The connection reports it to the port once, synchronously on the thread
+/// where it detected it, and then stops the process there with `fatalError`, without unwinding.
+@MainActor
+public final class OahuConnection: NSObject, OahuSink {
+    private let faultLine: FaultLine
+    private var registrations: [Int32: Registration] = [:]
+    // Subscription order, which close unsubscribes in.
+    private var order: [Int32] = []
+    // Messages in arrival order. Each takes its slot before it is decoded, so one delivered by a decoder applies
+    // after the message being decoded.
+    // Slots before `head` have been taken; the queue compacts as a drain goes and when it ends.
+    private var pending: [Slot?] = []
+    private var head = 0
+    private var applying = false
+    // Whether a sink call is running, and how many messages the outermost one has taken from the queue.
+    private var delivering = false
+    private var taken = 0
+    private var closed = false
+
+    /// Connects to the port, which receives this connection as the screen's sink.
+    public convenience init(port: OahuPort) {
+        self.init(port: port, stop: { message in fatalError(message) })
+    }
+
+    /// `stop` runs after a fault has been reported. A test passes one that returns; the connection stays faulted.
+    init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
+        faultLine = FaultLine(port: port, stop: stop)
+        super.init()
+        port.connect(self)
+    }
+
+    /// The length of the queue's storage, taken slots included, for tests of its compaction.
+    var queueStorageCount: Int { pending.count }
+
+    /// Whether the screen has closed or the connection has faulted. After close the connection calls the port only
+    /// to report a fault, and after a fault not at all.
+    public var isClosed: Bool { closed || faultLine.isFaulted }
+
+    /// Installs `handler` for the stream and subscribes it. The handler is in place before the port is called,
+    /// so a replay delivered during the call is received.
+    ///
+    /// These are faults: opening after the screen closed, opening a stream that is already open or still ending,
+    /// opening after the port was released, and, when `requiresReplay` is true, a subscribe during which no message
+    /// for the stream arrived or after whose replay the stream had ended or the screen had closed.
+    ///
+    /// In an app a fault stops the process, so `open` returns only with the stream open and, if required, its
+    /// replay received. It returns after a fault only when the stop returns, as in a test, and a typed opener must
+    /// then trap itself rather than go on without a value. A handler that `open` does not install, after a fault or
+    /// because of one, is finished before `open` returns. A handler installed before a fault is finished by a later
+    /// `unsubscribe(_:)` or `close()`.
+    func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
+        guard !faultLine.isFaulted else { return handler.finish() }
+        // Closed first: a finishing step that close runs may reopen its own stream, which is still registered.
+        if closed {
+            fault("Stream \(stream) was opened after the screen closed.")
+            return handler.finish()
+        }
+        if let existing = registrations[stream] {
+            fault(existing.isLive
+                ? "Stream \(stream) was opened while it is already open."
+                : "Stream \(stream) was opened while it is still ending.")
+            return handler.finish()
+        }
+        guard let port = faultLine.port else {
+            fault("Stream \(stream) was opened after its port was released.")
+            return handler.finish()
+        }
+        let registration = Registration(stream: stream, handler: handler)
+        registrations[stream] = registration
+        order.append(stream)
+        port.subscribe(stream)
+        guard requiresReplay, !faultLine.isFaulted else { return }
+        if closed {
+            fault("The screen closed during stream \(stream)'s replay.")
+        } else if !registration.isLive {
+            fault("Stream \(stream) ended during its replay.")
+        } else if !registration.received {
+            fault("Stream \(stream) received no current value during subscribe.")
+        }
+    }
+
+    /// Runs a member with the argument that `write` encodes. Each call encodes into its own buffer, so a nested call
+    /// cannot overwrite an outer call's argument. After close, after a fault or once the port is gone, it does
+    /// nothing. A refused write is a fault in the codec: the member does not run.
+    public func run(_ member: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void) {
+        guard !isClosed, faultLine.port != nil else { return }
+        let argument: [UInt8]
+        do throws(OahuWriteError) {
+            argument = try OahuWriter.encode(write)
+        } catch {
+            fault("Member \(member) has an argument the wire format refuses: \(error).")
+            return
+        }
+        // The codec may have closed the screen or caused a fault.
+        guard !isClosed, let port = faultLine.port else { return }
+        argument.withUnsafeBytes { port.run(member, bytes: $0.baseAddress, length: $0.count) }
+    }
+
+    /// Ends the stream's handler at once, then detaches the stream from the port. A message that arrives for the
+    /// stream while the port detaches it is ignored. Unsubscribing a stream that is not open does nothing.
+    public func unsubscribe(_ stream: Int32) {
+        guard !closed, let registration = registrations[stream], registration.isLive else { return }
+        registration.isLive = false
+        // A faulted connection calls the port no more, but its handlers still end.
+        if !faultLine.isFaulted { faultLine.port?.unsubscribe(stream) }
+        remove(registration)
+        registration.handler.finish()
+    }
+
+    /// Closes the screen. The handlers end at once, then each stream's finishing step runs, then each stream is
+    /// unsubscribed in the order it was subscribed. After that the port is called only to report a fault, such as
+    /// an open after close. A second call does nothing.
+    public func close() {
+        guard !closed else { return }
+        closed = true
+        faultLine.markClosed()
+        // A stream being unsubscribed when close begins is finished by that unsubscribe.
+        let ending = order.compactMap { registrations[$0] }.filter(\.isLive)
+        for registration in ending { registration.isLive = false }
+        for registration in ending { registration.handler.finish() }
+        if !faultLine.isFaulted, let port = faultLine.port {
+            for registration in ending { port.unsubscribe(registration.stream) }
+        }
+        for registration in ending { remove(registration) }
+        // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
+        clearPending()
+    }
+
+    /// Receives one message. Called on any other thread than the main thread, it is a fault.
+    nonisolated public func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) {
+        guard Thread.isMainThread else {
+            // Only the lock-guarded state can be read here. A closed screen ignores the call.
+            faultLine.raiseIfConnected("Stream \(stream) arrived off the main thread.")
+            return
+        }
+        // The bytes are valid only during this call, so the copy that decoding reads is made here. A length beyond
+        // the buffer breaks the caller's side of the sink's contract and cannot be detected.
+        let message = length >= 0 && (bytes != nil || length == 0)
+            ? Array(UnsafeRawBufferPointer(start: bytes, count: length)) : nil
+        MainActor.assumeIsolated { deliver(stream, message: message, length: length) }
+    }
+
+    private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
+        guard !isClosed, faultLine.port != nil else { return }
+        // The limit on applied messages counts per outermost sink call, as the managed loop counts per turn.
+        let outermost = !delivering
+        if outermost {
+            delivering = true
+            taken = 0
+        }
+        defer { if outermost { delivering = false } }
+        guard let message else {
+            fault(length < 0
+                ? "Stream \(stream) arrived with a negative length, \(length)."
+                : "Stream \(stream) arrived with null bytes and a length of \(length).")
+            return
+        }
+        guard let registration = registrations[stream] else {
+            fault("Stream \(stream) received a message but is not open.")
+            return
+        }
+        // A stream being unsubscribed ignores its messages.
+        guard registration.isLive else { return }
+
+        guard enqueue(message, for: registration) else { return }
+        guard !applying else { return }
+        applyPending()
+    }
+
+    /// Takes the message's slot in arrival order, then decodes the message into it, or abandons the slot. Returns
+    /// false after a fault. A separate function, so that while the queue runs only the queue holds the slot and
+    /// its decoded apply, and a value the apply holds is released when the drain takes it or drops the queue.
+    private func enqueue(_ message: [UInt8], for registration: Registration) -> Bool {
+        let slot = Slot(registration)
+        pending.append(slot)
+        // A refusal is reported here, inside the delivery that carried the message, even when it is nested.
+        var reader = OahuReader(message)
+        let apply: StreamApply
+        do throws(StreamDecodeFailure) {
+            apply = try registration.handler.decode(&reader)
+            try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.ensureEnd() }
+        } catch {
+            switch error {
+            case .format(let error):
+                let place = "\(error.reason) at byte \(error.offset)"
+                fault("Stream \(registration.stream) received a message that does not decode: \(place).")
+            case .refused(let detail):
+                fault("Stream \(registration.stream) refused a message: \(detail)")
+            }
+            return false
+        }
+        // A fault during the decode has already emptied the queue.
+        guard !faultLine.isFaulted else { return false }
+        if registration.isLive {
+            registration.received = true
+            slot.apply = apply
+        } else {
+            // The decoder ended its stream or closed the screen. Messages queued behind this one must not wait for it.
+            slot.isAbandoned = true
+        }
+        return true
+    }
+
+    /// Applies from the front of the queue until it is empty or its front is still being decoded further down the
+    /// stack; the delivery decoding that message applies the queue when its decode returns.
+    private func applyPending() {
+        applying = true
+        defer {
+            applying = false
+            compactPending()
+        }
+        while head < pending.count, let slot = pending[head] {
+            guard !faultLine.isFaulted else { return clearPending() }
+            // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
+            guard slot.apply != nil || slot.isAbandoned else { return }
+            // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
+            // Every message taken counts, a replay or one whose stream has ended included.
+            taken += 1
+            if taken > maxAppliesPerDelivery {
+                return fault(applyLimitMessage(stream: slot.registration.stream))
+            }
+            pending[head] = nil
+            head += 1
+            // Taken slots hold nothing, so dropping them here runs no deinitializer.
+            if head >= minCompaction, head * 2 >= pending.count {
+                pending.removeFirst(head)
+                head = 0
+            }
+            // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
+            // was reopened, or whose screen closed since the message arrived.
+            guard slot.registration.isLive, let apply = slot.apply else { continue }
+            apply()
+        }
+    }
+
+    // Drops the taken slots once they are at least half the queue, so each slot is moved a bounded number of times.
+    private func compactPending() {
+        if head == pending.count {
+            clearPending()
+        } else if head * 2 >= pending.count {
+            pending.removeFirst(head)
+            head = 0
+        }
+    }
+
+    /// Empties the queue. The dropped slots are released only after the queue is consistent again, so a
+    /// deinitializer they run that calls back in finds an empty queue, not one being changed.
+    private func clearPending() {
+        let dropped = pending
+        pending = []
+        head = 0
+        withExtendedLifetime(dropped) {}
+    }
+
+    private func remove(_ registration: Registration) {
+        guard registrations[registration.stream] === registration else { return }
+        registrations[registration.stream] = nil
+        order.removeAll { $0 == registration.stream }
+    }
+
+    private func fault(_ message: String) {
+        faultLine.raise(message)
+        // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
+        // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
+        clearPending()
+    }
+}
+
+/// The managed loop's limit on observer deliveries in one turn, applied to the messages of one outermost sink call.
+let maxAppliesPerDelivery = 1_000_000
+
+/// The fault for a delivery that would apply more than `limit` messages, in the text Kotlin's connection reports.
+func applyLimitMessage(stream: Int32, limit: Int = maxAppliesPerDelivery) -> String {
+    "Stream \(stream) exceeded the limit of \(groupedThousands(limit)) messages applied in one delivery."
+}
+
+/// Writes a count with a comma between each group of three digits, as 1,000,000, whatever the device's locale.
+func groupedThousands(_ count: Int) -> String {
+    let digits = String(count.magnitude)
+    var grouped = ""
+    for (index, digit) in digits.enumerated() {
+        if index > 0, (digits.count - index) % 3 == 0 { grouped.append(",") }
+        grouped.append(digit)
+    }
+    return count < 0 ? "-" + grouped : grouped
+}
+
+// The fewest taken slots worth dropping while a drain runs.
+private let minCompaction = 1_024
+
+/// Applies one decoded message. It runs after every message that arrived before it, and cannot refuse it.
+typealias StreamApply = @MainActor () -> Void
+
+/// Why a handler could not decode a message: the bytes were malformed, or the handler refused the value.
+enum StreamDecodeFailure: Error {
+    case format(OahuFormatError)
+    /// Positions, counts and reasons that identify the refusal, never the content of a value.
+    case refused(String)
+
+    /// Runs reader code, turning its format error into this failure.
+    static func reading<Value>(
+        _ read: () throws(OahuFormatError) -> Value
+    ) throws(StreamDecodeFailure) -> Value {
+        do throws(OahuFormatError) {
+            return try read()
+        } catch {
+            throw .format(error)
+        }
+    }
+}
+
+/// What the connection calls for one stream: each typed opener builds one.
+///
+/// `decode` runs inside the `receive` call that carried the message, and `apply` later, after every message that
+/// arrived before it. So a check that can refuse a message must run in `decode`, where a refusal is reported inside
+/// that delivery. A handler that checks against state, as a keyed list checks a batch, checks against its own
+/// projected copy: the applied state with every message it has decoded but not yet applied carried forward.
+///
+/// A typed opener takes a stream's initial value from `decode`, when the replay arrives, not from `apply`: an open
+/// made during an apply returns before its replay is applied.
+struct StreamHandler {
+    /// Decodes one whole message and returns how to apply it. It must not change what the screen shows.
+    let decode: @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> StreamApply
+    /// Runs once: when the stream is unsubscribed, when the screen closes, or when `open` does not install the
+    /// handler. No apply follows it.
+    let finish: @MainActor () -> Void
+
+    init(
+        decode: @escaping @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> StreamApply,
+        finish: @escaping @MainActor () -> Void = {}
+    ) {
+        self.decode = decode
+        self.finish = finish
+    }
+}
+
+/// One message's place in the queue, taken when its delivery begins and filled when its decode succeeds.
+@MainActor
+private final class Slot {
+    let registration: Registration
+    // Nil while the message is being decoded, and for good once it is abandoned.
+    var apply: StreamApply?
+    // Set when the decoder ended the message's stream or closed the screen, so the queue can pass the slot.
+    var isAbandoned = false
+
+    init(_ registration: Registration) { self.registration = registration }
+}
+
+@MainActor
+private final class Registration {
+    let stream: Int32
+    let handler: StreamHandler
+    // False once unsubscribe or close has begun: its messages are then ignored and its applies skipped.
+    var isLive = true
+    // Whether a message for it has arrived, which the replay check reads.
+    var received = false
+
+    init(stream: Int32, handler: StreamHandler) {
+        self.stream = stream
+        self.handler = handler
+    }
+}
+
+/// The state the fault path reads, which a call on another thread can reach: the port, the latch and whether the
+/// screen has closed. The port stays here after close so a later fault can still be reported.
+private final class FaultLine: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var port_: OahuPort?
+    private var faulted = false
+    private var closed = false
+    private let stop: @Sendable (String) -> Void
+
+    init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
+        port_ = port
+        self.stop = stop
+    }
+
+    var port: OahuPort? { lock.withLock { port_ } }
+
+    var isFaulted: Bool { lock.withLock { faulted } }
+
+    func markClosed() { lock.withLock { closed = true } }
+
+    /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing.
+    func raise(_ message: String) {
+        let (first, port) = lock.withLock { () -> (Bool, OahuPort?) in
+            defer { faulted = true }
+            return (!faulted, port_)
+        }
+        guard first else { return }
+        // Outside the lock: the port may call the sink back, and the host normally ends the process here.
+        port?.reportFault(message)
+        stop(message)
+    }
+
+    /// Raises the fault only while the screen is open and its port alive, as a message to a closed screen is ignored.
+    func raiseIfConnected(_ message: String) {
+        let port = lock.withLock { () -> OahuPort? in
+            guard !faulted, !closed, let port = port_ else { return nil }
+            faulted = true
+            return port
+        }
+        guard let port else { return }
+        port.reportFault(message)
+        stop(message)
+    }
+}
