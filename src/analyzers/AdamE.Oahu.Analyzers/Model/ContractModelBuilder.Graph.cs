@@ -375,7 +375,8 @@ internal sealed partial class ContractModelBuilder
     // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
     // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
     // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
-    // identity, with its version and key, when another of them is of an assembly of that name too. The field of a step
+    // identity, with its version, culture and key, when another of them is of an assembly of that name too, or when
+    // an assembly's name reads as the identity another is named with: then every one of them. The field of a step
     // is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by semicolons.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
@@ -394,13 +395,17 @@ internal sealed partial class ContractModelBuilder
         var assemblies = new Dictionary<INamedTypeSymbol, string>(SymbolEqualityComparer.Default);
         foreach (var alike in records.GroupBy(Name, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
         {
-            foreach (var record in alike)
-            {
-                var assembly = record.ContainingAssembly;
-                assemblies.Add(record, alike.Count(other => other.ContainingAssembly.Name == assembly.Name) > 1
-                    ? assembly.Identity.GetDisplayName()
-                    : assembly.Name);
-            }
+            var labels = alike.Select(record => (Record: record, Label: alike.Count(other =>
+                    other.ContainingAssembly.Name == record.ContainingAssembly.Name) > 1
+                ? record.ContainingAssembly.Identity.GetDisplayName()
+                : record.ContainingAssembly.Name)).ToArray();
+
+            // An assembly's name can read as another's identity. Then every record of the group is named with its
+            // assembly's identity, which two assemblies never share.
+            if (labels.Select(label => label.Label).Distinct(StringComparer.Ordinal).Count() < labels.Length)
+                labels = alike.Select(record => (record, record.ContainingAssembly.Identity.GetDisplayName())).ToArray();
+            foreach (var (record, label) in labels)
+                assemblies.Add(record, label);
         }
 
         // A record's assembly is set off by commas, and the comma or full stop after a step closes it.

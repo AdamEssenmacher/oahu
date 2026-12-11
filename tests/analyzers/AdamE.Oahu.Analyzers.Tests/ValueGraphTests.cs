@@ -685,6 +685,7 @@ public sealed class ValueGraphTests
             "R.Back, in Other, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
             "or a list, or hold a union with a case that ends it.",
             cycle.GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(cycle.GetMessage(CultureInfo.InvariantCulture));
     }
 
     // Records of one simple name are named in full, and two of them that are still named alike, of one full name in two
@@ -709,6 +710,7 @@ public sealed class ValueGraphTests
             "B.Node.Next holds A.Node, in Other; A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
             "ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
 
     // A record nested in a type and a record of a namespace, in two assemblies, have one full name in C#, as the compiler
@@ -734,6 +736,7 @@ public sealed class ValueGraphTests
             "Other; Node.Next, in Other, holds Node, in Contracts. No value of it could ever be built. Make a field on the " +
             "way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
 
     // Two versions of one signed assembly, each referenced by an extern alias, declare Lib.R, and so does the project.
@@ -764,6 +767,54 @@ public sealed class ValueGraphTests
             "PublicKeyToken=65b97b136e6cba54, holds R, in Contracts. No value of it could ever be built. Make a field on the " +
             "way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An assembly's name can read as another's identity: a third assembly is named as the first version of Lib reads.
+    // Named by its name, its R would read as that version's, so every R is named with its assembly's identity, and the
+    // third's identity, with its own version, culture and key, reads as no other.
+    [Fact]
+    public async Task Records_of_an_assembly_named_as_another_s_identity_are_all_named_with_their_identities()
+    {
+        var project = Emitted("Contracts", "namespace App { public sealed record X(int N); public sealed record Y(int N); " +
+            "public sealed record Z(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(App.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(App.Z Next); }",
+            SigningKey, project);
+        var three = Emitted("Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54",
+            "namespace Lib { public sealed record R(App.X Next); }", project);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nextern alias three;\nusing AdamE.Oahu;\n" +
+            "namespace App { public sealed record X(one::Lib.R Next); public sealed record Y(two::Lib.R Next); " +
+            "public sealed record Z(three::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<App.X> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]), three.WithAliases(["three"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            "Record X holds itself through record fields alone: X.Next holds R, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Z; Z.Next holds R, in Lib\\, Version\\=1.0.0.0\\, Culture\\=neutral\\, " +
+            "PublicKeyToken\\=65b97b136e6cba54, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null; R.Next, in Lib\\, " +
+            "Version\\=1.0.0.0\\, Culture\\=neutral\\, PublicKeyToken\\=65b97b136e6cba54, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null, holds X. No value of it could ever be built. Make a field on the way nullable or a list, or " +
+            "hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
+    }
+
+    // Each record of a shortest way back owns one step, so no two steps the message shows name their owners alike.
+    private static void OwnersApart(string message)
+    {
+        var owners = message.Split(": ", 2)[1].Split(". No value")[0].Split("; ")
+            .Where(step => step.Contains(" holds ", StringComparison.Ordinal))
+            .Select(step => step.Replace("then ", "", StringComparison.Ordinal).Split(" holds ")[0])
+            .ToArray();
+        Assert.Equal(owners.Length, owners.Distinct(StringComparer.Ordinal).Count());
     }
 
     // A way back that is shortened names with their assemblies only the records of the steps it shows. In a ring of 18
@@ -803,6 +854,7 @@ public sealed class ValueGraphTests
             $"{way}. No value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a " +
             "case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
 
     // A strong-name public key, as a signed assembly carries it: the signature and hash algorithms, RSA's, and the RSA
