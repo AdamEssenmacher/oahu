@@ -85,6 +85,35 @@ class MountSavedStateTest {
         checkRecreatedDestination(Entry(1), Entry(1), 0)
     }
 
+    private fun checkDestinationThatLeavesAndReturns(destinationKey: Any, expected: Int) {
+        val screen = counter("screen")
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        var shown by mutableStateOf(true)
+        ui.setContent {
+            // A host keeps a back-stack entry's saveable state while the entry is off screen.
+            val backStack = rememberSaveableStateHolder()
+            if (shown) backStack.SaveableStateProvider("entry") { OahuMount(id, destinationKey) }
+        }
+        ui.onNodeWithText("screen 0").performClick()
+        ui.onNodeWithText("screen 1").assertExists()
+        ui.runOnIdle { shown = false }
+        ui.onNodeWithText("screen 1").assertDoesNotExist()
+        ui.runOnIdle { shown = true }
+        ui.onNodeWithText("screen $expected").assertExists()
+        ui.runOnIdle { screen.close() }
+    }
+
+    @Test
+    fun aSaveableKeyKeepsItsCounterWhenTheMountLeavesAndReturns() {
+        checkDestinationThatLeavesAndReturns("detail-1", 1)
+    }
+
+    @Test
+    fun aKeyThatCannotBeSavedStartsFreshWhenTheMountLeavesAndReturns() {
+        data class Entry(val id: Int)
+        checkDestinationThatLeavesAndReturns(Entry(1), 0)
+    }
+
     @Test
     fun defaultStateBelongsToTheRegistrationEvenWhenANewProcessReusesItsId() {
         val original = counter("original")

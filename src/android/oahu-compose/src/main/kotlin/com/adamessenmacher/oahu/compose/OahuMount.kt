@@ -20,7 +20,9 @@ private object UseRegistrationKey
 /**
  * Render [id] in the caller's composition. A new registration starts with fresh state by default.
  * To restore across registrations, supply a distinct, Bundle-saveable [destinationKey] that
- * compares equal when restored, such as a persisted navigation entry ID. The mount keeps its state
+ * compares equal when restored, such as a persisted navigation entry ID. With a key the parent
+ * cannot save, state starts fresh after recreation and whenever the mount leaves composition.
+ * The mount keeps its state
  * in a saveable state holder, so the parent's saved-state registry must accept what a holder
  * saves, as an Android activity's registry does. A parent that refuses it fails the mount as it
  * fails a holder.
