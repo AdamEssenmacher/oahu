@@ -325,8 +325,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // Last, when no diagnostic above names a cause: the exporter is the one Oahu's generator writes for the
             // contract as built, whatever changed the contract after the generator read it. A part of the contract
             // itself that the generator did not see is the rule that a contract is one declaration, which reads every
-            // part, and the compiler's error too when the contract is not partial.
-            if (!explained && exporter is not null && !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration) &&
+            // part, and the compiler's error too when the contract is not partial. With no model and no problem, the
+            // builder left the contract to the compiler, whose error is in the build: nothing is said beside it.
+            if (!explained && exporter is not null && (model is not null || !problems.IsEmpty) &&
+                !problems.Any(problem => problem.Rule == ContractRules.OneDeclaration) &&
                 NotAsBuilt(contract, exporter, model, exporterSignature, cancellationToken) is { } unlike)
             {
                 Add(contract, unlike);

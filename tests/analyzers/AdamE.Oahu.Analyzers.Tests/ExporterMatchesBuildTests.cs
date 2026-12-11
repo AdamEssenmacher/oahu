@@ -277,6 +277,18 @@ public sealed class ExporterMatchesBuildTests
         Assert.Empty(await Analyze(stale, [edited]));
     }
 
+    // A type of the project's with the exporter's name that the contract uses is the compiler's error in the generated
+    // file. The builder leaves the contract to the compiler, with no rule of its own broken: nothing is said beside it.
+    [Fact]
+    public async Task An_exporter_for_a_contract_the_compiler_refuses_is_not_reported()
+    {
+        var run = Generated.Run(Usings + "namespace A { [OahuContract] public interface IScreen { IOahuState<ScreenExporter> At { get; } } }",
+            "namespace A { public sealed record ScreenExporter(int X); }");
+        Assert.Single(run.Files);
+        Assert.Contains("CS0101", run.Output.GetDiagnostics(TestContext.Current.CancellationToken).Select(diagnostic => diagnostic.Id));
+        Assert.Empty(await Analyze(run.Output, run.Input.SyntaxTrees));
+    }
+
     // The analyzer compares the exporter of each contract with the generator's: an equal text needs no compilation of
     // the generator's inputs. A measurement, not a bound: the test output gives the numbers.
     [Fact]
@@ -456,8 +468,12 @@ internal static class ExporterPurity
                 !exporter.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree)))
                 continue;
 
-            Assert.True(model is not null,
+            // With no model and no problem, the builder left the contract to the compiler, whose error is in the build.
+            Assert.True(model is not null || problems.IsEmpty,
                 $"Exporter {exporter.Name} has no model of {contract.ToDisplayString()} as built: {string.Join(", ", problems.Select(problem => problem.Rule))}.");
+            if (model is null)
+                continue;
+
             var difference = ExporterMatch.FirstDifference(exporter, model, token);
             Assert.True(difference is null, $"Exporter {exporter.Name} differs from the analyzer's: '{difference?.Exporter}' and '{difference?.Built}'.");
         }
