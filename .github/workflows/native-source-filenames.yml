@@ -27,7 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Retrying an older commit must not cancel the current build on the same ref.
+  group: ${{ github.workflow }}-${{ github.run_attempt > 1 && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
