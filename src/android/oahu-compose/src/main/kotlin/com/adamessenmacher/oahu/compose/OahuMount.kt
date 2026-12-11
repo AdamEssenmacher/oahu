@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.compose
 
+import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -16,6 +17,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import com.adamessenmacher.oahu.abi.OahuMounts
 import java.util.UUID
 
@@ -69,11 +76,34 @@ private class RegistrationGroup(private val id: Long) {
 
 // The registration installed in the destination's provider, if any.
 private class RegistrationHandoff {
-    var current: SaveableStateRegistry? = null
+    var current: RegistrationState? = null
+}
+
+private const val RegistrationSavedState = "oahu.savedstate"
+
+/**
+ * One registration's saveable values and AndroidX saved state, as a state holder's provider keeps
+ * them for a destination. The saved-state registry saves its bundle among the saveable values, so
+ * a replacement restores both from one save.
+ */
+private class RegistrationState(
+    restored: Map<String, List<Any?>>?,
+    canBeSaved: (Any) -> Boolean,
+) : SaveableStateRegistry by SaveableStateRegistry(restored, canBeSaved), SavedStateRegistryOwner {
+    override val lifecycle: Lifecycle = LifecycleRegistry.createUnsafe(this)
+    private val controller = SavedStateRegistryController.create(this)
+    override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
+
+    init {
+        controller.performRestore(consumeRestored(RegistrationSavedState) as? Bundle)
+        registerProvider(RegistrationSavedState) {
+            Bundle().also(controller::performSave).takeUnless { it.isEmpty }
+        }
+    }
 }
 
 /**
- * Give one registration its own registry inside the destination's provider. A replacement starts
+ * Give one registration its own registries inside the destination's provider. A replacement starts
  * from the values the outgoing registration holds while that registration is still composed; its
  * effects end before the replacement's start.
  */
@@ -84,17 +114,24 @@ private fun RegistrationContent(handoff: RegistrationHandoff, content: @Composab
         @Suppress("UNCHECKED_CAST")
         val restored = Snapshot.withoutReadObservation { handoff.current?.performSave() }
             ?: destination.consumeRestored(RegistrationValues) as Map<String, List<Any?>>?
-        SaveableStateRegistry(restored, destination::canBeSaved)
+        RegistrationState(restored, destination::canBeSaved)
     }
     DisposableEffect(registry) {
         handoff.current = registry
-        val saved = destination.registerProvider(RegistrationValues) { registry.performSave() }
+        // Save nothing for a screen with nothing to save, as a state holder does.
+        val saved = destination.registerProvider(RegistrationValues) {
+            registry.performSave().takeUnless { it.isEmpty() }
+        }
         onDispose {
             saved.unregister()
             if (handoff.current === registry) handoff.current = null
         }
     }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides registry, content = content)
+    CompositionLocalProvider(
+        LocalSaveableStateRegistry provides registry,
+        LocalSavedStateRegistryOwner provides registry,
+        content = content,
+    )
 }
 
 // Save the key itself. A state holder does not ask its parent to save a MutableState. Compose also

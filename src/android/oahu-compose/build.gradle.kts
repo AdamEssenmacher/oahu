@@ -35,6 +35,7 @@ dependencies {
     implementation("androidx.compose.runtime:runtime-saveable:1.11.3")
     implementation("androidx.compose.ui:ui:1.11.3")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
+    implementation("androidx.savedstate:savedstate-compose:1.3.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
     testImplementation("androidx.activity:activity:1.13.0")

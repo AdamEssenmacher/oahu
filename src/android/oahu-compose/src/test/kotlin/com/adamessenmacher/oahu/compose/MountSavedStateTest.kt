@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.compose
 
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import com.adamessenmacher.oahu.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -367,19 +369,22 @@ class MountSavedStateTest {
         // Step one frame at a time. Each frame draws the outgoing or the incoming screen.
         fun swapTo(next: Long, from: String, to: String) {
             ui.mainClock.autoAdvance = false
-            ui.runOnUiThread { id = next }
-            var arrived = false
-            repeat(4) {
-                ui.mainClock.advanceTimeByFrame()
-                val shown = listOf(from, to).filter { label ->
-                    ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            try {
+                ui.runOnUiThread { id = next }
+                var arrived = false
+                repeat(4) {
+                    ui.mainClock.advanceTimeByFrame()
+                    val shown = listOf(from, to).filter { label ->
+                        ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertEquals("frame ${it + 1} of $from to $to", 1, shown.size)
+                    if (arrived) assertEquals(to, shown.single())
+                    arrived = shown.single() == to
                 }
-                assertEquals("frame ${it + 1} of $from to $to", 1, shown.size)
-                if (arrived) assertEquals(to, shown.single())
-                arrived = shown.single() == to
+                assertTrue(arrived)
+            } finally {
+                ui.mainClock.autoAdvance = true
             }
-            assertTrue(arrived)
-            ui.mainClock.autoAdvance = true
         }
         val replacementId = ui.runOnIdle { OahuMounts.register(replacement) }
         swapTo(replacementId, "original 1", "replacement 1")
@@ -399,5 +404,61 @@ class MountSavedStateTest {
         ui.onNodeWithText("restored 2").assertExists()
         ui.onAllNodes(hasText("original", substring = true)).assertCountEquals(0)
         ui.runOnIdle { restored.close() }
+    }
+
+    // A screen that keeps a draft in the AndroidX saved-state registry its composition provides.
+    private fun draft(label: String) = OahuComposeScreen(ui.activity, {}) {
+        val registry = LocalSavedStateRegistryOwner.current.savedStateRegistry
+        var value by remember {
+            mutableStateOf(registry.consumeRestoredStateForKey("draft")?.getString("value") ?: "initial")
+        }
+        DisposableEffect(registry) {
+            registry.registerSavedStateProvider("draft") { Bundle().apply { putString("value", value) } }
+            onDispose { registry.unregisterSavedStateProvider("draft") }
+        }
+        BasicText("$label $value", Modifier.clickable { value = "edited" })
+    }
+
+    @Test
+    fun anInPlaceReplacementTakesOverTheOutgoingScreensSavedStateRegistry() {
+        val original = draft("original")
+        val replacement = draft("replacement")
+        var id by mutableLongStateOf(ui.runOnIdle { OahuMounts.register(original) })
+        // Compose the mount at the same position after recreation.
+        fun showCurrent() {
+            val root = ComposeView(ui.activity)
+            root.id = android.R.id.text1
+            root.setContent { OahuMount(id, "detail-1") }
+            ui.activity.setContentView(root)
+        }
+        ui.runOnIdle { showCurrent() }
+        ui.onNodeWithText("original initial").performClick()
+        ui.onNodeWithText("original edited").assertExists()
+        ui.runOnIdle { id = OahuMounts.register(replacement) }
+        ui.onNodeWithText("replacement edited").assertExists()
+
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            original.close()
+            replacement.close()
+            draft("restored").also {
+                id = OahuMounts.register(it)
+                showCurrent()
+            }
+        }
+        ui.onNodeWithText("restored edited").assertExists()
+        ui.runOnIdle { restored.close() }
+    }
+
+    @Test
+    fun aScreenWithNothingToSaveSavesNoMapUnderAParentThatRefusesEmptyMaps() {
+        val parent = SaveableStateRegistry(null) { !(it is Map<*, *> && it.isEmpty()) }
+        val screen = OahuComposeScreen(ui.activity, {}) { BasicText("plain") }
+        mountUnder(parent, ui.runOnIdle { OahuMounts.register(screen) }, "detail")
+        ui.onNodeWithText("plain").assertExists()
+        ui.runOnIdle {
+            parent.performSave()
+            screen.close()
+        }
     }
 }
