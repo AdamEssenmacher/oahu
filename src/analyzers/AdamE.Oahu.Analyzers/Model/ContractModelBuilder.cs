@@ -24,6 +24,15 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
+    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
+    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
+    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The
+    /// analyzer sees the build with every generator's output, where such a base is the compiler's error, the one cause:
+    /// it does not report the problem. Empty for every other problem.
+    /// </summary>
+    internal ImmutableArray<INamedTypeSymbol> Unbound { get; init; } = [];
+
+    /// <summary>
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
     /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
     /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
@@ -90,6 +99,9 @@ internal sealed partial class ContractModelBuilder
     private readonly ContractValues _values;
     private readonly CancellationToken _cancellationToken;
     private readonly List<ModelProblem> _problems = [];
+
+    // The most nested types whose base the compiler cannot bind that one problem names; the rest are counted.
+    private const int NamedUnbound = 3;
 
     // The named types reached, in the order they were first reached, and what each is once its fields are read. A type
     // is listed when it is first reached, before its fields are, so a type that reaches itself is listed once.
@@ -1304,6 +1316,57 @@ internal sealed partial class ContractModelBuilder
     // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
     private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
+
+    // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the union's nested types
+    // the verdict may rest on named, and what makes one a case, which holds whatever its base is: a mistyped name, or
+    // one another generator declares, which is no error in the build, so the message says only what Oahu's generator
+    // cannot do. Only the union's own nested types count: a union that cannot be built because
+    // one it holds has such a type is reported as any other, beside the compiler's error. Only the first few are named,
+    // and the rest counted, so a message stays short however many the union has.
+    private void UnionProblem(string rule, INamedTypeSymbol union, string message)
+    {
+        ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
+            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))];
+        if (unbound.Length > 0)
+        {
+            var one = unbound.Length == 1;
+            var each = unbound.Take(NamedUnbound).Select(nested =>
+                $"{union.Name}.{nested.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, which derives from " +
+                WrittenBase(nested)).ToList();
+            var more = unbound.Length - each.Count;
+            if (more > 0)
+                each.Add($"{more} more nested type{(more == 1 ? "" : "s")}");
+            var names = one ? each[0] : string.Join(", ", each.Take(each.Count - 1)) + ", and " + each[each.Count - 1];
+            // The comma closes the last name's clause of what it derives from; a count has none.
+            message += $" {names}{(more > 0 ? "" : ",")} {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: " +
+                $"Oahu's generator cannot resolve {(one ? "its base" : "their bases")}. A nested record is a case once its " +
+                "base names the union in source or in a generator's post-initialization output, which Oahu's generator sees.";
+        }
+
+        _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });
+    }
+
+    // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
+    // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Its declarations' base
+    // lists may give more than one name, and more than one the compiler cannot bind, as an interface may be listed too.
+    // The base is the one of the base type's name: first among the names that cannot be bound, then among every name,
+    // as a base that is an error only for deriving from itself is one the compiler binds. Where none has that name, as
+    // an alias has its own, it is the first that cannot be bound.
+    private string WrittenBase(INamedTypeSymbol nested)
+    {
+        var written = nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken))
+            .OfType<TypeDeclarationSyntax>().SelectMany(declaration => declaration.BaseList?.Types ?? default)
+            .Select(listed => listed.Type).ToArray();
+        var unbound = written.Where(listed => _values.Unbound(listed, _cancellationToken)).ToArray();
+        bool Named(TypeSyntax listed) => listed switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right,
+            AliasQualifiedNameSyntax aliased => aliased.Name,
+            _ => listed as SimpleNameSyntax,
+        } is { } name && name.Identifier.ValueText == nested.BaseType!.Name;
+        return (unbound.FirstOrDefault(Named) ?? written.FirstOrDefault(Named) ?? unbound.FirstOrDefault())?.ToString()
+            ?? nested.BaseType!.ToDisplayString();
+    }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.
