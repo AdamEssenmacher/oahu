@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
@@ -326,7 +327,7 @@ public sealed class StampReaderTests : IDisposable
     [InlineData("oahu 1 contract ScreenViewModel\\nnonsense", 2)]
     [InlineData("oahu x contract ScreenViewModel", 1)]
     [InlineData("stream 0 state Title: string", 1)]
-    public void A_signature_the_reader_refuses_otherwise_makes_the_assembly_unreadable(string signature, int line)
+    public void A_signature_the_reader_refuses_otherwise_cannot_be_read(string signature, int line)
     {
         var path = Copy($"(Signature = \"{signature}\")");
 
@@ -340,8 +341,8 @@ public sealed class StampReaderTests : IDisposable
             [new NativeDiagnostic(
                 NativeRules.UnreadableAssembly,
                 NativeSeverity.Error,
-                "The assembly cannot be read: the signature of contract App.IScreenViewModel, registered by App.ScreenViewModelExporter, " +
-                $"is refused at its line {line}. {problem.Message}",
+                "The signature of contract App.IScreenViewModel, registered by App.ScreenViewModelExporter, cannot be read: " +
+                $"it is refused at its line {line}. {problem.Message}",
                 path)],
             read.Diagnostics);
     }
@@ -451,8 +452,116 @@ public sealed class StampReaderTests : IDisposable
         Assert.Empty(read.Contracts);
         var diagnostic = Assert.Single(read.Diagnostics);
         Assert.Equal((NativeRules.UnreadableAssembly, NativeSeverity.Error, path), (diagnostic.Id, diagnostic.Severity, diagnostic.Assembly));
-        Assert.StartsWith("The assembly cannot be read: ", diagnostic.Message, StringComparison.Ordinal);
+        // A length past the blob's end is the registration's alone, as anything of one attribute is.
+        Assert.StartsWith(
+            what.StartsWith("a huge", StringComparison.Ordinal)
+                ? "The assembly attribute of class App.ScreenViewModelExporter+RegistrationAttribute cannot be read, so it registers nothing: "
+                : "The assembly cannot be read: ",
+            diagnostic.Message,
+            StringComparison.Ordinal);
         Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
+    }
+
+    // A path that is none, or that names no file the system can open, is the assembly's diagnostic, with the path as
+    // given where it has no absolute form.
+    [Theory]
+    [InlineData("")]
+    [InlineData("App\0.dll")]
+    [InlineData(null)]
+    public void A_path_that_is_not_one_is_unreadable(string? given)
+    {
+        var path = given ?? Path.Combine(_directory.FullName, new string('a', 5000) + ".dll");
+
+        var read = StampReader.Read(path);
+
+        Assert.Empty(read.Contracts);
+        var diagnostic = Assert.Single(read.Diagnostics);
+        Assert.Equal((NativeRules.UnreadableAssembly, NativeSeverity.Error), (diagnostic.Id, diagnostic.Severity));
+        Assert.StartsWith("The assembly cannot be read: ", diagnostic.Message, StringComparison.Ordinal);
+        if (given is not null)
+            Assert.Equal(given, diagnostic.Assembly);
+    }
+
+    // A registration that cannot be read is reported on its own, naming its class, and the assembly's other contracts
+    // are read: here a copy of the exporter whose registration is of a generic instantiation.
+    [Theory]
+    [MemberData(nameof(BothForms))]
+    public void A_registration_that_cannot_be_read_leaves_the_others_read(bool reference)
+    {
+        var contracts = Build("App.Contracts", [Screen]);
+        const string Registered = "OahuExporterRegistrationAttribute<global::App.IScreenViewModel>";
+        const string Factory = "CreateExporter(global::App.IScreenViewModel viewModel) => new global::Elsewhere.ScreenViewModelExporter(viewModel);";
+        var copy = contracts.Exporter("App.ScreenViewModelExporter")
+            .Replace("global::App.ScreenViewModelExporter", "global::Elsewhere.ScreenViewModelExporter", StringComparison.Ordinal)
+            .Replace("namespace App\n", "namespace Elsewhere\n", StringComparison.Ordinal);
+        Assert.Contains(Registered, copy, StringComparison.Ordinal);
+        Assert.Contains(Factory, copy, StringComparison.Ordinal);
+        copy = copy
+            .Replace(Registered, "OahuExporterRegistrationAttribute<global::System.Collections.Generic.List<int>>", StringComparison.Ordinal)
+            .Replace(Factory, "CreateExporter(global::System.Collections.Generic.List<int> viewModel) => throw null!;", StringComparison.Ordinal);
+        var built = Build("App.Mixed", [Screen, copy]);
+
+        var read = StampReader.Read(built.Path(reference));
+
+        Assert.Equal(["App.IScreenViewModel"], read.Contracts.Select(contract => contract.FullName));
+        Assert.Equal(
+            [new NativeDiagnostic(
+                NativeRules.UnreadableAssembly,
+                NativeSeverity.Error,
+                "The assembly attribute of class Elsewhere.ScreenViewModelExporter+RegistrationAttribute cannot be read, so it registers " +
+                "nothing: it registers a type that is not a named type, as a contract's interface is.",
+                built.Path(reference))],
+            read.Diagnostics);
+    }
+
+    // A GeneratedCodeAttribute the project declares, which the generator's annotation, or a copy's, binds to. The tool
+    // is read as the analyzer reads it: the first argument, declared as a string or an object, whatever follows it, an
+    // enum included; or, when the constructor takes one argument, declared as an array or an object, the first item of
+    // the array given. Any other first argument is not the tool, and the class is no exporter.
+    [Theory]
+    [InlineData("string tool, string version, System.DayOfWeek day = System.DayOfWeek.Friday", null, true)]
+    [InlineData("object tool, object version", null, true)]
+    [InlineData("params string[] parts", null, true)]
+    [InlineData("params object[] parts", null, true)]
+    [InlineData("object parts", "new[] { \"AdamE.Oahu\", \"1.0\" }", true)]
+    [InlineData("object parts", "new object[] { \"AdamE.Oahu\", 1 }", true)]
+    [InlineData("System.DayOfWeek day, string tool, string version", "System.DayOfWeek.Friday, \"AdamE.Oahu\", \"1.0\"", false)]
+    [InlineData("string[] tools, string version", "new[] { \"AdamE.Oahu\" }, \"1.0\"", false)]
+    [InlineData("object parts", "System.DayOfWeek.Friday", false)]
+    [InlineData("params string[] parts", "\"1.0\", \"AdamE.Oahu\"", false)]
+    public void A_project_s_own_GeneratedCodeAttribute_marks_an_exporter_as_the_analyzer_reads_it(string parameters, string? arguments, bool exporter)
+    {
+        var marker = $$"""
+            namespace System.CodeDom.Compiler
+            {
+                [System.AttributeUsage(System.AttributeTargets.All)]
+                public sealed class GeneratedCodeAttribute : System.Attribute
+                {
+                    public GeneratedCodeAttribute({{parameters}}) { }
+                }
+            }
+            """;
+        var built = arguments is null
+            ? Build("App.Marked", [Screen, marker])
+            : Build(
+                "App.Marked",
+                [
+                    Screen,
+                    marker,
+                    Regex.Replace(
+                        Build("App.Contracts", [Screen]).Exporter("App.ScreenViewModelExporter"),
+                        "GeneratedCodeAttribute\\(\"AdamE\\.Oahu\", \"[^\"]*\"\\)",
+                        $"GeneratedCodeAttribute({arguments})"),
+                ],
+                generate: false);
+
+        foreach (var reference in new[] { false, true })
+        {
+            var read = StampReader.Read(built.Path(reference));
+
+            Assert.Equal(exporter ? ["App.IScreenViewModel"] : [], read.Contracts.Select(contract => contract.FullName));
+            Assert.Equal(exporter ? [] : [NativeRules.NoContracts], read.Diagnostics.Select(diagnostic => diagnostic.Id));
+        }
     }
 
     [Fact]

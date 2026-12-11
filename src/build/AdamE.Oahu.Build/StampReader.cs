@@ -16,7 +16,8 @@ internal sealed record StampedContract(string FullName, string Assembly, string 
 
 /// <summary>
 /// What an assembly registers: its absolute path, the contracts read from it, in ordinal order of their full names and
-/// then of their assemblies' names, and the diagnostics, contract by contract in that order.
+/// then of their assemblies' names, and the diagnostics: those of attributes that cannot be read, in the order of the
+/// assembly's attributes, then those of the contracts, contract by contract in their order.
 /// </summary>
 internal sealed record AssemblyStamps(
     string Path, EquatableArray<StampedContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics);
@@ -54,15 +55,40 @@ internal static class StampReader
         ?? "0.0.0";
 
     /// <summary>
-    /// Reads what the assembly at the path registers. An assembly that cannot be read, or whose metadata is not as a
-    /// compiler writes it, is <see cref="NativeRules.UnreadableAssembly"/>, with no contracts.
+    /// Reads what the assembly at the path registers. It never throws for what the path or the file holds.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The whole assembly is <see cref="NativeRules.UnreadableAssembly"/>, with no contracts, when the path is not
+    /// one, the file cannot be opened, or what every attribute is read through cannot be read: the PE headers, the
+    /// metadata and its tables, the assembly's own row and the list of its attributes. Its diagnostic names the
+    /// absolute path, or the path as given when it has none.
+    /// </para>
+    /// <para>
+    /// Anything else that cannot be read is one assembly attribute's, and the others are read: the attribute's
+    /// constructor, its class and the class that one is nested in, by name, base and marker, the registered type and
+    /// the signature. That attribute is <see cref="NativeRules.UnreadableAssembly"/> on its own, naming its class
+    /// where the class's name can be read, and registers nothing. So is a signature the reader refuses other than for
+    /// its version.
+    /// </para>
+    /// </remarks>
     internal static AssemblyStamps Read(string path)
     {
-        var full = System.IO.Path.GetFullPath(path);
+        var full = path;
+        FileStream file;
         try
         {
-            using var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+            full = System.IO.Path.GetFullPath(path);
+            file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException or
+            UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return Unreadable(full, exception.Message);
+        }
+
+        try
+        {
             using var pe = new PEReader(file);
             if (!pe.HasMetadata)
                 return Unreadable(full, "it is not a .NET assembly, as it has no metadata.");
@@ -77,13 +103,13 @@ internal static class StampReader
         {
             return Unreadable(full, $"it is not a .NET assembly as a compiler writes one. {exception.Message}");
         }
-        catch (NotReadable exception)
-        {
-            return Unreadable(full, exception.Message);
-        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return Unreadable(full, exception.Message);
+        }
+        finally
+        {
+            file.Dispose();
         }
     }
 
@@ -91,25 +117,39 @@ internal static class StampReader
     {
         var self = metadata.GetString(metadata.GetAssemblyDefinition().Name);
         var registrations = new List<(string FullName, string Assembly, string Exporter, string? Signature)>();
+        var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
         foreach (var handle in metadata.GetCustomAttributes(EntityHandle.AssemblyDefinition))
         {
-            // The generated registration's constructor is its own, declared in this assembly.
-            var attribute = metadata.GetCustomAttribute(handle);
-            if (attribute.Constructor.Kind != HandleKind.MethodDefinition)
-                continue;
+            string? attributeClass = null;
+            try
+            {
+                // The generated registration's constructor is its own, declared in this assembly.
+                var attribute = metadata.GetCustomAttribute(handle);
+                if (attribute.Constructor.Kind != HandleKind.MethodDefinition)
+                    continue;
 
-            var type = metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType();
-            if (ExporterOf(metadata, type) is not { } exporter)
-                continue;
-            if (ContractOf(metadata, metadata.GetTypeDefinition(type).BaseType, self, exporter) is not { } contract)
-                continue;
+                var type = metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType();
+                attributeClass = FullName(metadata, type);
+                if (ExporterOf(metadata, type) is not { } exporter)
+                    continue;
+                if (ContractOf(metadata, metadata.GetTypeDefinition(type).BaseType, self) is not { } contract)
+                    continue;
 
-            registrations.Add((contract.FullName, contract.Assembly, exporter, SignatureOf(metadata, attribute, exporter)));
+                registrations.Add((contract.FullName, contract.Assembly, exporter, SignatureOf(metadata, attribute)));
+            }
+            catch (Exception exception) when (exception is NotReadable or BadImageFormatException)
+            {
+                diagnostics.Add(Error(
+                    NativeRules.UnreadableAssembly,
+                    attributeClass is null
+                        ? $"An assembly attribute cannot be read, so it registers nothing: {exception.Message}"
+                        : $"The assembly attribute of class {attributeClass} cannot be read, so it registers nothing: {exception.Message}",
+                    path));
+            }
         }
 
         var contracts = ImmutableArray.CreateBuilder<StampedContract>();
-        var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
-        if (registrations.Count == 0)
+        if (registrations.Count == 0 && diagnostics.Count == 0)
         {
             diagnostics.Add(new(
                 NativeRules.NoContracts,
@@ -164,8 +204,8 @@ internal static class StampReader
             {
                 diagnostics.Add(Error(
                     NativeRules.UnreadableAssembly,
-                    $"The assembly cannot be read: the signature of contract {registered} " +
-                    $"is refused at its line {problem.Line.ToString(CultureInfo.InvariantCulture)}. {problem.Message}",
+                    $"The signature of contract {registered} cannot be read: it is refused at its line " +
+                    $"{problem.Line.ToString(CultureInfo.InvariantCulture)}. {problem.Message}",
                     path));
             }
             else
@@ -224,17 +264,64 @@ internal static class StampReader
                 HandleKind.MethodDefinition => metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
                 _ => default(EntityHandle),
             };
-            if (!IsNamed(metadata, attributeType, "System.CodeDom.Compiler", "GeneratedCodeAttribute"))
-                continue;
-
-            var arguments = attribute.DecodeValue(AttributeTypes.Instance).FixedArguments;
-            if (arguments is [{ Value: ImmutableArray<CustomAttributeTypedArgument<string>> items }])
-                arguments = items;
-            if (arguments is [{ Value: Tool }, ..])
+            if (IsNamed(metadata, attributeType, "System.CodeDom.Compiler", "GeneratedCodeAttribute") && ToolOf(metadata, attribute) == Tool)
                 return true;
         }
 
         return false;
+    }
+
+    // The tool a GeneratedCodeAttribute names, as the analyzer reads it from the constructor's arguments: the first
+    // argument when it is a string, declared as a string or an object; or, when the constructor has one argument and
+    // that is an array, declared as one or as an object, its first item when that is a string. Null otherwise. Only that
+    // value is read from the blob, so arguments after it, of an enum type too, are not.
+    private static string? ToolOf(MetadataReader metadata, CustomAttribute attribute)
+    {
+        var parameters = attribute.Constructor.Kind == HandleKind.MethodDefinition
+            ? metadata.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).DecodeSignature(ArgumentTypes.Instance, null).ParameterTypes
+            : metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).DecodeMethodSignature(ArgumentTypes.Instance, null).ParameterTypes;
+        if (parameters.IsEmpty)
+            return null;
+
+        var blob = metadata.GetBlobReader(attribute.Value);
+        if (blob.ReadUInt16() != 1)
+            throw new BadImageFormatException("An attribute's value does not start with its prolog.");
+
+        var first = ReadArgument(ref blob, parameters[0]);
+        if (parameters.Length == 1 && first is Items items)
+            first = items.First;
+        return first is Text text ? text.Value : null;
+    }
+
+    // An argument of the type, as far as ToolOf tells it apart: a string, an array with its first item, or another.
+    private static Argument ReadArgument(ref BlobReader blob, ArgumentType type) => type switch
+    {
+        ArgumentType.String => new Text(blob.ReadSerializedString()),
+        ArgumentType.Object => ReadBoxed(ref blob),
+        ArgumentType.StringArray => ReadItems(ref blob, ArgumentType.String),
+        ArgumentType.ObjectArray => ReadItems(ref blob, ArgumentType.Object),
+        ArgumentType.OtherArray => new Items(Argument.Other),
+        _ => Argument.Other,
+    };
+
+    // An argument declared as an object, after the tag of its type: a string, or an array of strings or objects.
+    private static Argument ReadBoxed(ref BlobReader blob) => (SerializationTypeCode)blob.ReadByte() switch
+    {
+        SerializationTypeCode.String => new Text(blob.ReadSerializedString()),
+        SerializationTypeCode.SZArray => (SerializationTypeCode)blob.ReadByte() switch
+        {
+            SerializationTypeCode.String => ReadItems(ref blob, ArgumentType.String),
+            SerializationTypeCode.TaggedObject => ReadItems(ref blob, ArgumentType.Object),
+            _ => new Items(Argument.Other),
+        },
+        _ => Argument.Other,
+    };
+
+    // An array's first item; none for an empty array or a null one.
+    private static Items ReadItems(ref BlobReader blob, ArgumentType item)
+    {
+        var count = blob.ReadUInt32();
+        return new Items(count is 0 or uint.MaxValue ? null : ReadArgument(ref blob, item));
     }
 
     private static bool IsNamed(MetadataReader metadata, EntityHandle handle, string space, string name) => handle.Kind switch
@@ -248,7 +335,7 @@ internal static class StampReader
 
     // The contract a registration's class registers, when its base is the core's registration of a type: the type's
     // full name and its assembly's name. Otherwise null.
-    private static (string FullName, string Assembly)? ContractOf(MetadataReader metadata, EntityHandle baseType, string self, string exporter)
+    private static (string FullName, string Assembly)? ContractOf(MetadataReader metadata, EntityHandle baseType, string self)
     {
         if (baseType.Kind != HandleKind.TypeSpecification)
             return null;
@@ -258,7 +345,7 @@ internal static class StampReader
             return null;
 
         if (argument.Type.IsNil || !argument.Arguments.IsEmpty)
-            throw new NotReadable($"the registration in {exporter} registers a type that is not a contract's interface.");
+            throw new NotReadable("it registers a type that is not a named type, as a contract's interface is.");
 
         return Named(metadata, argument.Type, self);
     }
@@ -323,7 +410,7 @@ internal static class StampReader
 
     // The registration's Signature, a string property set by name; null when it is not set. The constructor's own
     // arguments, which the generated one has none of, are read past.
-    private static string? SignatureOf(MetadataReader metadata, CustomAttribute attribute, string exporter)
+    private static string? SignatureOf(MetadataReader metadata, CustomAttribute attribute)
     {
         var value = attribute.DecodeValue(AttributeTypes.Instance);
         string? signature = null;
@@ -333,7 +420,7 @@ internal static class StampReader
             if (argument.Kind != CustomAttributeNamedArgumentKind.Property || argument.Name != SignatureArgument)
                 continue;
             if (set || argument.Type != AttributeTypes.String || argument.Value is not (string or null))
-                throw new NotReadable($"the registration in {exporter} sets its signature more than once, or to what is not a string.");
+                throw new NotReadable("it sets its signature more than once, or to what is not a string.");
 
             set = true;
             signature = (string?)argument.Value;
@@ -347,8 +434,73 @@ internal static class StampReader
 
     private static NativeDiagnostic Error(string id, string message, string path) => new(id, NativeSeverity.Error, message, path);
 
-    // Metadata that is not as a compiler writes it, and why.
+    // Metadata that is not as a compiler writes it, and why. Each is thrown while one assembly attribute is read.
     private sealed class NotReadable(string reason) : Exception(reason);
+
+    private abstract record Argument
+    {
+        public static readonly Argument Other = new Unread();
+    }
+
+    private sealed record Text(string? Value) : Argument;
+
+    private sealed record Items(Argument? First) : Argument;
+
+    private sealed record Unread : Argument;
+
+    private enum ArgumentType
+    {
+        Other,
+        String,
+        Object,
+        StringArray,
+        ObjectArray,
+        OtherArray,
+    }
+
+    // A constructor parameter's type, as far as ToolOf tells it apart.
+    private sealed class ArgumentTypes : ISignatureTypeProvider<ArgumentType, object?>
+    {
+        public static readonly ArgumentTypes Instance = new();
+
+        public ArgumentType GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
+        {
+            PrimitiveTypeCode.String => ArgumentType.String,
+            PrimitiveTypeCode.Object => ArgumentType.Object,
+            _ => ArgumentType.Other,
+        };
+
+        public ArgumentType GetSZArrayType(ArgumentType elementType) => elementType switch
+        {
+            ArgumentType.String => ArgumentType.StringArray,
+            ArgumentType.Object => ArgumentType.ObjectArray,
+            _ => ArgumentType.OtherArray,
+        };
+
+        public ArgumentType GetModifiedType(ArgumentType modifier, ArgumentType unmodifiedType, bool isRequired) => unmodifiedType;
+
+        public ArgumentType GetGenericInstantiation(ArgumentType genericType, ImmutableArray<ArgumentType> typeArguments) => ArgumentType.Other;
+
+        public ArgumentType GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => ArgumentType.Other;
+
+        public ArgumentType GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) => ArgumentType.Other;
+
+        public ArgumentType GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) => ArgumentType.Other;
+
+        public ArgumentType GetArrayType(ArgumentType elementType, ArrayShape shape) => ArgumentType.Other;
+
+        public ArgumentType GetByReferenceType(ArgumentType elementType) => ArgumentType.Other;
+
+        public ArgumentType GetPointerType(ArgumentType elementType) => ArgumentType.Other;
+
+        public ArgumentType GetPinnedType(ArgumentType elementType) => ArgumentType.Other;
+
+        public ArgumentType GetFunctionPointerType(MethodSignature<ArgumentType> signature) => ArgumentType.Other;
+
+        public ArgumentType GetGenericMethodParameter(object? genericContext, int index) => ArgumentType.Other;
+
+        public ArgumentType GetGenericTypeParameter(object? genericContext, int index) => ArgumentType.Other;
+    }
 
     // A type in a signature, as far as a registration's base is told apart: the type definition or reference, and the
     // type arguments of a generic instantiation. Every other type has no handle.
@@ -411,7 +563,7 @@ internal static class StampReader
         public string GetTypeFromSerializedName(string name) => name;
 
         public PrimitiveTypeCode GetUnderlyingEnumType(string type) =>
-            throw new NotReadable("an attribute the reader reads has an argument of an enum type.");
+            throw new NotReadable("it has an argument of an enum type, whose size is in an assembly that is not read.");
 
         public bool IsSystemType(string type) => type == "System.Type";
     }
