@@ -70,6 +70,11 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
     private Registration? _registration;
     private IDisposable? _listener;
 
+    // The loop's thread only. What a release is releasing, and a listener a release that was interrupted left
+    // undisposed.
+    private IDisposable?[]? _releasing;
+    private IDisposable? _leftListener;
+
     // True while the state starts or stops listening, which runs the code of the listen function or of what it
     // returned. A subscribe from that code is refused, as a derived state refuses one while it switches its inputs.
     private bool _switching;
@@ -224,6 +229,14 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         if (_registration is not null)
             return null;
 
+        // A release that was interrupted left the listener before it disposed it. It is disposed first, so the other
+        // system is never listened to twice.
+        if (_leftListener is { } left)
+        {
+            _leftListener = null;
+            DisposeListener(left);
+        }
+
         // Live from the start: a source that tells its listener of its value as it is listened to, as a subject that
         // replays does, signals from inside the call.
         var registration = new Registration(this);
@@ -311,7 +324,7 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         registration.Stale = true;
         Interlocked.Increment(ref _listenings);
         _switching = true;
-        return [_listener];
+        return _releasing = [_listener];
     }
 
     void IOahuReleasing.ReleaseInput(
@@ -322,6 +335,13 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         if (inputs[index] is not { } listener)
             return;
 
+        // Cleared first: what the listener's disposal does is the listener's, and it is not disposed twice.
+        inputs[index] = null;
+        DisposeListener(listener);
+    }
+
+    private void DisposeListener(IDisposable listener)
+    {
         try
         {
             listener.Dispose();
@@ -331,8 +351,6 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
             // As a custom input whose subscription throws when it is disposed: a fault, and never thrown to the caller.
             _loop!.RaiseFault(fault);
         }
-
-        inputs[index] = null;
     }
 
     void IOahuReleasing.Released()
@@ -340,13 +358,18 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         _switching = false;
         _registration = null;
         _listener = null;
+        _releasing = null;
     }
 
+    // The state no longer listens, as for a release that ended, but a listener the release had not disposed is kept,
+    // as a derived state keeps the inputs it had not released, and disposed before the state listens again.
     void IOahuReleasing.Abandoned()
     {
         _switching = false;
         _registration = null;
         _listener = null;
+        _leftListener = _releasing?[0];
+        _releasing = null;
         var loop = _loop!;
         try
         {

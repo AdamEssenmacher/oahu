@@ -684,6 +684,36 @@ public sealed class NotificationStateTests
         GC.KeepAlive(state);
     }
 
+    [Fact]
+    public void A_listener_left_by_an_interrupted_release_is_disposed_before_the_state_listens_again()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var listens = 0;
+        var state = OahuState.FromNotification(() => 1, _ =>
+        {
+            var number = ++listens;
+            log.Add($"listen {number}");
+            return new Stop(() => log.Add($"stop {number}"));
+        });
+        var watch = Assert.IsAssignableFrom<IOahuWatching>(state.Subscribe(new RecordingObserver<int>()));
+        watch.Release(out var root, out var inputs);
+        Assert.Same(state, root);
+
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        var thrown = Record.Exception(() => StateWatch.Release(root!, inputs!, (_, _) => throw failure));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(["listen 1"], log);
+        Assert.StartsWith(
+            "An exception interrupted a state made with OahuState.FromNotification",
+            Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+        Assert.False(((NotificationState<int>)state).IsListening);
+
+        using var again = state.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(["listen 1", "stop 1", "listen 2"], log);
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static WeakReference ReadThroughADerivedState(IOahuState<object> state)
     {
