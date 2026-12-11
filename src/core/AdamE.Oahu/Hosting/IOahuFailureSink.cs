@@ -40,7 +40,11 @@ public interface IOahuFailureSink
     /// if there is one. Once the screen's token is cancelled, for a method that takes it, the same holds for an
     /// <see cref="OperationCanceledException"/>. For a <see cref="Task"/> cancelled without an exception of its own,
     /// the runtime makes one as it is awaited, with a message that reads the UI culture: if that throws, a
-    /// <see cref="TaskCanceledException"/> with what the culture threw inside. A culture that itself throws an
+    /// <see cref="TaskCanceledException"/> with what the culture threw inside, which carries neither the task nor its
+    /// token: its <see cref="TaskCanceledException.Task"/> is null and its
+    /// <see cref="OperationCanceledException.CancellationToken"/> is <see cref="CancellationToken.None"/>, as no public
+    /// API gives a cancelled task's token, so a host that tells its own cancellation by its token cannot rely on it
+    /// there. A culture that itself throws an
     /// <see cref="OperationCanceledException"/> cannot be told from the task's own cancellation, and is reported as it
     /// is. Or what a callback registered on the screen's token threw when the exporter was disposed, as
     /// <see cref="OahuExporter.Dispose()"/> says.

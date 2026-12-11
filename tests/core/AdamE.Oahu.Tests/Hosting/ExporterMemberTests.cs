@@ -969,6 +969,10 @@ public sealed class ExporterMemberTests
         var failure = Assert.IsType<TaskCanceledException>(Assert.Single(host.Failures.Failures));
         Assert.Equal("A task was canceled.", failure.Message);
         Assert.Same(Assert.Single(reads), failure.InnerException);
+
+        // Documented: it carries neither the task nor its token.
+        Assert.Null(failure.Task);
+        Assert.Equal(CancellationToken.None, failure.CancellationToken);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.FailFasts);
     }

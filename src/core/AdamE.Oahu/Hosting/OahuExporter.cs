@@ -1326,10 +1326,11 @@ public abstract class OahuExporter : IDisposable
 
     // What awaiting a cancelled task throws. For a task that holds no exception of its own, as Task.FromCanceled
     // makes, the runtime builds a TaskCanceledException, and its message reads the UI culture: if the culture throws,
-    // a cancellation with its own message is reported in its place, with what the culture threw inside. A culture
-    // that throws an OperationCanceledException cannot be told from the task's own cancellation, and is reported as it
-    // is: no public API asks a cancelled task whether it holds an exception of its own, and awaiting it again to find
-    // out rewrites the stack trace of the one it holds.
+    // a cancellation with its own message is reported in its place, with what the culture threw inside, and with no
+    // task and no token: the only constructor that takes the task reads the culture, and no public API gives the
+    // task's token. A culture that throws an OperationCanceledException cannot be told from the task's own
+    // cancellation, and is reported as it is: no public API asks a cancelled task whether it holds an exception of its
+    // own, and awaiting it again to find out rewrites the stack trace of the one it holds.
     private static Exception Cancellation(Task task)
     {
         var thrown = Thrown(task);
