@@ -12,7 +12,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import com.adamessenmacher.oahu.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import java.util.UUID
 
 private object UseRegistrationKey
