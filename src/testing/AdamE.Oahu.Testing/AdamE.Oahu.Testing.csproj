@@ -10,11 +10,12 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>AdamE.Oahu.Testing</PackageId>
-        <Description>Oahu for .NET (One App, Host-native UIs): the test loop, which stands in for the UI thread in a unit test of a view model.</Description>
+        <Description>Oahu for .NET (One App, Host-native UIs): the test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens.</Description>
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\..\core\AdamE.Oahu\AdamE.Oahu.csproj" />
+        <!-- A test project that references only this package gets the core's analyzer, generator and build props. -->
+        <ProjectReference Include="..\..\core\AdamE.Oahu\AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
     </ItemGroup>
 
     <ItemGroup>
