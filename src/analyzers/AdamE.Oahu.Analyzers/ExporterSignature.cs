@@ -134,6 +134,4 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         }
         return files;
     }
-
-    internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);
 }
