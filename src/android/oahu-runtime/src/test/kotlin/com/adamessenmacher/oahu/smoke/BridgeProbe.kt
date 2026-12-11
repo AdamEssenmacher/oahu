@@ -10,6 +10,10 @@ import java.nio.ByteBuffer
 
 /** Called from the Android smoke activity through its own test-only binding. */
 public object BridgeProbe {
+    /** A Kotlin implementation that managed code can call through the public binding. */
+    @JvmStatic
+    public fun forwardingPort(port: OahuPort): OahuPort = object : OahuPort by port {}
+
     @JvmStatic
     public fun verifyCalls(port: OahuPort) {
         val seen = mutableListOf<Int>()

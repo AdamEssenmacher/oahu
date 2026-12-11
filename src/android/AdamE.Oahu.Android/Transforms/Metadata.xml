@@ -1,3 +1,5 @@
 <metadata>
     <attr path="/api/package[@name='com.adamessenmacher.oahu.abi']" name="managedName">AdamE.Oahu.Android.Abi</attr>
+    <!-- The native Run callback borrows its buffer. Its binding lives in OahuPort.Run.cs. -->
+    <remove-node path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface[@name='OahuPort']/method[@name='run']" />
 </metadata>

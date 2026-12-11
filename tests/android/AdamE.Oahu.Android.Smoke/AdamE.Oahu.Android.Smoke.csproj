@@ -5,6 +5,7 @@
         <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
         <ApplicationId>com.adamessenmacher.oahu.jnismoke</ApplicationId>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     </PropertyGroup>
 
