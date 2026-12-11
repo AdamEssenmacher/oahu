@@ -64,8 +64,6 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
     }
 }
 
-private const val RegistrationValues = "oahu.registration"
-
 // A registration starts its own remembered values and effects. Saveable values are keyed by a hash
 // of the enclosing group keys, so every registration's group has the same hash.
 private class RegistrationGroup(private val id: Long) {
@@ -82,14 +80,19 @@ private class RegistrationHandoff {
 private const val RegistrationSavedState = "oahu.savedstate"
 
 /**
- * One registration's saveable values and AndroidX saved state, as a state holder's provider keeps
- * them for a destination. The saved-state registry saves its bundle among the saveable values, so
- * a replacement restores both from one save.
+ * One registration's saveable values and AndroidX saved state. While installed, it registers each
+ * value with the destination's registry, so the parent sees the values a state holder's provider
+ * would save, the saved-state bundle among them. It also keeps its own registry of the same values,
+ * so a replacement can restore them while this registration is still composed.
  */
 private class RegistrationState(
-    restored: Map<String, List<Any?>>?,
-    canBeSaved: (Any) -> Boolean,
-) : SaveableStateRegistry by SaveableStateRegistry(restored, canBeSaved), SavedStateRegistryOwner {
+    private val destination: SaveableStateRegistry,
+    handedOver: Map<String, List<Any?>>?,
+) : SaveableStateRegistry, SavedStateRegistryOwner {
+    private val own = SaveableStateRegistry(handedOver, destination::canBeSaved)
+    private val forwarded = mutableListOf<Forwarded>()
+    private var installed = false
+
     override val lifecycle: Lifecycle = LifecycleRegistry.createUnsafe(this)
     private val controller = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
@@ -98,6 +101,51 @@ private class RegistrationState(
         controller.performRestore(consumeRestored(RegistrationSavedState) as? Bundle)
         registerProvider(RegistrationSavedState) {
             Bundle().also(controller::performSave).takeUnless { it.isEmpty }
+        }
+    }
+
+    // A replacement takes the outgoing values first. A value neither registration consumed stays
+    // with the destination, as it does in a state holder's provider.
+    override fun consumeRestored(key: String): Any? = own.consumeRestored(key) ?: destination.consumeRestored(key)
+
+    override fun canBeSaved(value: Any): Boolean = destination.canBeSaved(value)
+
+    override fun performSave(): Map<String, List<Any?>> = own.performSave()
+
+    override fun registerProvider(key: String, valueProvider: () -> Any?): SaveableStateRegistry.Entry {
+        val ownEntry = own.registerProvider(key, valueProvider)
+        val entry = Forwarded(key, valueProvider)
+        forwarded += entry
+        if (installed) entry.register()
+        return object : SaveableStateRegistry.Entry {
+            override fun unregister() {
+                ownEntry.unregister()
+                forwarded -= entry
+                entry.unregister()
+            }
+        }
+    }
+
+    fun install() {
+        installed = true
+        forwarded.forEach { it.register() }
+    }
+
+    fun uninstall() {
+        installed = false
+        forwarded.forEach { it.unregister() }
+    }
+
+    private inner class Forwarded(private val key: String, private val valueProvider: () -> Any?) {
+        private var entry: SaveableStateRegistry.Entry? = null
+
+        fun register() {
+            if (entry == null) entry = destination.registerProvider(key, valueProvider)
+        }
+
+        fun unregister() {
+            entry?.unregister()
+            entry = null
         }
     }
 }
@@ -111,19 +159,14 @@ private class RegistrationState(
 private fun RegistrationContent(handoff: RegistrationHandoff, content: @Composable () -> Unit) {
     val destination = checkNotNull(LocalSaveableStateRegistry.current)
     val registry = remember {
-        @Suppress("UNCHECKED_CAST")
-        val restored = Snapshot.withoutReadObservation { handoff.current?.performSave() }
-            ?: destination.consumeRestored(RegistrationValues) as Map<String, List<Any?>>?
-        RegistrationState(restored, destination::canBeSaved)
+        val handedOver = Snapshot.withoutReadObservation { handoff.current?.performSave() }
+        RegistrationState(destination, handedOver)
     }
     DisposableEffect(registry) {
         handoff.current = registry
-        // Save nothing for a screen with nothing to save, as a state holder does.
-        val saved = destination.registerProvider(RegistrationValues) {
-            registry.performSave().takeUnless { it.isEmpty() }
-        }
+        registry.install()
         onDispose {
-            saved.unregister()
+            registry.uninstall()
             if (handoff.current === registry) handoff.current = null
         }
     }

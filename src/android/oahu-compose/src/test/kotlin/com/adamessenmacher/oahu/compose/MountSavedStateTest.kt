@@ -461,4 +461,37 @@ class MountSavedStateTest {
             screen.close()
         }
     }
+
+    @Test
+    fun aMountSavesUnderAParentThatAcceptsOnlyStringsAndTheMapsAStateHolderSaves() {
+        val parent = SaveableStateRegistry(null) { value ->
+            value is String || (value is Map<*, *> && value.values.all { it is Map<*, *> })
+        }
+        val screen = OahuComposeScreen(ui.activity, {}) { BasicText(rememberSaveable { "draft" }) }
+        mountUnder(parent, ui.runOnIdle { OahuMounts.register(screen) }, "detail")
+        ui.onNodeWithText("draft").assertExists()
+        ui.runOnIdle {
+            assertTrue(parent.performSave().values.flatten().any { it is Map<*, *> && it.isNotEmpty() })
+            screen.close()
+        }
+    }
+
+    @Test
+    fun aMountsSavedStateOwnerIsInTheLifecycleStateAStateHoldersOwnerIsIn() {
+        val screen = OahuComposeScreen(ui.activity, {}) {
+            BasicText("mount ${LocalSavedStateRegistryOwner.current.lifecycle.currentState}")
+        }
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        ui.setContent {
+            Column {
+                rememberSaveableStateHolder().SaveableStateProvider("detail") {
+                    BasicText("holder ${LocalSavedStateRegistryOwner.current.lifecycle.currentState}")
+                }
+                OahuMount(id, "detail")
+            }
+        }
+        ui.onNodeWithText("holder INITIALIZED").assertExists()
+        ui.onNodeWithText("mount INITIALIZED").assertExists()
+        ui.runOnIdle { screen.close() }
+    }
 }
