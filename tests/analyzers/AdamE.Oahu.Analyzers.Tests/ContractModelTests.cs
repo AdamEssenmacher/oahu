@@ -323,6 +323,10 @@ public sealed partial class ContractModelTests
         { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
         { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
+        // A parameter refused for its modifier is not read again for a nullability attribute, OAHU038.
+        { "void Step([System.Diagnostics.CodeAnalysis.AllowNull] ref string name);", "OAHU015", "Parameter name of Step is ref." },
+        { "void Step([System.Diagnostics.CodeAnalysis.AllowNull] in string name);", "OAHU015", "Parameter name of Step is in." },
+        { "void Step([System.Diagnostics.CodeAnalysis.AllowNull] out string name);", "OAHU015", "Parameter name of Step is out." },
         { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
         { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
         { "Task Step(CancellationToken first, CancellationToken second);", "OAHU014", "Method Step takes more than one token." },
@@ -346,6 +350,48 @@ public sealed partial class ContractModelTests
         var problem = Assert.Single(problems);
         Assert.Equal(rule, problem.Rule);
         Assert.StartsWith(message, problem.Message, StringComparison.Ordinal);
+    }
+
+    // A params parameter is refused for its modifier, and its array for its type, but not read again for a nullability
+    // attribute, OAHU038.
+    [Fact]
+    public void A_params_parameter_that_accepts_null_is_not_read_for_its_nullability()
+    {
+        var source = Base.Replace("void Save();",
+            "void Step([System.Diagnostics.CodeAnalysis.AllowNull] params string[] names);\n    void Save();", StringComparison.Ordinal);
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal([ContractRules.NoParameterModifiers, ContractRules.NotAValue], problems.Select(problem => problem.Rule));
+    }
+
+    // A value read alone, as the comparison of an exporter with its contract reads one, has no codec when the model
+    // refuses it, for a nullability attribute as for any other rule.
+    [Theory]
+    [InlineData("string Name", true)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Name", false)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name", false)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string? Name", true)]
+    public void A_value_read_alone_has_a_codec_only_without_a_conflicting_nullability_attribute(string field, bool read)
+    {
+        var compilation = Compile($$"""
+            #nullable enable
+            using AdamE.Oahu;
+
+            namespace Alone;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Item> State { get; } }
+
+            public sealed record Item({{field}});
+            """);
+        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
+
+        var codec = ContractModelBuilder.ValueCodec(
+            contract, contract.GetMembers("State").Single(), ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(read, codec is not null);
     }
 
     // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,
