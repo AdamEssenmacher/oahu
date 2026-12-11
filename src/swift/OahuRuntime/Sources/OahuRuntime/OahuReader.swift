@@ -70,8 +70,6 @@ private final class ReaderScope {
     /// The lists from `readListCount` whose end `nextItem` has not yet reported. Each cursor raises it once and
     /// lowers it once, so a list left open stays counted whatever is restored.
     var openLists = 0
-    /// Marks this reader's cursors, so that one cannot be used with another reader. Zero until the first list.
-    var listOwner: UInt32 = 0
 }
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
@@ -291,10 +289,11 @@ public struct OahuReader {
     public struct ListCursor: ~Copyable {
         /// The number of items, at most the number of bytes after the count.
         public let count: Int
-        // The items begun, or one more than `count` once `nextItem` has reported the end. A count fits in 31 bits,
-        // so this and the owner share a word, and the cursor is as large as it would be without its owner.
+        // The items begun, or one more than `count` once `nextItem` has reported the end. A count fits in 31 bits.
         fileprivate var started: UInt32 = 0
-        fileprivate let owner: UInt32
+        // The scope of the reader that made the cursor, shared by its copies. The cursor holds it, so no other
+        // reader can have it while the cursor exists.
+        fileprivate let owner: ReaderScope
         fileprivate var itemStart = 0
     }
 
@@ -305,10 +304,9 @@ public struct OahuReader {
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
         let count = try readSequenceCount(isBatch: false)
         let scope = scope
-        if scope.listOwner == 0 { scope.listOwner = ListOwner.next() }
         scope.openLists += 1
         listsAtOffset += 1
-        return ListCursor(count: count, owner: scope.listOwner)
+        return ListCursor(count: count, owner: scope)
     }
 
     /// Checks that the item before read at least one byte, then returns whether another item follows.
@@ -316,7 +314,7 @@ public struct OahuReader {
     /// A cursor from another reader is a codec fault and stops the process.
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
         let scope = scope
-        precondition(list.owner == scope.listOwner, "A list cursor was used with a reader other than the one that made it.")
+        precondition(list.owner === scope, "A list cursor was used with a reader other than the one that made it.")
         guard Int(list.started) <= list.count else { return false }
         precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
         guard Int(list.started) < list.count else {

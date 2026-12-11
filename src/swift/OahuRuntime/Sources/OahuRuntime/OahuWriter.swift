@@ -40,8 +40,6 @@ private final class EncodeCall {
     /// The lists from `writeListCount` whose end `nextItem` has not yet reported. Only those two change it, through
     /// a cursor of this call, so it is never below zero.
     var openLists = 0
-    /// Marks this call's cursors, so that one cannot be used with another call's writer. Zero until the first list.
-    var listOwner: UInt32 = 0
     /// The stack of the thread the outermost value was entered on.
     var stack = StackFloor()
 }
@@ -247,15 +245,16 @@ public struct OahuWriter {
     }
 
     /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
-    /// list has one cursor, and it belongs to the writer that made it.
+    /// list has one cursor, and it belongs to the `encode` call whose writer made it.
     public struct ListCursor<Items: Collection>: ~Copyable {
         fileprivate var iterator: Items.Iterator
         // Where the item handed out last began, or -1 before the first.
         fileprivate var itemStart = -1
         // The items the count promised and not yet handed out, or below zero once `nextItem` has reported the end.
-        // A count fits in 31 bits, so the cursor is as large as it would be without its owner.
         fileprivate var remaining: Int32
-        fileprivate let owner: UInt32
+        // The call whose writer made the cursor. The cursor holds it, so no other call can have it while the cursor
+        // exists.
+        fileprivate let owner: EncodeCall
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -267,10 +266,9 @@ public struct OahuWriter {
         let count = items.count
         try writeCount(count)
         let call = call
-        if call.listOwner == 0 { call.listOwner = ListOwner.next() }
         call.openLists += 1
         listsInBytes += 1
-        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: call.listOwner)
+        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: call)
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
@@ -282,7 +280,7 @@ public struct OahuWriter {
     /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
         let call = call
-        precondition(list.owner == call.listOwner, "A list cursor was used with a writer other than the one that made it.")
+        precondition(list.owner === call, "A list cursor was used with a writer other than the one that made it.")
         guard list.remaining >= 0 else { return nil }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
