@@ -4581,6 +4581,25 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(marked, ContractDiscovery.PathOf(path) == ContractDiscovery.PathOf(section));
     }
 
+    // Reading the inventory looks at every tree's path, so it costs little for a tree that is no inventory: only paths that
+    // end with the inventory's file name are normalised.
+    [Fact]
+    public async Task Reading_the_inventory_normalises_only_inventory_paths()
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        var options = (CSharpParseOptions)inventory.Options;
+        var plain = Enumerable.Range(0, 5000).Select(index => CSharpSyntaxTree.ParseText("", options, $"/work/src/./Folder{index}//File{index}.cs",
+            cancellationToken: TestContext.Current.CancellationToken)).ToArray();
+        var compilation = GeneratorCompilations.Create("namespace App;").AddSyntaxTrees(plain).AddSyntaxTrees(inventory);
+        var provider = new ProjectSourceOptions(plain, [], build: true);
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        Assert.NotNull(ContractDiscovery.Read(compilation, provider, TestContext.Current.CancellationToken));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocated, 0, 256 * 1024);
+    }
+
     // A project that targets two frameworks, each with its own generated-files folder, and compiles both folders again has
     // two saved inventories at different paths, each a Compile item alone at its path. Without Oahu's generator neither
     // is this run's, so nothing is read.

@@ -43,13 +43,15 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         // generated files after the project's, so it is then the last at that path. A Compile item alone at its path is a
         // saved copy with none from this run beside it, as where the analyzer runs without the generator. Paths are
         // compared as the analyzer config compares them.
-        var inventories = compilation.SyntaxTrees.Where(tree => PathOf(tree).EndsWith(suffix, StringComparison.Ordinal)).ToList();
+        // The file name has no separator, so a tree whose path does not end with it is no inventory in any spelling: only
+        // those that do are normalised, once each.
+        var inventories = compilation.SyntaxTrees.Where(tree => tree.FilePath.EndsWith(Hint, StringComparison.Ordinal))
+            .Select(tree => (Tree: tree, Path: PathOf(tree.FilePath))).Where(each => each.Path.EndsWith(suffix, StringComparison.Ordinal)).ToList();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tree in Enumerable.Reverse(inventories))
+        foreach (var (tree, path) in Enumerable.Reverse(inventories))
         {
-            var path = PathOf(tree);
             var last = seen.Add(path);
-            if (GeneratorInputs.IsCompileItem(tree, options) && !(last && inventories.Count(other => PathOf(other) == path) > 1))
+            if (GeneratorInputs.IsCompileItem(tree, options) && !(last && inventories.Count(other => other.Path == path) > 1))
                 continue;
 
             var lines = tree.GetText(cancellation).Lines;
@@ -73,8 +75,6 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         var (before, values) = exporterSignature.InputsFor(inputSnapshot);
         return before.Assembly.GetTypeByMetadataName(name) is not { } prior || values is null || !values.IsContract(prior);
     }
-
-    private static string PathOf(SyntaxTree tree) => PathOf(tree.FilePath);
 
     // A path as the analyzer config matches it against its sections, so two trees with one key get one section's options.
     // This repeats Roslyn's AnalyzerConfigSet.GetOptionsForSourcePath (5.12): each run of '\\' or '/' is one '/', a leading
