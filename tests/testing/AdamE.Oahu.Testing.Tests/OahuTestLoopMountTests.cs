@@ -610,6 +610,69 @@ public sealed class OahuTestLoopMountTests
         test.Finish();
     }
 
+    // A native call made from a method the core is running, outside a run, is nested in the core's call: the close it
+    // requests and the work it queues wait for that call to end and for a later run.
+    [Fact]
+    public void A_native_call_from_a_method_the_core_runs_outside_a_run_leaves_its_close_for_a_later_run()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+        var mount = test.Mount<IChild>(new Child(), owned);
+        var caller = new Child();
+        var callerMount = test.Mount<IChild>(caller);
+        OahuMountState? afterTheNativeCall = null;
+        caller.Calling = () =>
+        {
+            test.RunAsNativeCall(mount.Dispose);
+            afterTheNativeCall = mount.State;
+        };
+
+        caller.Exporter!.Run(Child.CallsBack, []);
+
+        Assert.Equal(OahuMountState.Closing, afterTheNativeCall);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        Assert.Equal(0, owned.Disposals);
+        test.RunPosted();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(1, owned.Disposals);
+        callerMount.Dispose();
+        test.Finish();
+    }
+
+    // A test loop whose Loop was disposed directly, and whose thread then got another test loop, is superseded.
+    [Fact]
+    public void Mount_on_a_superseded_test_loop_throws_and_binds_nothing_to_the_new_loop()
+    {
+        using var first = new OahuTestLoop();
+        first.Loop.Dispose();
+        using var second = new OahuTestLoop();
+        var child = new Child();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<ObjectDisposedException>(() => first.Mount<IChild>(child, owned));
+
+        Assert.Equal(SupersededMessage, thrown.Message);
+        Assert.Null(child.Exporter);
+        Assert.Equal(0, owned.Disposals);
+        second.Finish();
+    }
+
+    [Fact]
+    public void A_native_call_on_a_superseded_test_loop_throws_and_runs_no_action()
+    {
+        using var first = new OahuTestLoop();
+        first.Loop.Dispose();
+        using var second = new OahuTestLoop();
+        var mount = second.Mount<IChild>(new Child());
+
+        var thrown = Assert.Throws<ObjectDisposedException>(() => first.RunAsNativeCall(mount.Dispose));
+
+        Assert.Equal(SupersededMessage, thrown.Message);
+        Assert.Equal(OahuMountState.Open, mount.State);
+        mount.Dispose();
+        second.Finish();
+    }
+
     // Finish and Dispose.
 
     [Fact]
@@ -760,6 +823,10 @@ public sealed class OahuTestLoopMountTests
         shelf.Dispose();
         test.Finish();
     }
+
+    private const string SupersededMessage =
+        "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
+        "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.";
 
     /// <summary>
     /// Requests the mount's close inside a native call whose action throws, so the run leaves the queued close in place.
