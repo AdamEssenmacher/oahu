@@ -5,7 +5,8 @@ namespace AdamE.Oahu;
 /// <para>
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
 /// default, which writes to logcat at error level under the tag <c>Oahu</c> the exception's type, the types of its
-/// inner exceptions, and the message of an exception of Oahu's own. The defaults call no virtual member of an
+/// inner exceptions, and the message of an exception of Oahu's own, in one entry of at most 3,000 bytes that says
+/// how many inner exceptions it leaves out. The defaults call no virtual member of an
 /// exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
 /// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
 /// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.

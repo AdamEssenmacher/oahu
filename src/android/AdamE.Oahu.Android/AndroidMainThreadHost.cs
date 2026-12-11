@@ -97,54 +97,115 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
     private const int MaxInnerCount = 16;
 
     /// <summary>
-    /// The exception's type, the message of an exception of Oahu's own, and the same for its inner exceptions, as far
-    /// as <see cref="MaxInnerDepth"/> levels and <see cref="MaxInnerCount"/> at each. Reads no virtual member of an
-    /// exception.
+    /// The most UTF-8 bytes of a description, omission notice included: well under the 4 KB at which Android cuts a log
+    /// entry, with room for the tag and the line's prefix.
     /// </summary>
+    internal const int DescriptionBudget = 3000;
+
+    // The most bytes of one type name and of one message of Oahu's, so that one long generic name cannot fill the budget.
+    internal const int MaxNameBytes = 256;
+    private const int MaxMessageBytes = 1024;
+
+    // Room kept for the omission notice, which always fits.
+    private const int NoticeBytes = 80;
+
+    private const string Cut = "\u2026";
+
+    /// <summary>
+    /// The exception's type, the message of an exception of Oahu's own, and the same for its inner exceptions, within
+    /// <see cref="DescriptionBudget"/> bytes. Reads no virtual member of an exception.
+    /// </summary>
+    /// <remarks>
+    /// Inner exceptions are listed breadth first, each labelled with its path, such as <c>inner 3.2</c> for the second
+    /// inner exception of the third, so that every inner exception of a level is listed before any of the next. At most
+    /// <see cref="MaxInnerCount"/> of each exception's inner exceptions and <see cref="MaxInnerDepth"/> levels are
+    /// listed. A last line counts the inner exceptions known but not listed, not counting their own.
+    /// </remarks>
     internal static string Describe(Exception exception)
     {
-        var text = new System.Text.StringBuilder();
-        Describe(exception, text, 0);
-        return text.ToString();
-    }
-
-    private static void Describe(Exception exception, System.Text.StringBuilder text, int depth)
-    {
-        text.Append(TypeName(exception));
-        // Sealed types that only Oahu creates, with a message Oahu wrote.
-        if (exception is OahuFaultException or Wire.OahuFormatException)
-            text.Append(": ").Append(Guarded(() => exception.Message));
-
-        if (depth == MaxInnerDepth)
-            return;
-
-        // InnerExceptions and InnerException are not virtual.
-        IReadOnlyList<Exception>? inner = null;
-        try
+        var text = new System.Text.StringBuilder(Entry(exception));
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(text.ToString());
+        var omitted = 0;
+        var pending = new Queue<(Exception Exception, string Path, int Depth)>();
+        Enqueue(pending, exception, "", 0, ref omitted);
+        while (pending.TryDequeue(out var item))
         {
-            inner = exception is AggregateException aggregate
-                ? aggregate.InnerExceptions
-                : exception.InnerException is { } single ? [single] : null;
-        }
-        catch (Exception unexpected)
-        {
-            text.Append(" (reading its inner exceptions threw ").Append(TypeName(unexpected)).Append(')');
-        }
-
-        if (inner is null)
-            return;
-
-        for (var index = 0; index < inner.Count; index++)
-        {
-            if (index == MaxInnerCount)
+            var line = "\n  inner " + item.Path + ": " + Entry(item.Exception);
+            var size = System.Text.Encoding.UTF8.GetByteCount(line);
+            if (bytes + size > DescriptionBudget - NoticeBytes)
             {
-                text.Append('\n').Append(' ', 2 * (depth + 1)).Append("and ").Append(inner.Count - index).Append(" more");
+                omitted += 1 + pending.Count;
                 break;
             }
 
-            text.Append('\n').Append(' ', 2 * (depth + 1)).Append("inner: ");
-            Describe(inner[index], text, depth + 1);
+            text.Append(line);
+            bytes += size;
+            if (item.Depth < MaxInnerDepth)
+                Enqueue(pending, item.Exception, item.Path, item.Depth, ref omitted);
+            else
+                omitted += InnerExceptions(item.Exception).Count;
         }
+
+        if (omitted > 0)
+            text.Append("\n  ").Append(Cut).Append(' ').Append(omitted).Append(" more inner exceptions not listed");
+        return text.ToString();
+    }
+
+    private static void Enqueue(
+        Queue<(Exception, string, int)> pending, Exception parent, string path, int depth, ref int omitted)
+    {
+        var inner = InnerExceptions(parent);
+        var listed = Math.Min(inner.Count, MaxInnerCount);
+        for (var index = 0; index < listed; index++)
+            pending.Enqueue((inner[index], path.Length == 0 ? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : path + "." + (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), depth + 1));
+        omitted += inner.Count - listed;
+    }
+
+    // InnerExceptions and InnerException are not virtual.
+    private static IReadOnlyList<Exception> InnerExceptions(Exception exception)
+    {
+        try
+        {
+            return exception is AggregateException aggregate
+                ? aggregate.InnerExceptions
+                : exception.InnerException is { } single ? [single] : [];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    // The type, and for a sealed exception that only Oahu creates, the message Oahu wrote; each bounded.
+    private static string Entry(Exception exception)
+    {
+        var entry = Bounded(TypeName(exception), MaxNameBytes);
+        if (exception is OahuFaultException or Wire.OahuFormatException)
+            entry += ": " + Bounded(Guarded(() => exception.Message) ?? "", MaxMessageBytes);
+        return entry;
+    }
+
+    // The text, cut to at most maxBytes UTF-8 bytes with a marker, never inside a surrogate pair.
+    internal static string Bounded(string text, int maxBytes)
+    {
+        var encoding = System.Text.Encoding.UTF8;
+        if (encoding.GetByteCount(text) <= maxBytes)
+            return text;
+
+        var room = maxBytes - encoding.GetByteCount(Cut);
+        var length = 0;
+        var bytes = 0;
+        while (length < text.Length)
+        {
+            var step = char.IsHighSurrogate(text[length]) && length + 1 < text.Length ? 2 : 1;
+            var size = encoding.GetByteCount(text.AsSpan(length, step));
+            if (bytes + size > room)
+                break;
+            bytes += size;
+            length += step;
+        }
+
+        return string.Concat(text.AsSpan(0, length), Cut);
     }
 
     private static string TypeName(Exception exception)

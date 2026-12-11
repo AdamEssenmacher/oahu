@@ -123,25 +123,57 @@ internal static class HostLoopChecks
         if (hostile.Reads != 0)
             throw new InvalidOperationException("The default handlers called a virtual member of the exception.");
 
-        var expected = typeof(AggregateException).FullName + "\n  inner: " + typeof(ArgumentException).FullName +
-            "\n  inner: " + typeof(HostileException).FullName;
+        var expected = typeof(AggregateException).FullName + "\n  inner 1: " + typeof(ArgumentException).FullName +
+            "\n  inner 2: " + typeof(HostileException).FullName;
         if (described != expected)
             throw new InvalidOperationException("The default handlers did not list the inner exceptions: " + described);
     }
 
-    // The inner exceptions the defaults list are bounded in depth and in count.
+    // The inner exceptions the defaults list are bounded in depth, in count and in bytes, breadth first, with a notice
+    // of what is left out.
     private static void VerifyDescribeLimits()
     {
+        const string Omitted = " more inner exceptions not listed";
         Exception deep = new ArgumentException("leaf");
         for (var level = 0; level < 10; level++)
             deep = new InvalidOperationException("level", deep);
         var lines = AndroidMainThreadHost.Describe(deep).Split('\n');
+        if (lines.Length != 6 || !lines[4].StartsWith("  inner 1.1.1.1: ", StringComparison.Ordinal) ||
+            !lines[5].EndsWith(" 1" + Omitted, StringComparison.Ordinal))
+            throw new InvalidOperationException("The default handlers did not bound the depth: " + string.Join('|', lines));
 
         var wide = AndroidMainThreadHost.Describe(
             new AggregateException(Enumerable.Range(0, 20).Select(static _ => new ArgumentException("wide"))));
-        if (lines.Length != 5 || !wide.EndsWith("and 4 more", StringComparison.Ordinal) || wide.Split('\n').Length != 18)
-            throw new InvalidOperationException("The default handlers did not bound the inner exceptions: " + wide);
+        if (!wide.EndsWith(" 4" + Omitted, StringComparison.Ordinal) || wide.Split('\n').Length != 18)
+            throw new InvalidOperationException("The default handlers did not bound the count: " + wide);
+
+        // Fifteen aggregates of seventeen each, then a distinct cleanup failure: it is listed among the first level,
+        // within the byte budget, and the rest is counted.
+        var nested = new AggregateException(
+            Enumerable.Range(0, 15)
+                .Select(static _ => (Exception)new AggregateException(
+                    Enumerable.Range(0, 17).Select(static _ => new ArgumentException("child"))))
+                .Append(new CleanupFailedException()));
+        var described = AndroidMainThreadHost.Describe(nested);
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(described);
+        if (bytes > AndroidMainThreadHost.DescriptionBudget ||
+            !described.Contains("  inner 16: " + typeof(CleanupFailedException).FullName, StringComparison.Ordinal) ||
+            !described.Contains(Omitted, StringComparison.Ordinal))
+            throw new InvalidOperationException($"The default handlers did not keep a nested failure within budget ({bytes} bytes): " + described);
+
+        // One over-long type name is cut with a marker.
+        var longName = new GenericException<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<int>>>>>>>>>();
+        var fullName = typeof(GenericException<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<Tuple<int>>>>>>>>>).FullName!;
+        var cut = AndroidMainThreadHost.Describe(longName);
+        if (System.Text.Encoding.UTF8.GetByteCount(fullName) <= AndroidMainThreadHost.MaxNameBytes ||
+            System.Text.Encoding.UTF8.GetByteCount(cut) > AndroidMainThreadHost.MaxNameBytes ||
+            !cut.EndsWith('\u2026') || !fullName.StartsWith(cut[..^1], StringComparison.Ordinal))
+            throw new InvalidOperationException("The default handlers did not cut an over-long type name: " + cut);
     }
+
+    private sealed class CleanupFailedException() : Exception("cleanup");
+
+    private sealed class GenericException<T>() : Exception("generic");
 
     // A post the handler refuses, or that throws, takes its action back: it never runs, and does not take the run of
     // an accepted post, which runs its own action exactly once, in order.
