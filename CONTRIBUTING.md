@@ -76,7 +76,7 @@ swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as
 
 The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
-The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
+The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-runtime:build
@@ -86,7 +86,7 @@ The wrapper downloads Gradle on the first run. The `Build and test the Kotlin ru
 
 The build also compares the runtime's public surface with the dump checked in at `src/android/oahu-runtime/api/oahu-runtime.api`, and fails on any difference. After a reviewed change to the surface, run `./src/android/gradlew -p src/android :oahu-runtime:updateKotlinAbi` and commit the new dump. The build then compiles a model written as generated code against the runtime JAR, as another module would: with its `OahuGeneratedApi` opt-in it must compile, and without it it must fail with the opt-in error alone. The Compose library's surface is not pinned, because the Kotlin Gradle plugin's ABI validation does not see the Kotlin that the Android Gradle plugin compiles.
 
-The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects.
+The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
