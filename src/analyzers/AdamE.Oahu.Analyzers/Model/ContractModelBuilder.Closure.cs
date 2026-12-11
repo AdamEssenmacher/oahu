@@ -63,7 +63,7 @@ internal sealed partial class ContractModelBuilder
             // compiler names it: the assembly, or a linked module, which the compilation's assembly would not name.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
             var original = type is IErrorTypeSymbol ? OriginalType(entry) : null;
-            var saying = call?.Id == "CS0246" ? Saying(values.Compilation, call.GetMessage(CultureInfo.InvariantCulture)) : [];
+            var saying = call is not null && NameNotFound(call.Id) ? Saying(values.Compilation, call.GetMessage(CultureInfo.InvariantCulture)) : [];
             var others = saying.Any(project => project.Identity.Equals(writer.ContainingAssembly?.Identity)) ? [] : saying;
             if (!given.Add(CauseKey(entry, original, others.Length > 0)))
                 continue;
@@ -72,8 +72,8 @@ internal sealed partial class ContractModelBuilder
             {
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
-                // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
-                // the contract's project. Where other projects' builds give the same words, they are named as saying
+                // An error that says a name could not be found comes only of a referenced project that does not
+                // compile, and the compiler's hint is about the contract's project. Where other projects' builds give the same words, they are named as saying
                 // them, which is all the words show: not that the call reads a type of theirs. CS7068 names no assembly:
                 // its "this assembly" is the one the type was built in, and the assembly whose reference claims it can be
                 // the record's or that of any type the call reads, as an argument's or its base's. The advice says what
@@ -81,9 +81,9 @@ internal sealed partial class ContractModelBuilder
                 var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
-                    "CS0246" when others.Length == 1 => $" The same error is reported by the build of {others[0].Name}; fix it there.",
-                    "CS0246" when others.Length > 1 => $" The same error is reported by the build of each of {Listed(others.Select(project => project.Name))}; fix it there.",
-                    "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
+                    var id when NameNotFound(id) && others.Length == 1 => $" The same error is reported by the build of {others[0].Name}; fix it there.",
+                    var id when NameNotFound(id) && others.Length > 1 => $" The same error is reported by the build of each of {Listed(others.Select(project => project.Name))}; fix it there.",
+                    var id when NameNotFound(id) => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
                     "CS7068" => " An assembly the call reads was built against something that declared the type, and what the contract's project has in its place does not. Rebuild that assembly against what the contract's project uses, or use a version of it that was built so or that does not need the type, or, where the type comes from a reference, use a version of that reference that declares it.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
@@ -164,9 +164,10 @@ internal sealed partial class ContractModelBuilder
         return original;
     }
 
-    // A type that failed to bind in its declaring project is that project's cause, and so is a call's CS0246, which
-    // only such a project gives: one cause for a project, whatever the contract meets of it. Where the build of the
-    // record's own project gives the same words, or no project's does, a call's CS0246 is the record's project's cause.
+    // A type that failed to bind in its declaring project is that project's cause, and so is a call's error that says a
+    // name could not be found, which only such a project gives: one cause for a project, whatever the contract meets
+    // of it. Where the build of the record's own project gives the same words, or no project's does, that error is the
+    // record's project's cause.
     // Where only other projects' builds give them, the words alone do not say that the call reads a type of theirs: the
     // error is a cause of its own, of the record's assembly's calls and the words, which no project's cause can take:
     // a project's key has no third part, and this one has the code there. A call's CS7068 names no assembly and only
@@ -175,20 +176,25 @@ internal sealed partial class ContractModelBuilder
     // bind, whatever the compiler's words, so no failing call goes unreported. Any other error of a call is a cause by
     // the compiler's words, which name the assembly to fix.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, bool saidElsewhere) =>
-        entry.Call?.Id == "CS0246" && saidElsewhere
+        entry.Call is { } said && NameNotFound(said.Id) && saidElsewhere
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Call.GetMessage(CultureInfo.InvariantCulture), entry.Call.Id)
             : entry.Call?.Id == "CS7068"
             ? (entry.Call.Id, null, "record " + Definition(entry.Type))
-            : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
+            : original is IErrorTypeSymbol || entry.Call is { } found && NameNotFound(found.Id)
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
             : entry.Call is { } call
                 ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), null)
                 : Definition(entry.Type);
 
-    // The projects the compilation references whose own build gives a CS0246 in the words given, in the order of the
-    // references. Each project's CS0246 words are read once, the first time a call gives that error, and a project two
+    // A call's errors that say a name could not be found: a type or namespace (CS0246), one in a namespace (CS0234), and
+    // one in the global namespace (CS0400). The call names every type by its full name, so only a referenced project
+    // that does not compile, and has lost what a name names, gives them.
+    private static bool NameNotFound(string id) => id is "CS0246" or "CS0234" or "CS0400";
+
+    // The projects the compilation references whose own build gives such an error in the words given, in the order of
+    // the references. Each project's words are read once, the first time a call gives such an error, and a project two
     // references name, as one global and one through an extern alias, once, where it is first referenced. A project
-    // the compilation does not reference gives a call no CS0246: its types are CS0012's, which name it.
+    // the compilation does not reference gives a call none of them: its types are CS0012's, which name it.
     private IAssemblySymbol[] Saying(Compilation compilation, string said)
     {
         if (_saying is null)
@@ -201,7 +207,7 @@ internal sealed partial class ContractModelBuilder
                     continue;
 
                 foreach (var words in project.GetDeclarationDiagnostics(_cancellationToken)
-                    .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id == "CS0246")
+                    .Where(error => error.Severity == DiagnosticSeverity.Error && NameNotFound(error.Id))
                     .Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Distinct())
                 {
                     if (!_saying.TryGetValue(words, out var projects))

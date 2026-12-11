@@ -502,6 +502,73 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(broken).Files);
     }
 
+    // The other errors that say a name could not be found are said as CS0246 is: a type of a namespace that is there
+    // (CS0234), and a type of the global namespace (CS0400). Only Others' build gives them, and the exporter, which
+    // would not compile, is not written.
+    [Theory]
+    [InlineData("Lost.IMissing", "CS0234: The type or namespace name 'IMissing' does not exist in the namespace 'Lost' (are you missing an assembly reference?)")]
+    [InlineData("global::IMissing", "CS0400: The type or namespace name 'IMissing' could not be found in the global namespace (are you missing an assembly reference?)")]
+    public async Task A_call_s_name_another_project_could_not_find_is_said_as_a_type_s(string missing, string said)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "namespace Lost { public interface IOther { } } public interface IOut<out T> { } " +
+            $"public class Item : {missing} {{ }}" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker;
+        var compilation = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: " + said + SaidBy("Others"),
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // Where the record's own project's build gives the same CS0234, the error is that project's cause, as a CS0246 is.
+    [Fact]
+    public async Task A_call_s_name_the_record_s_project_also_could_not_find_is_that_project_s_cause()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "namespace Lost { public interface IOther { } } public interface IOut<out T> { } " +
+            "public class Item : Lost.IMissing { }" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } } public class Mine : Lost.IMissing { }" + marker;
+        var broken = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(broken));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0234: The type or namespace " +
+            "name 'IMissing' does not exist in the namespace 'Lost' (are you missing an assembly reference?)" + ProjectErrors,
+            await Message(broken));
+        Assert.Empty(Generated.Run(broken).Files);
+    }
+
+    // An error of the call no rule knows is the call's cause too, in the compiler's words and with no advice: the
+    // exporter would not compile. Here a type Others' build cannot find in a type (CS0426).
+    [Fact]
+    public async Task A_call_s_error_no_rule_knows_is_its_cause_in_the_compiler_s_words()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "public class Outer { } public interface IOut<out T> { } public class Item : Outer.IMissing { }" + marker,
+            true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker;
+        var compilation = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0426: The type name 'IMissing' " +
+            "does not exist in the type 'Outer'.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Two other projects whose builds give the call's CS0246 in the same words, one of them for an unrelated
     // declaration, and with a cause of its own that an earlier use reports: the call's error borrows no project's cause,
     // so both are reported, whatever the order of the references, and the message names each in that order.
@@ -668,8 +735,8 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(shared));
     }
 
-    // An error of the call that does not say a type cannot be read is not the call's to report. A record obsolete as an
-    // error is the compiler's error in the contract's own source, as on main, where the exporter it writes has it too.
+    // A record obsolete as an error is the compiler's error in the contract's own source, as on main, where the exporter
+    // it writes has it too: CS0619 is one of the errors the call leaves to their cause (ReportedAtItsCause).
     // An experimental record the contract's source allows is allowed in the generated file, which turns warnings off,
     // and the exporter compiles.
     [Theory]

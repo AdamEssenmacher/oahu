@@ -64,8 +64,7 @@ internal sealed partial class ContractModelBuilder
         {
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
-                .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
-                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7068" or "CS7069" or "CS7079")
+                .Where(error => error.Severity == DiagnosticSeverity.Error && !ReportedAtItsCause(error.Id))
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
@@ -79,8 +78,8 @@ internal sealed partial class ContractModelBuilder
 
             // A project's compilation can lend the call its own symbols, and the call then shows no error for a
             // signature that failed to bind in the project. So the signature is read in the declaring project, in
-            // either representation, and is the project's cause, ahead of the call's errors: a CS0246 among them
-            // has the project's key, and is then not reported again. Any other error is the call's own cause, in the
+            // either representation, and is the project's cause, ahead of the call's errors: one among them that
+            // says a name could not be found has the project's key, and is then not reported again. Any other error is the call's own cause, in the
             // compiler's words: no rule here says which declaration the compiler needed.
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
@@ -117,6 +116,14 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    // An error on the type name of the generated call means the exporter written with it does not compile, so each is
+    // the call's cause, whatever its code, unless the user already has a diagnostic for it at its cause. That is the
+    // test for a code here, argued for each, and no other. CS0619: a record obsolete as an error is the compiler's error
+    // in the contract's own source, at the record's use. CS7036: a call no constructor takes is of a record another of
+    // Oahu's rules refuses. The rows that keep the exporter beside CS0619 and those of a record's arglist constructor
+    // test this set.
+    private static bool ReportedAtItsCause(string id) => id is "CS0619" or "CS7036";
 
     // The compilation of the project's references, options, language version and assembly name, with the files given
     // and no source of the project's. A call that names only referenced types, each as global:: or an extern alias names
