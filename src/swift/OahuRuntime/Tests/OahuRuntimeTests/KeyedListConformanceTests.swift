@@ -40,7 +40,7 @@ struct KeyedListConformanceTests {
         let original = model.rows
         var delivering = false
         var synchronous = false
-        port.onFault = { [port, connection] in
+        port.onFault = { [unowned port, connection] in
             synchronous = delivering && connection.isClosed && model.rows == original
             // A returning test port must not be able to restart delivery while reporting.
             port.sendBatch(4, [.clear])
@@ -74,7 +74,7 @@ struct KeyedListConformanceTests {
     @Test func aCollectorCanTriggerNestedBatchesWithoutReorderingModelUpdates() {
         let (a, b, c, d) = (TaskRow("a"), TaskRow("b"), TaskRow("c"), TaskRow("d"))
         let model = subscribe([a])
-        port.onRun = { [port] _, _, _ in
+        port.onRun = { [unowned port] _, _, _ in
             port.sendBatch(4, [.insert(index: 2, item: c)])
             port.sendBatch(4, [.insert(index: 3, item: d)])
         }
@@ -388,8 +388,8 @@ struct KeyedListConformanceTests {
 @MainActor
 private func openWithReplay(_ replay: [ListOp<TaskRow>]) {
     let port = ConnectionPort(ConnectionLog())
-    port.replay = { stream in port.sendBatch(stream, replay) }
-    port.onFault = { StderrPort.write("reported: \(port.log.faults.last?.dropFirst("fault ".count) ?? "")\n") }
+    port.replay = { [unowned port] stream in port.sendBatch(stream, replay) }
+    port.onFault = { [unowned port] in StderrPort.write("reported: \(port.log.faults.last?.dropFirst("fault ".count) ?? "")\n") }
     let connection = OahuConnection(port: port, stop: { _ in })
     _ = connection.openTasks(4)
     StderrPort.write("returned\n")
