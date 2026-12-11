@@ -23,7 +23,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.adamessenmacher.oahu.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

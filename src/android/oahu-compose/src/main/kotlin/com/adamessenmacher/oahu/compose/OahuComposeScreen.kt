@@ -6,8 +6,8 @@ import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import com.adamessenmacher.oahu.abi.OahuMounts
-import com.adamessenmacher.oahu.abi.OahuScreenHandle
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuScreenHandle
 
 /**
  * A provider builds one handle around its connected model and supplies the model's close action.
