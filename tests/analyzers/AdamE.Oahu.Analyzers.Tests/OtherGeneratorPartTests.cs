@@ -4926,13 +4926,16 @@ public sealed class OtherGeneratorPartTests
     }
 
     // One generator's output changes a case's field codec and gives the union a case it did not have, on one stream:
-    // each cause is reported.
-    [Fact]
-    public async Task A_missing_case_beside_a_field_codec_change_on_one_stream_is_reported_with_it()
+    // each cause is reported. An assembly attribute in the same output gives the build's own assembly another identity
+    // than the generator's view has: the union is still the project's own in both, and the case is still reported.
+    [Theory]
+    [InlineData("")]
+    [InlineData("[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]")]
+    public async Task A_missing_case_beside_a_field_codec_change_on_one_stream_is_reported_with_it(string attribute)
     {
         const string Shape = "using System; namespace App; public abstract record Shape { public sealed record End(Double Count) : Shape; " +
             "public sealed record Extra : RootAlias; }";
-        var run = await Run([Contract(), Shape], new Writes(CountAlias + "\n" + RootAlias));
+        var run = await Run([Contract(), Shape], new Writes(CountAlias + "\n" + RootAlias + "\n" + attribute));
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);

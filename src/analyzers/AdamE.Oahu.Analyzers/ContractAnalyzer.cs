@@ -738,12 +738,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 [location]);
         }
 
-        // One union in two compilations: declared by the same assembly, which is each compilation's own or the same reference.
-        // The two compilations' own assemblies are different objects with one identity.
-        static bool SameDeclarer(INamedTypeSymbol? read, IAssemblySymbol? readOwn, INamedTypeSymbol? built, IAssemblySymbol builtOwn) =>
-            read is not null && built is not null &&
-            SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, readOwn) == SymbolEqualityComparer.Default.Equals(built.ContainingAssembly, builtOwn) &&
-            read.ContainingAssembly.Identity.Equals(built.ContainingAssembly.Identity);
+        // One union in two compilations: declared by each compilation's own assembly in both, or by one referenced assembly in
+        // both. The own assemblies are not compared: another generator's assembly attribute can give the build's another
+        // identity. A referenced assembly is the same metadata in both compilations.
+        static bool SameDeclarer(INamedTypeSymbol? read, IAssemblySymbol? readOwn, INamedTypeSymbol? built, IAssemblySymbol builtOwn)
+        {
+            if (read is null || built is null)
+                return false;
+            var readIsOwn = SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, readOwn);
+            var builtIsOwn = SymbolEqualityComparer.Default.Equals(built.ContainingAssembly, builtOwn);
+            return readIsOwn == builtIsOwn && (readIsOwn || read.ContainingAssembly.Identity.Equals(built.ContainingAssembly.Identity));
+        }
 
         static (CaseModel[] Lost, CaseModel[] Gained) CaseDifference(NamedTypeModel read, NamedTypeModel built) => (
             read.Cases.Where(@case => !built.Cases.Any(other => other.Name == @case.Name)).ToArray(),
