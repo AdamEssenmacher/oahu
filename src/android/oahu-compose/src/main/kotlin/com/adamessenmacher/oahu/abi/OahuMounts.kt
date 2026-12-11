@@ -14,7 +14,8 @@ public object OahuMounts {
 
     internal class Entry(val content: @Composable () -> Unit) {
         // A restarted process can reuse a lookup ID. Give saved state its own registration identity.
-        val stateKey: UUID = UUID.randomUUID()
+        // A string, because a parent's saved-state registry can refuse other types.
+        val stateKey: String = UUID.randomUUID().toString()
     }
 
     @JvmStatic

@@ -3,12 +3,15 @@ package com.adamessenmacher.oahu.compose
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.adamessenmacher.oahu.abi.OahuMounts
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +105,46 @@ class MountSavedStateTest {
         }
         ui.onNodeWithText("replacement 0").assertExists()
         ui.runOnIdle { replacement.close() }
+    }
+
+    private fun checkMountUnder(canBeSaved: (Any) -> Boolean, destinationKey: Any?) {
+        val screen = counter("screen")
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        val registry = SaveableStateRegistry(null, canBeSaved)
+        ui.setContent {
+            CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                if (destinationKey == null) OahuMount(id) else OahuMount(id, destinationKey)
+            }
+        }
+        ui.onNodeWithText("screen 0").performClick()
+        ui.onNodeWithText("screen 1").assertExists()
+        ui.runOnIdle {
+            // Saving must not meet a value the parent refuses.
+            registry.performSave()
+            screen.close()
+        }
+    }
+
+    @Test
+    fun defaultKeyRendersUnderAParentThatRefusesUuids() {
+        checkMountUnder({ it !is UUID }, destinationKey = null)
+    }
+
+    @Test
+    fun unsupportedDestinationKeyRendersUnderAParentThatRefusesUuids() {
+        data class Entry(val id: Int)
+        checkMountUnder({ it !is UUID && it !is Entry }, destinationKey = Entry(1))
+    }
+
+    @Test
+    fun defaultKeyRendersUnderAParentThatSavesNothing() {
+        checkMountUnder({ false }, destinationKey = null)
+    }
+
+    @Test
+    fun unsupportedDestinationKeyRendersUnderAParentThatSavesNothing() {
+        data class Entry(val id: Int)
+        checkMountUnder({ false }, destinationKey = Entry(1))
     }
 
     @Test

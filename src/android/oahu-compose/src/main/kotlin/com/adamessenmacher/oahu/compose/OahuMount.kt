@@ -1,8 +1,10 @@
 package com.adamessenmacher.oahu.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +20,9 @@ private object UseRegistrationKey
 /**
  * Render [id] in the caller's composition. A new registration starts with fresh state by default.
  * To restore across registrations, supply a distinct, Bundle-saveable [destinationKey] that
- * compares equal when restored, such as a persisted navigation entry ID.
+ * compares equal when restored, such as a persisted navigation entry ID. If the parent composition
+ * can save neither that key nor a generated string, the screen's saveable values last only for
+ * the composition.
  */
 @Composable
 public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
@@ -27,8 +31,16 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
     val registry = LocalSaveableStateRegistry.current
     val stateKey = when {
         destinationKey === UseRegistrationKey -> entry.stateKey
-        registry?.canBeSaved(destinationKey) == false -> remember(destinationKey) { UUID.randomUUID() }
+        registry?.canBeSaved(destinationKey) == false -> remember(destinationKey) { UUID.randomUUID().toString() }
         else -> destinationKey
+    }
+    if (registry?.canBeSaved(stateKey) == false) {
+        // The parent saves neither the destination key nor a generated one. Draw the screen and
+        // keep its saveable values for this composition only.
+        key(entry, destinationKey) {
+            CompositionLocalProvider(LocalSaveableStateRegistry provides null) { entry.content() }
+        }
+        return
     }
 
     val holder = rememberSaveableStateHolder()
