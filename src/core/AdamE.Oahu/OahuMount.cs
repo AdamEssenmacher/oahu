@@ -63,10 +63,10 @@ public sealed class OahuMount : IDisposable
     /// </summary>
     /// <remarks>
     /// Call on the UI thread; a call on another thread reports a fault and closes nothing. Once the mount has seen its
-    /// screen closed, this does nothing. Inside a native call the unregister callback runs at once, the rest of the close waits
-    /// for a later UI pass, and <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then. If shutdown
-    /// leaves no dispatcher pass to run it, call Dispose again on the UI thread after the loop ends and native calls
-    /// return. Work that must follow teardown belongs in the resource given to
+    /// screen closed, this does nothing. Inside a native call the unregister callback runs at once, the rest of the
+    /// close waits for a later UI pass, and <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then.
+    /// If shutdown leaves no dispatcher pass to run it, call Dispose again on the UI thread after the loop ends and
+    /// native calls return. Work that must follow teardown belongs in the resource given to
     /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. Cleanup failures reach
     /// the loop's failure sink; a broken seam rule follows the loop's fault path.
     /// </remarks>
