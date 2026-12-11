@@ -460,9 +460,10 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The harness types into a SwiftUI text field with the simulator's keyboard, on the oldest iOS a hosted image has
-  # and on the newest. No hosted image has an iOS 17 simulator, the deployment target; the oldest is iOS 18.5, on
-  # macos-15, with Xcode 26.3, the newest Xcode there.
+  # The harness types into a SwiftUI text field with the simulator's keyboard: on iOS 17, the deployment target, on the
+  # oldest iOS a hosted image has and on the newest. No hosted image has an iOS 17 simulator, so that leg downloads
+  # the runtime each run; at several gigabytes it is too large to keep in the Actions cache. The oldest on an image
+  # is iOS 18.5, on macos-15, with Xcode 26.3, the newest Xcode there, which also runs the iOS 17 simulator.
   text-editing:
     name: Test text editing on iOS ${{ matrix.name }}
     needs: text-editing-changes
@@ -473,13 +474,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: "17.5"
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+            download: "17.5"
+            pick: "17.5"
           - name: oldest
             runner: macos-15
             xcode: /Applications/Xcode_26.3.app
+            download: ""
             pick: oldest
           - name: newest
             runner: xcode-27
             xcode: ""
+            download: ""
             pick: newest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -494,8 +502,34 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
-      # The oldest or the newest iOS runtime on the image, and its first available iPhone. A missing simulator fails
-      # the job rather than skipping the tests.
+      # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
+      # simulator, so this creates an iPhone on it.
+      - name: Download the iOS ${{ matrix.download }} simulator runtime
+        if: matrix.download != ''
+        env:
+          VERSION: ${{ matrix.download }}
+        run: |
+          start=$SECONDS
+          if ! xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" -architectureVariant arm64; then
+            echo "::error::Downloading the iOS $VERSION simulator runtime failed."
+            exit 1
+          fi
+          echo "Downloaded in $((SECONDS - start)) s."
+          runtime=$(xcrun simctl list runtimes --json | python3 -c '
+          import json, os, sys
+          version = os.environ["VERSION"]
+          print(next((runtime["identifier"] for runtime in json.load(sys.stdin)["runtimes"]
+                      if runtime["platform"] == "iOS" and runtime["version"] == version and runtime["isAvailable"]), ""))
+          ')
+          if [ -z "$runtime" ]; then
+            echo "::error::No available iOS $VERSION simulator runtime after the download."
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          xcrun simctl create "iPhone 15 (iOS $VERSION)" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$runtime"
+
+      # The iOS runtime the leg names (by version, or the oldest or the newest on the image), and its first available
+      # iPhone. A missing simulator fails the job rather than skipping the tests.
       - name: Choose an iPhone simulator
         id: simulator
         env:
@@ -509,14 +543,19 @@ jobs:
               return tuple(int(part) for part in match.group(1).split("-")) if match else None
           ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
                        key=lambda runtime: runtime[0])
-          chosen = (ios[0] if os.environ["PICK"] == "oldest" else ios[-1]) if ios else None
+          pick = os.environ["PICK"]
+          if pick == "oldest" or pick == "newest":
+              chosen = (ios[0] if pick == "oldest" else ios[-1]) if ios else None
+          else:
+              wanted = tuple(int(part) for part in pick.split("."))
+              chosen = next((runtime for runtime in ios if runtime[0] == wanted), None)
           phones = [device for device in (chosen[1] if chosen else []) if device["name"].startswith("iPhone")]
           if phones:
               print("iOS " + ".".join(map(str, chosen[0])) + ", " + phones[0]["name"], file=sys.stderr)
           print(phones[0]["udid"] if phones else "")
           ')
           if [ -z "$udid" ]; then
-            echo "::error::No available iPhone simulator on the $PICK iOS runtime of this image."
+            echo "::error::No available iPhone simulator on the iOS runtime '$PICK' of this image."
             xcrun simctl list devices available
             exit 1
           fi
