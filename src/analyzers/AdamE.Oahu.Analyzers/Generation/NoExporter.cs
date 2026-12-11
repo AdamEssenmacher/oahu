@@ -67,7 +67,7 @@ internal static class NoExporter
 
         // Where a type or a namespace takes the exporter's name, code that names the exporter names that instead.
         var taken = problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
-            ContractModelBuilder.ExporterNameTakers(contract, cancellation) is { IsEmpty: false } takers
+            ContractModelBuilder.ExporterNameTakers(contract, exportersWritten: false, cancellation) is { IsEmpty: false } takers
                 ? $"{Kind(takers[0].Taker)} {ContractModelBuilder.Exporter(contract)}"
                 : null;
         return Of(

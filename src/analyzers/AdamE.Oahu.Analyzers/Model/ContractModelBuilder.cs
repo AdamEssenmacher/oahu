@@ -489,7 +489,7 @@ internal sealed partial class ContractModelBuilder
                 "declare every member on the contract itself.");
         }
 
-        var takers = ExporterNameTakers(contract, _cancellationToken);
+        var takers = ExporterNameTakers(contract, _values.ExportersWritten, _cancellationToken);
         if (!takers.IsEmpty)
         {
             var (taker, at) = takers[0];
@@ -514,15 +514,18 @@ internal sealed partial class ContractModelBuilder
     /// <summary>
     /// What takes the contract's exporter's full name in the contract's assembly, each with a place it is declared, in
     /// the order of those places: a namespace of that name, or a type of it that the exporter's file sees, one with no
-    /// type parameters that is not file-local, other than the exporter as the generator writes it. The exporter is a
-    /// class that is not partial, so any of these is the compiler's error, CS0101 or CS0260, beside it, whatever
+    /// type parameters that is not file-local. Where the compilation can have the exporters the generator wrote, as the
+    /// analyzer's has, the exporter as the generator writes it is not one of them. The generator's own input has no
+    /// exporter, so there a class that looks like one, as a generated file copied into source, takes the name. The
+    /// exporter is a class that is not partial, so any of these is the compiler's error, CS0101 or CS0260, beside it, whatever
     /// another generator adds, and the generator writes no exporter there. A type or namespace of a referenced assembly
     /// is not a member of the contract's namespace: the exporter hides it, which is no error. The generator does not
     /// see a declaration that another generator writes in its ordinary output. The analyzer does, beside the exporter
     /// the generator wrote: the compiler makes one class of the two, with two declarations, and the place given is the
     /// one that is not in the exporter's file.
     /// </summary>
-    internal static ImmutableArray<(ISymbol Taker, Location At)> ExporterNameTakers(INamedTypeSymbol contract, CancellationToken cancellationToken)
+    internal static ImmutableArray<(ISymbol Taker, Location At)> ExporterNameTakers(
+        INamedTypeSymbol contract, bool exportersWritten, CancellationToken cancellationToken)
     {
         var name = NoExporter.Exporter(NativeName(contract.Name));
         var own = "/" + typeof(ExporterGenerator).FullName + "/" + name + ".g.cs";
@@ -531,7 +534,7 @@ internal sealed partial class ContractModelBuilder
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (member is not (INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ||
-                member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
+                exportersWritten && member is INamedTypeSymbol { DeclaringSyntaxReferences.Length: 1 } type && ExporterEmitter.IsExporter(type))
             {
                 continue;
             }

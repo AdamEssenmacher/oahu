@@ -116,6 +116,12 @@ internal sealed class ContractValues
                 return IsContract(type);
             });
 
+    /// <summary>
+    /// Whether the compilation can have the exporters Oahu's generator wrote, as the analyzer's has: false in the
+    /// generator's own input, which never has them.
+    /// </summary>
+    internal bool ExportersWritten { get; private init; }
+
     internal INamedTypeSymbol? State { get; }
 
     internal INamedTypeSymbol? Editable { get; }
@@ -138,7 +144,12 @@ internal sealed class ContractValues
 
     internal INamedTypeSymbol? TimeSpan { get; }
 
-    internal static ContractValues? Create(Compilation compilation)
+    /// <summary>
+    /// The compilation's values, or null when it does not reference the core. A compilation the analyzer reads, or one
+    /// made from it, has the exporters Oahu's generator wrote; the generator's own input has none, so the generator
+    /// says so, and nothing there that looks like an exporter is taken for one.
+    /// </summary>
+    internal static ContractValues? Create(Compilation compilation, bool exportersWritten = true)
     {
         var core = compilation.AssemblyName == "AdamE.Oahu" ? compilation.Assembly :
             compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == "AdamE.Oahu");
@@ -148,7 +159,7 @@ internal sealed class ContractValues
             return null;
         }
 
-        return new ContractValues(attribute, list, core, compilation);
+        return new ContractValues(attribute, list, core, compilation) { ExportersWritten = exportersWritten };
     }
 
     /// <summary>

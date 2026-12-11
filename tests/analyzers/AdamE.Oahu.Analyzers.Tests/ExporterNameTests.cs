@@ -141,6 +141,46 @@ public sealed class ExporterNameTests
         var reported = Assert.Single(run.Analyzer);
         Assert.Contains("declares the namespace A.ScreenExporter as well, at Source1.cs(1,13)", reported.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Equal(["Source1.cs", "Source2.cs"], reported.AdditionalLocations.Select(location => location.SourceTree!.FilePath));
+
+        // The generator's error names the same one first, in its opening and in the problem it quotes.
+        var withheld = Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith(
+            "No exporter is generated for contract A.IScreen, and its name, ScreenExporter, is the project's namespace A.ScreenExporter: ",
+            withheld,
+            StringComparison.Ordinal);
+        Assert.EndsWith(reported.GetMessage(CultureInfo.InvariantCulture), withheld, StringComparison.Ordinal);
+    }
+
+    // A class in source that looks like the exporter, as a generated file copied into the project, is not the exporter:
+    // the generator's input never has the exporter it writes, so there the class takes the name, and the generator writes
+    // no exporter beside it, which would be the compiler's CS0101.
+    [Fact]
+    public async Task A_class_in_source_that_looks_like_the_exporter_takes_the_name_for_the_generator()
+    {
+        const string LookAlike = """
+            namespace A
+            {
+                [global::System.CodeDom.Compiler.GeneratedCodeAttribute("AdamE.Oahu", "1.0.0.0")]
+                public sealed class ScreenExporter : global::AdamE.Oahu.Hosting.OahuExporter
+                {
+                    public ScreenExporter() : base(null!, 0) { }
+                }
+            }
+            """;
+        var run = await Run([Contract(), LookAlike]);
+
+        // The class has errors of its own, as it implements no member of its base, but none of a name taken twice.
+        Assert.Empty(run.Files);
+        Assert.DoesNotContain("CS0101", run.Compiler);
+        Assert.StartsWith(
+            "No exporter is generated for contract A.IScreen, and its name, ScreenExporter, is the project's class A.ScreenExporter: ",
+            Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+
+        // The analyzer's compilation can have the exporter the generator wrote, and it takes a class that looks like one
+        // for one, as it does to compare what the generator read: it reports nothing. The generator's error, which a
+        // build prints, gives the cause.
+        Assert.Empty(run.Analyzer);
     }
 
     // Another contract's interface that has the name takes it: the first contract has no exporter, and the second has
