@@ -155,6 +155,19 @@ public sealed partial class ContractModelTests
         Assert.Equal(("person", "Person"), (names[finding.At], names[finding.First]));
     }
 
+    // A clash of the members' names is at no stream, member, type, case or field.
+    [Fact]
+    public void A_clash_of_member_names_has_no_place()
+    {
+        var found = Assert.Single(ShapeFindings(Sample.Replace("method Find(query: Query)", "method S_AVE(query: Query)", StringComparison.Ordinal)));
+
+        Assert.Equal(ContractRules.MemberNames, found.Finding.Rule);
+        Assert.Same(ContractChecks.ShapePlace.None, found.Place);
+        Assert.Equal(
+            (ContractChecks.Nothing, ContractChecks.Nothing, ContractChecks.Nothing, ContractChecks.Nothing, ContractChecks.Nothing),
+            (found.Place.Stream, found.Place.Member, found.Place.Type, found.Place.Case, found.Place.Field));
+    }
+
     private static ImmutableArray<ContractChecks.ModelShapeFinding> ShapeFindings(string text)
     {
         var (model, problem) = ContractSignature.Parse(text);

@@ -106,10 +106,15 @@ internal static partial class ContractChecks
     /// <summary>
     /// Where in a contract model a rule of its shape is broken: a stream, by its number; a member, by its number; or a
     /// type, by its index in <see cref="ContractModel.Types"/>, with a union's case and a field by their indexes. What is
-    /// not the place is <see cref="Nothing"/>, and a clash of the members' names is at none of them.
+    /// not the place is <see cref="Nothing"/>, and a clash of the members' names is at none of them: <see cref="None"/>.
+    /// A class, so that no place is ever all zeros by default.
     /// </summary>
-    internal readonly record struct ShapePlace(
-        int Stream = Nothing, int Member = Nothing, int Type = Nothing, int Case = Nothing, int Field = Nothing);
+    internal sealed record ShapePlace(
+        int Stream = Nothing, int Member = Nothing, int Type = Nothing, int Case = Nothing, int Field = Nothing)
+    {
+        /// <summary>No place: every index is <see cref="Nothing"/>.</summary>
+        internal static ShapePlace None { get; } = new();
+    }
 
     /// <summary>A rule a contract model's shape breaks, and where.</summary>
     /// <param name="Place">Where the rule is broken.</param>
@@ -159,7 +164,7 @@ internal static partial class ContractChecks
             type.Kind != NamedKind.Enum && type.IsKeyed;
         static RowField Field(FieldModel field) => new(field.Name, IsKey(field));
 
-        Add(default, MemberNames(
+        Add(ShapePlace.None, MemberNames(
             [.. model.Streams.Select(stream => stream.Name), .. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)]));
         foreach (var stream in model.Streams)
         {
