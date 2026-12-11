@@ -462,14 +462,75 @@ jobs:
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
       # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
-      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both.
+      # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both. The
+      # SwiftUI library's package depends on the runtime's package by a relative path; on the build machine its tests
+      # run on macOS, and the simulator job runs them on iOS.
       - name: Test Swift runtime with the debug build
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime
 
+      # The app check shares the SwiftUI library's build directory, so that it builds only its own small target.
+      - name: Test the SwiftUI library with the debug build
+        id: swiftui-debug
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuSwiftUI --scratch-path "$RUNNER_TEMP/swiftui-debug"
+
+      - name: Check that an app linking both Swift libraries has one runtime
+        if: ${{ !cancelled() && steps.swiftui-debug.outcome == 'success' }}
+        run: swift run --package-path tests/swift/OneRuntime --scratch-path "$RUNNER_TEMP/swiftui-debug"
+
       - name: Test Swift runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+
+      - name: Test the SwiftUI library
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+
+  swiftui:
+    name: Test the SwiftUI library on a simulator
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The newest iOS runtime on the image, and its first available iPhone. A missing simulator fails the job
+      # rather than skipping the tests.
+      - name: Choose an iPhone simulator
+        id: simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          def version(name):
+              match = re.search(r"SimRuntime\.iOS-([0-9-]+)$", name)
+              return tuple(int(part) for part in match.group(1).split("-")) if match else None
+          ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
+                       key=lambda runtime: runtime[0])
+          phones = [device for device in (ios[-1][1] if ios else []) if device["name"].startswith("iPhone")]
+          print(phones[0]["udid"] if phones else "")
+          ')
+          if [ -z "$udid" ]; then
+            echo "::error::No available iPhone simulator on the newest iOS runtime of this image."
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      # Only the SwiftUI library's tests: the Foundation runtime's run on the build machine in the macOS check. Xcode
+      # resolves the runtime's package from the relative path in the manifest. The summary must report at least one
+      # test, so a run that finds none fails.
+      - name: Test the SwiftUI library
+        working-directory: src/swift/OahuSwiftUI
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests \
+            -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
+          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
 
   format-and-pack:
     name: Format and pack

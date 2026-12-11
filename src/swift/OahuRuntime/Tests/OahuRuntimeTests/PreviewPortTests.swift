@@ -698,7 +698,7 @@ struct PreviewPortTests {
 
     // MARK: The shipped stop
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func aPreviewFaultStopsWithItsMessageAfterThePortKeepsIt() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {

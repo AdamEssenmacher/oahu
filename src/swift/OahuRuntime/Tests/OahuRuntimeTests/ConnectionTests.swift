@@ -769,7 +769,7 @@ struct ConnectionFaultTests {
         #expect(connection.isClosed)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func theShippedStopEndsTheProcessAfterTheReport() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {
