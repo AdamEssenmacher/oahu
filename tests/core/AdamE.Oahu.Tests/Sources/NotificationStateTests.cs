@@ -724,12 +724,18 @@ public sealed class NotificationStateTests
     {
         using var host = new LoopHarness();
         var log = new List<string>();
+        var refusals = new List<Exception?>();
         var listens = 0;
-        var state = OahuState.FromNotification(() => 1, _ =>
+        IOahuState<int>? state = null;
+        state = OahuState.FromNotification(() => 1, _ =>
         {
             var number = ++listens;
             log.Add($"listen {number}");
-            return new Stop(() => log.Add($"stop {number}"));
+            return new Stop(() =>
+            {
+                log.Add($"stop {number}");
+                refusals.Add(Record.Exception(() => state!.Subscribe(new RecordingObserver<int>())));
+            });
         });
         var watch = Assert.IsAssignableFrom<IOahuWatching>(state.Subscribe(new RecordingObserver<int>()));
         watch.Release(out var root, out var inputs);
@@ -745,8 +751,17 @@ public sealed class NotificationStateTests
             Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.False(((NotificationState<int>)state).IsListening);
 
-        using var again = state.Subscribe(new RecordingObserver<int>());
+        var again = state.Subscribe(new RecordingObserver<int>());
         Assert.Equal(["listen 1", "stop 1", "listen 2"], log);
+
+        // A subscribe from the left listener's disposal is refused as one from an ordinary release's is.
+        again.Dispose();
+        Assert.Equal(["listen 1", "stop 1", "listen 2", "stop 2"], log);
+        Assert.Equal(2, refusals.Count);
+        Assert.Equal(
+            Assert.IsType<InvalidOperationException>(refusals[1]).Message,
+            Assert.IsType<InvalidOperationException>(refusals[0]).Message);
+        Assert.Single(host.Sink.Faults);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

@@ -245,11 +245,19 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
             return null;
 
         // A release that was interrupted left the listener before it disposed it. It is disposed first, so the other
-        // system is never listened to twice.
+        // system is never listened to twice, and a subscribe from its disposal is refused, as in any release.
         if (_leftListener is { } left)
         {
             _leftListener = null;
-            DisposeListener(left);
+            _switching = true;
+            try
+            {
+                DisposeListener(left);
+            }
+            finally
+            {
+                _switching = false;
+            }
         }
 
         // Live from the start: a source that tells its listener of its value as it is listened to, as a subject that
