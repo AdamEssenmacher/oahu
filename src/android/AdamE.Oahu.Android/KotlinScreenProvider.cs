@@ -42,8 +42,9 @@ internal sealed class KotlinScreenProvider
     /// constructor the first time.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// The app has no class of that name, or it cannot be loaded, is not a provider, cannot be created with a public
-    /// no-argument constructor, or does not give its hash. The inner exception is the Java one, if any.
+    /// The app has no class of that name, or it cannot be loaded, is not a provider, has no public no-argument
+    /// constructor, cannot be created with it, or does not give its hash. The inner exception is the Java one, if any:
+    /// for a constructor or static initializer that threw, what it threw.
     /// </exception>
     internal static KotlinScreenProvider Find(Context context, string contractName)
     {
@@ -101,16 +102,49 @@ internal sealed class KotlinScreenProvider
 
             // Through Java reflection, which finds only the class's own public constructor. A JNI lookup of
             // <init>()V would also find a superclass's, such as Object's, and create the provider uninitialized.
-            JniObjectReference local;
+            Java.Lang.Reflect.Constructor constructor;
             try
             {
-                using var constructor = type.GetConstructor()!;
-                using var instance = constructor.NewInstance()!;
-                local = instance.PeerReference.NewLocalRef();
+                constructor = type.GetConstructor()!;
+            }
+            catch (Java.Lang.NoSuchMethodException failure)
+            {
+                throw Fail("has no public no-argument constructor.", failure);
             }
             catch (Exception failure)
             {
-                throw Fail("could not be created with a public no-argument constructor.", failure);
+                throw Fail("could not be searched for its public no-argument constructor.", failure);
+            }
+
+            JniObjectReference local;
+            using (constructor)
+            {
+                try
+                {
+                    using var instance = constructor.NewInstance()!;
+                    local = instance.PeerReference.NewLocalRef();
+                }
+                catch (Java.Lang.Reflect.InvocationTargetException failure)
+                {
+                    // The constructor's own code threw: what it threw is the cause.
+                    throw Fail("threw from its constructor.", (Exception?)failure.Cause ?? failure);
+                }
+                catch (Java.Lang.ExceptionInInitializerError failure)
+                {
+                    throw Fail("failed in its static initialization.", (Exception?)failure.Cause ?? failure);
+                }
+                catch (Java.Lang.InstantiationException failure)
+                {
+                    throw Fail("could not be created: it is abstract.", failure);
+                }
+                catch (Java.Lang.IllegalAccessException failure)
+                {
+                    throw Fail("could not be created: the class is not public.", failure);
+                }
+                catch (Exception failure)
+                {
+                    throw Fail("could not be created with its public no-argument constructor.", failure);
+                }
             }
 
             try

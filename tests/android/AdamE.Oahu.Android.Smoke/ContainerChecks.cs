@@ -39,6 +39,12 @@ internal interface ISmokeUnconstructed
     IOahuState<int> Count { get; }
 }
 
+[OahuContract]
+internal interface ISmokeConstructorThrows
+{
+    IOahuState<int> Count { get; }
+}
+
 /// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(Context, TContract, IDisposable)"/>.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after <see cref="HostLoopChecks.VerifyProcessLoopAsync"/>. Each view model
@@ -54,6 +60,7 @@ internal static class ContainerChecks
         VerifyMissingProvider(context);
         VerifyHashMismatch(context);
         VerifyUnconstructedProvider(context);
+        VerifyConstructorThrows(context);
         VerifyThrowingProvider(context);
         VerifyThrowingOwnedIsReported(context, failures);
     }
@@ -178,10 +185,27 @@ internal static class ContainerChecks
         if (failure is not InvalidOperationException ||
             !failure.Message.Contains("Contract SmokeUnconstructed", StringComparison.Ordinal) ||
             !failure.Message.Contains("com.adamessenmacher.oahu.screens.SmokeUnconstructedScreenProvider", StringComparison.Ordinal) ||
-            !failure.Message.Contains("public no-argument constructor", StringComparison.Ordinal) ||
+            !failure.Message.Contains("has no public no-argument constructor", StringComparison.Ordinal) ||
             failure.InnerException is not Java.Lang.NoSuchMethodException)
             throw new InvalidOperationException("A provider that cannot be created did not throw the lookup's exception.", failure);
         ExpectLog(log, "owned", "after a provider that cannot be created");
+    }
+
+    // A provider whose constructor throws: the lookup's exception says so, with what the constructor threw inside
+    // rather than the reflection wrapper, and owned is disposed once.
+    private static void VerifyConstructorThrows(Context context)
+    {
+        var log = new List<string>();
+        var owned = new Owned(log);
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeConstructorThrows>(context, new Counter(log), owned));
+        if (failure is not InvalidOperationException ||
+            !failure.Message.Contains("Contract SmokeConstructorThrows", StringComparison.Ordinal) ||
+            !failure.Message.Contains("com.adamessenmacher.oahu.screens.SmokeConstructorThrowsScreenProvider", StringComparison.Ordinal) ||
+            !failure.Message.Contains("threw from its constructor", StringComparison.Ordinal) ||
+            failure.InnerException is not Java.Lang.IllegalStateException ||
+            failure.InnerException.Message != "The smoke provider's constructor failed on purpose.")
+            throw new InvalidOperationException("A provider whose constructor threw did not throw the lookup's exception.", failure);
+        ExpectLog(log, "owned", "after a provider whose constructor threw");
     }
 
     // A provider that throws reaches the caller as a managed exception. It left its stream open, so only the host's
@@ -277,7 +301,8 @@ internal static class ContainerChecks
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed
+    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
+        ISmokeConstructorThrows
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }

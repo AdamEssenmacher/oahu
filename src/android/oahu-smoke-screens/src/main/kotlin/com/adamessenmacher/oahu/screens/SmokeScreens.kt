@@ -142,3 +142,19 @@ public class SmokeUnconstructedScreenProvider private constructor(private val ha
     override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle =
         error("The host created a provider with no public no-argument constructor.")
 }
+
+// oahu 1 contract SmokeConstructorThrows
+// stream 0 state Count: int
+// A provider whose public no-argument constructor throws, so the host never has one to read a hash from.
+public class SmokeConstructorThrowsScreenProvider : OahuScreenProvider {
+    init {
+        refuse()
+    }
+
+    override val contractHash: Long get() = error("The host read the hash of a provider whose constructor threw.")
+
+    override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle =
+        error("The host asked a provider whose constructor threw for a screen.")
+
+    private fun refuse(): Unit = throw IllegalStateException("The smoke provider's constructor failed on purpose.")
+}
