@@ -137,19 +137,40 @@ public sealed class OahuTestLoopMountTests
 
         var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount<IUnregistered>(new Child(), owned));
 
-        Assert.Contains(typeof(IUnregistered).ToString(), thrown.Message, StringComparison.Ordinal);
+        Assert.Equal($"No exporter is registered for contract '{typeof(IUnregistered)}'.", thrown.Message);
+        Assert.Null(thrown.InnerException);
+        Assert.Equal(0, owned.Disposals);
+        test.Finish();
+    }
+
+    // The type argument is inferred from the view model, so it is the class.
+    [Fact]
+    public void Mount_with_a_class_as_its_contract_names_the_class_and_says_to_pass_the_contract_interface()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount(new UnregisteredChild(), owned));
+
+        var created = Assert.IsType<InvalidOperationException>(thrown.InnerException);
+        Assert.Equal($"No exporter is registered for contract '{typeof(UnregisteredChild)}'.", created.Message);
+        Assert.Equal(
+            created.Message + " If Mount inferred the view model's class, pass the contract interface as the type " +
+            "argument, as in Mount<IContract>(viewModel).",
+            thrown.Message);
         Assert.Equal(0, owned.Disposals);
         test.Finish();
     }
 
     [Fact]
-    public void Mount_with_a_class_as_its_contract_names_the_class()
+    public void Mount_with_a_registered_class_as_its_contract_mounts_it()
     {
         using var test = new OahuTestLoop();
 
-        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount(new UnregisteredChild()));
+        var mount = test.Mount(new RegisteredClassChild());
 
-        Assert.Contains(typeof(UnregisteredChild).ToString(), thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(OahuMountState.Open, mount.State);
+        mount.Dispose();
         test.Finish();
     }
 
@@ -192,6 +213,49 @@ public sealed class OahuTestLoopMountTests
 
         Assert.Equal(0, owned.Disposals);
         Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    // Mount disposes the exporter it created when screen creation throws: a member it runs then is not called, and
+    // records no failure.
+    [Fact]
+    public void Mount_on_a_faulted_loop_disposes_the_exporter_it_created()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        OnOtherThread(() => source.Set(1));
+        var child = new Child();
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(child));
+        child.Exporter!.Run(Child.Fails, []);
+
+        Assert.Empty(test.TakeFailures());
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
+    // and Mount closes the screen it created: owned is untouched, the exporter disposed and no mount is left open.
+    [Fact]
+    public void Mount_whose_screen_creation_faults_the_loop_leaves_owned_and_nothing_open()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw new FormatException("The observer broke.");
+        }));
+        source.Set(1);
+        var child = new Child();
+        var owned = new Owned();
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(child, owned));
+
+        Assert.Equal(0, owned.Disposals);
+        child.Exporter!.Run(Child.Fails, []);
+        Assert.Empty(test.TakeFailures());
+        var fault = Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.IsType<FormatException>(fault.InnerException);
     }
 
     [Fact]
@@ -314,12 +378,15 @@ public sealed class OahuTestLoopMountTests
         var broke = new FormatException("The action broke.");
         var posted = false;
 
-        var thrown = Record.Exception(() => test.RunAsNativeCall(() =>
+        // A lambda that always throws converts to Func<Task> as well, and would bind to the overload that does not
+        // compile: it is given as an Action.
+        Action action = () =>
         {
             SynchronizationContext.Current!.Post(_ => posted = true, null);
             source.Set(1);
             throw broke;
-        }));
+        };
+        var thrown = Record.Exception(() => test.RunAsNativeCall(action));
 
         Assert.Same(broke, thrown);
         Assert.Equal([0, 1], observer.Values);
@@ -336,7 +403,10 @@ public sealed class OahuTestLoopMountTests
         using var test = new OahuTestLoop();
         int? resumedOn = null;
 
-        test.RunAsNativeCall(() => _ = Resume());
+        test.RunAsNativeCall(() =>
+        {
+            _ = Resume();
+        });
 
         Assert.Equal(Environment.CurrentManagedThreadId, resumedOn);
         test.Finish();
@@ -346,6 +416,89 @@ public sealed class OahuTestLoopMountTests
             await Task.Yield();
             resumedOn = Environment.CurrentManagedThreadId;
         }
+    }
+
+    [Fact]
+    public void A_nested_call_whose_exception_the_outer_action_catches_leaves_the_outer_call_as_it_was()
+    {
+        using var test = new OahuTestLoop();
+        var inner = new FormatException("The nested action broke.");
+        Exception? caught = null;
+        var outerRanOn = false;
+
+        test.RunAsNativeCall(() =>
+        {
+            caught = Record.Exception(() => test.RunAsNativeCall((Action)(() => throw inner)));
+            outerRanOn = true;
+        });
+
+        Assert.Same(inner, caught);
+        Assert.True(outerRanOn);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_outer_action_that_throws_after_a_nested_call_threw_throws_its_own_exception()
+    {
+        using var test = new OahuTestLoop();
+        var inner = new FormatException("The nested action broke.");
+        var outer = new ArgumentException("The outer action broke.");
+
+        Action action = () =>
+        {
+            Assert.Same(inner, Record.Exception(() => test.RunAsNativeCall((Action)(() => throw inner))));
+            throw outer;
+        };
+        var thrown = Record.Exception(() => test.RunAsNativeCall(action));
+
+        Assert.Same(outer, thrown);
+        test.Finish();
+    }
+
+    // A native call from code that reads a value is refused by the core: the action does not run, and the caller gets
+    // the loop's first fault. Inside a run, the run then throws that fault.
+    [Fact]
+    public void A_native_call_the_core_refuses_inside_a_run_throws_the_first_fault_and_runs_no_action()
+    {
+        var test = new OahuTestLoop();
+        var child = new Child();
+        var mount = test.Mount<IChild>(child);
+        var ran = false;
+        Exception? refused = null;
+        child.Reading = () => refused = Record.Exception(() => test.RunAsNativeCall(() => ran = true));
+
+        var thrown = Record.Exception(() => test.Run(() => child.Exporter!.Run(Child.ReadsThroughCallback, [])));
+
+        Assert.False(ran);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(refused)));
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(thrown)));
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        mount.Dispose();
+        test.Finish();
+    }
+
+    // Outside a run the refused call is itself a run, so the first fault escaping it ends the test loop while the
+    // exporter's call that read the value is still in progress. That call returns on the disposed loop.
+    [Fact]
+    public void A_native_call_the_core_refuses_outside_a_run_ends_the_test_loop_inside_the_exporters_call()
+    {
+        var test = new OahuTestLoop();
+        var child = new Child();
+        var mount = test.Mount<IChild>(child);
+        var ran = false;
+        Exception? refused = null;
+        child.Reading = () => refused = Record.Exception(() => test.RunAsNativeCall(() => ran = true));
+
+        child.Exporter!.Run(Child.ReadsThroughCallback, []);
+
+        Assert.False(ran);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(refused)));
+        Assert.True(child.ReadMethodRan);
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        using (var next = new OahuTestLoop())
+            next.Finish();
+        mount.Dispose();
+        test.Finish();
     }
 
     [Fact]
@@ -390,7 +543,7 @@ public sealed class OahuTestLoopMountTests
     {
         using var test = new OahuTestLoop();
 
-        var thrown = Assert.Throws<ArgumentNullException>(() => test.RunAsNativeCall(null!));
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.RunAsNativeCall((Action)null!));
 
         Assert.Equal("action", thrown.ParamName);
         test.Finish();
@@ -524,7 +677,7 @@ public sealed class OahuTestLoopMountTests
         Assert.Empty(test.TakeFailures());
     }
 
-    // The example in docs/loop.md, with the child contract here.
+    // The example in docs/loop.md, with Child as the book and IChild as its contract.
     [Fact]
     public void Opening_a_book_closes_the_one_before()
     {
@@ -553,11 +706,12 @@ public sealed class OahuTestLoopMountTests
     private static void LeaveClosing(OahuTestLoop test, OahuMount mount)
     {
         var stop = new FormatException("Stop before the queue runs.");
-        var thrown = Record.Exception(() => test.RunAsNativeCall(() =>
+        Action action = () =>
         {
             mount.Dispose();
             throw stop;
-        }));
+        };
+        var thrown = Record.Exception(() => test.RunAsNativeCall(action));
         Assert.Same(stop, thrown);
         Assert.Equal(OahuMountState.Closing, mount.State);
     }

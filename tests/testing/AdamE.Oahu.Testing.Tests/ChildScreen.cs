@@ -1,7 +1,9 @@
 using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Wire;
 using AdamE.Oahu.Testing.Tests;
 
 [assembly: ChildRegistration]
+[assembly: RegisteredClassChildRegistration]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -19,6 +21,13 @@ internal sealed class Child : IChild, IUnregistered
 {
     public const int TakesToken = 0;
     public const int Fails = 1;
+    public const int ReadsThroughCallback = 2;
+
+    /// <summary>What the argument reader of <see cref="ReadsThroughCallback"/> calls, as value code.</summary>
+    public Action? Reading { get; set; }
+
+    /// <summary>Whether the method of <see cref="ReadsThroughCallback"/> ran.</summary>
+    public bool ReadMethodRan { get; set; }
 
     public ChildExporter? Exporter { get; set; }
 
@@ -64,6 +73,13 @@ internal sealed class ChildExporter(Child child) : OahuExporter(ContractNativeNa
             case Child.Fails:
                 Call(argument, () => throw new InvalidOperationException("The child broke."));
                 break;
+            case Child.ReadsThroughCallback:
+                Call(argument, (ref OahuReader _) =>
+                {
+                    child.Reading?.Invoke();
+                    return 0;
+                }, _ => child.ReadMethodRan = true);
+                break;
             default:
                 break;
         }
@@ -79,4 +95,24 @@ internal sealed class ChildRegistrationAttribute : OahuExporterRegistrationAttri
         var child = (Child)viewModel;
         return child.Exporter = new ChildExporter(child);
     }
+}
+
+/// <summary>A class given as its own contract, which a hand-written exporter is registered for.</summary>
+internal sealed class RegisteredClassChild;
+
+/// <summary>The hand-written exporter of <see cref="RegisteredClassChild"/>.</summary>
+internal sealed class RegisteredClassChildExporter() : OahuExporter("RegisteredClassChildViewModel", 0x434C415353UL)
+{
+    protected override IDisposable? OpenStream(int stream) => null;
+
+    protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+    {
+    }
+}
+
+/// <summary>The registration <see cref="OahuExporter.Create{TContract}"/> finds for <see cref="RegisteredClassChild"/>.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class RegisteredClassChildRegistrationAttribute : OahuExporterRegistrationAttribute<RegisteredClassChild>
+{
+    public override OahuExporter CreateExporter(RegisteredClassChild viewModel) => new RegisteredClassChildExporter();
 }

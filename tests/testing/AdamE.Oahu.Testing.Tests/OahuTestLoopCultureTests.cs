@@ -127,7 +127,7 @@ public sealed class OahuTestLoopCultureTests
             var thrown = Under(UICulture, () =>
             {
                 if (call == "RunAsNativeCall")
-                    test.RunAsNativeCall(null!);
+                    test.RunAsNativeCall((Action)null!);
                 else
                     test.Mount<IChild>(null!);
             });
@@ -170,6 +170,35 @@ public sealed class OahuTestLoopCultureTests
 
             Assert.IsType<InvalidOperationException>(thrown);
             Assert.Equal(what + " must be called on the thread that created the test loop.", message);
+            test.Finish();
+        });
+
+    // The core's refusal names the class, and the test loop adds its own sentence.
+    [Fact]
+    public void Mount_of_a_class_with_no_registration_says_to_pass_the_interface_in_a_message_that_reads_under_an_unreadable_UI_culture() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+
+            string? message = null;
+            var thrown = Under(UICulture, () =>
+            {
+                try
+                {
+                    test.Mount(new UnregisteredChild());
+                }
+                catch (InvalidOperationException refused)
+                {
+                    message = refused.Message;
+                    throw;
+                }
+            });
+
+            Assert.IsType<InvalidOperationException>(thrown);
+            Assert.Equal(
+                $"No exporter is registered for contract '{typeof(UnregisteredChild)}'. If Mount inferred the view " +
+                "model's class, pass the contract interface as the type argument, as in Mount<IContract>(viewModel).",
+                message);
             test.Finish();
         });
 

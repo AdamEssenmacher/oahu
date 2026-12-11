@@ -8,6 +8,7 @@ AdamE.Oahu.Testing.OahuTestLoop.OahuTestLoop() -> void
 AdamE.Oahu.Testing.OahuTestLoop.Run(System.Action! action) -> void
 AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! asyncCode) -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunAsNativeCall(System.Action! action) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunAsNativeCall(System.Func<System.Threading.Tasks.Task!>! action) -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunPosted() -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.get -> System.TimeSpan
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.set -> void

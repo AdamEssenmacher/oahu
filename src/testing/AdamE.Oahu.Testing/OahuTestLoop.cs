@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
@@ -21,7 +22,7 @@ namespace AdamE.Oahu.Testing;
 /// this thread outside a run, <see cref="Dispose"/> included: the thread that creates the test loop ends it. The one
 /// exception is a <see cref="Dispose"/> of a test loop that has already ended, which returns on any thread, as an
 /// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault.
-/// <see cref="Mount{TContract}"/> and <see cref="RunAsNativeCall"/> may also be called inside a run. After a refusal
+/// <see cref="Mount{TContract}"/> and <see cref="RunAsNativeCall(Action)"/> may also be called inside a run. After a refusal
 /// on another thread, the next test loop created on the owner thread outside this test loop's runs disposes it if
 /// the thread still records it as its test loop.
 /// <para>
@@ -32,7 +33,7 @@ namespace AdamE.Oahu.Testing;
 /// </para>
 /// <para>
 /// A view model that composes child screens is given real mounts by <see cref="Mount{TContract}"/>, with no native
-/// screen behind them, and <see cref="RunAsNativeCall"/> calls the test's code inside a native call, where a close
+/// screen behind them, and <see cref="RunAsNativeCall(Action)"/> calls the test's code inside a native call, where a close
 /// waits for a later pass. <see cref="Finish"/> throws if such a mount is still open.
 /// </para>
 /// </remarks>
@@ -55,6 +56,10 @@ public sealed class OahuTestLoop : IDisposable
     // message, and none has a part that the runtime adds to Message from its own text as Message is read, except an
     // argument exception's parameter name and an ArgumentOutOfRangeException's "Actual value was" line.
     private const string AggregateMessage = "The test loop recorded multiple exceptions.";
+
+    private const string AsyncNativeCallMessage =
+        "A native call is synchronous: an async action would run only up to its first await inside the call. Use " +
+        "Run(Func<Task>) and call RunAsNativeCall inside it.";
 
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
@@ -268,6 +273,20 @@ public sealed class OahuTestLoop : IDisposable
     /// its drain and before any queued work runs, and leaves the queue in place. It is not a failure for
     /// <see cref="TakeFailures"/>.
     /// </para>
+    /// <para>
+    /// A native call is synchronous, so an async action does not compile: only its code before the first
+    /// <see langword="await"/> would run inside the call. A lambda that returns a <see cref="Task"/>, such as
+    /// <c>() => model.SaveAsync()</c>, does not compile either, nor does a lambda that only throws, which could return a
+    /// <see cref="Task"/>: give that as an <see cref="Action"/>. For awaited work, give the async code to
+    /// <see cref="Run(Func{Task})"/> and call this inside it. An action must not be an <see langword="async"/>
+    /// <see langword="void"/> method either: what such a method throws after its first <see langword="await"/> is
+    /// posted to the run's context, and ends the test loop as queued work that throws does.
+    /// </para>
+    /// <para>
+    /// If the core refuses the call, as it does from code that reads or writes a value, the action does not run and
+    /// this throws the loop's first fault. Outside a run, that fault escapes this run and ends the test loop while the
+    /// exporter call that ran the value code is still in progress; that call then returns on the disposed loop.
+    /// </para>
     /// </remarks>
     /// <param name="action">The test's code, called as the native side's call.</param>
     /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
@@ -301,6 +320,19 @@ public sealed class OahuTestLoop : IDisposable
         });
     }
 
+    /// <summary>Not supported: a native call is synchronous. An async action does not compile.</summary>
+    /// <remarks>
+    /// It exists so that an async lambda, or a lambda or method group that returns a <see cref="Task"/>, given to
+    /// <see cref="RunAsNativeCall(Action)"/> is an error at compile time: only its code before the first
+    /// <see langword="await"/> would run inside the call. Give the async code to <see cref="Run(Func{Task})"/> and call
+    /// <see cref="RunAsNativeCall(Action)"/> inside it.
+    /// </remarks>
+    /// <param name="action">Not used.</param>
+    /// <exception cref="NotSupportedException">Always.</exception>
+    [Obsolete(AsyncNativeCallMessage, error: true)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void RunAsNativeCall(Func<Task> action) => throw new NotSupportedException(AsyncNativeCallMessage);
+
     /// <summary>
     /// Gives a view model's child-screen factory a real <see cref="OahuMount"/> for <paramref name="viewModel"/>, with no
     /// native screen behind it.
@@ -323,9 +355,10 @@ public sealed class OahuTestLoop : IDisposable
     /// </para>
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run, inside a native call or a delivery. If it throws,
-    /// nothing was created and <paramref name="owned"/> is untouched, except in one case: if the loop ends while
-    /// registration delivers what it changed, registration throws once the screen's owner has closed the screen, and
-    /// <paramref name="owned"/> has been disposed.
+    /// nothing it created is left open and <paramref name="owned"/> is untouched: the screen's teardown disposes
+    /// <paramref name="owned"/> only if the mount was returned. That holds also when the loop ends while screen
+    /// creation or registration delivers what it changed: the stand-in screen's close is requested, which closes it and
+    /// disposes its exporter at once, or, inside a native call, waits for a later pass as any close does there.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract whose registered exporter the mount's screen uses.</typeparam>
@@ -335,7 +368,9 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread; or the contract has no registered exporter or several; or the loop has faulted and
-    /// refuses to create a screen.
+    /// refuses to create a screen. When the type argument is a class and creating its exporter throws this exception,
+    /// it is thrown in a new one that adds, after its message, that a class may have been inferred from the view model
+    /// in place of the contract interface, with the original as the inner exception.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned = null) where TContract : class
@@ -346,11 +381,28 @@ public sealed class OahuTestLoop : IDisposable
         if (IsOver)
             throw Over();
 
-        var exporter = OahuExporter.Create(viewModel);
+        OahuExporter exporter;
+        try
+        {
+            exporter = OahuExporter.Create(viewModel);
+        }
+        catch (InvalidOperationException notCreated) when (!typeof(TContract).IsInterface)
+        {
+            // Create's own refusal cannot be told apart from what else it throws as this type without reading its
+            // message, so every one is wrapped, with a sentence true in each case.
+            throw new InvalidOperationException(
+                notCreated.Message + " If Mount inferred the view model's class, pass the contract interface as the " +
+                "type argument, as in Mount<IContract>(viewModel).",
+                notCreated);
+        }
+
+        // The core owns the slot, and disposes it last in the teardown. It holds owned only once the mount is the
+        // test's, so a Mount that throws, whatever closed the screen and when, leaves owned untouched.
+        var slot = owned is null ? null : new OwnedSlot();
         OahuScreen<StandIn> screen;
         try
         {
-            screen = exporter.CreateOwnedScreen(new StandInProvider(exporter.ContractHash), static _ => { }, owned);
+            screen = exporter.CreateOwnedScreen(new StandInProvider(exporter.ContractHash), static _ => { }, slot);
         }
         catch
         {
@@ -359,14 +411,28 @@ public sealed class OahuTestLoop : IDisposable
         }
 
         var contractName = exporter.ContractName;
-        return screen.RegisterMount(
-            _ =>
-            {
-                var id = Interlocked.Increment(ref s_lastMountId);
-                _openMounts.Add(id, contractName);
-                return id;
-            },
-            id => _openMounts.Remove(id));
+        OahuMount mount;
+        try
+        {
+            mount = screen.RegisterMount(
+                _ =>
+                {
+                    var id = Interlocked.Increment(ref s_lastMountId);
+                    _openMounts.Add(id, contractName);
+                    return id;
+                },
+                id => _openMounts.Remove(id));
+        }
+        catch
+        {
+            // Such as a loop that ended in the drain that ended screen creation: nothing is left open. A close the
+            // core already ran or queued is not run again.
+            screen.Dispose();
+            throw;
+        }
+
+        slot?.Hold(owned!);
+        return mount;
     }
 
     /// <summary>
@@ -731,6 +797,22 @@ public sealed class OahuTestLoop : IDisposable
         Drop();
         _host.Detach();
         DisposeLoop();
+    }
+
+    // What the core is given as a mount's owned resource. It disposes the test's resource only once Mount has returned
+    // the mount and handed it over.
+    private sealed class OwnedSlot : IDisposable
+    {
+        private IDisposable? _owned;
+
+        public void Hold(IDisposable owned) => _owned = owned;
+
+        public void Dispose()
+        {
+            var owned = _owned;
+            _owned = null;
+            owned?.Dispose();
+        }
     }
 
     // The screen of a mount the test loop gives: nothing. It is never connected, subscribed or called.
