@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed partial class ContractModelTests
 {
-    private static readonly string VectorsDirectory = Path.Combine(AppContext.BaseDirectory, "ContractModel");
+    private static readonly string VectorsDirectory = SignatureTexts.VectorsDirectory;
 
     private static readonly MetadataReference[] References =
     [
@@ -25,8 +25,7 @@ public sealed partial class ContractModelTests
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
-    public static TheoryData<string> Vectors =>
-        [.. Directory.GetDirectories(VectorsDirectory).Select(directory => Path.GetFileName(directory)!).Order(StringComparer.Ordinal)];
+    public static TheoryData<string> Vectors => SignatureTexts.Vectors;
 
     [Theory]
     [MemberData(nameof(Vectors))]
