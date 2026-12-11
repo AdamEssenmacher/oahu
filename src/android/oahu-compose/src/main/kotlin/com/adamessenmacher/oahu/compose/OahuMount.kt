@@ -1,12 +1,14 @@
 package com.adamessenmacher.oahu.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -36,7 +38,7 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
 
     val holder = rememberSaveableStateHolder()
     // This placement owns one destination. Discard the previous entry, including after restoration.
-    var previousKey by rememberSaveable { mutableStateOf(stateKey) }
+    var previousKey by rememberSaveable(saver = PreviousKeySaver) { mutableStateOf(stateKey) }
     if (previousKey != stateKey) SideEffect {
         holder.removeState(previousKey)
         previousKey = stateKey
@@ -50,3 +52,6 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
         SideEffect { activeId = id }
     }
 }
+
+// Save the key itself. A state holder does not ask its parent to save a MutableState.
+private val PreviousKeySaver = Saver<MutableState<Any>, Any>(save = { it.value }, restore = { mutableStateOf(it) })

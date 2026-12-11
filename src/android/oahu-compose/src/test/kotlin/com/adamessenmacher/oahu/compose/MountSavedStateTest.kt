@@ -174,6 +174,34 @@ class MountSavedStateTest {
     }
 
     @Test
+    fun aMountSavesLikeAStateHolderUnderAParentThatRefusesMutableState() {
+        val canBeSaved = { value: Any -> value !is MutableState<*> }
+        val holderParent = SaveableStateRegistry(null, canBeSaved)
+        val mountParent = SaveableStateRegistry(null, canBeSaved)
+        val screen = OahuComposeScreen(ui.activity, {}) { BasicText(rememberSaveable { "mount draft" }) }
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        ui.setContent {
+            Column {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides holderParent) {
+                    rememberSaveableStateHolder().SaveableStateProvider("detail") {
+                        BasicText(rememberSaveable { "holder draft" })
+                    }
+                }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides mountParent) { OahuMount(id, "detail") }
+            }
+        }
+        ui.onNodeWithText("holder draft").assertExists()
+        ui.onNodeWithText("mount draft").assertExists()
+        ui.runOnIdle {
+            fun SaveableStateRegistry.savesAPopulatedMap() =
+                performSave().values.flatten().any { it is Map<*, *> && it.isNotEmpty() }
+            assertTrue(holderParent.savesAPopulatedMap())
+            assertTrue(mountParent.savesAPopulatedMap())
+            screen.close()
+        }
+    }
+
+    @Test
     fun aValueTheParentCannotSaveFailsTheSaveAsItDoesOutsideAMount() {
         class Unsaveable
         val canBeSaved = { value: Any ->
