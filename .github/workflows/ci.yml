@@ -66,6 +66,10 @@ jobs:
     timeout-minutes: 30
     env:
       SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
+      # A Gradle home of this job's own. The cache action keys an entry by the repository's Gradle files and
+      # versions it by the cached paths, and it never rewrites an entry it restored. With the default home this job
+      # would share the Compose job's entry and could not add what only the smoke build downloads.
+      GRADLE_USER_HOME: /home/runner/gradle-home-android-smoke
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +77,13 @@ jobs:
 
       - name: Test the smoke runner
         run: bash tests/android/test-run-smoke.sh
+
+      # The smoke build starts Gradle for the Kotlin runtime. Cache its distribution and dependencies, so that a
+      # throttled Maven Central does not fail a pull request that changed nothing there. Runs on main write the
+      # entry and pull requests read it.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -121,17 +132,27 @@ jobs:
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish tests/analyzers/RegistrationProbe -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -p:ProbePlatform=-android -r android-x64 -p:AndroidPackageFormats=apk
 
+      # The smoke app as an app ships it: Release with the SDK's defaults, which trim the binding and compile it
+      # ahead of time with ReadyToRun. The trimmer keeps the hand-written run connector only because the SDK's
+      # linker step reads its Register attribute, which the Debug build never tests. Built under the same
+      # conditions as the probe.
+      - name: Publish the x86-64 smoke APK in Release
+        id: smoke-release-apk
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
+
       - name: Enable KVM for the emulator
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
       # the first line that fails: a failed smoke run must not keep the probe from running.
       - name: Run the smoke activity and the registration probe on Android API 28
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           SMOKE_APK_BUILT: ${{ steps.smoke-apk.outcome }}
+          SMOKE_RELEASE_APK_BUILT: ${{ steps.smoke-release-apk.outcome }}
           PROBE_APK_BUILT: ${{ steps.probe-apk.outcome }}
         with:
           api-level: 28
@@ -139,9 +160,15 @@ jobs:
           script: >-
             status=0;
             if [ "$SMOKE_APK_BUILT" = success ]; then
+            echo 'Debug smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
             fi;
+            if [ "$SMOKE_RELEASE_APK_BUILT" = success ]; then
+            echo 'Release smoke run';
+            bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
+            echo 'Registration probe run';
             bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
             fi;

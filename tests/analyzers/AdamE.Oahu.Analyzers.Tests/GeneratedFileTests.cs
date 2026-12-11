@@ -115,6 +115,8 @@ public sealed class GeneratedFileTests
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var exporter = run.Output.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuExporter");
         Assert.NotNull(exporter);
+        var registration = run.Output.GetTypeByMetadataName("AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute`1");
+        Assert.NotNull(registration);
         foreach (var tree in run.GeneratedTrees)
         {
             var semantic = run.Output.GetSemanticModel(tree);
@@ -137,6 +139,14 @@ public sealed class GeneratedFileTests
                     // Reached through global::, which is the global namespace whatever the app declares.
                     case AliasQualifiedNameSyntax aliased:
                         Assert.True(aliased.Alias.Identifier.IsKind(SyntaxKind.GlobalKeyword), $"{aliased} is not reached through global::.");
+                        continue;
+
+                    // An attribute's named argument, which C# looks up among the attribute class's members alone.
+                    case NameEqualsSyntax { Parent: AttributeArgumentSyntax }:
+                        Assert.Equal(
+                            registration,
+                            semantic.GetSymbolInfo(name, TestContext.Current.CancellationToken).Symbol?.OriginalDefinition.ContainingType,
+                            SymbolEqualityComparer.Default);
                         continue;
                 }
 
