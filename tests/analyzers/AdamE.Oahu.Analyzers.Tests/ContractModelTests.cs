@@ -1044,7 +1044,7 @@ public sealed partial class ContractModelTests
                 "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
