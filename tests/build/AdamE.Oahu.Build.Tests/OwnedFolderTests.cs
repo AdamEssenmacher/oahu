@@ -64,7 +64,7 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift", "Models", "Models/Row.swift"], Listing(Out));
         Assert.Equal("struct Board {}\n// é\nend"u8.ToArray(), File.ReadAllBytes(Path.Combine(Out, "Board.swift")));
         Assert.Equal(
-            "oahu-generated 1\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfile Models/Row.swift\n",
+            "oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfile Models/Row.swift\n",
             File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
         Assert.Equal(GitAttributes, File.ReadAllText(Path.Combine(Out, ".gitattributes")));
         Assert.True(Check(Out, "swift", [Source("Models/Row.swift", "struct Row {}\n"), Source("Board.swift", "struct Board {}\n// é\nend")], []).IsCurrent);
@@ -106,18 +106,21 @@ public sealed class OwnedFolderTests : IDisposable
 
         Assert.Equal(
             held == ".oahu-generated/"
-                ? $"The output folder {Out} has a .oahu-generated that this tool did not write, or wrote in a format other than 1. Give the output a new or empty folder, or empty this one."
-                : $"The output folder {Out} holds files, and no .oahu-generated file that says this tool owns it. The tool writes only to a folder it owns, from which it deletes whatever it did not write: give the output a new or empty folder, or empty this one.",
+                ? $"The output folder {Out} has a .oahu-generated that this tool did not write, or wrote in a format other than 2. Give the output a new or empty folder, or empty this one."
+                : $"The output folder {Out} holds files, and no .oahu-generated file that says this tool owns it. The tool writes only to a folder it owns: give the output a new or empty folder, or empty this one.",
             Write(Out, "swift", [], []).Diagnostics.Single().Message);
         Assert.Equal(before, Snapshot(Out));
     }
 
-    // Another language's folder, and a marker of another format or none this tool wrote, are refused.
+    // Another language's folder, and a marker of another format or none this tool wrote, are refused. Format 1, of the
+    // tool before the list, is refused with a message to empty the folder: its files cannot be told from a user's.
     [Theory]
-    [InlineData("oahu-generated 1\ntool AdamE.Oahu.Build\nlanguage kotlin\n", "The output folder {0} holds the kotlin output, as its .oahu-generated file says, and not the swift output. Give the swift output a folder of its own.")]
-    [InlineData("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\n", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 1. Give the output a new or empty folder, or empty this one.")]
-    [InlineData("", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 1. Give the output a new or empty folder, or empty this one.")]
-    [InlineData("oahu-generated 1\ntool Other\nlanguage swift\n", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 1. Give the output a new or empty folder, or empty this one.")]
+    [InlineData("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage kotlin\nfile Board.kt\n", "The output folder {0} holds the kotlin output, as its .oahu-generated file says, and not the swift output. Give the swift output a folder of its own.")]
+    [InlineData("oahu-generated 1\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.kt\n", "The output folder {0} has a .oahu-generated of format 1, which an earlier build of this tool wrote, and which does not list every file the tool wrote, so the tool cannot tell its files from others. Empty the folder, and the tool takes it.")]
+    [InlineData("oahu-generated 3\ntool AdamE.Oahu.Build\nlanguage swift\n", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 2. Give the output a new or empty folder, or empty this one.")]
+    [InlineData("", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 2. Give the output a new or empty folder, or empty this one.")]
+    [InlineData("oahu-generated 2\ntool Other\nlanguage swift\n", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 2. Give the output a new or empty folder, or empty this one.")]
+    [InlineData("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile ../Board.kt\n", "The output folder {0} has a .oahu-generated that this tool did not write, or wrote in a format other than 2. Give the output a new or empty folder, or empty this one.")]
     public void A_marker_of_another_language_or_format_is_refused(string marker, string message)
     {
         Directory.CreateDirectory(Out);
@@ -135,7 +138,7 @@ public sealed class OwnedFolderTests : IDisposable
     [
         "root", "file", "git folder", "git file", "input", "inside an owned folder", "around an owned folder", "link",
         "input through a link", "input through a linked parent", "output through a linked parent", "var and private var",
-        "private var and var",
+        "private var and var", "input that is a link in the folder",
     ];
 
     // What the tool never owns, whatever it holds: each is refused before anything is touched, writing and checking.
@@ -167,7 +170,7 @@ public sealed class OwnedFolderTests : IDisposable
                 break;
             case "input":
                 inputs = [Path.Combine(_directory.FullName, "unrelated.dll"), Path.Combine(folder, "bin", "App.dll")];
-                expected = $"The output folder {folder} holds the input assembly {Path.Combine(folder, "bin", "App.dll")}, which the tool would delete.";
+                expected = $"The output folder {folder} holds the input assembly {Path.Combine(folder, "bin", "App.dll")}.";
                 break;
             case "inside an owned folder":
                 Write(Out, "kotlin", [Source("Board.kt", "class Board\n")], []);
@@ -190,7 +193,21 @@ public sealed class OwnedFolderTests : IDisposable
                 }
 
                 inputs = [Path.Combine(_directory.FullName, "linked", "App.dll")];
-                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}.";
+                break;
+            case "input that is a link in the folder":
+                // The input is itself a link in the folder, to an assembly outside it: its own entry is in the folder.
+                Write(folder, "swift", [Source("Board.swift", "x")], []);
+                Directory.CreateDirectory(Path.Combine(folder, "bin"));
+                File.WriteAllText(Path.Combine(_directory.FullName, "App.dll"), "assembly");
+                if (!TryLink(() => File.CreateSymbolicLink(Path.Combine(folder, "bin", "App.dll"), Path.Combine(_directory.FullName, "App.dll"))))
+                {
+                    Assert.Skip("This system does not let the test make a symbolic link.");
+                    return;
+                }
+
+                inputs = [Path.Combine(folder, "bin", "App.dll")];
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}.";
                 break;
             case "input through a linked parent":
             case "output through a linked parent":
@@ -204,7 +221,7 @@ public sealed class OwnedFolderTests : IDisposable
                 if (rail == "output through a linked parent")
                     (folder, aliased) = (aliased, folder);
                 inputs = [Path.Combine(aliased, "bin", "App.dll")];
-                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}.";
                 break;
             case "var and private var":
             case "private var and var":
@@ -219,7 +236,7 @@ public sealed class OwnedFolderTests : IDisposable
                 if (rail == "private var and var")
                     (folder, spelled) = (spelled, folder);
                 inputs = [Path.Combine(spelled, "bin", "App.dll")];
-                expected = $"The output folder {folder} holds the input assembly {inputs[0]}, which the tool would delete.";
+                expected = $"The output folder {folder} holds the input assembly {inputs[0]}.";
                 break;
             default:
                 var target = _directory.CreateSubdirectory("target");
@@ -267,30 +284,69 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n"), Source("B.swift", "b, changed\n"), Source("Deep/C.swift", "c\n")], []).Changes);
     }
 
-    // A renamed contract leaves no stale output: what the plan no longer has is deleted, with the folders it empties, a
-    // file someone else put in the owned folder and a staged file left by a run that stopped included.
+    // A renamed contract leaves no stale output: what the tool wrote and the plan no longer has is deleted, with a
+    // staged file of its own left by a run that stopped, and the folders that empties. What the tool did not write is
+    // left, and named in a warning: a user's file, a user's empty folder, and a folder that still holds a user's file.
     [Fact]
-    public void What_the_plan_does_not_have_is_deleted_with_the_folders_it_empties()
+    public void Only_what_the_tool_wrote_is_deleted_with_the_folders_it_empties()
     {
-        Write(Out, "swift", [Source("Download.swift", "d\n"), Source("Models/Download/Row.swift", "r\n"), Source("Models/Keep.swift", "k\n")], []);
+        Write(Out, "swift", [Source("Download.swift", "d\n"), Source("Models/Download/Row.swift", "r\n"), Source("Models/Gone/Old.swift", "o\n"), Source("Models/Keep.swift", "k\n")], []);
         File.WriteAllText(Path.Combine(Out, "Notes.txt"), "mine");
+        File.WriteAllText(Path.Combine(Out, "Models", "Download", "Mine.swift"), "mine");
         File.WriteAllText(Path.Combine(Out, "Models", "Keep.swift.oahu-tmp"), "half");
         Directory.CreateDirectory(Path.Combine(Out, "Empty", "Deeper"));
 
+        Assert.Equal(
+            [
+                new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
+                new FolderChange(FolderChangeKind.Stale, "Download.swift"),
+                new FolderChange(FolderChangeKind.Unexpected, "Models/Download/Mine.swift"),
+                new FolderChange(FolderChangeKind.Stale, "Models/Download/Row.swift"),
+                new FolderChange(FolderChangeKind.Stale, "Models/Gone/Old.swift"),
+                new FolderChange(FolderChangeKind.Stale, "Models/Keep.swift.oahu-tmp"),
+                new FolderChange(FolderChangeKind.Unexpected, "Notes.txt"),
+                new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
+            ],
+            Check(Out, "swift", [Source("Upload.swift", "u\n"), Source("Models/Keep.swift", "k\n")], []).Changes);
+
         var result = Write(Out, "swift", [Source("Upload.swift", "u\n"), Source("Models/Keep.swift", "k\n")], []);
 
-        Assert.Empty(result.Diagnostics);
+        Assert.Equal(
+            [
+                new NativeDiagnostic(NativeRules.UnexpectedEntries, NativeSeverity.Warning,
+                    $"The swift output folder {Out} holds what the tool did not write, which it leaves: Models/Download/Mine.swift, Notes.txt. " +
+                    "Move it out of the folder, as a build that takes every source file in it would compile it.", null),
+            ],
+            result.Diagnostics);
         Assert.Equal(
             [
                 new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Stale, "Download.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Download/Row.swift"),
+                new FolderChange(FolderChangeKind.Stale, "Models/Gone/Old.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Keep.swift.oahu-tmp"),
-                new FolderChange(FolderChangeKind.Stale, "Notes.txt"),
                 new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
             ],
             result.Changes);
-        Assert.Equal([".gitattributes", ".oahu-generated", "Models", "Models/Keep.swift", "Upload.swift"], Listing(Out));
+        Assert.Equal(
+            [".gitattributes", ".oahu-generated", "Empty", "Empty/Deeper", "Models", "Models/Download", "Models/Download/Mine.swift", "Models/Keep.swift", "Notes.txt", "Upload.swift"],
+            Listing(Out));
+        Assert.Equal("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Models/Keep.swift\nfile Upload.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+    }
+
+    // A warning names at most ten entries, and counts the rest.
+    [Fact]
+    public void The_warning_names_ten_and_counts_the_rest()
+    {
+        Directory.CreateDirectory(Out);
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        foreach (var index in Enumerable.Range(0, 12))
+            File.WriteAllText(Path.Combine(Out, $"Mine{index:00}.txt"), "mine");
+
+        var diagnostic = Assert.Single(Write(Out, "swift", [Source("Board.swift", "b\n")], []).Diagnostics);
+
+        Assert.Equal(NativeRules.UnexpectedEntries, diagnostic.Id);
+        Assert.Contains("Mine00.txt, Mine01.txt, Mine02.txt, Mine03.txt, Mine04.txt, Mine05.txt, Mine06.txt, Mine07.txt, Mine08.txt, Mine09.txt, and 2 more.", diagnostic.Message, StringComparison.Ordinal);
     }
 
     // A path planned in other letter case than the file or folder there: on a file system that ignores case (macOS,
@@ -379,14 +435,15 @@ public sealed class OwnedFolderTests : IDisposable
         }
     }
 
-    // Links, where this system lets the test make them: a link inside the folder is deleted and what it leads to is
-    // not; a link where a planned file goes is replaced by the file, and its target keeps its bytes.
+    // Links, where this system lets the test make them: a link is never the tool's, a listed file replaced by one
+    // included. None is deleted, and what it leads to keeps its bytes; a planned path at a link, or under one, is taken.
     [Fact]
-    public void A_link_is_deleted_and_never_followed()
+    public void A_link_is_never_deleted_or_written_through()
     {
-        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        Write(Out, "swift", [Source("Board.swift", "b\n"), Source("Row.swift", "r\n")], []);
         var outside = _directory.CreateSubdirectory("outside");
         File.WriteAllText(Path.Combine(outside.FullName, "Precious.swift"), "precious");
+        File.Delete(Path.Combine(Out, "Row.swift"));
         if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(Out, "Linked"), outside.FullName)) ||
             !TryLink(() => File.CreateSymbolicLink(Path.Combine(Out, "Row.swift"), Path.Combine(outside.FullName, "Precious.swift"))))
         {
@@ -395,16 +452,88 @@ public sealed class OwnedFolderTests : IDisposable
         }
 
         Assert.Equal(
-            [new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Stale, "Linked"), new FolderChange(FolderChangeKind.Changed, "Row.swift")],
-            Check(Out, "swift", [Source("Board.swift", "b\n"), Source("Row.swift", "r\n")], []).Changes);
+            [
+                new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
+                new FolderChange(FolderChangeKind.Unexpected, "Linked"),
+                new FolderChange(FolderChangeKind.Unexpected, "Row.swift"),
+            ],
+            Check(Out, "swift", [Source("Board.swift", "b\n")], []).Changes);
 
-        var result = Write(Out, "swift", [Source("Board.swift", "b\n"), Source("Row.swift", "r\n")], []);
+        var result = Write(Out, "swift", [Source("Board.swift", "b\n")], []);
 
-        Assert.Empty(result.Diagnostics);
-        Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift", "Row.swift"], Listing(Out));
-        Assert.Null(new FileInfo(Path.Combine(Out, "Row.swift")).LinkTarget);
-        Assert.Equal("r\n", File.ReadAllText(Path.Combine(Out, "Row.swift")));
+        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
+        Assert.Equal([".gitattributes", ".oahu-generated", "Board.swift", "Linked", "Row.swift"], Listing(Out));
+        Assert.NotNull(new FileInfo(Path.Combine(Out, "Row.swift")).LinkTarget);
+        Assert.Equal("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+        var before = Snapshot(_directory.FullName);
+
+        foreach (var (plan, taken, link) in new[] { ("Row.swift", "Row.swift", "Row.swift"), ("Linked/Inside.swift", "Linked/Inside.swift", "Linked") })
+        {
+            var refused = Write(Out, "swift", [Source("Board.swift", "b\n"), Source(plan, "x\n")], []);
+
+            Assert.Equal(
+                [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                    $"The swift output {taken} in {Out} cannot be written: {link} is a link, which the tool does not write through. Move it out of the folder.", null)],
+                refused.Diagnostics);
+            Assert.Empty(refused.Changes);
+        }
+
+        Assert.Equal(before, Snapshot(_directory.FullName));
         Assert.Equal("precious", File.ReadAllText(Path.Combine(outside.FullName, "Precious.swift")));
+    }
+
+    public static TheoryData<string, string, string> TakenPaths => new()
+    {
+        { "Row.swift", "Row.swift", "Row.swift is a file the tool did not write" },
+        { "row.swift", "Row.swift", "row.swift is a file the tool did not write" },
+        { "Models", "Models/Row.swift", "Models is a file the tool did not write" },
+        { "Row.swift/", "Row.swift", "Row.swift is a folder the tool did not make" },
+        { "Row.swift.oahu-tmp", "Row.swift", "Row.swift.oahu-tmp is a file the tool did not write" },
+    };
+
+    // A planned path where something stands that the tool did not write is an error, writing and checking, and
+    // nothing is written: a user's file, the same in other letter case (one path on a file system that ignores case,
+    // and refused on every one), a user's file where a planned folder goes, a user's folder, and a user's file at the
+    // staged name.
+    [Theory]
+    [MemberData(nameof(TakenPaths))]
+    public void A_planned_path_that_is_taken_is_an_error_and_nothing_is_written(string held, string planned, string message)
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        if (held.EndsWith('/'))
+            Directory.CreateDirectory(Path.Combine(Out, held));
+        else
+            File.WriteAllText(Path.Combine(Out, held), "mine");
+        var before = Snapshot(Out);
+
+        foreach (var result in new[] { Write(Out, "swift", [Source("Board.swift", "b, changed\n"), Source(planned, "x\n")], []), Check(Out, "swift", [Source("Board.swift", "b, changed\n"), Source(planned, "x\n")], []) })
+        {
+            Assert.Equal(
+                [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error, $"The swift output {planned} in {Out} cannot be written: {message}. Move it out of the folder.", null)],
+                result.Diagnostics);
+            Assert.Empty(result.Changes);
+        }
+
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    // An input assembly in the folder that the rails do not see, as no input is given here, or as it is given by
+    // another Unicode form of its folder's name, which the rails do not compare, is not the tool's: it is left, and named.
+    [Fact]
+    public void An_input_assembly_the_rails_miss_is_left()
+    {
+        var folder = Path.Combine(_directory.FullName, "Caf\u00e9");
+        Write(folder, "swift", [Source("Board.swift", "b\n")], []);
+        Directory.CreateDirectory(Path.Combine(folder, "bin"));
+        File.WriteAllText(Path.Combine(folder, "bin", "App.dll"), "assembly");
+
+        foreach (var inputs in new[] { Array.Empty<string>(), [Path.Combine(_directory.FullName, "Cafe\u0301", "bin", "App.dll")] })
+        {
+            var result = Write(folder, "swift", [Source("Row.swift", "r\n")], inputs);
+
+            Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error && diagnostic.Id != NativeRules.FolderRefused);
+            Assert.Equal("assembly", File.ReadAllText(Path.Combine(folder, "bin", "App.dll")));
+        }
     }
 
     // An entry the file system will not delete is a diagnostic, not an exception, and the rest is done: on Unix a file
@@ -496,27 +625,30 @@ public sealed class OwnedFolderTests : IDisposable
                 new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Changed, "Board.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Gone.swift"),
-                new FolderChange(FolderChangeKind.Stale, "Models/Extra.swift"),
+                new FolderChange(FolderChangeKind.Unexpected, "Models/Extra.swift"),
                 new FolderChange(FolderChangeKind.Missing, "New.swift"),
             ],
             result.Changes);
         Assert.Equal(before, Snapshot(Out));
-        Assert.True(Check(Out, "swift", [Source("Board.swift", "b\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n"), Source("Models/Extra.swift", "e")], []).Changes
-            .SequenceEqual([new FolderChange(FolderChangeKind.Changed, ".oahu-generated")]));
+        var unexpected = Check(Out, "swift", [Source("Board.swift", "b\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")], []);
+        Assert.Equal([new FolderChange(FolderChangeKind.Unexpected, "Models/Extra.swift")], unexpected.Changes);
+        Assert.False(unexpected.IsCurrent);
     }
 
-    // What a run that stopped part way can leave: the marker of the new plan, written first; a planned file of its old
-    // bytes and one missing; a stale file; a staged file. A check says it is not current, and the next write repairs it.
+    // What a run that stopped part way can leave: the marker listing the old files and the new, written first; a
+    // planned file of its old bytes and one missing; a stale file; a staged file. A check says it is not current, and
+    // the next write repairs it.
     [Fact]
     public void A_run_that_stopped_part_way_is_repaired_by_the_next()
     {
         Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
         OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("B.swift", "b\n")];
-        File.WriteAllText(Path.Combine(Out, ".oahu-generated"), "oahu-generated 1\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\nfile B.swift\n");
+        File.WriteAllText(Path.Combine(Out, ".oahu-generated"), "oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\nfile B.swift\nfile Old.swift\n");
         File.WriteAllText(Path.Combine(Out, "B.swift.oahu-tmp"), "b");
 
         Assert.Equal(
             [
+                new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Changed, "A.swift"),
                 new FolderChange(FolderChangeKind.Missing, "B.swift"),
                 new FolderChange(FolderChangeKind.Stale, "B.swift.oahu-tmp"),
@@ -587,46 +719,6 @@ public sealed class OwnedFolderTests : IDisposable
         }
     }
 
-    // A link where a planned folder goes that cannot be deleted is not written through: the planned file in it is a
-    // diagnostic, and nothing lands where the link leads. On Unix, where a read-only folder keeps its entries.
-    [Fact]
-    public void A_link_that_cannot_be_deleted_is_not_written_through()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Only on Unix does a read-only folder keep a link in it from being deleted.");
-            return;
-        }
-
-        Write(Out, "swift", [Source("A/Keep.swift", "k\n")], []);
-        var outside = _directory.CreateSubdirectory("outside");
-        if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(Out, "A", "Models"), outside.FullName)))
-        {
-            Assert.Skip("This system does not let the test make a symbolic link.");
-            return;
-        }
-
-        File.SetUnixFileMode(Path.Combine(Out, "A"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        if (CanWrite(Path.Combine(Out, "A")))
-        {
-            Assert.Skip("This user writes to a read-only folder, as root does.");
-            return;
-        }
-
-        var result = Write(Out, "swift", [Source("A/Keep.swift", "k\n"), Source("A/Models/Row.swift", "r\n"), Source("B.swift", "b\n")], []);
-
-        Assert.Equal(
-            [
-                $"The swift output A/Models in {Out} cannot be deleted: ",
-                $"The swift output A/Models/Row.swift in {Out} is not written: A/Models, in its way, could not be deleted, and nothing is written through it.",
-            ],
-            result.Diagnostics.Select(diagnostic => diagnostic.Message.Contains("cannot be deleted", StringComparison.Ordinal)
-                ? diagnostic.Message[..(diagnostic.Message.IndexOf(": ", StringComparison.Ordinal) + 2)]
-                : diagnostic.Message));
-        Assert.Contains(new FolderChange(FolderChangeKind.Missing, "B.swift"), result.Changes);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(outside.FullName));
-    }
-
     // A marker with carriage returns before its line feeds, as a checkout that converts line breaks writes it, is
     // this tool's, current, and not written again.
     [Fact]
@@ -663,11 +755,10 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal(one, two);
     }
 
-    // The Git attributes are the tool's, as the marker is: one someone changed or put there is written over, with the
-    // planned files' changes; one missing, as in a folder written before the tool wrote them, is added; a check names
-    // either.
+    // The Git attributes are the tool's, as the marker is: its own, by their first line, with other lines, as an
+    // earlier build of the tool may write them, is written again; missing, they are added; a check names either.
     [Theory]
-    [InlineData("* text=auto\n")]
+    [InlineData("# Written by AdamE.Oahu.Build, which owns this folder: Git keeps its files' bytes as written, with no line-break conversion.\n* -text -diff\n")]
     [InlineData(null)]
     public void The_Git_attributes_are_written_again_when_changed_or_missing(string? there)
     {
@@ -704,41 +795,64 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.False(Directory.Exists(Out));
     }
 
+    // A .gitattributes at the top that the tool did not write is a user's: it is not written over, and nothing is.
+    [Fact]
+    public void A_users_Git_attributes_are_not_written_over()
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        File.WriteAllText(Path.Combine(Out, ".gitattributes"), "* text=auto\n");
+        var before = Snapshot(Out);
+
+        var result = Write(Out, "swift", [Source("Board.swift", "b, changed\n")], []);
+
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                $"The swift output .gitattributes in {Out} cannot be written: .gitattributes is a file the tool did not write, and not the .gitattributes this tool writes. Move it out of the folder.", null)],
+            result.Diagnostics);
+        Assert.Equal(before, Snapshot(Out));
+    }
+
     // Git attributes that cannot be written stop the run before any planned file is written, as Git could change its
-    // line breaks: here a folder at their name holds a file that cannot be deleted, read-only on Windows and in a
-    // read-only folder on Unix.
+    // line breaks: here a folder made at their staged name, once the marker is written, keeps them from being written.
     [Fact]
     public void Git_attributes_that_cannot_be_written_stop_the_run()
     {
         Write(Out, "swift", [Source("Board.swift", "b\n")], []);
         File.Delete(Path.Combine(Out, ".gitattributes"));
-        var locked = Directory.CreateDirectory(Path.Combine(Out, ".gitattributes", "Locked")).FullName;
-        File.WriteAllText(Path.Combine(locked, "Kept.txt"), "kept");
-        if (OperatingSystem.IsWindows())
-        {
-            File.SetAttributes(Path.Combine(locked, "Kept.txt"), FileAttributes.ReadOnly);
-        }
-        else
-        {
-            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            if (CanWrite(locked))
-            {
-                Assert.Skip("This user writes to a read-only folder, as root does.");
-                return;
-            }
-        }
 
-        var result = Write(Out, "swift", [Source("Board.swift", "b, changed\n")], []);
+        var result = OwnedFolder.Write(Out, "swift", [Source("Board.swift", "b, changed\n"), Source("Row.swift", "r\n")], [], TestContext.Current.CancellationToken,
+            path => Directory.CreateDirectory(Path.Combine(Out, ".gitattributes.oahu-tmp")));
 
-        Assert.Equal(
-            [
-                $"The swift output .gitattributes/Locked/Kept.txt in {Out} cannot be deleted: ",
-                $"The output .gitattributes in {Out} is not written: what is at its name could not be deleted, and nothing is written through it.",
-            ],
-            result.Diagnostics.Select(diagnostic => diagnostic.Message.Contains("cannot be deleted", StringComparison.Ordinal)
-                ? diagnostic.Message[..(diagnostic.Message.IndexOf(": ", StringComparison.Ordinal) + 2)]
-                : diagnostic.Message));
+        Assert.StartsWith($"The output .gitattributes in {Out} cannot be written: ", Assert.Single(result.Diagnostics).Message, StringComparison.Ordinal);
         Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "Board.swift")));
+        Assert.False(File.Exists(Path.Combine(Out, "Row.swift")));
+        Assert.Equal("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfile Row.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+    }
+
+    // Whenever a run stops, the marker on disk lists every file the tool has written, so the next run deletes none it
+    // did not write and misses none it did: a run cancelled once its first new file is written leaves the marker that
+    // lists the old files and the new, and the next run repairs the folder.
+    [Fact]
+    public void A_run_that_stops_leaves_a_marker_that_lists_every_file_written()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
+        OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("B.swift", "b\n"), Source("C.swift", "c\n")];
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        Assert.Throws<OperationCanceledException>(() => OwnedFolder.Write(Out, "swift", plan, [], stop.Token, path =>
+        {
+            if (path == "B.swift")
+                stop.Cancel();
+        }));
+
+        var listed = File.ReadAllLines(Path.Combine(Out, ".oahu-generated")).Where(line => line.StartsWith("file ", StringComparison.Ordinal)).Select(line => line[5..]).ToArray();
+        Assert.Equal(["A.swift", "B.swift", "C.swift", "Old.swift"], listed);
+        Assert.Equal([".gitattributes", ".oahu-generated", "A.swift", "B.swift"], Listing(Out));
+        Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+        Assert.Equal([".gitattributes", ".oahu-generated", "A.swift", "B.swift", "C.swift"], Listing(Out));
     }
 
     // The round trip the Git attributes are for: a folder committed to a repository that converts line breaks, by
