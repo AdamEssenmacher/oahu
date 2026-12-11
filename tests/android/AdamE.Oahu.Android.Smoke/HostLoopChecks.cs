@@ -19,7 +19,9 @@ internal static class HostLoopChecks
     {
         VerifyOwnLoopBlocksInitialize();
         VerifyFailureHandlerThrowIsFault();
-        VerifyDefaultHandlers();
+        await VerifyDefaultHandlersAsync();
+        VerifyDescribeLimits();
+        await VerifyRefusedPostsNeverRunAsync();
         await VerifyWorkerFaultAsync();
         await VerifyThrowingActionIsFaultAsync();
         await VerifyThrowingFaultHandlerFailsFastAsync();
@@ -102,22 +104,87 @@ internal static class HostLoopChecks
             throw new InvalidOperationException("A throwing posted action did not fault in order: " + string.Join('|', steps));
     }
 
-    // The logcat defaults read nothing of the app's code from the exception, so a hostile exception cannot throw or
-    // fault inside them, and the fault default still ends the process once.
-    private static void VerifyDefaultHandlers()
+    // The logcat defaults call no virtual member of an exception, so one whose members throw or block cannot throw,
+    // fault or hang inside them, and the fault default still ends the process once. They run on a worker here, so that
+    // a regression that blocks fails the check by its timeout.
+    private static async Task VerifyDefaultHandlersAsync()
     {
         var hostile = new HostileException();
-        var described = AndroidMainThreadHost.Describe(hostile);
-        if (!described.StartsWith(typeof(HostileException).FullName!, StringComparison.Ordinal) ||
-            !described.Contains("reading it threw", StringComparison.Ordinal) || hostile.Reads != 1)
-            throw new InvalidOperationException("The default handlers read the wrong parts of an exception: " + described);
-
         var ends = 0;
-        var host = new AndroidMainThreadHost(null, _ => ends++, NoFailFast);
-        ((IOahuFailureSink)host).ReportFailure(hostile);
-        ((IOahuFaultSink)host).HandleFatalFault(hostile);
-        if (ends != 1)
+        var host = new AndroidMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
+        var described = await Within(Task.Run(() =>
+        {
+            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFaultSink)host).HandleFatalFault(hostile);
+            return AndroidMainThreadHost.Describe(new AggregateException(new ArgumentException("inner"), hostile));
+        }));
+        if (Volatile.Read(ref ends) != 1)
             throw new InvalidOperationException("The default fault handler did not end the process once.");
+        if (hostile.Reads != 0)
+            throw new InvalidOperationException("The default handlers called a virtual member of the exception.");
+
+        var expected = typeof(AggregateException).FullName + "\n  inner: " + typeof(ArgumentException).FullName +
+            "\n  inner: " + typeof(HostileException).FullName;
+        if (described != expected)
+            throw new InvalidOperationException("The default handlers did not list the inner exceptions: " + described);
+    }
+
+    // The inner exceptions the defaults list are bounded in depth and in count.
+    private static void VerifyDescribeLimits()
+    {
+        Exception deep = new ArgumentException("leaf");
+        for (var level = 0; level < 10; level++)
+            deep = new InvalidOperationException("level", deep);
+        var lines = AndroidMainThreadHost.Describe(deep).Split('\n');
+
+        var wide = AndroidMainThreadHost.Describe(
+            new AggregateException(Enumerable.Range(0, 20).Select(static _ => new ArgumentException("wide"))));
+        if (lines.Length != 5 || !wide.EndsWith("and 4 more", StringComparison.Ordinal) || wide.Split('\n').Length != 18)
+            throw new InvalidOperationException("The default handlers did not bound the inner exceptions: " + wide);
+    }
+
+    // A post the handler refuses, or that throws, takes its action back: it never runs, and does not take the run of
+    // an accepted post, which runs its own action exactly once, in order.
+    private static async Task VerifyRefusedPostsNeverRunAsync()
+    {
+        var handler = new Handler(Looper.MainLooper!);
+        var mode = "accept";
+        var host = new AndroidMainThreadHost(
+            null,
+            static _ => throw new InvalidOperationException("Unexpected fault."),
+            NoFailFast,
+            post: runnable => mode switch
+            {
+                "refuse" => false,
+                "throw" => throw new InvalidOperationException("The post threw."),
+                _ => handler.Post(runnable),
+            });
+        var ran = new List<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // All on the main thread, so nothing runs until the awaits below.
+        var first = host.TryPost(() => ran.Add("first"));
+        mode = "refuse";
+        var refused = host.TryPost(() => ran.Add("refused"));
+        mode = "throw";
+        var threw = false;
+        try
+        {
+            host.TryPost(() => ran.Add("threw"));
+        }
+        catch (InvalidOperationException)
+        {
+            threw = true;
+        }
+
+        mode = "accept";
+        var last = host.TryPost(() => { ran.Add("last"); done.TrySetResult(); });
+        await Within(done.Task);
+        // One more turn of the looper, so that a stray run would have run by now.
+        await Task.Delay(100);
+
+        if (!first || refused || !threw || !last || string.Join(',', ran) != "first,last")
+            throw new InvalidOperationException("A refused post's action ran or took another's run: " + string.Join(',', ran));
     }
 
     // A fault raised on a worker runs OnFault on that worker and ends the process there, once, with nothing posted.
@@ -239,6 +306,11 @@ internal static class HostLoopChecks
             throw new InvalidOperationException("A method's failure did not reach OnFailure on the main thread.");
 
         exporter.Run(HostProbeExporter.ThrowsAfterAwait, []);
+        if (exporter.Resumed.Task.IsCompleted)
+            throw new InvalidOperationException("The method did not suspend at its await.");
+        // Released on a worker after the call returned: without the main thread's context, the code after the await
+        // would run on that worker, inside SetResult.
+        await Task.Run(exporter.Gate.SetResult);
         var resumed = await Within(exporter.Resumed.Task);
         var deadline = DateTime.UtcNow + Timeout;
         while (failures.Count < 2 && DateTime.UtcNow < deadline)
@@ -280,20 +352,24 @@ internal static class HostLoopChecks
     // An exception whose own members throw: the app's code that the default handlers must not run.
     private sealed class HostileException() : Exception("unused")
     {
-        internal int Reads { get; private set; }
+        private int _reads;
 
-        public override string Message => throw new InvalidOperationException("Message was read.");
+        internal int Reads => Volatile.Read(ref _reads);
 
-        public override string? StackTrace
+        public override string Message => Read<string>();
+
+        // Blocks for good: a default handler that reads it would never end the process.
+        public override string? StackTrace => Read<string?>(block: true);
+
+        public override string ToString() => Read<string>();
+
+        private T Read<T>(bool block = false)
         {
-            get
-            {
-                Reads++;
-                throw new InvalidOperationException("StackTrace threw.");
-            }
+            Interlocked.Increment(ref _reads);
+            if (block)
+                Thread.Sleep(System.Threading.Timeout.Infinite);
+            throw new InvalidOperationException("A member of the exception was read.");
         }
-
-        public override string ToString() => throw new InvalidOperationException("ToString was called.");
     }
 
     private sealed class HostProbeExporter() : OahuExporter("HostProbe", 2)
@@ -304,6 +380,9 @@ internal static class HostLoopChecks
         internal const string ThrowsAfterAwaitMessage = "The method threw after an await.";
 
         internal TaskCompletionSource<bool> Resumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Continuations run inside SetResult unless the awaiting code captured a context that posts them.
+        internal TaskCompletionSource Gate { get; } = new();
 
         protected override IDisposable? OpenStream(int stream) => null;
 
@@ -317,7 +396,7 @@ internal static class HostLoopChecks
                 case ThrowsAfterAwait:
                     CallTask(argument, async () =>
                     {
-                        await Task.Run(static () => Thread.Sleep(50));
+                        await Gate.Task;
                         Resumed.TrySetResult(OnMainThread);
                         throw new InvalidOperationException(ThrowsAfterAwaitMessage);
                     });

@@ -11,9 +11,20 @@ namespace AdamE.Oahu.Android.Smoke;
 [Activity(Name = "com.adamessenmacher.oahu.jnismoke.ProbeActivity", MainLauncher = true, Exported = true)]
 public sealed class ProbeActivity : Activity
 {
+    // The checks run once per process: the process's loop they create stays. A recreated activity only finishes, and
+    // logs nothing, so the runner sees one result.
+    private static bool s_started;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        if (s_started)
+        {
+            Finish();
+            return;
+        }
+
+        s_started = true;
         _ = RunChecksAsync();
     }
 

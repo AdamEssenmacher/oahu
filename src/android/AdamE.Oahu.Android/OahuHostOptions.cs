@@ -4,9 +4,11 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
-/// default, which writes the exception's type and stack trace to logcat at error level under the tag
-/// <c>Oahu</c>. They call no exception's <see cref="Exception.ToString"/>, and read the
-/// <see cref="Exception.Message"/> only of an exception of Oahu's own, because those can run the app's code.
+/// default, which writes to logcat at error level under the tag <c>Oahu</c> the exception's type, the types of its
+/// inner exceptions, and the message of an exception of Oahu's own. The defaults call no virtual member of an
+/// exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
+/// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
+/// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
 /// </para>
 /// <para>
 /// A failure is the view model's own code going wrong, and the app goes on. A fault is a broken rule of the seam, and
