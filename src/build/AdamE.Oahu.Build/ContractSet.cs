@@ -309,7 +309,12 @@ internal sealed record ContractSet(
                 case ContractRules.Cycles:
                     return Cycle(graph, finding);
                 case ContractRules.Buildable:
-                    return $"union {name} has no case that can be built";
+                    var union = _types[name];
+                    var blocked = Enumerable.Range(0, union.Cases.Length)
+                        .Where(@case => finding.Blocking[@case] != ContractChecks.Nothing)
+                        .Select(@case => $"{union.Cases[@case].Name}.{union.Cases[@case].Fields[finding.Blocking[@case]].Name}");
+                    return $"union {name} has no case that can be built: each holds a value that cannot be built, through " +
+                        string.Join(", ", blocked);
                 case ContractRules.ZeroByteConstruction:
                     return $"reading record {name} from no bytes constructs more than {Count(ContractChecks.MaxZeroByteConstructions)} records";
                 default:
