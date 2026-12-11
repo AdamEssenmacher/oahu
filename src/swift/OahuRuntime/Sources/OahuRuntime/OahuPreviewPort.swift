@@ -38,8 +38,12 @@ import Foundation
 /// on without a value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that
 /// breaks a batch rule or a value the wire format refuses, goes through the connection's fault path once the port
 /// is connected, so the connection is stopped too, and is reported and stops the same way. A preview writer, row key
-/// or member reader that calls the port is a fault, and nothing it wrote is used. After a fault the port does
-/// nothing more.
+/// or member reader that calls the port, through any method but ``reportFault(_:)``, is a fault, and nothing it
+/// wrote is used. A second screen connecting is a fault of that screen, which is stopped; the first is not. After a
+/// fault the port does nothing more.
+///
+/// Something the preview gave the port, such as a row, a row codec or a member handler, is released only when the
+/// call that displaced it returns, after its delivery, so a deinitializer that calls the port finds it consistent.
 ///
 /// Use it on the main actor. A port belongs to one screen.
 @MainActor
@@ -77,6 +81,15 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
 
     // MARK: Values
 
+    // Release points. A value the preview gave, such as a row, a row codec or a member handler, may run a
+    // deinitializer that calls the port. So nothing the port holds loses its last reference inside a dictionary or
+    // property mutation, or while preview code runs: a value displaced by a mutation is moved into a local first and
+    // released when the call that displaced it returns, after its delivery, with the port consistent and `running` as
+    // it was when the call began. The release points are the ends of `setState` (displaced bytes only), `setRows`
+    // (the displaced rows and their codec), `updateRows` (the rows before the batch), `on` (the displaced handler) and
+    // `run` (the handler and its decoded argument, kept through `perform` even when it replaces its own handler);
+    // and the port's own deinit, which runs after the connection let go of it in `close()` or its own deinit.
+
     /// Gives a state or editable stream its value, which `write` encodes as one whole message. The value is the
     /// stream's replay from now on, and if the stream is subscribed it is delivered at once. A value whose bytes equal
     /// the stream's current value's changes nothing and is not delivered, as C# delivers no equal value; the type's
@@ -89,8 +102,9 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         guard let message = encode(stream, write) else { return }
         // An equal value changes nothing, as in C#. Equal here means the same bytes; see the type's notes.
         if case .state(let held) = values[stream], held == message { return }
-        values[stream] = .state(message)
+        let displaced = values.updateValue(.state(message), forKey: stream)
         if subscribed.contains(stream) { deliver(stream, message) }
+        withExtendedLifetime(displaced) {}
     }
 
     /// Sends one occurrence of an events stream, which `write` encodes as one whole message, if the stream is
@@ -104,9 +118,10 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         deliver(stream, message)
     }
 
-    /// Gives a keyed list its rows, which `writeRow` encodes. The rows are the stream's replay from now on, and if
-    /// the stream is subscribed they are delivered at once as one batch: a clear, then an insert of each row at the
-    /// end. Rows of another type replace the ones before.
+    /// Gives a keyed list its rows and the codec that writes a row, which the stream keeps for every later batch
+    /// and replay. The rows are the stream's replay from now on, and if the stream is subscribed they are delivered
+    /// at once as one batch: a clear, then an insert of each row at the end. Rows of another type replace the ones
+    /// before, with their codec.
     public func setRows<Row: OahuKeyedRow>(
         _ stream: Int32, _ rows: [Row], writeRow: @escaping (inout OahuWriter, Row) throws(OahuWriteError) -> Void
     ) {
@@ -114,22 +129,20 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         if let value = values[stream], case .state = value {
             return fail("Stream \(stream) is a state, so it has a value, not rows.")
         }
-        let target = PreviewRows<Row>(writeRow: writeRow)
         let current = (values[stream]?.rows as? PreviewRows<Row>)?.list
-        send(replayOperations(rows), on: stream, to: target, from: current)
+        send(replayOperations(rows), on: stream, to: PreviewRows<Row>(writeRow: writeRow), from: current)
     }
 
     /// Sends one batch of a keyed list, checked against the rows the port holds with the connection's batch rules,
-    /// in order, the way the connection checks it. `writeRow` encodes the inserted and replacing rows.
+    /// in order, the way the connection checks it. The rows it inserts or replaces are written, now and in every
+    /// later replay, with the codec ``setRows(_:_:writeRow:)`` gave, so a stream must have been given rows first.
     ///
     /// An accepted batch changes the rows the port replays and, if the stream is subscribed, is delivered at once.
     /// A batch that breaks a rule changes nothing of the port's rows. If the stream is subscribed and the batch can
     /// be written, it is delivered as it is, so the connection refuses it, reports it and stops, as in an app;
-    /// otherwise the port reports the same refusal, in the same words, and stops. An empty batch does nothing.
-    public func updateRows<Row: OahuKeyedRow>(
-        _ stream: Int32, _ operations: [ListOp<Row>],
-        writeRow: @escaping (inout OahuWriter, Row) throws(OahuWriteError) -> Void
-    ) {
+    /// otherwise, or if the screen ignored it, the port reports the same refusal, in the same words, and stops. An
+    /// empty batch does nothing.
+    public func updateRows<Row: OahuKeyedRow>(_ stream: Int32, _ operations: [ListOp<Row>]) {
         guard enter("updating stream \(stream)") else { return }
         guard !operations.isEmpty else { return }
         guard let value = values[stream] else {
@@ -140,37 +153,43 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
                 ? "Stream \(stream) is a state, so it has a value, not rows."
                 : "Stream \(stream) holds rows of another type than \(Row.self).")
         }
-        send(operations, on: stream, to: PreviewRows(writeRow: writeRow), from: target.list)
+        send(operations, on: stream, to: target, from: target.list)
     }
 
     /// Checks `operations` against `current`, the stream's rows or nil if it has none, and on success makes `target`,
-    /// holding the rows after the batch, the stream's rows.
+    /// holding the rows after the batch, the stream's rows. `target` writes the batch's rows.
     private func send<Row: OahuKeyedRow>(
         _ operations: [ListOp<Row>], on stream: Int32, to target: PreviewRows<Row>, from current: OahuKeyedList<Row>?
     ) {
         let write = { (writer: inout OahuWriter) throws(OahuWriteError) in
             try writer.writeBatch(operations, key: { $0.key }, target.writeRow)
         }
-        let next: OahuKeyedList<Row>
         // The check reads each row's key, which is preview code too.
-        running = "stream \(stream)'s row keys"
-        let checked = Result { () throws(BatchRejection) in try applyBatch(operations, to: current) }
-        running = nil
+        let checked = runningPreviewCode("stream \(stream)'s row keys") {
+            Result { () throws(BatchRejection) in try applyBatch(operations, to: current) }
+        }
         guard !isFaulted else { return }
+        let next: OahuKeyedList<Row>
         do throws(BatchRejection) {
             next = try checked.get()
         } catch {
+            let report = "Stream \(stream) refused a message: \(error.message)"
             // Delivered, the batch is refused by the connection, as in an app. A batch the writer refuses too, as
-            // for a negative index, cannot be delivered; the port reports it in the connection's words.
-            if subscribed.contains(stream), let message = encode(stream, write, reportingRefusal: false) {
-                return deliver(stream, message)
+            // for a negative index, cannot be delivered; and a screen that ignores it, as a stream that is ending
+            // does, reports nothing. The port reports those in the connection's words.
+            if subscribed.contains(stream), let message = encode(stream, write, refused: "a batch", reportingRefusal: false) {
+                deliver(stream, message)
             }
-            return fail("Stream \(stream) refused a message: \(error.message)")
+            if !isFaulted { fail(report) }
+            return
         }
-        guard let message = encode(stream, write) else { return }
+        guard let message = encode(stream, write, refused: "a batch") else { return }
+        // Held, not released by the mutations: the rows before the batch, and a displaced list's rows and codec.
+        let previous = target.list
         target.list = next
-        values[stream] = .rows(target)
+        let displaced = values.updateValue(.rows(target), forKey: stream)
         if subscribed.contains(stream) { deliver(stream, message) }
+        withExtendedLifetime((previous, displaced)) {}
     }
 
     // MARK: Members
@@ -186,31 +205,40 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         _ member: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> Argument,
         perform: @escaping @MainActor (OahuPreviewPort, Argument) -> Void
     ) {
-        members[member] = PreviewMember { reader throws(OahuFormatError) in
+        answer(member, PreviewMember { reader throws(OahuFormatError) in
             let argument = try read(&reader)
             return { port in perform(port, argument) }
-        }
+        })
     }
 
     /// Answers a member that takes no value. An argument with any bytes is a fault.
     public func on(_ member: Int32, perform: @escaping @MainActor (OahuPreviewPort) -> Void) {
-        members[member] = PreviewMember { _ throws(OahuFormatError) in perform }
+        answer(member, PreviewMember { _ throws(OahuFormatError) in perform })
+    }
+
+    private func answer(_ member: Int32, _ handler: PreviewMember) {
+        guard enter("answering member \(member)") else { return }
+        let displaced = members.updateValue(handler, forKey: member)
+        withExtendedLifetime(displaced) {}
     }
 
     // MARK: OahuPort
 
     // The connection calls these on the main thread. The conformance checks that at run time, except for
-    // `reportFault(_:)`, which may come from another thread.
+    // `reportFault(_:)`, which may come from another thread and is never refused.
 
     public func connect(_ sink: OahuSink) {
-        guard !isFaulted else { return }
-        guard !connected else { return fail("A preview port belongs to one screen, and it is already connected.") }
+        guard enter("connecting a screen") else { return }
+        guard !connected else {
+            // The screen connecting is the one that broke the rule, so its connection is the one stopped.
+            return fail("A preview port belongs to one screen, and it is already connected.", through: sink)
+        }
         connected = true
         self.sink = sink
     }
 
     public func subscribe(_ stream: Int32) {
-        guard !isFaulted, subscribed.insert(stream).inserted else { return }
+        guard enter("subscribing stream \(stream)"), subscribed.insert(stream).inserted else { return }
         switch values[stream] {
         case .state(let message):
             deliver(stream, message)
@@ -225,6 +253,7 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     }
 
     public func unsubscribe(_ stream: Int32) {
+        guard enter("unsubscribing stream \(stream)") else { return }
         subscribed.remove(stream)
     }
 
@@ -237,19 +266,23 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         history.append(OahuPreviewCall(member: member, argument: argument))
         guard let handler = members[member] else { return }
         var reader = OahuReader(argument)
-        running = "member \(member)'s reader"
-        let perform: @MainActor (OahuPreviewPort) -> Void
-        do throws(OahuFormatError) {
-            perform = try handler.decode(&reader)
-            try reader.ensureEnd()
-        } catch {
-            running = nil
-            return fail("Member \(member) has an argument that does not decode: \(error.reason) at byte \(error.offset).")
+        let decoded = runningPreviewCode("member \(member)'s reader") {
+            Result { () throws(OahuFormatError) -> @MainActor (OahuPreviewPort) -> Void in
+                let perform = try handler.decode(&reader)
+                try reader.ensureEnd()
+                return perform
+            }
         }
-        running = nil
         // A reader that called the port has faulted it; the member then does nothing.
         guard !isFaulted else { return }
-        perform(self)
+        switch decoded {
+        case .success(let perform):
+            perform(self)
+            // The handler and its argument go only now, even if `perform` replaced the handler.
+            withExtendedLifetime((handler, perform)) {}
+        case .failure(let error):
+            fail("Member \(member) has an argument that does not decode: \(error.reason) at byte \(error.offset).")
+        }
     }
 
     nonisolated public func reportFault(_ message: String) {
@@ -260,7 +293,7 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
 
     private var isFaulted: Bool { fault.message != nil }
 
-    /// Whether a driver call may go on: not after a fault, and not from inside preview code the port is running.
+    /// Whether a call may go on: not after a fault, and not from inside preview code the port is running.
     private func enter(_ action: String) -> Bool {
         guard !isFaulted else { return false }
         if let running {
@@ -270,15 +303,23 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         return true
     }
 
+    /// Runs preview code under the guard, and puts back what was running before, so a nested run cannot clear it.
+    private func runningPreviewCode<Value>(_ code: String, _ body: () -> Value) -> Value {
+        let outer = running
+        running = code
+        defer { running = outer }
+        return body()
+    }
+
     /// Encodes one message with preview code, or returns nil, having reported the refusal if `reportingRefusal`. A
     /// writer that calls the port is a fault, and then nothing it wrote is used.
     private func encode(
         _ stream: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void, refused: String = "a value",
         reportingRefusal: Bool = true
     ) -> [UInt8]? {
-        running = "stream \(stream)'s writer"
-        let result = Result { () throws(OahuWriteError) in try OahuWriter.encode(write) }
-        running = nil
+        let result = runningPreviewCode("stream \(stream)'s writer") {
+            Result { () throws(OahuWriteError) in try OahuWriter.encode(write) }
+        }
         switch result {
         case .success(let message):
             // A writer that called the port has already been reported.
@@ -295,11 +336,11 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         message.withUnsafeBytes { sink.receive(stream, bytes: $0.baseAddress, length: $0.count) }
     }
 
-    /// Raises a fault the port found. With a connection, it goes through the connection's fault path, so the
+    /// Raises a fault the port found. Through a connection, it goes through the connection's fault path, so the
     /// connection is latched, its queue dropped and this port told through ``reportFault(_:)``, and its stop runs
-    /// once. Before a connection, or once it is gone, the port records it and stops itself.
-    private func fail(_ message: String) {
-        if let connection = sink as? OahuConnection { return connection.raisePreviewFault(message) }
+    /// once. With no connection, the port records it and stops itself. `through` is the screen's sink by default.
+    private func fail(_ message: String, through screen: OahuSink? = nil) {
+        if let connection = (screen ?? sink) as? OahuConnection { return connection.raisePreviewFault(message) }
         guard fault.record(message) else { return }
         stop(message)
     }

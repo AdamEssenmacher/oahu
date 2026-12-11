@@ -93,8 +93,7 @@ struct PreviewPortTests {
         let connection = OahuConnection(previewPort: port)
         let model = ListModel(connection.openTasks(2))
         port.updateRows(
-            2, [.insert(index: 2, item: TaskRow("c")), .move(from: 0, to: 2), .replace(index: 0, item: TaskRow("b", "B"))],
-            writeRow: TaskRow.write)
+            2, [.insert(index: 2, item: TaskRow("c")), .move(from: 0, to: 2), .replace(index: 0, item: TaskRow("b", "B"))])
         #expect(model.seen == [[TaskRow("b", "B"), TaskRow("c"), TaskRow("a")]])
         #expect(port.rows(of: 2, as: TaskRow.self) == model.current)
         #expect(log.all.isEmpty)
@@ -135,7 +134,7 @@ struct PreviewPortTests {
     @Test func aRefusedBatchForAStreamNotSubscribedIsReportedByThePortAndKeepsItsRows() {
         let port = previewPort(log)
         port.setRows(2, rows("a", "b"), writeRow: TaskRow.write)
-        port.updateRows(2, [.insert(index: 2, item: TaskRow("c")), .replace(index: 5, item: TaskRow("x"))], writeRow: TaskRow.write)
+        port.updateRows(2, [.insert(index: 2, item: TaskRow("c")), .replace(index: 5, item: TaskRow("x"))])
         let report = "Stream 2 refused a message: Batch operation at position 1 failed with list size 3. Replace index 5 is out of range."
         #expect(port.reportedFault == report)
         #expect(log.all == ["stop \(report)"])
@@ -147,10 +146,10 @@ struct PreviewPortTests {
         port.setRows(2, rows("a"), writeRow: TaskRow.write)
         let connection = OahuConnection(previewPort: port)
         _ = connection.openTasks(2)
-        port.updateRows(2, [.insert(index: 1, item: TaskRow("b"))], writeRow: TaskRow.write)
+        port.updateRows(2, [.insert(index: 1, item: TaskRow("b"))])
         connection.unsubscribe(2)
         // Kept for the next subscribe while nothing is subscribed.
-        port.updateRows(2, [.remove(index: 0)], writeRow: TaskRow.write)
+        port.updateRows(2, [ListOp<TaskRow>.remove(index: 0)])
         #expect(Array(connection.openTasks(2).initial) == rows("b"))
         #expect(log.all.isEmpty)
     }
@@ -362,8 +361,9 @@ struct PreviewPortTests {
         let report = "A preview port belongs to one screen, and it is already connected."
         #expect(port.reportedFault == report)
         #expect(log.all == ["stop \(report)"])
-        #expect(first.isClosed)
-        withExtendedLifetime(second) {}
+        // The screen that connected second broke the rule, so it is the one stopped, once.
+        #expect(!first.isClosed)
+        #expect(second.isClosed)
     }
 
     @Test(arguments: [
@@ -381,10 +381,10 @@ struct PreviewPortTests {
         switch misuse {
         case "state on rows": port.setState(2) { writer throws(OahuWriteError) in writer.writeInt(1) }
         case "rows on state": port.setRows(0, rows("a"), writeRow: TaskRow.write)
-        case "update a state": port.updateRows(0, [.clear], writeRow: TaskRow.write)
+        case "update a state": port.updateRows(0, [ListOp<TaskRow>.clear])
         case "emit on state": port.emit(0) { writer throws(OahuWriteError) in writer.writeInt(1) }
-        case "update no rows": port.updateRows(5, [.clear], writeRow: TaskRow.write)
-        default: port.updateRows(2, [.insert(index: 1, item: OtherRow(key: "b"))], writeRow: OtherRow.write)
+        case "update no rows": port.updateRows(5, [ListOp<TaskRow>.clear])
+        default: port.updateRows(2, [.insert(index: 1, item: OtherRow(key: "b"))])
         }
         #expect(port.reportedFault == report)
         #expect(log.all == ["stop \(report)"])
@@ -493,6 +493,147 @@ struct PreviewPortTests {
         #expect(model != nil)
     }
 
+    // MARK: Releasing what the preview gave
+
+    @Test func aReplacedRowCodecIsReleasedAfterTheReplacementIsDelivered() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        do {
+            let witness = Witness(port, log)
+            port.setRows(2, rows("a"), writeRow: { (writer: inout OahuWriter, row: TaskRow) throws(OahuWriteError) in
+                withExtendedLifetime(witness) {}
+                try TaskRow.write(&writer, row)
+            })
+        }
+        let connection = OahuConnection(previewPort: port)
+        connection.openIntState(0).onChange { [log] in log.add("state \($0)") }
+        let list = ListModel(connection.openTasks(2))
+        list.onStore = { [log] in log.add("rows \(Array($0))") }
+        port.setRows(2, rows("b"), writeRow: TaskRow.write)
+        #expect(log.all == ["rows [b]", "released", "state 9"])
+        #expect(port.stateBytes(of: 0) == [18])
+        #expect(port.reportedFault == nil)
+    }
+
+    @Test func rowsABatchRemovesAreReleasedAfterItIsDelivered() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        port.setRows(2, [WitnessRow("a", Witness(port, log)), WitnessRow("b")], writeRow: WitnessRow.write)
+        let connection = OahuConnection(previewPort: port)
+        connection.openIntState(0).onChange { [log] in log.add("state \($0)") }
+        let list = ListModel(connection.openList(2, readRow: WitnessRow.read))
+        list.onStore = { [log] in log.add("rows \($0.map(\.key))") }
+        port.updateRows(2, [ListOp<WitnessRow>.remove(index: 0)])
+        #expect(log.all == ["rows [\"b\"]", "released", "state 9"])
+        #expect(port.reportedFault == nil)
+    }
+
+    @Test func aReplacedHandlerIsReleasedOutsideTheMutation() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        do {
+            let witness = Witness(port, log)
+            port.on(3) { _ in withExtendedLifetime(witness) {} }
+        }
+        port.on(3) { _ in }
+        #expect(log.all == ["released"])
+        #expect(port.stateBytes(of: 0) == [18])
+        #expect(port.reportedFault == nil)
+    }
+
+    @Test func aHandlerThatReplacesItselfIsKeptUntilItReturns() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        let connection = OahuConnection(previewPort: port)
+        do {
+            let witness = Witness(port, log)
+            port.on(3) { [log] port in
+                port.on(3) { _ in }
+                withExtendedLifetime(witness) {}
+                log.add("ran")
+            }
+        }
+        connection.run(3) { _ in }
+        #expect(log.all == ["ran", "released"])
+        #expect(port.reportedFault == nil)
+    }
+
+    // MARK: The row codec
+
+    @Test func aRemoveOnlyBatchKeepsTheRowCodecForTheNextReplay() {
+        let port = previewPort(log)
+        port.setRows(2, rows("a", "b", "c"), writeRow: TaskRow.write)
+        let connection = OahuConnection(previewPort: port)
+        _ = connection.openTasks(2)
+        port.updateRows(2, [ListOp<TaskRow>.remove(index: 0)])
+        connection.unsubscribe(2)
+        port.updateRows(2, [.insert(index: 2, item: TaskRow("d"))])
+        #expect(Array(connection.openTasks(2).initial) == rows("b", "c", "d"))
+        #expect(log.all.isEmpty)
+    }
+
+    @Test func aBatchTheRowCodecRefusesIsReportedAsABatch() {
+        let port = previewPort(log)
+        port.setRows(2, rows("a"), writeRow: { (writer: inout OahuWriter, row: TaskRow) throws(OahuWriteError) in
+            if row.title == "bad" { try writer.writeCount(-1) }
+            try TaskRow.write(&writer, row)
+        })
+        port.updateRows(2, [.insert(index: 1, item: TaskRow("b", "bad"))])
+        let report = "Stream 2 has a batch the wire format refuses: negativeCount."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a"))
+    }
+
+    // MARK: Calls from inside preview code
+
+    @Test(arguments: [
+        "subscribing stream 2", "unsubscribing stream 2", "answering member 3", "connecting a screen",
+        "setting stream 5", "updating stream 2", "running member 3",
+    ])
+    func everyEntryFromInsideAWriterIsAFault(_ action: String) {
+        let port = previewPort(log)
+        port.setRows(2, rows("a"), writeRow: TaskRow.write)
+        let connection = OahuConnection(previewPort: port)
+        let target = ConnectionLog()
+        port.setState(0) { [port] writer throws(OahuWriteError) in
+            switch action {
+            case "subscribing stream 2":
+                connection.open(stream: 2, requiresReplay: false, handler: StreamHandler(decode: { _ in
+                    target.add("replayed")
+                    return {}
+                }))
+            case "unsubscribing stream 2": port.unsubscribe(2)
+            case "answering member 3": port.on(3) { _ in }
+            case "connecting a screen": port.connect(RecordingSink())
+            case "setting stream 5": port.setRows(5, rows("x"), writeRow: TaskRow.write)
+            case "updating stream 2": port.updateRows(2, [ListOp<TaskRow>.remove(index: 0)])
+            default: port.run(3, bytes: nil, length: 0)
+            }
+            writer.writeInt(1)
+        }
+        let report = "The preview called the port, \(action), from inside stream 0's writer."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+        #expect(target.all.isEmpty)
+        #expect(port.stateBytes(of: 0) == nil)
+        #expect(port.rows(of: 2, as: TaskRow.self) == rows("a"))
+        #expect(port.calls.isEmpty)
+    }
+
+    @Test func aRefusedBatchTheScreenIgnoresIsReportedByThePort() {
+        let port = previewPort(log)
+        let sink = RecordingSink()
+        port.connect(sink)
+        port.setRows(2, rows("a"), writeRow: TaskRow.write)
+        port.subscribe(2)
+        port.updateRows(2, [.insert(index: 0, item: TaskRow("a"))])
+        let report = "Stream 2 refused a message: Batch operation at position 0 failed with list size 1. Insert repeats an existing key."
+        #expect(sink.received == [2, 2])
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)"])
+    }
+
     // MARK: The shipped stop
 
     #if compiler(>=6.2)
@@ -525,4 +666,42 @@ struct OtherRow: OahuKeyedRow {
 final class RecordingSink: NSObject, OahuSink, @unchecked Sendable {
     var received: [Int32] = []
     func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) { received.append(stream) }
+}
+
+/// Logs its release, and then sets stream 0 of the port to 9, as an object a preview's codec or handler holds may do
+/// in its deinitializer.
+final class Witness {
+    weak var port: OahuPreviewPort?
+    let log: ConnectionLog
+
+    @MainActor
+    init(_ port: OahuPreviewPort, _ log: ConnectionLog) {
+        self.port = port
+        self.log = log
+    }
+
+    deinit {
+        log.add("released")
+        let port = port
+        MainActor.assumeIsolated { port?.setState(0) { writer throws(OahuWriteError) in writer.writeInt(9) } }
+    }
+}
+
+/// A row that may hold a witness, released with the row.
+struct WitnessRow: OahuKeyedRow {
+    let key: String
+    let witness: Witness?
+
+    init(_ key: String, _ witness: Witness? = nil) {
+        self.key = key
+        self.witness = witness
+    }
+
+    static func write(_ writer: inout OahuWriter, _ row: WitnessRow) throws(OahuWriteError) {
+        try writer.writeString(row.key)
+    }
+
+    static func read(_ reader: inout OahuReader) throws(OahuFormatError) -> WitnessRow {
+        WitnessRow(try reader.readString())
+    }
 }

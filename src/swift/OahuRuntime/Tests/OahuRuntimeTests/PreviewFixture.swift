@@ -94,7 +94,7 @@ final class TasksModel {
         }
 
         func updateTasks(_ operations: [ListOp<TaskRow>]) {
-            port?.updateRows(2, operations, writeRow: TaskRow.write)
+            port?.updateRows(2, operations)
         }
 
         func onAdd(_ perform: @escaping @MainActor (Preview, String) -> Void) {
