@@ -26,3 +26,7 @@ dotnet_diagnostic.CA1307.severity = error
 dotnet_diagnostic.CA1309.severity = error
 dotnet_diagnostic.CA1310.severity = error
 dotnet_diagnostic.CA1311.severity = error
+
+# The .NET Android binding generator writes these sources.
+[{src,tests}/android/**/obj/**/generated/src/*.cs]
+csharp_style_namespace_declarations = block_scoped:silent

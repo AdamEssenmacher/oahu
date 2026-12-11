@@ -19,6 +19,9 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
     internal const string ReferencedTypes = "OahuReferencedTypes";
 
+    /// <summary>The exporter constant listing partial classes that could acquire a base after generation.</summary>
+    internal const string ClassesWithoutBase = "OahuClassesWithoutBase";
+
     internal const string CaseCandidates = "OahuCaseCandidates";
 
     private const string NoInlining =
@@ -88,24 +91,23 @@ internal static class ExporterEmitter
             code.Line();
         }
 
-        var signature = model.Signature;
-        var needsSignature = ExporterSignature.NeedsSignature(model);
-        if (needsSignature || model.InputFiles.Length > 0)
+        if (!model.ClassesWithoutBase.IsEmpty)
         {
-            if (needsSignature)
-            {
-                code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
-                // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
-                var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
-                if (tokenOnly.Length > 0)
-                    code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
-            }
-            if (model.InputFiles.Length > 0)
-                code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
-            if (model.GlobalAliases.Length > 0)
-                code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+            code.Line($"private const string {ClassesWithoutBase} = \"{string.Join(",", model.ClassesWithoutBase)}\";");
             code.Line();
         }
+
+        var signature = model.Signature;
+        code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+        // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
+        var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
+        if (tokenOnly.Length > 0)
+            code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
+        if (model.InputFiles.Length > 0)
+            code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+        if (model.GlobalAliases.Length > 0)
+            code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+        code.Line();
 
         if (PartsRead.Of(model) is { } read)
         {

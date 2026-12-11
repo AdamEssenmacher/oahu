@@ -1,0 +1,216 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Wire;
+using Android.App;
+using Android.OS;
+using Android.Runtime;
+using Android.Util;
+using Java.Interop;
+
+namespace AdamE.Oahu.Android.Smoke;
+
+[Activity(Name = "com.adamessenmacher.oahu.jnismoke.ProbeActivity", MainLauncher = true, Exported = true)]
+public sealed class ProbeActivity : Activity
+{
+    protected override void OnCreate(Bundle? savedInstanceState)
+    {
+        base.OnCreate(savedInstanceState);
+        try
+        {
+            VerifyCalls();
+            VerifyBorrowedBuffers();
+            VerifyRejectedBatch();
+            VerifyReadOnlyMessages();
+            VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
+            VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
+            VerifyDisposedPortActivates();
+            Log.Info("OahuJniSmoke", "PASS");
+        }
+        catch (Exception failure)
+        {
+            Log.Error("OahuJniSmoke", "FAIL " + failure);
+        }
+        finally
+        {
+            Finish();
+        }
+    }
+
+    private static void VerifyCalls()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
+        BridgeProbe.VerifyCalls(port);
+        if (host.Faults.Count != 0 || exporter.Count.Current != 322)
+            throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
+    }
+
+    private static unsafe void VerifyBorrowedBuffers()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
+        using var portType = new JniType("com/adamessenmacher/oahu/abi/OahuPort");
+        using var bufferType = new JniType("java/nio/ByteBuffer");
+        var run = portType.GetInstanceMethod("run", "(ILjava/nio/ByteBuffer;)V");
+        var duplicate = bufferType.GetInstanceMethod("duplicate", "()Ljava/nio/ByteBuffer;");
+        var args = stackalloc JniArgumentValue[2];
+        args[0] = new JniArgumentValue(0);
+        // Each call carries its own value, so a call that never reaches the exporter fails its own check.
+        var expected = exporter.Count.Current;
+        foreach (bool direct in new[] { false, true })
+        {
+            // A managed caller owns this peer. The second call gets a fresh Java view with no managed peer.
+            using var managed = direct ? Java.Nio.ByteBuffer.AllocateDirect(1)! : Java.Nio.ByteBuffer.Allocate(1)!;
+            managed.Put(0, EncodeSmallInt(++expected));
+            args[1] = new JniArgumentValue(managed.PeerReference);
+            JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+            if (exporter.Count.Current != expected)
+                throw new InvalidOperationException("A caller's own buffer did not reach the exporter.");
+            if (managed.Remaining() != 1 || !ReferenceEquals(JniEnvironment.Runtime.ValueManager.PeekPeer(managed.PeerReference), managed))
+                throw new InvalidOperationException("A member call disposed or replaced the caller's buffer peer.");
+
+            managed.Put(0, EncodeSmallInt(++expected));
+            var fresh = JniEnvironment.InstanceMethods.CallObjectMethod(managed.PeerReference, duplicate);
+            try
+            {
+                args[1] = new JniArgumentValue(fresh);
+                JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+                if (exporter.Count.Current != expected)
+                    throw new InvalidOperationException("A borrowed buffer did not reach the exporter.");
+                if (JniEnvironment.Runtime.ValueManager.PeekPeer(fresh) is not null)
+                    throw new InvalidOperationException("A member call registered a managed peer for a borrowed buffer.");
+            }
+            finally
+            {
+                JniObjectReference.Dispose(ref fresh);
+            }
+        }
+        if (host.Faults.Count != 0)
+            throw new InvalidOperationException("A borrowed buffer faulted.", host.Faults[0]);
+
+        // Managed callers can also invoke a Kotlin implementation through the interface binding.
+        using var kotlinPort = BridgeProbe.ForwardingPort(port);
+        using var payload = Java.Nio.ByteBuffer.Wrap([42])!;
+        kotlinPort.Run(0, payload);
+        if (host.Faults.Count != 0 || exporter.Count.Current != 21 || payload.Position() != 0)
+            throw new InvalidOperationException("The managed call through the Kotlin port lost its argument.");
+    }
+
+    // The one-byte wire form of a small non-negative int: its zigzag value.
+    private static sbyte EncodeSmallInt(int value) => checked((sbyte)(value * 2));
+
+    private static void VerifyReadOnlyMessages()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        BridgeProbe.VerifyReadOnlyMessages(port);
+        if (host.Faults.Count != 0)
+            throw new InvalidOperationException("The read-only delivery faulted.", host.Faults[0]);
+    }
+
+    // The port leaves a null to the loop, so the host's fault sink receives Oahu's diagnostic and the call returns.
+    private static void VerifyNullFault(Action<AndroidExporterPort> call, string expected)
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        call(port);
+        var fault = host.Faults.Single();
+        if (fault is not OahuFaultException || !fault.Message.Contains(expected, StringComparison.Ordinal))
+            throw new InvalidOperationException($"The port did not report a {expected} through the loop.", fault);
+    }
+
+    // Kotlin holds the port weakly, so its Java object can be called after Dispose. The runtime must then make a peer
+    // that ends the app with Oahu's message, not throw into the JVM because it cannot make one.
+    private static void VerifyDisposedPortActivates()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var port = new AndroidExporterPort(new ProbeExporter());
+        var java = port.PeerReference.NewGlobalRef();
+        try
+        {
+            port.Dispose();
+            using var peer = Java.Lang.Object.GetObject<AndroidExporterPort>(java.Handle, JniHandleOwnership.DoNotTransfer);
+            if (peer is null || ReferenceEquals(peer, port) || host.Faults.Count != 0)
+                throw new InvalidOperationException("A disposed port's Java object has no managed peer for its calls.");
+        }
+        finally
+        {
+            JniObjectReference.Dispose(ref java);
+        }
+    }
+
+    private static void VerifyRejectedBatch()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        BridgeProbe.VerifyRejectedBatch(port);
+        var fault = host.Faults.Single();
+        if (!host.FaultWasOnUiThread || fault is not OahuFaultException ||
+            !fault.Message.Contains("position 1", StringComparison.Ordinal) ||
+            !fault.Message.Contains("list size 2", StringComparison.Ordinal) ||
+            fault.StackTrace?.Contains("AndroidExporterPort.ReportFault", StringComparison.Ordinal) != true)
+            throw new InvalidOperationException("The keyed-list fault lost its delivery diagnostic.", fault);
+    }
+
+    private sealed class ProbeExporter() : OahuExporter("BridgeProbe", 1)
+    {
+        internal StateSource<int> Count { get; } = new(1);
+        private readonly StateSource<bool> _invalidBatch = new(false);
+
+        protected override IDisposable? OpenStream(int stream) => stream switch
+        {
+            0 => Forward(stream, Count, static (writer, count) => writer.WriteInt(count)),
+            1 => Forward(stream, _invalidBatch, WriteBatch),
+            _ => null,
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case 0:
+                    Call(argument, static (ref OahuReader reader) => reader.ReadInt(), Count.Set);
+                    break;
+                case 1:
+                    Call(argument, () => Count.Set(Count.Current + 1));
+                    break;
+                case 2:
+                    Call(argument, () => _invalidBatch.Set(true));
+                    break;
+            }
+        }
+
+        private sealed record Row(string Key) : IOahuKeyed;
+
+        private static void WriteBatch(OahuWriter writer, bool invalid)
+        {
+            ListOp<Row>[] operations = invalid
+                ? [new ListOp<Row>.Insert(1, new Row("b")), new ListOp<Row>.Remove(2)]
+                : [new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, new Row("a"))];
+            writer.WriteBatch(operations, static (rowWriter, row) => rowWriter.WriteString(row.Key));
+        }
+    }
+
+    private sealed class ProbeHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink, IDisposable
+    {
+        private readonly Handler _handler = new(Looper.MainLooper!);
+        internal List<Exception> Faults { get; } = [];
+        internal bool FaultWasOnUiThread { get; private set; }
+        public bool IsOnThread => Looper.MyLooper() == Looper.MainLooper;
+        public bool TryPost(Action action) => _handler.Post(action);
+        public void HandleFatalFault(Exception cause)
+        {
+            FaultWasOnUiThread = IsOnThread;
+            Faults.Add(cause);
+        }
+        public void ReportFailure(Exception exception) => throw new InvalidOperationException("Unexpected member failure.", exception);
+        public void Dispose() => _handler.Dispose();
+    }
+}

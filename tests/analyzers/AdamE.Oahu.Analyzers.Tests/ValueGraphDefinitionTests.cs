@@ -121,9 +121,12 @@ public sealed class ValueGraphDefinitionTests
     {
         var all = Enumerable.Range(0, types.Length).ToArray();
 
-        // A record holds itself through record fields alone when a way of such fields leads from it back to it.
+        // A record holds itself through record fields alone when a way of such fields leads from it back to it. The
+        // records that reach each other so are one cause, reported once, at the one whose name comes first.
         var cycles = all.Where(type => !types[type].IsUnion && Reaches(types, type, type, recordsOnly: true)).ToArray();
-        foreach (var type in cycles)
+        foreach (var type in cycles.Where(type => cycles.All(other => other == type ||
+                     string.CompareOrdinal($"T{type}", $"T{other}") < 0 ||
+                     !(Reaches(types, type, other, recordsOnly: true) && Reaches(types, other, type, recordsOnly: true)))))
             yield return $"{ContractRules.Cycles} T{type}";
 
         // A record can be built when everything it holds can, and a union when one of its cases can. A record that holds
