@@ -25,14 +25,42 @@ internal sealed class GeneratedBases
     internal bool IsEmpty => _bases.Count == 0;
 
     internal static GeneratedBases Read(Compilation compilation, string? names, ExporterSignature exporterSignature,
+        HashSet<string> inputs, CancellationToken cancellationToken) =>
+        Read(compilation, string.IsNullOrEmpty(names) ? [] : names!.Split(','), exporterSignature, inputs, cancellationToken);
+
+    // The replacement may reach lookup scopes the exporter never saw. Include late bases on
+    // input classes in those scopes when testing what the replacement can explain by itself.
+    internal static GeneratedBases ReadAddedToInputs(Compilation compilation, ExporterSignature exporterSignature,
+        HashSet<string> inputs, CancellationToken cancellationToken)
+    {
+        var names = new HashSet<string>(System.StringComparer.Ordinal);
+        var lookup = new TypeLookup(compilation, cancellationToken);
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (exporterSignature.IsInput(tree, inputs))
+                continue;
+
+            foreach (var part in tree.GetRoot(cancellationToken)
+                .DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)
+                .OfType<TypeDeclarationSyntax>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (part.BaseList is not null && lookup.Model(tree).GetDeclaredSymbol(part, cancellationToken) is
+                    INamedTypeSymbol { TypeKind: TypeKind.Class, BaseType.SpecialType: not SpecialType.System_Object } type &&
+                    type.DeclaringSyntaxReferences.Any(declaration => exporterSignature.IsInput(declaration.SyntaxTree, inputs)))
+                    names.Add(ExporterGenerator.MetadataName(type));
+            }
+        }
+        return Read(compilation, names, exporterSignature, inputs, cancellationToken);
+    }
+
+    private static GeneratedBases Read(Compilation compilation, IEnumerable<string> names, ExporterSignature exporterSignature,
         HashSet<string> inputs, CancellationToken cancellationToken)
     {
         var result = new GeneratedBases(compilation, cancellationToken);
-        if (string.IsNullOrEmpty(names))
-            return result;
-
         var lookup = new TypeLookup(compilation, cancellationToken);
-        foreach (var name in names!.Split(','))
+        foreach (var name in names)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (compilation.Assembly.GetTypeByMetadataName(name) is not { BaseType: { SpecialType: not SpecialType.System_Object } parent } derived)

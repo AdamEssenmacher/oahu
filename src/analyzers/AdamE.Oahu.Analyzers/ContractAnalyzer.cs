@@ -467,7 +467,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
             if (!sameSignature)
             {
-                foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, exporterSignature.InputFiles(inputs),
+                foreach (var problem in ReboundTypes(contract, exporter, model, types, values, exporterSignature, inputs,
                     comparison, cancellationToken))
                     yield return problem;
             }
@@ -607,13 +607,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Each reachable record, union or enum needs a named writer or reader. A generated type can replace
     // the type Oahu saw, leaving a codec for a different type or no codec with the new type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
-        INamedTypeSymbol exporter, ContractModel model,
+        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model,
         ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, ExporterSignature exporterSignature,
-        HashSet<string> inputs, WireComparison comparison, CancellationToken cancellationToken)
+        string inputs, WireComparison comparison, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
+        var files = exporterSignature.InputFiles(inputs);
         var candidates = types.Where(use => values.Declares(use.Type) &&
-            !use.Type.DeclaringSyntaxReferences.Any(part => exporterSignature.IsInput(part.SyntaxTree, inputs)))
+            !use.Type.DeclaringSyntaxReferences.Any(part => exporterSignature.IsInput(part.SyntaxTree, files)))
             .ToDictionary(use => use.Type.Name, use => use.Type, System.StringComparer.Ordinal);
         if (candidates.Count == 0)
             yield break;
@@ -642,7 +643,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var tokenOnly = ExporterSignature.RecordedSet(ExporterSignature.Recorded(exporter, ExporterSignature.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
-        foreach (var (type, memberName, field) in ChangedWireUses(model, comparison, rebound, tokenOnly, candidates, cancellationToken))
+        var selected = new Dictionary<string, Dictionary<string, NamedTypeModel>?>(System.StringComparer.Ordinal);
+        foreach (var (type, memberName, field) in ChangedWireUses(model, comparison, rebound, tokenOnly, candidates, Definitions, cancellationToken))
         {
             var codecType = rebound[type.Name];
             var binding = codecType switch
@@ -659,12 +661,23 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "Declare the type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [location]);
         }
+
+        Dictionary<string, NamedTypeModel>? Definitions(INamedTypeSymbol type)
+        {
+            if (!selected.TryGetValue(type.Name, out var definitions))
+            {
+                definitions = exporterSignature.DefinitionsWithoutUnseenBindings(contract, type, inputs, cancellationToken);
+                selected.Add(type.Name, definitions);
+            }
+            return definitions;
+        }
     }
 
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
     // partial record. It cannot make its stream the location for a stale codec used on another stream.
     private static IEnumerable<(INamedTypeSymbol Type, string Member, string? Field)> ChangedWireUses(ContractModel model, WireComparison comparison,
-        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates, CancellationToken cancellationToken)
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates,
+        System.Func<INamedTypeSymbol, Dictionary<string, NamedTypeModel>?> definitionsWithoutBindings, CancellationToken cancellationToken)
     {
         var (direct, reachable) = ChangedDefinitions(model, comparison.Before, rebound, cancellationToken);
         foreach (var member in comparison.Members.Values)
@@ -687,8 +700,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     continue;
 
                 // A diagnostic for the parent's own change cannot account for an independently generated child.
+                var ownChange = edge.Before != edge.After || direct.Contains(name);
                 comparison.ReportBinding(member, edge.Field ?? member.Name, edge.Before, edge.After,
-                    independentlyRebound: edge.Before != edge.After || direct.Contains(name) ? candidates.ContainsKey : null);
+                    selectedInInputs: ownChange ? definitionsWithoutBindings(type) : null,
+                    independentlyRebound: ownChange ? candidates.ContainsKey : null);
                 if (reportedTypes.Add(name))
                     yield return (type, member.Name, changedField);
             }

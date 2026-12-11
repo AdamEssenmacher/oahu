@@ -19,6 +19,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _withoutBindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
@@ -334,20 +335,40 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
 
+    internal Dictionary<string, NamedTypeModel>? DefinitionsWithoutUnseenBindings(INamedTypeSymbol contract, INamedTypeSymbol selected,
+        string inputs, CancellationToken cancellationToken)
+    {
+        if (!_withoutBindings.TryGetValue(inputs, out var comparison))
+        {
+            // Keep the generated replacement declaration so its fields still have a binding. Remove
+            // late bases and aliases together because either one may supply the same child type.
+            var files = InputFiles(inputs);
+            var withoutBases = GeneratedBases.ReadAddedToInputs(compilation, this, files, cancellationToken).WithoutAll();
+            var (previous, _) = WithoutUnseenAliases(withoutBases, [], files, cancellationToken);
+            comparison = (previous, previous == compilation ? null : ContractValues.Create(previous));
+            _withoutBindings.Add(inputs, comparison);
+        }
+        if (comparison.Compilation == compilation)
+            return null;
+        return comparison.Values is { } values && ResolveType(contract, comparison.Compilation) is { } previousContract &&
+            ResolveType(selected, comparison.Compilation) is { } previousType
+            ? ContractModelBuilder.SelectedDefinitions(previousContract, previousType, values, cancellationToken) : [];
+    }
+
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
     private (Compilation Compilation, string Aliases) WithoutUnseenAliases(
-        HashSet<string> visible, HashSet<string> inputs, CancellationToken cancellationToken)
+        Compilation source, HashSet<string> visible, HashSet<string> inputs, CancellationToken cancellationToken)
     {
-        var result = compilation;
+        var result = source;
         var names = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var tree in compilation.SyntaxTrees)
+        foreach (var tree in source.SyntaxTrees)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var root = tree.GetCompilationUnitRoot(cancellationToken);
             var unseen = root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 &&
                 directive.Alias is { } alias && !visible.Contains(alias.Name.Identifier.ValueText)).ToArray();
-            if (unseen.Length == 0 || GeneratorInputs.IsInput(compilation, tree, inputs, options))
+            if (unseen.Length == 0 || GeneratorInputs.IsInput(source, tree, inputs, options))
                 continue;
 
             foreach (var directive in unseen)
@@ -426,7 +447,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), InputFiles(inputs), cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(compilation, RecordedSet(aliases), InputFiles(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }

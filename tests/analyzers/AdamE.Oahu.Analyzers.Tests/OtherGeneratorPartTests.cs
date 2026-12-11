@@ -1865,6 +1865,145 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Fact]
+    public async Task A_replacement_record_does_not_hide_a_child_rebound_by_both_an_alias_and_a_base()
+    {
+        const string source = """
+            using Old;
+            namespace Old { public sealed record Detail(global::Fallback.Amount Data); }
+            namespace Fallback { public sealed record Amount(int X); }
+            namespace App
+            {
+                public partial class Outer { public sealed record Shape(Detail Item); }
+                public class Amounts
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator global::Fallback.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        const string parent = """
+            namespace App
+            {
+                public partial class Outer
+                {
+                    public sealed record Detail(Amount Data, int Y)
+                    {
+                        public static implicit operator Old.Detail(Detail item) => new(item.Data);
+                    }
+                }
+            }
+            """;
+        const string alias = "global using Amount = App.Amounts.Amount; ";
+        const string import = "using Fallback; ";
+        const string basePart = "namespace App { public partial class Outer : Amounts { } }";
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), source];
+
+        var visible = await Run(sources, new Writes(alias + import + basePart + parent, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var parentVisible = await Run(sources, new Writes(alias + basePart, initialization: import + parent));
+        Assert.Empty(parentVisible.Compiler);
+        Assert.Empty(parentVisible.Generator);
+        Assert.Contains("writer.WriteInt(value.Y)", parentVisible.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", parentVisible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("Z: int", Assert.Single(parentVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var childBindingsVisible = await Run(sources, new Writes(import + parent, initialization: alias + basePart));
+        Assert.Empty(childBindingsVisible.Compiler);
+        Assert.Empty(childBindingsVisible.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", childBindingsVisible.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", childBindingsVisible.Exporter, StringComparison.Ordinal);
+        AssertLocations(childBindingsVisible, ["Value"]);
+        Assert.Contains("App.Outer.Detail", Assert.Single(childBindingsVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var ordinary = await Run(sources, new Writes(alias + import + basePart + parent));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Outer.Detail", StringComparison.Ordinal));
+        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("Z: int", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_replacement_record_keeps_a_child_diagnostic_below_an_aliased_envelope()
+    {
+        const string source = """
+            using Old;
+            using Fallback;
+            namespace Old
+            {
+                public sealed record Envelope(global::Fallback.Amount Measure);
+                public sealed record Detail(Envelope Data);
+            }
+            namespace Fallback { public sealed record Amount(int X); }
+            namespace App
+            {
+                public partial class Outer { public sealed record Shape(Detail Item); }
+                public partial class Holder
+                {
+                    public sealed record Envelope(Amount Measure)
+                    {
+                        public static implicit operator global::Old.Envelope(Envelope item) => new(item.Measure);
+                    }
+                }
+                public class Amounts
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator global::Fallback.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        const string parent = """
+            namespace App
+            {
+                public partial class Outer
+                {
+                    public sealed record Detail(Envelope Data, int Y)
+                    {
+                        public static implicit operator Old.Detail(Detail item) => new(item.Data);
+                    }
+                }
+            }
+            """;
+        const string aliases = "global using Amount = App.Amounts.Amount; global using Envelope = App.Holder.Envelope; ";
+        const string import = "using Old; ";
+        const string basePart = "namespace App { public partial class Holder : Amounts { } }";
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), source];
+
+        var visible = await Run(sources, new Writes(aliases + import + basePart + parent, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var parentVisible = await Run(sources, new Writes(aliases + basePart, initialization: import + parent));
+        Assert.Empty(parentVisible.Compiler);
+        Assert.Empty(parentVisible.Generator);
+        Assert.Contains("writer.WriteInt(value.Y)", parentVisible.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", parentVisible.Exporter, StringComparison.Ordinal);
+        AssertLocations(parentVisible, ["Value"]);
+        Assert.Contains("Z: int", Assert.Single(parentVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var ordinary = await Run(sources, new Writes(aliases + import + basePart + parent));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Outer.Detail", StringComparison.Ordinal));
+        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("Z: int", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
