@@ -274,9 +274,38 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // The fix the message gives for CS7068. The compiler's "this assembly" is the one the type was built in, which it
-    // does not name, so the advice names the assembly that refers to the type and claims nothing of where it went.
-    private const string Undeclared = " What Values was built against declared the type, and what the contract's project has " +
-        "in its place does not. Use a version of that which declares the type, or a version of Values that does not need it.";
+    // does not name, and the assembly whose reference claims it can be the record's or one of a type the call reads:
+    // the advice names none.
+    private const string Undeclared = " An assembly the call reads was built against something that declared the type, and " +
+        "what the contract's project has in its place does not. Rebuild that assembly against what the contract's project uses, " +
+        "or use a version of it that was built so or that does not need the type, or, where the type comes from a reference, use " +
+        "a version of that reference that declares it.";
+
+    // The issue's shape: Holders was built against Values alone, and Values against the Detail that declared IDetail. The
+    // call converts Values' Entry, so the reference that claims IDetail is Values', not Holders'; the message names
+    // Holders only as where the record is, and the advice names no assembly.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_an_argument_s_assembly_was_built_against_is_not_said_to_be_the_record_s(bool compiled)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Declared(compiled, "Values", "public sealed record Entry(int N) : IDetail;", built);
+        var holders = Declared(compiled, "Holders",
+            "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }", values);
+        var compilation = Compile(Head + contract, holders, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, holders, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "Holder, in Holders: The generated call that constructs Holder does not compile here: CS7068: Reference to type " +
+            "'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
 
     // The compiler's words for CS7068 name the type by its short name and no assembly. Two records of two assemblies,
     // each built against a project that has lost a type of that name, give the same words, and each is its own
@@ -316,7 +345,8 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // The assembly that lost the type can be the contract's own, where a record was built against an assembly of the
-    // contract's assembly's name. The advice then still holds: it says nothing of a referenced project.
+    // contract's assembly's name. The advice then still holds: it claims no reference of the contract's project, and its
+    // remedy through a reference is one that does not apply.
     [Fact]
     public async Task A_type_the_contract_s_own_assembly_is_said_to_declare_is_not_a_referenced_project_s()
     {
@@ -327,7 +357,7 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
         Assert.EndsWith("CS7068: Reference to type 'IDetail' claims it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
             await Message(compilation), StringComparison.Ordinal);
-        Assert.DoesNotContain("project the contract's project references", await Message(compilation), StringComparison.Ordinal);
+        Assert.DoesNotContain("the contract's project references", await Message(compilation), StringComparison.Ordinal);
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
@@ -898,9 +928,7 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
         Assert.Equal(
             "The generated call that constructs Holder does not compile here: CS7068: Reference to type 'IDetail' claims it is " +
-            "defined in this assembly, but it is not defined in source or any added modules. What a referenced assembly was " +
-            "built against declared the type, and what the contract's project has in its place does not. Use a version of " +
-            "that which declares the type, or a version of the referenced assembly that does not need it.",
+            "defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
             await Message(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
