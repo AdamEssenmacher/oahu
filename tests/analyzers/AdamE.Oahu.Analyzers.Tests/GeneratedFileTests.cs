@@ -308,13 +308,28 @@ public sealed class GeneratedFileTests
     // ---- Outside the promise, as the contracts page says.
 
     // A member that nothing may use cannot be used by the exporter either, and no line of the file can say otherwise.
+    // What the exporter constructs so marked, a record, a record struct or a case, its constructor that takes its
+    // fields, or a union whose cases it constructs, makes the call that builds it fail: that is the contract's OAHU045,
+    // which the generator's OAHU900 quotes, and no file is written. What it only names stays the compiler's error in
+    // the file.
     [Theory]
     [MemberData(nameof(Places))]
     public void A_thing_marked_obsolete_as_an_error_is_the_compilers_error_in_the_file(string what, string place, string target, bool reported)
     {
         var source = Mark(place, $"[{target}Obsolete(\"Use another.\", error: true)] ");
+        var run = Generated.Run(source);
+        if (place is "record" or "struct" or "case" or "union")
+        {
+            Assert.True(run.Files.Count == 0, what);
+            var said = Assert.Single(run.Diagnostics);
+            Assert.Equal("OAHU900", said.Id);
+            Assert.Contains("Problem: OAHU045 ", said.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains(" does not compile here: CS0619: ", said.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+            return;
+        }
 
-        var ids = Generated.Run(source).InGenerated().Select(diagnostic => diagnostic.Id).Distinct().ToArray();
+        var ids = run.InGenerated().Select(diagnostic => diagnostic.Id).Distinct().ToArray();
 
         Assert.True(reported ? ids.SequenceEqual(["CS0619"]) : ids.Length == 0, $"{what}: {string.Join(' ', ids)}");
     }

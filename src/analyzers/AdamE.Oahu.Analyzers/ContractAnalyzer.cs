@@ -159,9 +159,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor UnseenPartsRule = new(
         ContractRules.UnseenParts, "Oahu's generator sees every part of a type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private static readonly DiagnosticDescriptor UnseenCaseRule = new(
-        ContractRules.UnseenCase, "The exporter includes every union case", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
-
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -227,7 +224,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
-        UnseenCaseRule,
         MinimumWireDepthRule,
         UnseenContractRule,
         ConvertedFieldRule,
@@ -308,7 +304,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var exported = new List<(INamedTypeSymbol Contract, INamedTypeSymbol Exporter, ContractModel? Model, ImmutableArray<ModelProblem> Problems, System.Lazy<bool> Current)>();
         foreach (var contract in contracts)
         {
-            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
 
             // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
@@ -394,7 +390,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem, (ISymbol On, Location Location, string Message)? shown = null)
         {
-            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
+            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation));
             // A generated base is reported on the derived class, including when lookup reached a
@@ -666,10 +662,54 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         // exporter at most once to tell a pending source edit from a difference a fresh build still has.
         if (original is not null)
         {
+            // A union whose cases differ is reported on each member that reaches it, whatever else the member has: the
+            // cases are the union's, not the member's. Where the cases are all that differs in the union, its line is
+            // not quoted again. The union, its cases and the members that reach it are read from one model: the
+            // generator's view as it is now, which is the exporter's when the exporter is current and what regeneration
+            // writes when an edit awaits it. Its union must be the built one by qualified name: another union with the
+            // wire name is a replaced type, which its own diagnostic names. Every union of the view is compared, so one
+            // that an edit awaiting regeneration first makes the contract reach is compared too. Only a contract with a
+            // union asks for the view.
+            var casesOnly = new HashSet<string>(System.StringComparer.Ordinal);
+            var hasUnion = model.Types.Any(type => type.Kind == NamedKind.Union);
+            var isCurrent = hasUnion && current.Value;
+            var (view, viewTypes) = hasUnion ? exporterSignature.InputView(contract, inputs, cancellationToken) : (null, []);
+            var inputAssembly = view is null ? null : exporterSignature.InputsFor(inputs).Compilation.Assembly;
+            var owners = view is null || isCurrent ? comparison : new WireComparison(contract, view, model, cancellationToken);
+            var atFileScope = contract.ContainingNamespace.IsGlobalNamespace;
+            foreach (var now in view?.Types ?? [])
+            {
+                var name = now.Name;
+                if (now.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union ||
+                    now.QualifiedName != after.QualifiedName)
+                    continue;
+                var union = types.Select(use => use.Type).FirstOrDefault(type => type.Name == name &&
+                    values.QualifiedName(type, atFileScope, cancellationToken) == after.QualifiedName);
+                if (!SameDeclarer(viewTypes.Select(use => use.Type).FirstOrDefault(type => type.Name == name), inputAssembly, union, contract.ContainingAssembly))
+                    continue;
+                var (lost, gained) = CaseDifference(now, after);
+                if (lost.Length == 0 && gained.Length == 0)
+                    continue;
+                if (isCurrent && ContractSignature.Line(now with { Cases = now.Cases.Except(lost).ToImmutableArray() }) ==
+                    ContractSignature.Line(after with { Cases = after.Cases.Except(gained).ToImmutableArray() }))
+                {
+                    casesOnly.Add(ContractSignature.Line(now));
+                }
+                foreach (var member in owners.OwnersOf(name).DefaultIfEmpty())
+                {
+                    explained = true;
+                    var location = member?.Location ?? contract;
+                    if (gained.Length > 0)
+                        yield return new ModelProblem(ContractRules.UnseenParts, location, Gained(name, gained), [location]);
+                    if (lost.Length > 0)
+                        yield return new ModelProblem(ContractRules.UnseenParts, location, Lost(name, union, lost), [location]);
+                }
+            }
+
             foreach (var member in comparison.Members.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (member.HasSpecificDiagnostic || comparison.Difference(member) is not { } difference)
+                if (member.HasSpecificDiagnostic || comparison.Difference(member) is not { } difference || casesOnly.Contains(difference.Before))
                     continue;
                 if (!current.Value)
                     yield break;
@@ -692,11 +732,50 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var was = line < generatedLines.Length ? generatedLines[line] : "(end of contract)";
             var built = line < builtLines.Length ? builtLines[line] : "(end of contract)";
             return new ModelProblem(ContractRules.UnseenParts, location,
-                $"The exporter of {model.NativeName} and the built contract have different wire signatures. " +
+                $"Exporter {ExporterEmitter.ClassName(model)} and the built contract have different wire signatures. " +
                 $"The first difference is '{was}' in the exporter and '{built}' in the built contract. " +
                 "Regenerate after a source edit. If another generator changes the contract, move its declaration to project source or post-initialization output.",
                 [location]);
         }
+
+        // One union in two compilations: declared by each compilation's own assembly in both, or by one referenced assembly in
+        // both. The own assemblies are not compared: another generator's assembly attribute can give the build's another
+        // identity. A referenced assembly is the same metadata in both compilations.
+        static bool SameDeclarer(INamedTypeSymbol? read, IAssemblySymbol? readOwn, INamedTypeSymbol? built, IAssemblySymbol builtOwn)
+        {
+            if (read is null || built is null)
+                return false;
+            var readIsOwn = SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, readOwn);
+            var builtIsOwn = SymbolEqualityComparer.Default.Equals(built.ContainingAssembly, builtOwn);
+            return readIsOwn == builtIsOwn && (readIsOwn || read.ContainingAssembly.Identity.Equals(built.ContainingAssembly.Identity));
+        }
+
+        static (CaseModel[] Lost, CaseModel[] Gained) CaseDifference(NamedTypeModel read, NamedTypeModel built) => (
+            read.Cases.Where(@case => !built.Cases.Any(other => other.Name == @case.Name)).ToArray(),
+            built.Cases.Where(@case => !read.Cases.Any(other => other.Name == @case.Name)).ToArray());
+
+        // Cases the built union has that the generator does not read: their base binds to the union only in the build. Each
+        // message says what the generator does, so it is true of a current exporter and of one awaiting regeneration.
+        string Gained(string union, CaseModel[] cases) =>
+            $"Oahu's generator does not see {Cases(union, cases)} of union {union}, which the built contract has, and does not write " +
+            $"{(cases.Length == 1 ? "it" : "them")} in exporter {ExporterEmitter.ClassName(model)}: " +
+            $"{(cases.Length == 1 ? "its base does" : "their bases do")} not bind to the union in the sources the generator reads. " +
+            "Regenerate the exporter after a source edit. If the case is still missing, name the union directly in the case's base " +
+            "list, or supply the alias or qualifying type in source or in the other generator's post-initialization output so Oahu " +
+            "can include the case and its tag.";
+
+        // Cases the generator reads that the built union does not have: each nested record and what its base is now.
+        string Lost(string union, INamedTypeSymbol? symbol, CaseModel[] cases) =>
+            $"Oahu's generator reads {Cases(union, cases)} of union {union} and writes {(cases.Length == 1 ? "it" : "them")} in exporter " +
+            $"{ExporterEmitter.ClassName(model)}, but the built contract does not have {(cases.Length == 1 ? "it" : "them")}: " + string.Join(", ", cases.Select(@case => symbol?.GetTypeMembers(@case.Name, 0).FirstOrDefault()?.BaseType is { } @base
+                ? $"{union}.{@case.Name} now derives from {@base.ToDisplayString()}"
+                : $"{union}.{@case.Name} is no longer a case")) +
+            ". Another source generator's ordinary output changes the case's base in the build, and no generator sees that " +
+            "output. Name the union directly in the case's base list, or have that generator write what it adds in its " +
+            "post-initialization output, which every generator sees.";
+
+        static string Cases(string union, CaseModel[] cases) =>
+            (cases.Length == 1 ? "case " : "cases ") + string.Join(", ", cases.Select(@case => $"{union}.{@case.Name}"));
     }
 
     private static IEnumerable<ModelProblem> ExplainExporterOmissions(INamedTypeSymbol contract, INamedTypeSymbol exporter,
@@ -742,55 +821,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
         var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-        if (entries is null && parts is null && rowErrors.Count == 0)
+        if (parts is null && rowErrors.Count == 0)
             yield break;
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
-        if (entries is not null)
-        {
-            var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
-            Compilation? inputCompilation = null;
-            foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
-            {
-                var use = uses[union.Name];
-                if (!values.Declares(use.Type))
-                    continue;
-
-                foreach (var @case in ContractValues.UnionCases(use.Type))
-                {
-                    if (values.ReadCaseBase(union.QualifiedName, @case, cancellationToken) is not { } @base)
-                        continue;
-
-                    // An ordinary generator can add a global alias. It cannot edit an existing alias target
-                    // or add a using directive to one of the project's own files.
-                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !GeneratorInputs.IsProjectSource(alias.SyntaxTree, options);
-                    if (!candidates.Contains(@base.Entry) && !(couldBeNewAlias && candidates.Contains(@base.Declaration)))
-                        continue;
-
-                    // Rebind in the current project with only the other inputs the generator saw (including
-                    // post-initialization sources). If source edits now make the case visible, regeneration
-                    // will include it. A case that still needs ordinary generator output remains an error.
-                    inputCompilation ??= exporterSignature.InputsFor(inputs).Compilation;
-                    var rebound = inputCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
-                    if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
-                        continue;
-
-                    foreach (var member in comparison.OwnersOf(union.Name))
-                    {
-                        member.HasSpecificDiagnostic = true;
-                        yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
-                            $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                            "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
-                            "If the case is still missing, name the union directly in the case's base list " +
-                            "or make the base name available in source or generator post-initialization output.", [member.Location]);
-                    }
-                }
-            }
-        }
-
         var read = parts is null ? null : PartsRead.Read(parts);
         if (read is null && rowErrors.Count == 0)
             yield break;

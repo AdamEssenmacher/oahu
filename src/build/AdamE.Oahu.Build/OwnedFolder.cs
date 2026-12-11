@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 
@@ -39,29 +40,87 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 
 /// <summary>
 /// A folder the native code generator owns for one language: it writes the planned source files there, and deletes
-/// only files it wrote. A file named <see cref="Marker"/> at its top says that it owns the folder, and lists the files.
+/// only files its marker says it wrote. A file named <see cref="Marker"/> at its top says that it owns the folder, and
+/// lists the files.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The list.</b> The marker lists every file the tool wrote in the folder, so it can tell them from anything else.
-/// It is UTF-8 text, each line ending in a line feed: <c>oahu-generated 2</c>, the format; <c>tool AdamE.Oahu.Build</c>;
-/// <c>language swift</c>; then one line <c>file </c> and the relative path, its parts set apart by <c>/</c>, for each
-/// file, in ordinal order. The marker itself, the <see cref="GitAttributes"/> beside it and the staged files of
-/// <see cref="Staged"/> are the tool's too, by their names, and are not listed. A run deletes only a regular file at a
-/// path the marker lists and the plan does not have, or a regular file that is a staged name of a listed path, of the
-/// marker or of the Git attributes; and removes only a folder that it empties so. Anything else in the folder, a file
-/// or a folder the user put there, an input assembly, a link, or what now stands at a listed path that is no regular
-/// file, is never deleted and never written through: a check names each such file or link
-/// <see cref="FolderChangeKind.Unexpected"/>, which keeps the folder from being current, as a build that takes every
-/// source file in the folder would compile it; a write leaves it, and names it in a warning,
-/// <see cref="NativeRules.UnexpectedEntries"/>. A regular file at a listed path is taken as the tool's.
+/// <b>The marker</b> is UTF-8 text, each line ending in a line feed: <c>oahu-generated 2</c>, the format;
+/// <c>tool AdamE.Oahu.Build</c>; <c>language swift</c>; then one line for each entry, in ordinal order of the path,
+/// and of one path <c>file</c>, <c>folder</c>, <c>pending</c>, <c>stale</c>: <c>file </c> and a relative path, its parts
+/// set apart by <c>/</c>, for a file the tool wrote that was there when the marker was written; <c>folder </c> and a
+/// path, for a folder the tool is removing; <c>pending </c>, the SHA-256 of the bytes in 64 lower-case hexadecimal
+/// digits, a space and the path, for a file the tool is about to write with those bytes, beside it as its name with
+/// <see cref="Staged"/> added; or <c>stale </c>, a SHA-256 and a path, for a file of the tool's with those bytes that
+/// it is about to delete. One path may have more than one. The marker itself, the <see cref="GitAttributes"/> beside it, and their staged names are the
+/// tool's by name, and are not listed. A marker and the plan's are at most <see cref="MostMarkerBytes"/> bytes; a plan
+/// whose marker would be larger is refused, <see cref="NativeRules.FolderRefused"/>, before anything is touched.
 /// </para>
 /// <para>
-/// <b>A path that is taken.</b> A planned path, or a folder on it, where something stands that is not the tool's and
-/// will not be gone once the tool's stale files are deleted, is an error, <see cref="NativeRules.PathTaken"/>, and
-/// nothing is written: a user's file, a link, a folder, or the same in other letter case, which is one path on a file
-/// system that ignores case. A <see cref="GitAttributes"/> at the top is the tool's when its first line is the one the
-/// tool writes; any other is a user's, and taken the same way.
+/// <b>The tool's.</b> A regular file at a path is the tool's when the marker on disk has <c>file</c> for the path, or
+/// <c>pending</c> or <c>stale</c> for it with the SHA-256 of the file's bytes: a file a run wrote, and then stopped
+/// before it could say so, is known by its bytes; and a file someone else put at a path the tool had not yet written,
+/// or had deleted, is not. A regular file
+/// at the staged name of a <c>pending</c> path is the tool's, as only the tool makes one there while the entry stands:
+/// before it writes the entry, anything at that name is a path that is taken. A folder is the tool's to remove when no
+/// planned path is in it, the marker lists it as a <c>folder</c> or lists a path in it, and all it holds, if anything,
+/// is the tool's to delete or remove: so a folder a stopped run had emptied is removed by the next, as the first
+/// marker of that run listed it. Nothing else is the tool's: not a link, not a
+/// file or folder the marker does not cover so, and not what now stands at a listed path that is no regular file.
+/// .NET does not tell a Unix FIFO, socket or device from a regular file, so the tool takes one as a file, and never
+/// opens an entry whose length is 0, which keeps a FIFO from blocking a read; deleting one loses no stored data.
+/// </para>
+/// <para>
+/// <b>What a run does with each path</b>, by what is there, what the marker says of it, and whether it is planned. A
+/// file "matches" when its SHA-256 is that of a <c>pending</c> or <c>stale</c> entry of the path. Write is the effect of a write; Check
+/// is what a check says.
+/// <list type="table">
+/// <listheader><term>There; marker; planned</term><description>Write / Check</description></listheader>
+/// <item><term>nothing; any; planned</term><description>written / Missing</description></item>
+/// <item><term>nothing; any entry; not planned</term><description>the entry is dropped / the marker Changed</description></item>
+/// <item><term>regular file; file, or pending or stale and matches; planned</term><description>written over when its bytes differ, as the marker says the tool wrote it / Changed, or current</description></item>
+/// <item><term>regular file; file, or pending or stale and matches; not planned</term><description>deleted, as the marker says the tool wrote it / Stale</description></item>
+/// <item><term>regular file; pending or stale and does not match, or nothing; planned</term><description>refused, <see cref="NativeRules.PathTaken"/>, and nothing is written / the same error</description></item>
+/// <item><term>regular file; pending or stale and does not match, or nothing; not planned</term><description>left, and named in a warning, <see cref="NativeRules.UnexpectedEntries"/> / Unexpected</description></item>
+/// <item><term>regular file at a pending path's staged name; any; any</term><description>deleted, as the marker's pending entry says the tool made it / Stale</description></item>
+/// <item><term>folder; any; planned as a file</term><description>when the tool's to remove, removed and the file written; else refused, PathTaken / Missing, or the same error</description></item>
+/// <item><term>folder; any; planned folder of a file</term><description>kept, when its name is the planned one in its letter case; else, unless the tool's to remove, refused, PathTaken / the same error</description></item>
+/// <item><term>folder; any; not planned</term><description>removed when the tool's to remove; else left, and what is in it is named / nothing of its own</description></item>
+/// <item><term>link; any; planned, or a planned folder</term><description>refused, PathTaken / the same error</description></item>
+/// <item><term>link; any; not planned</term><description>left, and named in a warning / Unexpected</description></item>
+/// <item><term>the marker, the Git attributes or their staged names</term><description>the tool's by name: the Git attributes only when their first line is the tool's, else refused, PathTaken</description></item>
+/// </list>
+/// A planned path is looked for in any letter case, as it is one path on a file system that ignores case: a file or
+/// folder there in other letter case is taken unless it is going away, on every file system. The only cells that delete
+/// or write over are those the marker on disk justifies, and a write puts nothing at a path through a link.
+/// </para>
+/// <para>
+/// <b>Writing</b> keeps this, whenever a run stops, by a crash, a failure or cancellation: no path is deleted or written
+/// over unless the marker on disk says the tool wrote what is there, by <c>file</c> or by a matching <c>pending</c>; and
+/// every file the tool has written is in the marker on disk so, from before it is written until it is deleted. So the
+/// next run misses none of the tool's files and takes no one else's. In order:
+/// <list type="number">
+/// <item><description>A staged marker left by a stopped run is deleted; it is the tool's by name.</description></item>
+/// <item><description>The marker is written with, for each file that is the tool's, by a <c>file</c> entry or a
+/// matching one: <c>file</c> when it is planned, and <c>stale</c> with the SHA-256 of its bytes when it is to be
+/// deleted; each other <c>pending</c> entry it had; <c>folder</c> for each folder the tool's to remove; and
+/// <c>pending</c> with its SHA-256 for each planned file to write. An entry with no file of the tool's at its path is
+/// dropped, and a deleted file is the tool's only by its bytes, so a file someone puts at either path later is not the
+/// tool's. If the marker cannot be written, nothing else is done.</description></item>
+/// <item><description>Each stale file is deleted, deepest first; then each folder that is the tool's to remove, deepest
+/// first.</description></item>
+/// <item><description>The Git attributes are written, and if they cannot be, no planned file is, as Git could change its
+/// line breaks.</description></item>
+/// <item><description>Each planned file whose bytes differ is written: beside its target, staged as a new file, flushed
+/// to the disk, and renamed over the target, so a file is always its old bytes or its new ones.</description></item>
+/// <item><description>The marker is written with <c>file</c> for each planned file written or current, and keeps, for
+/// what failed, the first marker's entries that still say what is the tool's: a stale file not deleted, a folder not
+/// removed, a planned file not written, and its staged name.</description></item>
+/// </list>
+/// A file, the marker included, whose bytes are the same is not written, and keeps its time; so is a marker that
+/// differs only in ending its lines with a carriage return and a line feed. A write names the marker changed only when
+/// the marker on disk is the plan's. A failure to write or delete is <see cref="NativeRules.FileSystemFailure"/>, and the
+/// rest is still done, the first marker and the Git attributes excepted.
 /// </para>
 /// <para>
 /// <b>Owning.</b> A folder that is not there is made, and an empty one is taken; either gets the marker. So is a folder
@@ -80,37 +139,7 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// every link followed, a part not there yet kept as given, and letter case is ignored. An owned folder around it is
 /// looked for along the path as given and as resolved. The rails are a courtesy, and best effort: they compare paths,
 /// and two spellings of one folder that the file system takes as one, as Unicode forms on macOS, can pass them. That
-/// deletes nothing, as safety rests on the list: what the tool did not write it does not delete.
-/// </para>
-/// <para>
-/// <b>Links.</b> Under the folder no link is followed, a symbolic link or a Windows junction alike. A link is never the
-/// tool's: none is deleted, and a planned file at a link or under one is a path that is taken. A staged file is made
-/// new, never opened through what is at its name. A link made while a run writes is not guarded against.
-/// </para>
-/// <para>
-/// <b>Writing</b>, once the plan's paths, the rails, the folder's state and every planned path are found good, keeps
-/// this: every file the tool has written in the folder, and not deleted, is listed by the marker on disk; and every
-/// path the marker lists is one the tool wrote, or one where it found nothing, or its own file, and is about to write.
-/// So whenever a run stops, by a crash, a failure or cancellation, the next run deletes no file it did not write, and
-/// misses none it did. In order:
-/// <list type="number">
-/// <item><description>The marker is written listing the old list's paths that are still regular files and the plan's.
-/// If it cannot be, nothing else is done.</description></item>
-/// <item><description>Each stale file is deleted, deepest first, and each folder that this empties, deepest
-/// first.</description></item>
-/// <item><description>The Git attributes are written, and if they cannot be, no planned file is, as Git could change its
-/// line breaks.</description></item>
-/// <item><description>Each planned file whose bytes differ is written, beside its target as its name with
-/// <see cref="Staged"/> added, flushed to the disk, and renamed over the target, so a file is always its old bytes or
-/// its new ones.</description></item>
-/// <item><description>The marker is written listing the plan's paths and any stale file that could not be
-/// deleted.</description></item>
-/// </list>
-/// A file, the marker included, whose bytes are the same is not written, and keeps its time; so is a marker that
-/// differs only in ending its lines with a carriage return and a line feed. A failure to write or delete is
-/// <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done, the first marker and the Git attributes
-/// excepted. A run that stopped part way is repaired by the next, which writes what is missing or different and deletes
-/// what is stale, a staged file of its own included.
+/// deletes nothing, as safety rests on the marker: what it does not say the tool wrote, the tool does not delete.
 /// </para>
 /// <para>
 /// <b>Git attributes.</b> The <see cref="GitAttributes"/> the tool writes at the folder's top is one comment line and
@@ -119,9 +148,9 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// bytes that were written, and a check compares them byte for byte.
 /// </para>
 /// <para>
-/// <b>Checking</b> changes nothing. It gives each difference: a planned file, the marker or the Git attributes, missing
-/// or changed; a stale file; and an unexpected file or link. An empty folder is no difference, and neither is a marker
-/// that ends its lines with a carriage return and a line feed.
+/// <b>Checking</b> changes nothing, and gives each difference as the table says. A folder is current when it holds the
+/// planned files, the Git attributes and the marker of the plan, with only <c>file</c> entries, and nothing unexpected.
+/// An empty folder is no difference, and neither is a marker that ends its lines with a carriage return and a line feed.
 /// </para>
 /// <para>
 /// The text of a file is written as UTF-8 without a byte order mark, with its line breaks written as line feeds. All
@@ -149,11 +178,11 @@ internal static class OwnedFolder
     /// <summary>The tool the marker names.</summary>
     internal const string Tool = "AdamE.Oahu.Build";
 
+    /// <summary>The most bytes a marker has: the tool reads no larger one, and writes none.</summary>
+    internal const int MostMarkerBytes = 16 * 1024 * 1024;
+
     // The most entries a warning names; it counts the rest.
     private const int MostNamed = 10;
-
-    // The largest marker the tool reads; a larger file is not its marker.
-    private const int MostMarkerBytes = 16 * 1024 * 1024;
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -183,7 +212,7 @@ internal static class OwnedFolder
     /// <param name="files">The planned files.</param>
     /// <param name="inputs">The input assemblies' paths.</param>
     /// <param name="cancellationToken">Checked before each change.</param>
-    /// <param name="changed">Told the relative path of each file written or deleted, the marker included, once it is.</param>
+    /// <param name="changed">Told the relative path of each file written or deleted, and each folder removed, the marker included, once it is.</param>
     internal static FolderResult Write(
         string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs, CancellationToken cancellationToken, Action<string> changed) =>
         Run(folder, language, files, inputs, write: true, cancellationToken, changed);
@@ -230,21 +259,40 @@ internal static class OwnedFolder
             return Result(diagnostics, []);
         }
 
-        var (refusal, listed) = Ownership(full, language, entries);
+        var (refusal, listing) = Ownership(full, language, entries);
         if (refusal is not null)
             return Refused(diagnostics, refusal);
 
-        var state = new FolderState(full, language, planned, listed!, entries);
+        var state = new FolderState(full, language, planned, listing!, entries);
         if (state.Taken.Count > 0)
         {
             diagnostics.AddRange(state.Taken);
             return Result(diagnostics, []);
         }
 
-        var finalMarker = MarkerBytes(language, planned.Select(file => file.Path));
+        var finalMarker = MarkerBytes(language, planned.Select(file => new MarkerEntry(file.Path, MarkerKind.File, null)));
         var markerChange = Difference(full, Marker, finalMarker, state.ByPath, anyLineBreaks: true);
         var attributesChange = Difference(full, GitAttributes, GitAttributesBytes, state.ByPath);
         var fileChanges = planned.Select(file => (File: file, Change: Difference(full, file.Path, file.Bytes, state.ByPath))).ToList();
+
+        // The first marker, as the remarks say.
+        var first = new List<MarkerEntry>();
+        first.AddRange(state.Ours.Select(path => state.StaleHashes.TryGetValue(path, out var hash)
+            ? new MarkerEntry(path, MarkerKind.Stale, hash)
+            : new MarkerEntry(path, MarkerKind.File, null)));
+        foreach (var (path, hashes) in listing!.Pending.Where(each => !state.Ours.Contains(each.Key)))
+            first.AddRange(hashes.Select(hash => new MarkerEntry(path, MarkerKind.Pending, hash)));
+        first.AddRange(state.Emptied.Select(path => new MarkerEntry(path, MarkerKind.Folder, null)));
+        foreach (var (file, change) in fileChanges)
+            first.Add(change is null ? new MarkerEntry(file.Path, MarkerKind.File, null) : new MarkerEntry(file.Path, MarkerKind.Pending, file.Hash));
+        var claimed = MarkerBytes(language, first);
+        if (claimed.Length > MostMarkerBytes)
+        {
+            return Refused(diagnostics, $"The {language} output folder {full} would need a {Marker} of " +
+                $"{claimed.Length.ToString(CultureInfo.InvariantCulture)} bytes to list {first.Count.ToString(CultureInfo.InvariantCulture)} " +
+                $"entries, and the most the tool writes is {MostMarkerBytes.ToString(CultureInfo.InvariantCulture)}. Plan fewer files in one folder.");
+        }
+
         var changes = new List<FolderChange>();
         if (!write)
         {
@@ -272,14 +320,12 @@ internal static class OwnedFolder
             return Result(diagnostics, []);
         }
 
-        // 1. The marker lists what the tool wrote that is still there, and what it is about to write. A staged marker
-        // left by a run that stopped is the tool's, and goes first, as a file is staged new.
+        // 1. A staged marker left by a run that stopped is the tool's by name, and goes first, as a file is staged new.
         if (state.ByPath.TryGetValue(Marker + Staged, out var stagedMarker) && stagedMarker.Kind == EntryKind.File && !Delete(full, language, stagedMarker, diagnostics, changed))
             return Result(diagnostics, changes);
 
-        var claimed = MarkerBytes(language, state.Ours.Union(planned.Select(file => file.Path), StringComparer.Ordinal));
-        var onDisk = Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true);
-        if (onDisk is not null)
+        // 2. The first marker, before anything else changes.
+        if (Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is not null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!WriteFile(full, Marker, claimed, diagnostics))
@@ -287,9 +333,9 @@ internal static class OwnedFolder
             changed?.Invoke(Marker);
         }
 
-        // 2. Each stale file, deepest first: a path sorts after the folder it is in, so the reverse of ordinal order
-        // reaches a folder's entries before the folder; then each folder this empties. What is not deleted is kept in
-        // failed, by letter case ignored: nothing is written at or in it, and the marker keeps listing it.
+        // 3. Each stale file, deepest first: a path sorts after the folder it is in, so the reverse of ordinal order
+        // reaches a folder's entries before the folder; then each folder that is the tool's to remove. What is not
+        // deleted is kept in failed, by letter case ignored: nothing is written at or in it, and the marker keeps it.
         var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in state.Stale.Where(entry => entry.Path != Marker + Staged).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
         {
@@ -303,17 +349,14 @@ internal static class OwnedFolder
         foreach (var emptied in state.Emptied.OrderByDescending(path => path, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (failed.Any(path => path.StartsWith(emptied + "/", StringComparison.OrdinalIgnoreCase)))
+            if (failed.Any(path => path.StartsWith(emptied + "/", StringComparison.OrdinalIgnoreCase)) ||
+                !Delete(full, language, new Entry(emptied, EntryKind.Folder, IsFolder: true), diagnostics, changed))
             {
                 failed.Add(emptied);
-                continue;
             }
-
-            if (!Delete(full, language, new Entry(emptied, EntryKind.Folder, IsFolder: true), diagnostics, changed))
-                failed.Add(emptied);
         }
 
-        // 3. Without its Git attributes a folder's files can be checked out with other line breaks than they were
+        // 4. Without its Git attributes a folder's files can be checked out with other line breaks than they were
         // written with, and no later check finds them current: no planned file is written without them.
         if (attributesChange is { } written)
         {
@@ -324,7 +367,8 @@ internal static class OwnedFolder
             changes.Add(new FolderChange(written, GitAttributes));
         }
 
-        // 4. Each planned file whose bytes differ.
+        // 5. Each planned file whose bytes differ.
+        var notWritten = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (file, change) in fileChanges)
         {
             if (change is not { } kind)
@@ -333,6 +377,7 @@ internal static class OwnedFolder
             cancellationToken.ThrowIfCancellationRequested();
             if (Folders(file.Path).Append(file.Path).FirstOrDefault(failed.Contains) is { } blocked)
             {
+                notWritten.Add(file.Path);
                 diagnostics.Add(Error(NativeRules.FileSystemFailure,
                     $"The {language} output {file.Path} in {full} is not written: {blocked}, in its way, could not be deleted."));
                 continue;
@@ -343,26 +388,38 @@ internal static class OwnedFolder
                 changed?.Invoke(file.Path);
                 changes.Add(new FolderChange(kind, file.Path));
             }
+            else
+            {
+                notWritten.Add(file.Path);
+            }
         }
 
-        // 5. The marker lists what the plan has, and what is stale and could not be deleted.
-        var final = MarkerBytes(language, planned.Select(file => file.Path).Concat(state.Stale.Select(entry => entry.Path).Where(path => failed.Contains(path) && state.Ours.Contains(path))));
-        if (!final.AsSpan().SequenceEqual(claimed))
+        // 6. The last marker: a file entry for each planned file written or current; and, for what failed, the first
+        // marker's entries that still say what is the tool's.
+        var plannedPaths = new HashSet<string>(planned.Select(file => file.Path), StringComparer.Ordinal);
+        var last = planned.Where(file => !notWritten.Contains(file.Path)).Select(file => new MarkerEntry(file.Path, MarkerKind.File, null))
+            .Concat(first.Where(entry => notWritten.Contains(entry.Path) || (!plannedPaths.Contains(entry.Path) && failed.Contains(entry.Path)) ||
+                (entry.Kind == MarkerKind.Pending && failed.Contains(entry.Path + Staged))))
+            .ToList();
+        var lastBytes = MarkerBytes(language, last);
+        var markerIsLast = true;
+        if (!lastBytes.AsSpan().SequenceEqual(claimed))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (WriteFile(full, Marker, final, diagnostics))
+            markerIsLast = WriteFile(full, Marker, lastBytes, diagnostics);
+            if (markerIsLast)
                 changed?.Invoke(Marker);
         }
 
-        if (markerChange is { } markerKind)
+        if (markerChange is { } markerKind && markerIsLast && lastBytes.AsSpan().SequenceEqual(finalMarker))
             changes.Add(new FolderChange(markerKind, Marker));
         return Result(diagnostics, changes);
     }
 
-    // The planned files, each with its relative path and its bytes, in ordinal order of their paths; and a diagnostic
-    // for each path no file system takes, and for each path that is one with a path before it, on every file system or
-    // on one that ignores case, a folder and a file of one name included: all of them in ordinal order of the path, and
-    // then of the message.
+    // The planned files, each with its relative path, its bytes and their SHA-256, in ordinal order of their paths; and
+    // a diagnostic for each path no file system takes, and for each path that is one with a path before it, on every
+    // file system or on one that ignores case, a folder and a file of one name included: all of them in ordinal order
+    // of the path, and then of the message.
     private static List<Planned> Plan(string language, IEnumerable<OutputFile> files, ImmutableArray<NativeDiagnostic>.Builder diagnostics)
     {
         var found = new List<(string Path, NativeDiagnostic Diagnostic)>();
@@ -373,7 +430,10 @@ internal static class OwnedFolder
             foreach (var (rule, problem) in problems)
                 found.Add((file.Path.Relative, Error(rule, $"[{language}] {problem}.")));
             if (problems.Count == 0)
-                planned.Add(new Planned(file.Path.Relative, Utf8.GetBytes(file.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'))));
+            {
+                var bytes = Utf8.GetBytes(file.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+                planned.Add(new Planned(file.Path.Relative, bytes, Hash(bytes)));
+            }
         }
 
         var clashes = OutputPath.Clashes(planned.Select(file => file.Path).ToList()).ToDictionary(clash => clash.At, clash => clash.Problem);
@@ -437,9 +497,9 @@ internal static class OwnedFolder
         return null;
     }
 
-    // The reason the tool refuses the folder for what it holds, or null and the paths its marker lists: none when it
-    // takes the folder.
-    private static (string? Refusal, HashSet<string>? Listed) Ownership(string full, string language, List<Entry> entries)
+    // The reason the tool refuses the folder for what it holds, or null and what its marker lists: nothing when it takes
+    // the folder.
+    private static (string? Refusal, MarkerListing? Listing) Ownership(string full, string language, List<Entry> entries)
     {
         if (entries.FirstOrDefault(entry => entry.Path != Marker && entry.Path.EndsWith("/" + Marker, StringComparison.Ordinal)) is { } nested)
         {
@@ -453,7 +513,7 @@ internal static class OwnedFolder
         if (marker is null)
         {
             return entries.All(entry => entry.Path == Marker + Staged && entry.Kind == EntryKind.File)
-                ? (null, new HashSet<string>(StringComparer.Ordinal))
+                ? (null, MarkerListing.Empty)
                 : ($"The output folder {full} holds files, and no {Marker} file that says this tool owns it. The tool writes only " +
                     "to a folder it owns: give the output a new or empty folder, or empty this one.", null);
         }
@@ -466,7 +526,7 @@ internal static class OwnedFolder
                 "the tool takes it.", null);
         }
 
-        if (read is not { Format: var format, Language: { } owner, Listed: { } listed } || format != Format.ToString(CultureInfo.InvariantCulture))
+        if (read is not { Format: var format, Language: { } owner, Listing: { } listing } || format != Format.ToString(CultureInfo.InvariantCulture))
         {
             return ($"The output folder {full} has a {Marker} that this tool did not write, or wrote in a format other than " +
                 $"{Format.ToString(CultureInfo.InvariantCulture)}. Give the output a new or empty folder, or empty this one.", null);
@@ -478,19 +538,19 @@ internal static class OwnedFolder
                 $"Give the {language} output a folder of its own.", null);
         }
 
-        return (null, listed);
+        return (null, listing);
     }
 
-    // The marker's format, its language and the paths it lists, or null for a file that is not a marker. A line may end
-    // in a carriage return before its line feed, as a checkout that converts line breaks writes it. A format other than
-    // this tool's is read no further than its first line.
-    private static (string Format, string? Language, HashSet<string>? Listed)? ReadMarker(string path)
+    // The marker's format, its language and its entries, or null for a file that is not a marker. A line may end in a
+    // carriage return before its line feed, as a checkout that converts line breaks writes it. A format other than this
+    // tool's is read no further than its first line.
+    private static (string Format, string? Language, MarkerListing? Listing)? ReadMarker(string path)
     {
         try
         {
             if (new FileInfo(path).Length > MostMarkerBytes)
                 return null;
-            var lines = Utf8.GetString(File.ReadAllBytes(path)).Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line).ToArray();
+            var lines = Utf8.GetString(ReadBytes(path)).Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line).ToArray();
             if (!lines[0].StartsWith("oahu-generated ", StringComparison.Ordinal))
                 return null;
 
@@ -504,15 +564,32 @@ internal static class OwnedFolder
             if (language.Length == 0 || !language.All(char.IsAsciiLetterLower))
                 return null;
 
-            var listed = new HashSet<string>(StringComparer.Ordinal);
+            var listing = MarkerListing.Empty;
             foreach (var line in lines[3..^1])
             {
-                if (!line.StartsWith("file ", StringComparison.Ordinal) || !IsRelative(line["file ".Length..]))
+                if (line.StartsWith("file ", StringComparison.Ordinal) && IsRelative(line["file ".Length..]))
+                {
+                    listing.Files.Add(line["file ".Length..]);
+                }
+                else if (line.StartsWith("folder ", StringComparison.Ordinal) && IsRelative(line["folder ".Length..]))
+                {
+                    listing.Folders.Add(line["folder ".Length..]);
+                }
+                else if (Hashed(line, "pending ") is { } pending)
+                {
+                    Add(listing.Pending, pending);
+                }
+                else if (Hashed(line, "stale ") is { } stale)
+                {
+                    Add(listing.Stale, stale);
+                }
+                else
+                {
                     return null;
-                listed.Add(line["file ".Length..]);
+                }
             }
 
-            return (format, language, listed);
+            return (format, language, listing);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
@@ -520,23 +597,56 @@ internal static class OwnedFolder
         }
     }
 
+    // The hash and path of a line of the kind, or null.
+    private static (string Hash, string Path)? Hashed(string line, string kind)
+    {
+        if (!line.StartsWith(kind, StringComparison.Ordinal) || line.Length <= kind.Length + 65 || line[kind.Length + 64] != ' ')
+            return null;
+        var hash = line[kind.Length..(kind.Length + 64)];
+        var path = line[(kind.Length + 65)..];
+        return hash.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f') && IsRelative(path) ? (hash, path) : null;
+    }
+
+    private static void Add(Dictionary<string, HashSet<string>> hashed, (string Hash, string Path) entry)
+    {
+        if (!hashed.TryGetValue(entry.Path, out var hashes))
+            hashed.Add(entry.Path, hashes = new HashSet<string>(StringComparer.Ordinal));
+        hashes.Add(entry.Hash);
+    }
+
     // Whether a listed path is a relative path of parts set apart by /, none of them empty, . or .., and none with a
     // character no planned path has between parts.
     private static bool IsRelative(string path) =>
         path.Split('/').All(part => part.Length > 0 && part is not ("." or "..") && part.IndexOfAny(['\\', ':', '\0']) < 0);
 
-    // The marker: its format, the tool, the language, and each listed path, in ordinal order, one line each, every line
-    // ending in a line feed.
-    private static byte[] MarkerBytes(string language, IEnumerable<string> listed)
+    // The marker: its format, the tool, the language, and each entry once, in ordinal order of the path, then file,
+    // folder, pending, stale, and entries of one kind by their hash; one line each, every line ending in a line feed.
+    private static byte[] MarkerBytes(string language, IEnumerable<MarkerEntry> entries)
     {
         var text = new StringBuilder()
             .Append(CultureInfo.InvariantCulture, $"oahu-generated {Format}\n")
             .Append(CultureInfo.InvariantCulture, $"tool {Tool}\n")
             .Append(CultureInfo.InvariantCulture, $"language {language}\n");
-        foreach (var path in listed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-            text.Append(CultureInfo.InvariantCulture, $"file {path}\n");
+        foreach (var entry in entries.Distinct().OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(entry => entry.Kind)
+            .ThenBy(entry => entry.Hash, StringComparer.Ordinal))
+        {
+            text.Append(entry.Kind switch
+            {
+                MarkerKind.File => $"file {entry.Path}\n",
+                MarkerKind.Folder => $"folder {entry.Path}\n",
+                MarkerKind.Pending => $"pending {entry.Hash} {entry.Path}\n",
+                _ => $"stale {entry.Hash} {entry.Path}\n",
+            });
+        }
+
         return Utf8.GetBytes(text.ToString());
     }
+
+    // The SHA-256 of the bytes, in lower-case hexadecimal.
+    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    // A file's bytes. One whose length is 0 is not opened, as a FIFO, which .NET takes for a file, would block a read.
+    private static byte[] ReadBytes(string path) => new FileInfo(path).Length == 0 ? [] : File.ReadAllBytes(path);
 
     // The warning that names what the tool leaves in the folder, as many as it names, and counts the rest.
     private static NativeDiagnostic UnexpectedWarning(string full, string language, List<Entry> unexpected)
@@ -548,29 +658,40 @@ internal static class OwnedFolder
             "Move it out of the folder, as a build that takes every source file in it would compile it.", null);
     }
 
-    // What the folder holds, sorted by what the tool may do with it.
+    // What the folder holds, sorted by what the tool may do with it, as the table of the remarks says.
     private sealed class FolderState
     {
-        internal FolderState(string full, string language, List<Planned> planned, HashSet<string> listed, List<Entry> entries)
+        internal FolderState(string full, string language, List<Planned> planned, MarkerListing listing, List<Entry> entries)
         {
             ByPath = entries.ToDictionary(entry => entry.Path, StringComparer.Ordinal);
-            Ours = [.. listed.Where(path => ByPath.TryGetValue(path, out var entry) && entry.Kind == EntryKind.File)];
             var plannedPaths = new HashSet<string>(planned.Select(file => file.Path), StringComparer.Ordinal);
 
-            // Stale: a file the tool wrote that the plan does not have, and a staged file of the tool's own: of a listed
-            // path, there or not, as a run that stopped while it staged one may have left it.
-            var staged = new HashSet<string>(listed.Select(path => path + Staged).Append(Marker + Staged).Append(GitAttributes + Staged), StringComparer.Ordinal);
+            // The tool's: a regular file at a path with a file entry, or with a pending or stale entry its bytes match.
+            Ours = [.. entries.Where(entry => entry.Kind == EntryKind.File && (listing.Files.Contains(entry.Path) ||
+                Matches(Native(full, entry.Path), listing.Pending.GetValueOrDefault(entry.Path), listing.Stale.GetValueOrDefault(entry.Path))))
+                .Select(entry => entry.Path)];
+
+            // Stale: the tool's that the plan does not have; a regular file at a pending path's staged name; the marker's
+            // and the Git attributes' staged files.
+            var staged = new HashSet<string>(listing.Pending.Keys.Select(path => path + Staged).Append(Marker + Staged).Append(GitAttributes + Staged), StringComparer.Ordinal);
             Stale = [.. entries.Where(entry => entry.Kind == EntryKind.File &&
                 ((Ours.Contains(entry.Path) && !plannedPaths.Contains(entry.Path)) || staged.Contains(entry.Path)))];
             var stale = new HashSet<string>(Stale.Select(entry => entry.Path), StringComparer.Ordinal);
 
-            // Emptied: a folder no plan keeps that holds something, all of it stale or emptied, deepest first.
+            // The SHA-256 of each file of the tool's to delete, for the stale entry that keeps it the tool's only by its bytes.
+            StaleHashes = Ours.Where(path => !plannedPaths.Contains(path))
+                .ToDictionary(path => path, path => Hash(ReadBytes(Native(full, path))), StringComparer.Ordinal);
+
+            // The tool's to remove: a folder no planned path is in, that the marker lists or lists a path in, all it holds,
+            // if anything, the tool's to delete or remove; deepest first.
             var keptFolders = new HashSet<string>(planned.SelectMany(file => Folders(file.Path)), StringComparer.Ordinal);
+            var listedFolders = new HashSet<string>(
+                listing.Files.Concat(listing.Pending.Keys).Concat(listing.Stale.Keys).SelectMany(Folders).Concat(listing.Folders), StringComparer.Ordinal);
             var children = entries.ToLookup(entry => entry.Path.LastIndexOf('/') is var slash and >= 0 ? entry.Path[..slash] : "", StringComparer.Ordinal);
             var emptied = new HashSet<string>(StringComparer.Ordinal);
             foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
             {
-                if (!keptFolders.Contains(folder.Path) && children[folder.Path].Any() &&
+                if (!keptFolders.Contains(folder.Path) && listedFolders.Contains(folder.Path) &&
                     children[folder.Path].All(child => stale.Contains(child.Path) || emptied.Contains(child.Path)))
                 {
                     emptied.Add(folder.Path);
@@ -579,34 +700,44 @@ internal static class OwnedFolder
 
             Emptied = [.. emptied];
 
-            // Gone once the tool has deleted its stale files and the folders that empties.
+            // Taken: at a planned path, or a folder on it, in any letter case, what is not going away and is not the
+            // tool's file at that path or a folder of that name in its letter case.
             bool Gone(Entry entry) => stale.Contains(entry.Path) || emptied.Contains(entry.Path);
             var byFold = entries.ToLookup(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
             var taken = new List<(string Path, string Message)>();
-            string What(Entry entry) => entry.Kind switch
+            static string What(Entry entry, string name) => entry.Kind switch
             {
                 EntryKind.Link => "a link, which the tool does not write through",
+                EntryKind.Folder when entry.Path != name => $"a folder whose name is {name} in other letter case",
                 EntryKind.Folder => "a folder the tool did not make",
                 _ => "a file the tool did not write",
             };
 
             foreach (var file in planned)
             {
-                var blocked = Folders(file.Path).SelectMany(folder => byFold[folder]).FirstOrDefault(entry => entry.Kind != EntryKind.Folder && !Gone(entry));
-                blocked ??= byFold[file.Path].FirstOrDefault(entry => !Gone(entry) && !(entry.Kind == EntryKind.File && entry.Path == file.Path && Ours.Contains(file.Path)));
-                blocked ??= byFold[file.Path + Staged].FirstOrDefault(entry => !Gone(entry));
-                if (blocked is not null)
+                var blocked = Folders(file.Path).SelectMany(folder => byFold[folder].Select(entry => (Entry: entry, Name: folder)))
+                    .FirstOrDefault(each => !Gone(each.Entry) && (each.Entry.Kind != EntryKind.Folder || each.Entry.Path != each.Name));
+                if (blocked.Entry is null)
                 {
-                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {blocked.Path} is {What(blocked)}. " +
+                    blocked = byFold[file.Path].Select(entry => (Entry: entry, Name: file.Path))
+                        .Concat(byFold[file.Path + Staged].Select(entry => (Entry: entry, Name: file.Path + Staged)))
+                        .FirstOrDefault(each => !Gone(each.Entry) &&
+                            !(each.Entry.Kind == EntryKind.File && each.Entry.Path == file.Path && Ours.Contains(file.Path)));
+                }
+
+                if (blocked.Entry is { } entry)
+                {
+                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {entry.Path} is {What(entry, blocked.Name)}. " +
                         "Move it out of the folder."));
                 }
             }
 
             foreach (var name in new[] { GitAttributes, GitAttributes + Staged })
             {
-                if (byFold[name].FirstOrDefault(entry => !Gone(entry) && !(entry.Path == GitAttributes && entry.Kind == EntryKind.File && IsOwnGitAttributes(Native(full, GitAttributes)))) is { } blocked)
+                if (byFold[name].FirstOrDefault(entry => !Gone(entry) &&
+                    !(entry.Path == GitAttributes && entry.Kind == EntryKind.File && IsOwnGitAttributes(Native(full, GitAttributes)))) is { } blocked)
                 {
-                    taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: {blocked.Path} is {What(blocked)}, " +
+                    taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: {blocked.Path} is {What(blocked, name)}, " +
                         $"and not the {GitAttributes} this tool writes. Move it out of the folder."));
                 }
             }
@@ -614,17 +745,19 @@ internal static class OwnedFolder
             Taken = [.. taken.OrderBy(each => each.Path, StringComparer.Ordinal).ThenBy(each => each.Message, StringComparer.Ordinal)
                 .Select(each => Error(NativeRules.PathTaken, each.Message))];
 
-            // Unexpected: a file or link that is not the tool's, by the list or by its name, and where no planned file
+            // Unexpected: a file or link that is not the tool's, by the marker or by its name, and where no planned file
             // goes; one where a planned file goes is taken.
             Unexpected = [.. entries.Where(entry => entry.Kind != EntryKind.Folder && !stale.Contains(entry.Path) &&
-                !(entry.Kind == EntryKind.File && (Ours.Contains(entry.Path) || entry.Path is Marker || (entry.Path is GitAttributes))) &&
+                !(entry.Kind == EntryKind.File && (Ours.Contains(entry.Path) || entry.Path is Marker or GitAttributes)) &&
                 !plannedPaths.Contains(entry.Path))];
         }
 
         internal Dictionary<string, Entry> ByPath { get; }
 
-        // Each listed path where a regular file is.
+        // Each path where a regular file is the tool's.
         internal HashSet<string> Ours { get; }
+
+        internal Dictionary<string, string> StaleHashes { get; }
 
         internal List<Entry> Stale { get; }
 
@@ -633,6 +766,22 @@ internal static class OwnedFolder
         internal List<NativeDiagnostic> Taken { get; }
 
         internal List<Entry> Unexpected { get; }
+
+        // Whether the file's SHA-256 is one of the hashes; the file is read only when there are some.
+        private static bool Matches(string path, HashSet<string>? pending, HashSet<string>? stale)
+        {
+            if (pending is null && stale is null)
+                return false;
+            try
+            {
+                var hash = Hash(ReadBytes(path));
+                return (pending?.Contains(hash) ?? false) || (stale?.Contains(hash) ?? false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
     }
 
     // Whether the file is the Git attributes this tool writes, by its first line.
@@ -640,6 +789,8 @@ internal static class OwnedFolder
     {
         try
         {
+            if (new FileInfo(path).Length == 0)
+                return false;
             using var reader = new StreamReader(path, Utf8);
             return reader.ReadLine() == GitAttributesFirstLine;
         }
@@ -663,7 +814,7 @@ internal static class OwnedFolder
             var native = Native(full, path);
             if (!anyLineBreaks && new FileInfo(native).Length != bytes.Length)
                 return FolderChangeKind.Changed;
-            var there = File.ReadAllBytes(native);
+            var there = ReadBytes(native);
             if (anyLineBreaks)
                 there = [.. there.Where((value, index) => value != (byte)'\r' || index + 1 >= there.Length || there[index + 1] != (byte)'\n')];
             return there.AsSpan().SequenceEqual(bytes) ? null : FolderChangeKind.Changed;
@@ -675,7 +826,7 @@ internal static class OwnedFolder
         }
     }
 
-    // Deletes a file of the tool's, or a folder it emptied; false, with a diagnostic, when it cannot.
+    // Deletes a file of the tool's, or a folder that is the tool's to remove; false, with a diagnostic, when it cannot.
     private static bool Delete(string full, string language, Entry entry, ImmutableArray<NativeDiagnostic>.Builder diagnostics, Action<string>? changed)
     {
         try
@@ -733,6 +884,28 @@ internal static class OwnedFolder
                 $"The {(language is null ? "" : language + " ")}output {path} in {full} cannot be written: {exception.Message}"));
             return false;
         }
+    }
+
+    // What a marker lists: the paths of file entries and of folder entries, and the hashes of each path's pending and
+    // stale entries.
+    private sealed record MarkerListing(
+        HashSet<string> Files, HashSet<string> Folders, Dictionary<string, HashSet<string>> Pending, Dictionary<string, HashSet<string>> Stale)
+    {
+        internal static MarkerListing Empty => new(
+            new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal),
+            new Dictionary<string, HashSet<string>>(StringComparer.Ordinal), new Dictionary<string, HashSet<string>>(StringComparer.Ordinal));
+    }
+
+    // An entry of a marker: a file the tool wrote; a folder it is removing; a file it is about to write; or a file of its
+    // own it is about to delete; the last two with the SHA-256 of their bytes.
+    private sealed record MarkerEntry(string Path, MarkerKind Kind, string? Hash);
+
+    private enum MarkerKind
+    {
+        File,
+        Folder,
+        Pending,
+        Stale,
     }
 
     // Every entry of the folder, at any depth, by its path relative to it, in ordinal order. A link is an entry, and is
@@ -861,7 +1034,7 @@ internal static class OwnedFolder
 
     private static NativeDiagnostic Error(string id, string message) => new(id, NativeSeverity.Error, message, null);
 
-    private sealed record Planned(string Path, byte[] Bytes);
+    private sealed record Planned(string Path, byte[] Bytes, string Hash);
 
     private sealed record Entry(string Path, EntryKind Kind, bool IsFolder);
 

@@ -264,7 +264,7 @@ public sealed class OwnedFolderTests : IDisposable
     }
 
     // A file whose bytes are the same is not written and keeps its time, for an incremental build; one whose bytes
-    // differ is replaced.
+    // differ is replaced. The marker, which says what is pending while a file is written, keeps its time when nothing is.
     [Fact]
     public void Only_a_file_whose_bytes_differ_is_written()
     {
@@ -278,14 +278,15 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal([new FolderChange(FolderChangeKind.Changed, "B.swift")], result.Changes);
         Assert.Equal(Old, File.GetLastWriteTimeUtc(Path.Combine(Out, "A.swift")));
         Assert.Equal(Old, File.GetLastWriteTimeUtc(Path.Combine(Out, "Deep", "C.swift")));
-        Assert.Equal(Old, File.GetLastWriteTimeUtc(Path.Combine(Out, ".oahu-generated")));
         Assert.NotEqual(Old, File.GetLastWriteTimeUtc(Path.Combine(Out, "B.swift")));
         Assert.Equal("b, changed\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+        File.SetLastWriteTimeUtc(Path.Combine(Out, ".oahu-generated"), Old);
         Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n"), Source("B.swift", "b, changed\n"), Source("Deep/C.swift", "c\n")], []).Changes);
+        Assert.Equal(Old, File.GetLastWriteTimeUtc(Path.Combine(Out, ".oahu-generated")));
     }
 
-    // A renamed contract leaves no stale output: what the tool wrote and the plan no longer has is deleted, with a
-    // staged file of its own left by a run that stopped, and the folders that empties. What the tool did not write is
+    // A renamed contract leaves no stale output: what the tool wrote and the plan no longer has is deleted, with the
+    // folders that empties. What the tool did not write is
     // left, and named in a warning: a user's file, a user's empty folder, and a folder that still holds a user's file.
     [Fact]
     public void Only_what_the_tool_wrote_is_deleted_with_the_folders_it_empties()
@@ -293,7 +294,6 @@ public sealed class OwnedFolderTests : IDisposable
         Write(Out, "swift", [Source("Download.swift", "d\n"), Source("Models/Download/Row.swift", "r\n"), Source("Models/Gone/Old.swift", "o\n"), Source("Models/Keep.swift", "k\n")], []);
         File.WriteAllText(Path.Combine(Out, "Notes.txt"), "mine");
         File.WriteAllText(Path.Combine(Out, "Models", "Download", "Mine.swift"), "mine");
-        File.WriteAllText(Path.Combine(Out, "Models", "Keep.swift.oahu-tmp"), "half");
         Directory.CreateDirectory(Path.Combine(Out, "Empty", "Deeper"));
 
         Assert.Equal(
@@ -303,7 +303,6 @@ public sealed class OwnedFolderTests : IDisposable
                 new FolderChange(FolderChangeKind.Unexpected, "Models/Download/Mine.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Download/Row.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Gone/Old.swift"),
-                new FolderChange(FolderChangeKind.Stale, "Models/Keep.swift.oahu-tmp"),
                 new FolderChange(FolderChangeKind.Unexpected, "Notes.txt"),
                 new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
             ],
@@ -324,7 +323,6 @@ public sealed class OwnedFolderTests : IDisposable
                 new FolderChange(FolderChangeKind.Stale, "Download.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Download/Row.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Gone/Old.swift"),
-                new FolderChange(FolderChangeKind.Stale, "Models/Keep.swift.oahu-tmp"),
                 new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
             ],
             result.Changes);
@@ -564,13 +562,17 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.StartsWith($"The swift output Locked/Old.swift in {Out} cannot be deleted: ", diagnostic.Message, StringComparison.Ordinal);
         Assert.Equal(
             [
-                new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Changed, "Board.swift"),
                 new FolderChange(FolderChangeKind.Missing, "New.swift"),
             ],
             result.Changes);
         Assert.Equal("b, changed\n", File.ReadAllText(Path.Combine(Out, "Board.swift")));
         Assert.True(File.Exists(Path.Combine(locked, "Old.swift")));
+
+        // The marker is not the plan's, so the write does not name it changed: it still says the stale file is the tool's.
+        Assert.Equal(
+            $"oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfolder Locked\nstale {Sha("o\n")} Locked/Old.swift\nfile New.swift\n",
+            File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
     }
 
     // A file another process holds open without sharing, which only Windows refuses to replace: a diagnostic, and the
@@ -643,7 +645,7 @@ public sealed class OwnedFolderTests : IDisposable
     {
         Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
         OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("B.swift", "b\n")];
-        File.WriteAllText(Path.Combine(Out, ".oahu-generated"), "oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\nfile B.swift\nfile Old.swift\n");
+        File.WriteAllText(Path.Combine(Out, ".oahu-generated"), $"oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\npending {Sha("a, new\n")} A.swift\npending {Sha("b\n")} B.swift\nfile Old.swift\n");
         File.WriteAllText(Path.Combine(Out, "B.swift.oahu-tmp"), "b");
 
         Assert.Equal(
@@ -826,33 +828,138 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.StartsWith($"The output .gitattributes in {Out} cannot be written: ", Assert.Single(result.Diagnostics).Message, StringComparison.Ordinal);
         Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "Board.swift")));
         Assert.False(File.Exists(Path.Combine(Out, "Row.swift")));
-        Assert.Equal("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\nfile Row.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+        Assert.Equal(
+            $"oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile Board.swift\npending {Sha("b, changed\n")} Board.swift\npending {Sha("r\n")} Row.swift\n",
+            File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
     }
 
-    // Whenever a run stops, the marker on disk lists every file the tool has written, so the next run deletes none it
-    // did not write and misses none it did: a run cancelled once its first new file is written leaves the marker that
-    // lists the old files and the new, and the next run repairs the folder.
+    // Whenever a run stops, the marker on disk says which files the tool wrote: a run cancelled once its first new file
+    // is written leaves the first marker, with a file entry for each old file and a pending entry, with its hash, for
+    // each new one; the file written matches its entry, so it is the tool's, and the next run deletes it when the plan
+    // no longer has it, or repairs the folder when it does.
     [Fact]
-    public void A_run_that_stops_leaves_a_marker_that_lists_every_file_written()
+    public void A_run_that_stops_leaves_a_marker_that_says_which_files_the_tool_wrote()
     {
         Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
         OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("B.swift", "b\n"), Source("C.swift", "c\n")];
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-        Assert.Throws<OperationCanceledException>(() => OwnedFolder.Write(Out, "swift", plan, [], stop.Token, path =>
-        {
-            if (path == "B.swift")
-                stop.Cancel();
-        }));
+        Stopped(plan, after: "B.swift");
 
-        var listed = File.ReadAllLines(Path.Combine(Out, ".oahu-generated")).Where(line => line.StartsWith("file ", StringComparison.Ordinal)).Select(line => line[5..]).ToArray();
-        Assert.Equal(["A.swift", "B.swift", "C.swift", "Old.swift"], listed);
+        Assert.Equal(
+            $"oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\npending {Sha("a, new\n")} A.swift\npending {Sha("b\n")} B.swift\n" +
+            $"pending {Sha("c\n")} C.swift\nstale {Sha("o\n")} Old.swift\n",
+            File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
         Assert.Equal([".gitattributes", ".oahu-generated", "A.swift", "B.swift"], Listing(Out));
-        Assert.Equal("b\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
 
+        Assert.Equal([new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Stale, "B.swift")],
+            Check(Out, "swift", [Source("A.swift", "a, new\n")], []).Changes);
         Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
         Assert.True(Check(Out, "swift", plan, []).IsCurrent);
         Assert.Equal([".gitattributes", ".oahu-generated", "A.swift", "B.swift", "C.swift"], Listing(Out));
+    }
+
+    // The sequence of review raf:6b75ca2a7b: a run stops after its first marker and before it writes a planned file;
+    // then someone puts a file of their own at that path. It is not the tool's, as its bytes do not match the pending
+    // entry: a later plan without it leaves it and names it, and a plan with it is refused.
+    [Fact]
+    public void A_file_put_at_a_pending_path_is_not_the_tools()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Stopped([Source("A.swift", "a\n"), Source("B.swift", "b\n")], after: ".oahu-generated");
+        Assert.Contains($"pending {Sha("b\n")} B.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(Out, "B.swift"), "mine\n");
+
+        Assert.Equal(
+            [new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Unexpected, "B.swift")],
+            Check(Out, "swift", [Source("A.swift", "a\n")], []).Changes);
+        var result = Write(Out, "swift", [Source("A.swift", "a\n")], []);
+
+        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+        Assert.Equal("oahu-generated 2\ntool AdamE.Oahu.Build\nlanguage swift\nfile A.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")));
+        Assert.Equal(NativeRules.PathTaken, Assert.Single(Write(Out, "swift", [Source("A.swift", "a\n"), Source("B.swift", "b\n")], []).Diagnostics).Id);
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(Out, "B.swift")));
+    }
+
+    // A run stops once it has deleted a stale file; then someone puts a file of their own at that path. It is not the
+    // tool's, as the marker says the tool's file there was one of other bytes: it is left, and named.
+    [Fact]
+    public void A_file_put_where_a_stale_file_was_deleted_is_not_the_tools()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
+        Stopped([Source("A.swift", "a\n")], after: "Old.swift");
+        File.WriteAllText(Path.Combine(Out, "Old.swift"), "mine\n");
+
+        var result = Write(Out, "swift", [Source("A.swift", "a\n")], []);
+
+        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(Out, "Old.swift")));
+    }
+
+    public static TheoryData<string, string, string> Transitions => new()
+    {
+        { "Row.swift/X.swift", "Row.swift", "Row.swift/X.swift" },
+        { "Row.swift", "Row.swift/X.swift", "Row.swift" },
+    };
+
+    // A folder of the tool's that becomes a file, and a file that becomes a folder, by a run that stops once it has
+    // deleted the old: the next run finishes, as the first marker of the stopped run said the folder was the tool's to
+    // remove.
+    [Theory]
+    [MemberData(nameof(Transitions))]
+    public void A_run_that_stops_between_a_folder_and_a_file_is_finished_by_the_next(string before, string after, string stopAfter)
+    {
+        Write(Out, "swift", [Source(before, "old\n")], []);
+
+        Stopped([Source(after, "new\n")], after: stopAfter);
+        var result = Write(Out, "swift", [Source(after, "new\n")], []);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal("new\n", File.ReadAllText(Path.Combine(Out, after)));
+        Assert.True(Check(Out, "swift", [Source(after, "new\n")], []).IsCurrent);
+    }
+
+    // A folder whose name is a planned folder's in other letter case, not the tool's to remove, is taken on every file
+    // system: on one that ignores case a planned file would go into it under the other name.
+    [Fact]
+    public void A_folder_in_other_letter_case_is_taken()
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, "models"));
+        var before = Snapshot(Out);
+
+        var result = Write(Out, "swift", [Source("Board.swift", "b\n"), Source("Models/Row.swift", "r\n")], []);
+
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                $"The swift output Models/Row.swift in {Out} cannot be written: models is a folder whose name is Models in other letter case. Move it out of the folder.", null)],
+            result.Diagnostics);
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    // A plan whose marker would be larger than the tool reads is refused before anything is touched.
+    [Fact]
+    public void A_plan_whose_marker_is_too_large_is_refused()
+    {
+        var plan = Enumerable.Range(0, 70_000).Select(index => Source($"F{index.ToString("D8", CultureInfo.InvariantCulture)}{new string('x', 190)}.swift", "")).ToArray();
+
+        var result = Write(Out, "swift", plan, []);
+
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.StartsWith($"The swift output folder {Out} would need a .oahu-generated of ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Out));
+    }
+
+    // Writes the plan, and stops the run once the given path is changed on the disk, as a crash or a cancellation would.
+    private void Stopped(OutputFile[] plan, string after)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Assert.Throws<OperationCanceledException>(() => OwnedFolder.Write(Out, "swift", plan, [], stop.Token, path =>
+        {
+            if (path == after)
+                stop.Cancel();
+        }));
     }
 
     // The round trip the Git attributes are for: a folder committed to a repository that converts line breaks, by
@@ -924,6 +1031,9 @@ public sealed class OwnedFolderTests : IDisposable
         var dot = name.LastIndexOf('.');
         return new OutputFile(new OutputPath(parts[..^1].ToImmutableArray(), name[..dot], name[dot..]), text);
     }
+
+    // The SHA-256 of the text's UTF-8 bytes, as a pending entry of the marker gives it.
+    private static string Sha(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     // Every entry under the folder, by its path, without following a link, in ordinal order.
     private static string[] Listing(string folder) =>

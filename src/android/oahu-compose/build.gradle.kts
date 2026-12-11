@@ -36,6 +36,7 @@ dependencies {
     implementation(libs.compose.runtime.saveable)
     implementation(libs.compose.ui)
     implementation(libs.lifecycle.runtime)
+    implementation(libs.savedstate.compose)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.activity)
