@@ -23,10 +23,29 @@
         <KotlinProbeOutput Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinProbeInput)" Outputs="@(KotlinProbeOutput)">
+    <PropertyGroup>
+        <!-- Shared by every configuration and runtime identifier, like the jar. -->
+        <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
+    </PropertyGroup>
+
+    <!-- A deleted or renamed input leaves no newer file behind. The list changes instead, and is rewritten only then. -->
+    <Target Name="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
+        <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(KotlinProbeInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinProbeInput);$(KotlinProbeInputList)" Outputs="@(KotlinProbeOutput)">
+        <PropertyGroup>
+            <_KotlinProbeStart>$([System.DateTime]::Now.ToString('o'))</_KotlinProbeStart>
+        </PropertyGroup>
         <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input. -->
-        <Touch Files="@(KotlinProbeOutput)" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input.
+             The start time, not the end, so that an input saved while Gradle ran is still newer next time. -->
+        <Touch Files="@(KotlinProbeOutput)" Time="$(_KotlinProbeStart)" />
+    </Target>
+
+    <!-- Without the list, the next build runs Gradle, which drops the classes of deleted sources itself. -->
+    <Target Name="CleanKotlinProbeInputList" AfterTargets="Clean">
+        <Delete Files="$(KotlinProbeInputList)" />
     </Target>
 </Project>

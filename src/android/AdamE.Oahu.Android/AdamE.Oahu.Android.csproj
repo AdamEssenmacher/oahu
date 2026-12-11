@@ -28,10 +28,29 @@
         <KotlinRuntimeOutput Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinRuntimeInput)" Outputs="@(KotlinRuntimeOutput)">
+    <PropertyGroup>
+        <!-- Shared by every configuration and runtime identifier, like the jars. -->
+        <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
+    </PropertyGroup>
+
+    <!-- A deleted or renamed input leaves no newer file behind. The list changes instead, and is rewritten only then. -->
+    <Target Name="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
+        <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(KotlinRuntimeInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(KotlinRuntimeInput);$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeOutput)">
+        <PropertyGroup>
+            <_KotlinRuntimeStart>$([System.DateTime]::Now.ToString('o'))</_KotlinRuntimeStart>
+        </PropertyGroup>
         <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input. -->
-        <Touch Files="@(KotlinRuntimeOutput)" />
+        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than an edited input.
+             The start time, not the end, so that an input saved while Gradle ran is still newer next time. -->
+        <Touch Files="@(KotlinRuntimeOutput)" Time="$(_KotlinRuntimeStart)" />
+    </Target>
+
+    <!-- Without the list, the next build runs Gradle, which drops the classes of deleted sources itself. -->
+    <Target Name="CleanKotlinRuntimeInputList" AfterTargets="Clean">
+        <Delete Files="$(KotlinRuntimeInputList)" />
     </Target>
 </Project>
