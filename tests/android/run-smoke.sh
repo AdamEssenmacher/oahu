@@ -96,7 +96,8 @@ report_result() {
 #   3. The main log read, after the liveness check, so a result logged just before an exit is in it.
 # State kept between polls: the known IDs, which only grow; whether pidof has named the process; the deadline.
 # Rules:
-#   - A PASS or FAIL in the main log decides the run, also from one last read after the deadline.
+#   - A PASS or FAIL in the main log decides the run when a read that started before the deadline returns it.
+#     A line first logged after the deadline does not count.
 #   - Only a call that answered gives evidence. The process has exited when a known ID has no /proc entry, or,
 #     while no ID is known, when pidof answers "gone" after it has named the process. A failed or stalled call says
 #     nothing; a failed event read keeps the known IDs, so pidof is never consulted once an ID is known.
@@ -141,10 +142,6 @@ while (( SECONDS < deadline )); do
     sleep 1
 done
 
-# A result logged just before the deadline still counts.
-if messages=$(run_adb 3 logcat -b main -d -v raw -s "$tag:I"); then
-    report_result "$messages"
-fi
 echo "$package did not log $pass_line within $timeout seconds." >&2
 report_logs
 exit 1

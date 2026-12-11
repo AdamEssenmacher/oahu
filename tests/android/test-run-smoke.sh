@@ -8,6 +8,7 @@ export PATH="$test_dir:$PATH"
 export POLL_COUNT_FILE="$test_dir/polls"
 export CLEAR_COUNT_FILE="$test_dir/clears"
 export STARTED_FILE="$test_dir/started"
+export LAUNCH_FILE="$test_dir/launched"
 
 cat > "$test_dir/adb" <<'ADB'
 #!/usr/bin/env bash
@@ -30,6 +31,7 @@ case "$*" in
         esac
         ;;
     "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY")
+        perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
         case "$SMOKE_CASE" in
             missing_activity)
                 echo 'Starting: Intent'
@@ -115,9 +117,16 @@ case "$*" in
             # Only an entry that is exactly PASS counts.
             no_result:*) echo PASSED ;;
             late_result:1) exit 1 ;;
-            stalled_poll:0|final_read_pass:0) exec sleep 20 ;;
-            # PASS from the first poll on, or in the one read after the deadline.
-            stalled_event_read:[1-9]|final_read_pass:*) echo PASS ;;
+            stalled_poll:0) exec sleep 20 ;;
+            # PASS from the first poll on.
+            stalled_event_read:[1-9]) echo PASS ;;
+            # PASS is first logged five seconds after launch, two seconds past the deadline, and a read waits for it.
+            # A read the runner bounds by the deadline ends first; a read started after the deadline would get it.
+            result_after_deadline:*)
+                read -r launched < "$LAUNCH_FILE"
+                perl -MTime::HiRes=time,sleep -e 'my $wait = $ARGV[0] / 1000 + 5 - time; sleep $wait if $wait > 0' "$launched"
+                echo PASS
+                ;;
             missing_activity:0) echo 'FAIL log polling started after a rejected launch' ;;
             failed_probe:0|registration_failed:0) echo 'FAIL example failure' ;;
             registration:1) echo 'PASS registered ItemViewModel' ;;
@@ -208,8 +217,8 @@ check liveness_stalls 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check pidof_stalls 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The process exits after logging PASS, which the read after the evidence finds.
 check bound_exit_after_pass 0 'com.adamessenmacher.oahu.jnismoke passed.'
-# The main log read stalls past the deadline; the one read after it finds PASS.
-SMOKE_TIMEOUT_SECONDS=3 check final_read_pass 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# A PASS first logged after the deadline does not count, even when a read could still return it.
+SMOKE_TIMEOUT_SECONDS=3 check result_after_deadline 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 SMOKE_TIMEOUT_SECONDS=3 check other_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 SMOKE_TIMEOUT_SECONDS=3 check remote_process 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
