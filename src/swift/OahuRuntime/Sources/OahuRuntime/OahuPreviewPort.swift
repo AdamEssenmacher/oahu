@@ -235,15 +235,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     public func connect(_ sink: OahuSink) {
         guard enter("connecting a screen") else { return }
         guard !connected else {
-            // The screen connecting broke the rule, so it alone is stopped. Its connection reports the rejection to
-            // this port, which keeps it in `reportedFault` but goes on serving the screen it belongs to.
+            // The screen connecting broke the rule, so it alone is stopped. The port records the rejection itself, as
+            // not its own screen's fault, and the rejected connection is stopped without reporting to the port, so
+            // no report is ambiguous: every report that reaches `reportFault` is its own screen's.
             let message = "A preview port belongs to one screen, and it is already connected."
-            fault.rejecting {
-                if let connection = sink as? OahuConnection { return connection.raisePreviewFault(message) }
-                fault.report(message)
-                stop(message)
-            }
-            return
+            fault.report(message, ownScreen: false)
+            if let connection = sink as? OahuConnection { return connection.stopRefusedByPreviewPort(message) }
+            return stop(message)
         }
         connected = true
         self.sink = sink
@@ -440,29 +438,20 @@ private final class PreviewFault: @unchecked Sendable {
     private let lock = NSLock()
     private var first: String?
     private var terminal = false
-    // Set while a second screen's connection is being rejected: what it reports is its fault, not this screen's.
-    private var rejectingDepth = 0
 
     var message: String? { lock.withLock { first } }
 
     var isTerminal: Bool { lock.withLock { terminal } }
 
-    /// Keeps `message` if it is the first report, and, unless a second screen is being rejected, makes the port's
-    /// screen faulted. Says whether this report did so.
+    /// Keeps `message` if it is the first report and, if it is `ownScreen`'s, makes the port's screen faulted. Says
+    /// whether this report did so. Whose fault it is comes with the report, so nothing shared marks it.
     @discardableResult
-    func report(_ message: String) -> Bool {
+    func report(_ message: String, ownScreen: Bool = true) -> Bool {
         lock.withLock {
             if first == nil { first = message }
-            guard rejectingDepth == 0, !terminal else { return false }
+            guard ownScreen, !terminal else { return false }
             terminal = true
             return true
         }
-    }
-
-    /// Runs `body`, in which reports are a rejected screen's.
-    func rejecting(_ body: () -> Void) {
-        lock.withLock { rejectingDepth += 1 }
-        defer { lock.withLock { rejectingDepth -= 1 } }
-        body()
     }
 }
