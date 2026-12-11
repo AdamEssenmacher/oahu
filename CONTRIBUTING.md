@@ -89,7 +89,7 @@ The Compose presentation library uses the same wrapper. With JDK 21 and Android 
 ./src/android/gradlew -p src/android/oahu-compose lintRelease assembleRelease testDebugUnitTest
 ```
 
-The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
+The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the Debug build of the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the smoke app's Release build, published with the SDK's Release defaults so that the binding is trimmed, and requires a fresh `PASS` again. Last it runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
 ## Pull requests
 
