@@ -43,6 +43,13 @@ private final class TestSink: NSObject, OahuSink {
     }
 }
 
+/// Records the raw arguments of each message.
+private final class EmptySink: NSObject, OahuSink {
+    let onReceive: (Int32, UnsafeRawPointer?, Int) -> Void
+    init(_ onReceive: @escaping (Int32, UnsafeRawPointer?, Int) -> Void) { self.onReceive = onReceive }
+    func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) { onReceive(stream, bytes, length) }
+}
+
 struct PortTests {
     @Test func aSubscriptionReplaysThroughTheSinkWithinTheCall() {
         let port = TestPort()
@@ -75,10 +82,19 @@ struct PortTests {
         #expect(port.unsubscribed == [2])
     }
 
-    @Test func aMemberWithoutAValueRunsWithNoBytes() {
+    /// Calls through the protocols, so making `bytes` non-optional fails to compile.
+    @Test func emptyMessagesCanHaveNullBytes() {
         let port = TestPort()
-        port.run(0, bytes: nil, length: 0)
+        let objcPort: OahuPort = port
+        objcPort.run(0, bytes: nil, length: 0)
         #expect(port.runs.first?.argument == [])
+
+        var received: (stream: Int32, length: Int, isNull: Bool)?
+        let objcSink: OahuSink = EmptySink { received = ($0, $2, $1 == nil) }
+        objcSink.receive(4, bytes: nil, length: 0)
+        #expect(received?.stream == 4)
+        #expect(received?.length == 0)
+        #expect(received?.isNull == true)
     }
 
     @Test func aTestPortRecordsAFaultAndReturns() {
@@ -126,6 +142,15 @@ struct PortObjectiveCNameTests {
         #expect(protocol_conformsToProtocol(proto, NSObjectProtocol.self))
         let expected = ["receiveStream:bytes:length:": "v36@0:8i16^v20q28"]
         #expect(Self.encodings(of: proto, Array(expected.keys)) == expected)
+    }
+
+    @Test(arguments: ["OAHUPort", "OAHUSink"])
+    func eachProtocolInheritsExactlyNSObject(_ name: String) throws {
+        let proto = try #require(objc_getProtocol(name))
+        var count: UInt32 = 0
+        let list = protocol_copyProtocolList(proto, &count)
+        let names = (0..<Int(count)).map { String(cString: protocol_getName(list![$0])) }
+        #expect(names == ["NSObject"])
     }
 
     @Test func theSwiftNamesAreNotRegisteredInObjectiveC() {
