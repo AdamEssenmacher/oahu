@@ -75,17 +75,17 @@ internal sealed partial class ContractModelBuilder
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
                 // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
                 // the contract's project. Where other projects' builds give the same words, they are named as saying
-                // them, which is all the words show: not that the call reads a type of theirs. CS7068 names no assembly: its "this
-                // assembly" is the one the type was built in, which for a record the project declares is that of an
-                // argument's type, not the record's.
+                // them, which is all the words show: not that the call reads a type of theirs. CS7068 names no assembly:
+                // its "this assembly" is the one the type was built in, and the assembly whose reference claims it can be
+                // the record's or that of any type the call reads, as an argument's or its base's. The advice says what
+                // is known and names none.
                 var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
                     "CS0246" when others.Length == 1 => $" The same error is reported by the build of {others[0].Name}; fix it there.",
                     "CS0246" when others.Length > 1 => $" The same error is reported by the build of each of {Listed(others.Select(project => project.Name))}; fix it there.",
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
-                    "CS7068" when own => " What a referenced assembly was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of the referenced assembly that does not need it.",
-                    "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
+                    "CS7068" => " An assembly the call reads was built against something that declared the type, and what the contract's project has in its place does not. Rebuild that assembly against what the contract's project uses, or use a version of it that was built so or that does not need the type, or, where the type comes from a reference, use a version of that reference that declares it.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
                 };
@@ -170,9 +170,10 @@ internal sealed partial class ContractModelBuilder
     // record's own project gives the same words, or no project's does, a call's CS0246 is the record's project's cause.
     // Where only other projects' builds give them, the words alone do not say that the call reads a type of theirs: the
     // error is a cause of its own, of the record's assembly's calls and the words, which no project's cause can take:
-    // a project's key has no third part, and this one has the code there. Any other error of a call is a cause by the compiler's words, which name the assembly to fix, except
-    // CS7068's, which name none: there the record's assembly tells two apart, as what it was built against is what lost
-    // the type. A record the compilation declares was built against nothing, and which type its call could not find the
+    // a project's key has no third part, and this one has the code there. Any other error of a call is a cause by the
+    // compiler's words, which name the assembly to fix, except CS7068's, which name none: there the record's assembly
+    // is the key chosen to tell two apart, not where the type was lost, which can be the assembly of any type the call
+    // reads. A record the compilation declares was built against nothing, and which type its call could not find the
     // compiler does not say: the record is the cause, one for each record whose call cannot bind, whatever the
     // compiler's words, so no failing call goes unreported.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original, bool saidElsewhere) =>

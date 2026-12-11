@@ -69,7 +69,7 @@ internal sealed record ModelProblem(
     /// What the contract's compilation shows of the problem: where it is placed, as <see cref="Place"/> says, and its
     /// message. A problem placed on a use of what breaks the rule says first what that is and where it is declared, as
     /// in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are told apart, and each is found where it
-    /// is fixed.
+    /// is fixed. The assembly's name is quoted as <see cref="AssemblyLabels.Quoted"/> says.
     /// </summary>
     /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
@@ -79,7 +79,7 @@ internal sealed record ModelProblem(
         var (on, location) = Place(contract, compilation);
         return SymbolEqualityComparer.Default.Equals(on, Symbol)
             ? (on, location, Message)
-            : (on, location, $"{Named(Symbol)}, in {Symbol.ContainingAssembly.Name}: {Message}");
+            : (on, location, $"{AssemblyLabels.In(Named(Symbol), AssemblyLabels.Quoted(Symbol.ContainingAssembly.Name))}: {Message}");
 
         // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
         // and its own: a record's field as Widget.Ratio.
@@ -1130,7 +1130,9 @@ internal sealed partial class ContractModelBuilder
     // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
     // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
     // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
-    // be reached, and the problem is on the stream or parameter through which the contract reaches it.
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The message names
+    // the contract and the types in full, through AssemblyLabels.Show, which names any two of them that read alike with
+    // their assemblies.
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
@@ -1142,8 +1144,9 @@ internal sealed partial class ContractModelBuilder
             if (group.Key == nativeKey)
             {
                 reachedFrom ??= ReachedFrom();
+                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first);
                 Problem(ContractRules.TypeNames, reachedFrom[first],
-                    $"Contract {_contract.Name} uses the type {first.ToDisplayString()}, whose name is the contract's native " +
+                    $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }
@@ -1151,8 +1154,9 @@ internal sealed partial class ContractModelBuilder
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();
+                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first, other);
                 Problem(ContractRules.TypeNames, reachedFrom[other],
-                    $"Contract {_contract.Name} uses the types {first.ToDisplayString()} and {other.ToDisplayString()}, " +
+                    $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
             }
