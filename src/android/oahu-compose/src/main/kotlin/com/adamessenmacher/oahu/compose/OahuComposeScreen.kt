@@ -46,11 +46,12 @@ public class OahuComposeScreen(
                 // A host can retain the view after close. Read the content through its clearable owner.
                 view.setContent {
                     val registry = LocalSavedStateRegistryOwner.current.savedStateRegistry
-                    // Runs once for each composition, after Compose registered or skipped its provider.
+                    // Runs once for each composition, after Compose registered or skipped its provider. It yields
+                    // the slot it recorded because lint rejects a remember that returns Unit.
                     remember {
                         val claim = pendingClaim
                         pendingClaim = null
-                        savedStateSlot = claim?.takeIf { it.registry === registry }?.recorded()
+                        claim?.takeIf { it.registry === registry }?.recorded().also { savedStateSlot = it }
                     }
                     draw?.invoke()
                 }
