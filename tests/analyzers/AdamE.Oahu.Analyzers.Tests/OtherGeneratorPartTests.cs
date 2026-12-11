@@ -221,7 +221,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Generator);
         Assert.Empty(late.Compiler);
         Assert.Equal([convertedByte], WriteConvertedShape(late));
-        var warning = Assert.Single(late.Analyzer);
+        var warning = ConvertedBesideGeneral(late.Analyzer);
         Assert.Equal(ContractRules.ConvertedField, warning.Id);
         Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
         Assert.Equal("Item", warning.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(warning.Location.SourceSpan));
@@ -249,7 +249,7 @@ public sealed class OtherGeneratorPartTests
         var late = await Run([Contract(), source], new Writes(generated));
         Assert.Empty(late.Generator);
         Assert.Empty(late.Compiler);
-        Assert.Equal(ContractRules.ConvertedField, Assert.Single(late.Analyzer).Id);
+        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(late.Analyzer).Id);
         var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => WriteConvertedShape(late));
         Assert.IsType<InvalidOperationException>(error.GetBaseException());
 
@@ -307,7 +307,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
+        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(run.Analyzer).Id);
     }
 
     [Fact]
@@ -330,7 +330,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([contract, source], new Writes("global using Detail = New.Detail;"));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        var warning = Assert.Single(run.Analyzer);
+        var warning = ConvertedBesideGeneral(run.Analyzer);
         Assert.Equal(ContractRules.ConvertedField, warning.Id);
         Assert.Contains("App.Sent.Other", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -365,7 +365,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
         Assert.Equal([0x00], Written(late));
-        var warning = Assert.Single(late.Analyzer);
+        var warning = ConvertedBesideGeneral(late.Analyzer);
         Assert.Equal(ContractRules.ConvertedField, warning.Id);
         Assert.Contains("App.Shape.Item converts New.Selected.Detail to Old.Parent.Detail", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
@@ -414,7 +414,7 @@ public sealed class OtherGeneratorPartTests
             return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, parent)!;
         });
         Assert.Equal([0x0E], bytes);
-        var warning = Assert.Single(run.Analyzer);
+        var warning = ConvertedBesideGeneral(run.Analyzer);
         Assert.Equal(ContractRules.ConvertedField, warning.Id);
         Assert.Contains("App.Shape.Value converts Replacement.Parent to Old.Parent", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -439,7 +439,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"), library);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
+        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(run.Analyzer).Id);
     }
 
     private const string EquivalentRecords = """
@@ -455,17 +455,23 @@ public sealed class OtherGeneratorPartTests
         namespace App { public sealed record Shape(Detail Count); }
         """;
 
-    [Theory]
-    [InlineData(CountRecord, "Double", "global using Double = System.Double;", false)]
-    [InlineData(EquivalentRecords, "Detail", "global using Detail = New.Detail;", true)]
-    public async Task A_wire_equivalent_alias_does_not_report_an_edit_to_field_nullability(string shape, string type, string alias, bool converts)
+    [Fact]
+    public async Task A_wire_equivalent_alias_does_not_report_an_edit_to_field_nullability() =>
+        await AssertEditToFieldNullability(CountRecord, "Double", "global using Double = System.Double;", []);
+
+    // An alias that selects another record makes the reader's constructor call convert, which the exporter written for
+    // the build would not: OAHU047 on the contract, though this conversion keeps the value. The edit is pending, and
+    // adds nothing.
+    [Fact]
+    public async Task A_wire_equivalent_alias_that_makes_a_reader_convert_is_reported_and_an_edit_to_field_nullability_adds_nothing() =>
+        await AssertEditToFieldNullability(EquivalentRecords, "Detail", "global using Detail = New.Detail;", [ContractRules.UnseenParts]);
+
+    private static async Task AssertEditToFieldNullability(string shape, string type, string alias, string[] reported)
     {
-        // An alias that selects another record makes the reader's constructor call convert, which the exporter written
-        // for the build would not: OAHU047 on the contract. The edit is pending, and adds nothing.
         var before = await Run([Contract("void Move(Shape value);"), shape], new Writes(alias));
         Assert.Empty(before.Generator);
         Assert.Empty(before.Compiler);
-        Assert.Equal(converts ? [ContractRules.UnseenParts] : [], before.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(reported, before.Analyzer.Select(diagnostic => diagnostic.Id));
         var source = before.ProjectSources.Last();
         var edited = CSharpSyntaxTree.ParseText(shape.Replace($"{type} Count", $"{type}? Count", StringComparison.Ordinal),
             (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
@@ -3121,7 +3127,7 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
-    public async Task A_rebound_type_with_the_same_wire_definition_does_not_change_the_contract_hash()
+    public async Task A_rebound_type_with_the_same_wire_definition_keeps_the_contract_hash_and_is_reported()
     {
         var added = NestedDetail.Replace("int X, int Y", "int X", StringComparison.Ordinal);
         var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), OuterShape], new Writes(added));
@@ -4757,6 +4763,14 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(early.Generator);
         Assert.Empty(early.Analyzer);
         Assert.Contains("case global::App.Holder.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
+    // A field writer's conversion warning, beside the error that the exporter is not the one Oahu's generator writes for
+    // the contract as built: the warning names no cause of a different exporter.
+    private static Diagnostic ConvertedBesideGeneral(IReadOnlyList<Diagnostic> analyzer)
+    {
+        Assert.Equal([ContractRules.UnseenParts, ContractRules.ConvertedField], analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        return Assert.Single(analyzer, diagnostic => diagnostic.Id == ContractRules.ConvertedField);
     }
 
     private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>

@@ -192,6 +192,7 @@ public sealed class OtherGeneratorTests
             [new ExporterGenerator().AsSourceGenerator(), .. others.Select(other => other.AsSourceGenerator())],
             parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(input);
         var oahu = driver.GetRunResult().Results[0];
 
         Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
@@ -230,6 +231,7 @@ public sealed class OtherGeneratorTests
             [new ExporterGenerator().AsSourceGenerator(), new Writes(other).AsSourceGenerator()],
             parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(input);
 
         Assert.Empty(driver.GetRunResult().Results[0].GeneratedSources);
         Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
@@ -257,6 +259,7 @@ public sealed class OtherGeneratorTests
             [new ExporterGenerator().AsSourceGenerator(), new Writes("namespace App;\npublic interface IMarker { }").AsSourceGenerator()],
             parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
         driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(input);
 
         Assert.Empty(diagnostics);
         Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
@@ -282,6 +285,7 @@ public sealed class OtherGeneratorTests
             [new ExporterGenerator().AsSourceGenerator(), new Writes("namespace App;\npublic class RootAlias { }").AsSourceGenerator()],
             parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
         driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        ExporterPurity.Check(input);
 
         Assert.Empty(driver.GetRunResult().Results[0].GeneratedSources);
         Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));

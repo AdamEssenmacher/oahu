@@ -98,6 +98,43 @@ public sealed class ExporterMatchesBuildTests
         Assert.Equal(7, Amount(Read(early.Output, "ReadShape", [0x0E])));
     }
 
+    private const string ConvertsBothWays = """
+        using Old;
+        namespace Old { public sealed record Detail(int Amount); }
+        namespace New
+        {
+            public sealed record Detail(int Amount)
+            {
+                public static implicit operator Detail(Old.Detail value) => new(0);
+                public static implicit operator Old.Detail(Detail value) => new(0);
+            }
+        }
+        namespace App
+        {
+            public sealed record Shape(Detail Item);
+            public sealed record Holder(Detail Item);
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } void Move(Holder value); }
+        }
+        """;
+
+    // The writer's conversion has its own warning, which names no cause of the reader's: the general error stands
+    // beside it, and a #pragma on the warning leaves the error.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_conversion_warning_does_not_stand_for_the_general_error(bool suppressed)
+    {
+        var source = (suppressed ? "#pragma warning disable OAHU052\n" : "") + Usings + ConvertsBothWays;
+        var late = await Run([source], new Writes(Alias));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal(0, Amount(Read(late.Output, "ReadHolder", [0x0E])));
+        AssertNotAsBuilt(Assert.Single(late.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts));
+        Assert.Equal(suppressed ? [ContractRules.UnseenParts] : [ContractRules.UnseenParts, ContractRules.ConvertedField],
+            late.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(suppressed ? [ContractRules.ConvertedField] : [], late.Suppressed.Select(diagnostic => diagnostic.Id));
+    }
+
     private const string ShadowedImport = """
         using Old;
         namespace Old { public sealed record Detail(int Amount); }
@@ -275,6 +312,33 @@ public sealed class ExporterMatchesBuildTests
             source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
         var stale = run.Output.ReplaceSyntaxTree(source, edited);
         Assert.Empty(await Analyze(stale, [edited]));
+    }
+
+    // An edit the generator has not run on yet can make the contract break a rule while the exporter it wrote before is
+    // still in the compilation: the rule's own error is reported, and the next run writes no exporter.
+    [Fact]
+    public async Task A_pending_edit_that_breaks_a_rule_reports_only_the_rule()
+    {
+        var run = await Run([Contract("IOahuState<int> Value { get; }")]);
+        Assert.Empty(run.Analyzer);
+        Assert.NotEqual("", run.Exporter);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Contract("IOahuState<int> Value { get; set; }"), (CSharpParseOptions)source.Options,
+            source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal([ContractRules.StreamShape], (await Analyze(stale, [edited])).Select(diagnostic => diagnostic.Id));
+    }
+
+    // Another generator declares the alias that the union's only case names as its base a second time: the compiler's
+    // error, and nothing of the analyzer's beside it.
+    [Fact]
+    public async Task A_second_declaration_of_a_case_s_alias_is_left_to_the_compiler()
+    {
+        var union = "namespace App;\npublic abstract record Shape { public sealed record End : RootAlias; }";
+        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(RootAlias));
+        Assert.NotEqual("", run.Exporter);
+        Assert.NotEmpty(run.Compiler);
+        Assert.Empty(run.Analyzer);
     }
 
     // A type of the project's with the exporter's name that the contract uses is the compiler's error in the generated
