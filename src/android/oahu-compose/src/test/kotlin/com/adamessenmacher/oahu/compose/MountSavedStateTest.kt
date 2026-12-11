@@ -603,6 +603,57 @@ class MountSavedStateTest {
             screen.close()
         }
     }
+
+    // A screen with a provider that stays registered for the life of its registry. It records when
+    // the provider is saved and when the screen's effect ends.
+    private fun recorded(label: String, events: MutableList<String>) = OahuComposeScreen(ui.activity, {}) {
+        val registry = checkNotNull(LocalSaveableStateRegistry.current)
+        remember(registry) {
+            registry.registerProvider("probe") {
+                events += "save $label"
+                label
+            }
+        }
+        DisposableEffect(Unit) { onDispose { events += "dispose $label" } }
+        BasicText(label)
+    }
+
+    @Test
+    fun anInPlaceReplacementSavesTheOutgoingScreenOnceBeforeItsEffectsEnd() {
+        val events = mutableListOf<String>()
+        val original = recorded("original", events)
+        val replacement = recorded("replacement", events)
+        var id by mutableLongStateOf(ui.runOnIdle { OahuMounts.register(original) })
+        ui.setContent { OahuMount(id, "detail-1") }
+        ui.onNodeWithText("original").assertExists()
+        ui.runOnIdle { id = OahuMounts.register(replacement) }
+        ui.onNodeWithText("replacement").assertExists()
+        ui.runOnIdle {
+            assertEquals(listOf("save original", "dispose original"), events)
+            original.close()
+            replacement.close()
+        }
+    }
+
+    @Test
+    fun aMountThatLeavesSavesItsScreenBeforeTheScreensEffectsEnd() {
+        val events = mutableListOf<String>()
+        val screen = recorded("screen", events)
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        var shown by mutableStateOf(true)
+        ui.setContent {
+            val backStack = rememberSaveableStateHolder()
+            if (shown) backStack.SaveableStateProvider("entry") { OahuMount(id, "detail-1") }
+        }
+        ui.onNodeWithText("screen").assertExists()
+        ui.runOnIdle { shown = false }
+        ui.onNodeWithText("screen").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals("dispose screen", events.last())
+            assertTrue(events.dropLast(1).isNotEmpty() && events.dropLast(1).all { it == "save screen" })
+            screen.close()
+        }
+    }
 }
 
 private val SavesNothing = Saver<String, String>(save = { null }, restore = { it })

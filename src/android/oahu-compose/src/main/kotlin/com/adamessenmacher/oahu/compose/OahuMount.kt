@@ -85,6 +85,11 @@ private class RegistrationGroup(private val id: Long, private val stateKey: Any)
  * leaves and builds the next provider's registry from that save. A registration replaced in place
  * is still composed when its replacement is built, so the replacement's registry is built from the
  * outgoing registry's save at that point, and both screens draw in one frame.
+ *
+ * A registration that leaves is not saved again. Its screen's effects have ended by then, and no
+ * save made at that point would be read: a replacement under the same key was built from the save
+ * above, a different key's state is removed with the previous key, and a mount that leaves takes
+ * this store with it after the parent has saved it.
  */
 private class DestinationStore(private val savedStates: MutableMap<Any, Map<String, List<Any?>>>) {
     var parent: SaveableStateRegistry? = null
@@ -107,9 +112,7 @@ private class DestinationStore(private val savedStates: MutableMap<Any, Map<Stri
     }
 
     fun dispose(registration: Registration) {
-        if (installed !== registration) return
-        installed = null
-        saveTo(savedStates, registration)
+        if (installed === registration) installed = null
     }
 
     fun removeState(key: Any) {
@@ -117,15 +120,14 @@ private class DestinationStore(private val savedStates: MutableMap<Any, Map<Stri
         savedStates -= key
     }
 
+    // As a holder saves: each registry under its key, and nothing for an empty one.
     private fun saveAll(): Map<Any, Map<String, List<Any?>>>? {
         val all = savedStates.toMutableMap()
-        installed?.let { saveTo(all, it) }
+        installed?.let { registration ->
+            val saved = registration.performSave()
+            if (saved.isEmpty()) all -= registration.key else all[registration.key] = saved
+        }
         return all.ifEmpty { null }
-    }
-
-    private fun saveTo(states: MutableMap<Any, Map<String, List<Any?>>>, registration: Registration) {
-        val saved = registration.performSave()
-        if (saved.isEmpty()) states -= registration.key else states[registration.key] = saved
     }
 
     companion object {
