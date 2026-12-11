@@ -48,7 +48,10 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * the port throws from subscribe, for any kind of stream, or a required replay is missing (reported as a
      * fault first), or the subscription ends or the screen closes during replay. Closing ends every
      * subscription and attempts to detach every stream unless the connection faulted. Its failures are
-     * suppressed on the open's exception. [finish] runs once when the subscription ends. On close and on a
+     * suppressed on the open's exception. One failure leaves the connection open: if a handler replaces this
+     * stream's subscription during its replay and the port's subscribe returns, this open throws
+     * [IllegalStateException] and the replacement keeps the stream. Generated handlers open no streams, so
+     * a generated model never reaches that case. [finish] runs once when the subscription ends. On close and on a
      * failed open it runs after the connection stopped calling the port, so a call it makes is ignored.
      * On unsubscribe it runs after the port's detach, while the connection stays open.
      */
