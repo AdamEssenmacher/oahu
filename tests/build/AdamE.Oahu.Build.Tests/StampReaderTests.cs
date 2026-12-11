@@ -28,7 +28,7 @@ public sealed class StampReaderTests : IDisposable
 
     public void Dispose() => _directory.Delete(recursive: true);
 
-    private const string Screen = """
+    internal const string Screen = """
         using AdamE.Oahu;
 
         namespace App;
@@ -118,7 +118,7 @@ public sealed class StampReaderTests : IDisposable
         }
         """;
 
-    private const string GenericLooking = """
+    internal const string GenericLooking = """
         using AdamE.Oahu;
 
         namespace App.List1
@@ -619,7 +619,7 @@ public sealed class StampReaderTests : IDisposable
 
     // The contract's assembly with its generated exporter compiled from source, with the registration's argument list
     // replaced: the generator's own file, changed in that one line.
-    private string Copy(string arguments)
+    internal string Copy(string arguments)
     {
         var contracts = Build("App.Contracts", [Screen]);
         var exporter = contracts.Exporter("App.ScreenViewModelExporter");
@@ -640,7 +640,7 @@ public sealed class StampReaderTests : IDisposable
 
     // Compiles the sources, with Oahu's generator unless told not to, as an assembly of the name, and writes it and its
     // reference assembly to the test's folder.
-    private Built Build(
+    internal Built Build(
         string name, IEnumerable<string> sources, bool generate = true, MetadataReference? reference = null, OutputKind kind = OutputKind.DynamicallyLinkedLibrary)
     {
         var parse = CSharpParseOptions.Default;
@@ -681,7 +681,7 @@ public sealed class StampReaderTests : IDisposable
         return new(compilation, generated, path, referencePath);
     }
 
-    private sealed record Built(Compilation Compilation, ImmutableArray<(string HintName, string Text)> Generated, string ImplementationPath, string ReferencePath)
+    internal sealed record Built(Compilation Compilation, ImmutableArray<(string HintName, string Text)> Generated, string ImplementationPath, string ReferencePath)
     {
         public string Path(bool reference) => reference ? ReferencePath : ImplementationPath;
 

@@ -1,0 +1,320 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using AdamE.Oahu.Analyzers.Model;
+
+namespace AdamE.Oahu.Build;
+
+/// <summary>
+/// A contract of a <see cref="ContractSet"/>: the contract as read from its signature, and the absolute paths of the
+/// assemblies of the set that register it, in ordinal order. Each of them records the same signature.
+/// </summary>
+internal sealed record SetContract(StampedContract Stamp, EquatableArray<string> RegisteredIn)
+{
+    /// <summary>The assembly a diagnostic about the contract names: the first that registers it.</summary>
+    internal string Assembly => RegisteredIn[0];
+}
+
+/// <summary>
+/// The contracts that one run of the native code generator generates from, read from the assemblies it is given, each
+/// once, and checked again by the rules of contracts; and the diagnostics of reading and checking them.
+/// </summary>
+/// <param name="Assemblies">
+/// The absolute paths of the assemblies read, in ordinal order: each path given once, and of two that hold one build of
+/// an assembly, by its module version ID, the first. An assembly that cannot be read is its path.
+/// </param>
+/// <param name="Contracts">
+/// The contracts the emitters generate from, in ordinal order of their native names, then of the names of the
+/// assemblies that define them, then of their full names: each contract once, however many assemblies register it, and
+/// none whose signatures differ or that breaks a rule.
+/// </param>
+/// <param name="Diagnostics">
+/// In this order: the stamp reader's, unchanged, assembly by assembly in the order of <paramref name="Assemblies"/>;
+/// then each contract registered with different signatures, in ordinal order of its full name and then of its
+/// assembly's name; then each rule a contract's signature breaks, contract by contract in the order of
+/// <paramref name="Contracts"/>, each contract's in the order its checks give them.
+/// </param>
+/// <remarks>
+/// Nothing here depends on the order the paths are given in, nor on the order a file system lists files in: two sets of
+/// the same paths, in any order and with any repeats, are equal.
+/// </remarks>
+internal sealed record ContractSet(
+    EquatableArray<string> Assemblies, EquatableArray<SetContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics)
+{
+    /// <summary>Whether any diagnostic is an error, which fails the run.</summary>
+    internal bool HasErrors => Diagnostics.Any(diagnostic => diagnostic.Severity == NativeSeverity.Error);
+
+    /// <summary>
+    /// Reads the assemblies at the paths with <see cref="StampReader"/>, and makes them one set. It never throws for
+    /// what a path or a file holds.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each path is made absolute and read once, however often it is given. Two paths that hold one build of an
+    /// assembly, with one module version ID, as a copy of the file does, are one assembly: the first path's, and the
+    /// other's diagnostics, which are the same, are not given again.
+    /// </para>
+    /// <para>
+    /// A contract is its full name and the name of the assembly that defines it. Two assemblies that register one
+    /// contract with one signature, as an assembly and another build of it do, register one contract of the set. With
+    /// two signatures, the assemblies were built against different builds of the contract: that is
+    /// <see cref="NativeRules.SignaturesDiffer"/>, and the contract is not one of the set.
+    /// </para>
+    /// <para>
+    /// A signature the stamp reader reads keeps the grammar of signatures, and not always the other rules of
+    /// contracts, which only the analyzer's model of a contract's symbols is known to keep. So each contract is checked
+    /// again with the rule kernels the analyzer checks it with, first <see cref="ContractChecks.CheckShape"/>, and then,
+    /// when its shape breaks no rule, the graph's. Each rule it breaks is a diagnostic with the rule's own ID, and the
+    /// contract is not one of the set; the others are.
+    /// </para>
+    /// </remarks>
+    /// <param name="paths">The paths of the assemblies to read.</param>
+    /// <param name="cancellationToken">Cancels the reads and the checks.</param>
+    internal static ContractSet Read(IEnumerable<string> paths, CancellationToken cancellationToken = default) =>
+        Read(paths, StampReader.Read, cancellationToken);
+
+    /// <summary>
+    /// <see cref="Read(IEnumerable{string}, CancellationToken)"/>, with what reads one assembly given: a test counts
+    /// the reads with it.
+    /// </summary>
+    internal static ContractSet Read(
+        IEnumerable<string> paths, Func<string, AssemblyStamps> read, CancellationToken cancellationToken)
+    {
+        var distinct = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            distinct.Add(Absolute(path));
+        }
+
+        var inputs = new List<AssemblyStamps>();
+        var builds = new HashSet<Guid>();
+        foreach (var path in distinct)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var stamps = read(path);
+            if (stamps.Mvid is { } mvid && !builds.Add(mvid))
+                continue;
+
+            inputs.Add(stamps);
+        }
+
+        var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
+        foreach (var input in inputs)
+            diagnostics.AddRange(input.Diagnostics);
+
+        // Each contract with the assemblies that register it, which are in ordinal order as the inputs are.
+        var registered = new Dictionary<(string FullName, string Assembly), List<(StampedContract Stamp, string Path)>>();
+        foreach (var input in inputs)
+        {
+            foreach (var stamp in input.Contracts)
+            {
+                var key = (stamp.FullName, stamp.Assembly);
+                if (!registered.TryGetValue(key, out var registrations))
+                    registered.Add(key, registrations = []);
+                registrations.Add((stamp, input.Path));
+            }
+        }
+
+        var contracts = new List<SetContract>();
+        foreach (var ((fullName, assembly), registrations) in registered
+            .OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal)
+            .ThenBy(pair => pair.Key.Assembly, StringComparer.Ordinal))
+        {
+            var signatures = registrations.Select(registration => registration.Stamp.Signature).Distinct(StringComparer.Ordinal).Count();
+            if (signatures == 1)
+            {
+                contracts.Add(new SetContract(registrations[0].Stamp, registrations.Select(registration => registration.Path).ToImmutableArray()));
+                continue;
+            }
+
+            diagnostics.Add(new NativeDiagnostic(
+                NativeRules.SignaturesDiffer,
+                NativeSeverity.Error,
+                $"Contract {fullName}, of assembly {assembly}, is registered with {Count(signatures)} different signatures, by " +
+                $"{string.Join(", ", registrations.Select(registration => registration.Path))}, which were built from different " +
+                "versions of the contract. Build each of them from the same version, or give only one of them.",
+                registrations[0].Path));
+        }
+
+        var ordered = contracts
+            .OrderBy(contract => contract.Stamp.Model.NativeName, StringComparer.Ordinal)
+            .ThenBy(contract => contract.Stamp.Assembly, StringComparer.Ordinal)
+            .ThenBy(contract => contract.Stamp.FullName, StringComparer.Ordinal);
+        var usable = ImmutableArray.CreateBuilder<SetContract>();
+        foreach (var contract in ordered)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var broken = RulesBroken(contract.Stamp.Model, cancellationToken);
+            if (broken.Count == 0)
+            {
+                usable.Add(contract);
+                continue;
+            }
+
+            foreach (var (rule, finding) in broken)
+            {
+                diagnostics.Add(new NativeDiagnostic(
+                    rule,
+                    NativeSeverity.Error,
+                    $"Contract {contract.Stamp.FullName}, of assembly {contract.Stamp.Assembly}, has a signature that breaks a " +
+                    $"rule of contracts: {finding}. Its assembly was built with another version of AdamE.Oahu, or its " +
+                    $"signature was changed after the build. Rebuild the assembly with AdamE.Oahu {StampReader.PackageVersion}, " +
+                    "the version of this build tool.",
+                    contract.Assembly));
+            }
+        }
+
+        diagnostics.AddRange(AcrossContracts(usable, cancellationToken));
+        return new ContractSet(inputs.Select(input => input.Path).ToImmutableArray(), usable.ToImmutable(), diagnostics.ToImmutable());
+    }
+
+    // The rules a contract's model breaks, each with its ID and what breaks it, in words. The shape's first, and the
+    // graph's only when the shape breaks none, as a rule reads only what the rules beneath it accept.
+    //
+    // OAHU022, two types of one contract with one name or a type with the contract's native name, and OAHU042, a case's
+    // name, join here when their kernels move out of the analyzer's ContractModelBuilder, after the shape's and the
+    // graph's, each finding said in words as these are. Until then a signature that breaks them is not refused here.
+    private static List<(string Rule, string Finding)> RulesBroken(ContractModel model, CancellationToken cancellationToken)
+    {
+        var broken = ContractChecks.CheckShape(model)
+            .Select(finding => (finding.Finding.Rule, Said.Shape(model, finding)))
+            .ToList();
+        if (broken.Count > 0)
+            return broken;
+
+        var graph = ContractChecks.GraphOf(model);
+        return ContractChecks.CheckGraph(graph, cancellationToken)
+            .Select(finding => (finding.Rule, Said.Graph(model, graph, finding)))
+            .ToList();
+    }
+
+    // OAHU043, the rule across the contracts of an app: no two contracts have one native name, no type a contract uses
+    // has another contract's native name, and no two types that two contracts use have one name unless they are one
+    // type, which for signatures is one line. Its kernel moves out of the analyzer's ContractModelBuilder with OAHU022's;
+    // it plugs in here, given the contracts that break no rule of their own, in the set's order, and its findings are
+    // diagnostics after theirs. Until then no contract is compared with another here.
+    private static IEnumerable<NativeDiagnostic> AcrossContracts(
+        IReadOnlyList<SetContract> contracts, CancellationToken cancellationToken) => [];
+
+    // The path made absolute, or as given when it has no absolute form: the stamp reader reports that one as given.
+    private static string Absolute(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException or
+            System.Security.SecurityException)
+        {
+            return path;
+        }
+    }
+
+    private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
+
+    // What a kernel's finding says of a contract model, in words that name the streams, methods, types, cases and fields
+    // its indexes stand for.
+    private static class Said
+    {
+        private const string Compared = "compared ignoring letter case and underscores";
+
+        internal static string Shape(ContractModel model, ContractChecks.ModelShapeFinding found)
+        {
+            var (place, finding) = (found.Place, found.Finding);
+            var type = place.Type == ContractChecks.Nothing ? null : model.Types[place.Type];
+            switch (finding.Problem)
+            {
+                case ContractChecks.ShapeProblem.SameName:
+                    string[] names = finding.Rule switch
+                    {
+                        ContractRules.MemberNames => [.. model.Streams.Select(stream => stream.Name), .. model.Members.Where(member => member.Kind == MemberKind.Method).Select(member => member.Name)],
+                        ContractRules.Enums => [.. type!.Members],
+                        _ => [.. Fields(type!, place.Case).Select(field => field.Name)],
+                    };
+                    var what = finding.Rule switch
+                    {
+                        ContractRules.MemberNames => $"stream or method {names[finding.At]}",
+                        ContractRules.Enums => $"member {names[finding.At]} of enum {type!.Name}",
+                        _ => $"field {names[finding.At]} of {Of(type!, place.Case)}",
+                    };
+                    return $"{what} has the name of {names[finding.First]}, {Compared}";
+                case ContractChecks.ShapeProblem.EmptyEnum:
+                    return $"enum {type!.Name} has no member";
+                case ContractChecks.ShapeProblem.EmptyUnion:
+                    return $"union {type!.Name} has no case";
+                case ContractChecks.ShapeProblem.UnitOutsideEvents:
+                    return $"{ShapePlace(model, place)} has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit";
+                case ContractChecks.ShapeProblem.NullableRow:
+                    return $"the row of keyed list {model.Streams[place.Stream].Name} is nullable";
+                case ContractChecks.ShapeProblem.NotARow:
+                    return $"the row of keyed list {model.Streams[place.Stream].Name} is not a keyed record or union";
+                case ContractChecks.ShapeProblem.NoKey:
+                    return $"row {type!.Name} has no field Key";
+                case ContractChecks.ShapeProblem.KeyNotString:
+                    return type!.Kind == NamedKind.Record
+                        ? $"field {type.Fields[finding.At].Name} of row {type.Name} is not a string that is never null"
+                        : $"field Key of row {type.Name}, which each of its cases has, is not a string that is never null in each";
+                default:
+                    const string NoId = "a row has no field Id, " + Compared;
+                    return finding.Part > 0
+                        ? $"case {type!.Cases[finding.Part - 1].Name} of row {type.Name} has a field {type.Cases[finding.Part - 1].Fields[finding.At].Name}: {NoId}"
+                        : type!.Kind == NamedKind.Record
+                            ? $"row {type.Name} has a field {type.Fields[finding.At].Name}: {NoId}"
+                            : $"the cases of row {type.Name} each have a field Id: {NoId}";
+            }
+        }
+
+        internal static string Graph(ContractModel model, ContractChecks.ModelGraph graph, ContractChecks.GraphFinding finding)
+        {
+            var name = graph.Names[finding.Node];
+            switch (finding.Rule)
+            {
+                case ContractRules.MinimumWireDepth:
+                    return $"the value of {ValuePlace(model, graph, graph.Required[finding.Use])}, {name}, is nested at least " +
+                        $"{Count(finding.Depth)} deep on the wire, past the {Count(ContractChecks.MaxWireDepth)} the wire allows";
+                case ContractRules.Cycles:
+                    var way = string.Join(", ", finding.WayBack.Select(step =>
+                        $"{graph.Names[step.Node]}.{Named(model, graph.Names[step.Node]).Fields[step.Field].Name} holds {graph.Names[step.Holds]}"));
+                    return finding.SetSize > 1
+                        ? $"record {name} holds itself through records alone, one of {Count(finding.SetSize)} records that hold each other: {way}"
+                        : $"record {name} holds itself through records alone: {way}";
+                case ContractRules.Buildable:
+                    return $"union {name} has no case that can be built";
+                case ContractRules.ZeroByteConstruction:
+                    return $"reading record {name} from no bytes constructs more than {Count(ContractChecks.MaxZeroByteConstructions)} records";
+                default:
+                    return $"{ValuePlace(model, graph, graph.Lists[finding.Use])} has a list whose item is record {name}, which is no bytes";
+            }
+        }
+
+        private static string ShapePlace(ContractModel model, ContractChecks.ShapePlace place) =>
+            place.Stream != ContractChecks.Nothing ? $"stream {model.Streams[place.Stream].Name}"
+            : place.Member != ContractChecks.Nothing ? $"method {model.Members[place.Member].Name}"
+            : $"field {Fields(model.Types[place.Type], place.Case)[place.Field].Name} of {Of(model.Types[place.Type], place.Case)}";
+
+        private static string ValuePlace(ContractModel model, ContractChecks.ModelGraph graph, ContractChecks.ValuePlace place)
+        {
+            if (place.Stream != ContractChecks.Nothing)
+                return $"stream {model.Streams[place.Stream].Name}";
+            if (place.Member != ContractChecks.Nothing)
+                return $"method {model.Members[place.Member].Name}";
+
+            var type = Named(model, graph.Names[place.Node]);
+            var @case = type.Kind == NamedKind.Union ? place.Part : ContractChecks.Nothing;
+            return $"field {Fields(type, @case)[place.Field].Name} of {Of(type, @case)}";
+        }
+
+        // A record, a union, or a union's case: "record Point", "case Circle of union Shape".
+        private static string Of(NamedTypeModel type, int @case) =>
+            @case == ContractChecks.Nothing
+                ? $"{(type.Kind == NamedKind.Record ? "record" : "union")} {type.Name}"
+                : $"case {type.Cases[@case].Name} of union {type.Name}";
+
+        private static EquatableArray<FieldModel> Fields(NamedTypeModel type, int @case) =>
+            @case == ContractChecks.Nothing ? type.Fields : type.Cases[@case].Fields;
+
+        // A model read from a signature lists each type once, by its name.
+        private static NamedTypeModel Named(ContractModel model, string name) =>
+            model.Types.First(type => string.Equals(type.Name, name, StringComparison.Ordinal));
+    }
+}

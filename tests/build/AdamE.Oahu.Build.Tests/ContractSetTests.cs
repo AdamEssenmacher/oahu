@@ -1,0 +1,370 @@
+using System.Collections.Immutable;
+using AdamE.Oahu.Analyzers.Model;
+using AdamE.Oahu.Analyzers.Tests;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests;
+
+/// <summary>
+/// The contract set, over assemblies the compiler emits from contracts with Oahu's generator, as the stamp reader's tests
+/// build them, and over signatures written by hand where a rule is to be broken: each assembly is read once, one build
+/// of an assembly is one input, one contract is one contract however many assemblies register it, a contract that
+/// breaks a rule is left out with the rule's own ID, and nothing depends on the order the paths are given in.
+/// </summary>
+public sealed class ContractSetTests : IDisposable
+{
+    private readonly StampReaderTests _builds = new();
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-contract-set-");
+
+    public void Dispose()
+    {
+        _builds.Dispose();
+        _directory.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void A_contract_one_assembly_registers_is_the_set_s()
+    {
+        var path = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+
+        var set = ContractSet.Read([path], TestContext.Current.CancellationToken);
+
+        Assert.Empty(set.Diagnostics);
+        Assert.False(set.HasErrors);
+        Assert.Equal([path], set.Assemblies);
+        Assert.Equal([new SetContract(Assert.Single(StampReader.Read(path).Contracts), ImmutableArray.Create(path))], set.Contracts);
+    }
+
+    // Every vector's contract, compiled together and read as built and as its reference assembly, two builds that
+    // register the same contracts: each is one contract, in the order of its native name, and none breaks a rule.
+    [Fact]
+    public void The_vectors_pass_through_the_set_clean()
+    {
+        var vectors = SignatureTexts.Vectors.Select(row => row.Data).ToArray();
+        var built = _builds.Build("Vectors", vectors.Select(vector => File.ReadAllText(Path.Combine(SignatureTexts.VectorsDirectory, vector, "Contract.cs"))));
+        string[] paths = [.. new[] { built.Path(reference: false), built.Path(reference: true) }.Order(StringComparer.Ordinal)];
+
+        var set = ContractSet.Read(paths, TestContext.Current.CancellationToken);
+
+        Assert.Empty(set.Diagnostics);
+        Assert.Equal(paths, set.Assemblies);
+        Assert.Equal(
+            vectors.Select(vector => File.ReadAllText(Path.Combine(SignatureTexts.VectorsDirectory, vector, "signature.txt")).TrimEnd('\n')).Order(StringComparer.Ordinal),
+            set.Contracts.Select(contract => contract.Stamp.Signature).Order(StringComparer.Ordinal));
+        Assert.Equal(set.Contracts.Select(contract => contract.Stamp.Model.NativeName).Order(StringComparer.Ordinal), set.Contracts.Select(contract => contract.Stamp.Model.NativeName));
+        Assert.All(set.Contracts, contract => Assert.Equal(paths, contract.RegisteredIn));
+    }
+
+    // However often a path is given, and however it is spelled, the assembly is read once: 10,000 paths to one file
+    // are one read.
+    [Fact]
+    public void A_path_given_many_times_is_read_once()
+    {
+        var path = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var directory = Path.GetDirectoryName(path)!;
+        string[] spellings = [path, Path.Combine(directory, ".", Path.GetFileName(path)), Path.Combine(directory, "..", Path.GetFileName(directory), Path.GetFileName(path)), Path.GetRelativePath(Environment.CurrentDirectory, path)];
+        var reads = 0;
+        AssemblyStamps Counted(string given)
+        {
+            reads++;
+            return StampReader.Read(given);
+        }
+
+        var set = ContractSet.Read(Enumerable.Range(0, 10_000).Select(index => spellings[index % spellings.Length]), Counted, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, reads);
+        Assert.Equal(ContractSet.Read([path], TestContext.Current.CancellationToken), set);
+    }
+
+    // A copy of an assembly's file is the same build, with the same module version ID: one assembly, the first path in
+    // ordinal order, whose diagnostics are given once.
+    [Fact]
+    public void Two_copies_of_one_build_are_one_assembly()
+    {
+        var contracts = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var plain = _builds.Build("App.Plain", ["namespace App; public sealed class Plain;"], generate: false).Path(reference: false);
+        var contractsCopy = CopyOf(contracts, "a");
+        var plainCopy = CopyOf(plain, "b");
+        var firstContracts = Min(contracts, contractsCopy);
+        var firstPlain = Min(plain, plainCopy);
+
+        var set = ContractSet.Read([contracts, plain, contractsCopy, plainCopy], TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { firstContracts, firstPlain }.Order(StringComparer.Ordinal), set.Assemblies);
+        Assert.Equal([firstContracts], Assert.Single(set.Contracts).RegisteredIn);
+        Assert.Equal(StampReader.Read(firstPlain).Diagnostics, set.Diagnostics);
+        Assert.Equal(NativeRules.NoContracts, Assert.Single(set.Diagnostics).Id);
+    }
+
+    // A contract registered by its own assembly and by another, from a copy of its exporter, with the same signature:
+    // one contract, registered in both.
+    [Fact]
+    public void One_contract_two_assemblies_register_with_one_signature_is_one_contract()
+    {
+        var contracts = _builds.Build("App.Contracts", [StampReaderTests.Screen]);
+        var registrations = _builds.Build("App.Registrations", [ExporterElsewhere(contracts)], generate: false, contracts.Reference);
+        string[] paths = [.. new[] { contracts.Path(reference: false), registrations.Path(reference: false) }.Order(StringComparer.Ordinal)];
+
+        var set = ContractSet.Read(paths, TestContext.Current.CancellationToken);
+
+        Assert.Empty(set.Diagnostics);
+        var contract = Assert.Single(set.Contracts);
+        Assert.Equal(("App.IScreenViewModel", "App.Contracts"), (contract.Stamp.FullName, contract.Stamp.Assembly));
+        Assert.Equal(paths, contract.RegisteredIn);
+        Assert.Equal(paths[0], contract.Assembly);
+    }
+
+    // Two builds of one assembly from two versions of a contract: the contract is not in the set, and the error names
+    // each assembly; the contract they agree on is.
+    [Fact]
+    public void One_contract_registered_with_two_signatures_is_an_error_naming_each_assembly()
+    {
+        var older = _builds.Build("App.Contracts", [StampReaderTests.Screen, StampReaderTests.GenericLooking]).Path(reference: false);
+        var newer = _builds.Build("App.Contracts", [Changed(StampReaderTests.Screen), StampReaderTests.GenericLooking]).Path(reference: false);
+        string[] paths = [.. new[] { older, newer }.Order(StringComparer.Ordinal)];
+
+        var set = ContractSet.Read([newer, older], TestContext.Current.CancellationToken);
+
+        Assert.Equal(["App.List1.IGrid2ViewModel"], set.Contracts.Select(contract => contract.Stamp.FullName));
+        Assert.Equal(paths, set.Contracts[0].RegisteredIn);
+        Assert.Equal(
+            [new NativeDiagnostic(
+                NativeRules.SignaturesDiffer,
+                NativeSeverity.Error,
+                $"Contract App.IScreenViewModel, of assembly App.Contracts, is registered with 2 different signatures, by {paths[0]}, " +
+                $"{paths[1]}, which were built from different versions of the contract. Build each of them from the same version, " +
+                "or give only one of them.",
+                paths[0])],
+            set.Diagnostics);
+        Assert.True(set.HasErrors);
+    }
+
+    // The stamp reader's diagnostics are the set's, as the reader gives them, assembly by assembly in ordinal order of
+    // their paths: here an assembly that registers nothing, one that is not there, and one that is unreadable.
+    [Fact]
+    public void The_reader_s_diagnostics_are_carried_through_unchanged()
+    {
+        var contracts = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var plain = _builds.Build("App.Plain", ["namespace App; public sealed class Plain;"], generate: false).Path(reference: false);
+        var missing = Path.Combine(_directory.FullName, "missing.dll");
+        var text = Path.Combine(_directory.FullName, "text.dll");
+        File.WriteAllText(text, "not an assembly");
+        string[] paths = [contracts, plain, missing, text];
+
+        var set = ContractSet.Read(paths, TestContext.Current.CancellationToken);
+
+        Assert.Equal(paths.Order(StringComparer.Ordinal), set.Assemblies);
+        Assert.Equal(paths.Order(StringComparer.Ordinal).SelectMany(path => StampReader.Read(path).Diagnostics), set.Diagnostics);
+        Assert.Equal(3, set.Diagnostics.Length);
+        Assert.Equal(["App.IScreenViewModel"], set.Contracts.Select(contract => contract.Stamp.FullName));
+    }
+
+    // Paths of every kind the set tells apart, in any order and with repeats: the set is the same. Its contracts are in
+    // ordinal order of their native names, then of their assemblies' names, then of their full names, two contracts of
+    // one native name included; its diagnostics are the reader's in the order of the assemblies, then the contracts
+    // registered with different signatures, then the rules the contracts break.
+    [Fact]
+    public void The_set_does_not_depend_on_the_order_of_the_paths()
+    {
+        var several = _builds.Build("App.Several", [Several]);
+        var second = _builds.Build("B.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var first = _builds.Build("A.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var older = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
+        var newer = _builds.Build("App.Contracts", [Changed(StampReaderTests.Screen)]).Path(reference: false);
+        var plain = _builds.Build("App.Plain", ["namespace App; public sealed class Plain;"], generate: false).Path(reference: false);
+        var refused = _builds.Copy("(Signature = \"oahu 1 contract ScreenViewModel\\nstream 0 state Title: Pet\\ntype Pet = union {}\")");
+        string[] paths =
+        [
+            several.Path(reference: false), several.Path(reference: true), CopyOf(several.Path(reference: false), "copy"), second, first,
+            older, newer, plain, refused, Path.Combine(_directory.FullName, "missing.dll"),
+        ];
+
+        var expected = ContractSet.Read(paths, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [
+                ("AlphaViewModel", "App.Several", "App.Deep.IAlphaViewModel"),
+                ("BetaViewModel", "App.Several", "App.Outer+IBetaViewModel"),
+                ("ScreenViewModel", "A.Contracts", "App.IScreenViewModel"),
+                ("ScreenViewModel", "B.Contracts", "App.IScreenViewModel"),
+            ],
+            expected.Contracts.Select(contract => (contract.Stamp.Model.NativeName, contract.Stamp.Assembly, contract.Stamp.FullName)));
+        Assert.Equal(expected.Assemblies.Order(StringComparer.Ordinal), expected.Assemblies);
+        Assert.Equal(paths.Length - 1, expected.Assemblies.Length);
+        var read = expected.Assemblies.SelectMany(path => StampReader.Read(path).Diagnostics).ToArray();
+        Assert.Equal(read, expected.Diagnostics.Take(read.Length));
+        Assert.Equal([NativeRules.SignaturesDiffer, ContractRules.Unions], expected.Diagnostics.Skip(read.Length).Select(diagnostic => diagnostic.Id));
+
+        var random = new Random(20261211);
+        for (var round = 0; round < 20; round++)
+        {
+            var given = paths.Concat(paths.Where(_ => random.Next(2) == 0)).OrderBy(_ => random.Next()).ToArray();
+
+            Assert.Equal(expected, ContractSet.Read(given, TestContext.Current.CancellationToken));
+        }
+
+        Assert.Equal(expected, ContractSet.Read(paths.Reverse(), TestContext.Current.CancellationToken));
+        Assert.Equal(expected, ContractSet.Read(paths.Order(StringComparer.Ordinal), TestContext.Current.CancellationToken));
+    }
+
+    // A signature that is read and that a kernel refuses, in an assembly the compiler emits: one breaks a rule of the
+    // shape, the other a rule of the graph. Each is the rule's own error, naming the contract, its assembly and what
+    // breaks the rule, and the assembly's other contracts are the set's.
+    [Theory]
+    [InlineData(
+        "stream 0 state Title: Pet\\ntype Pet = union {}",
+        ContractRules.Unions,
+        "union Pet has no case")]
+    [InlineData(
+        "stream 0 state Title: Loop\\ntype Loop = record {Again: Loop}",
+        ContractRules.Cycles,
+        "record Loop holds itself through records alone: Loop.Again holds Loop")]
+    public void A_signature_a_kernel_refuses_is_the_rule_s_error_and_leaves_the_others(string lines, string rule, string finding)
+    {
+        var refused = _builds.Copy($"(Signature = \"oahu 1 contract ScreenViewModel\\n{lines}\")");
+        var other = _builds.Build("App.Other", [StampReaderTests.GenericLooking]).Path(reference: false);
+
+        var set = ContractSet.Read([refused, other], TestContext.Current.CancellationToken);
+
+        Assert.Equal(["App.List1.IGrid2ViewModel"], set.Contracts.Select(contract => contract.Stamp.FullName));
+        Assert.Equal([new NativeDiagnostic(rule, NativeSeverity.Error, Refused("App.IScreenViewModel", "App.Copy", finding), refused)], set.Diagnostics);
+    }
+
+    // Each rule the kernels hold, broken in a signature written by hand, which the reader reads: each row changes the
+    // sample signature in one place, and gives each finding the set reports.
+    public static TheoryData<string, string, string, string> Broken => new()
+    {
+        { "list Rows: Row", "list Rows: Row?", ContractRules.StreamShape, "the row of keyed list Rows is nullable" },
+        { "stream 0 state Person: Person", "stream 0 state R_OWS: Person", ContractRules.MemberNames, "stream or method Rows has the name of R_OWS, compared ignoring letter case and underscores" },
+        { "{Calm, Busy}", "{Calm, C_ALM}", ContractRules.Enums, "member C_ALM of enum Mood has the name of Calm, compared ignoring letter case and underscores" },
+        { "enum {Calm, Busy}", "enum {}", ContractRules.Enums, "enum Mood has no member" },
+        { "Cat {Name: string}", "Cat {Name: string, name: int}", ContractRules.FieldNames, "field name of case Cat of union Pet has the name of Name, compared ignoring letter case and underscores" },
+        { "{Text: string}", "{Text: string, T_EXT: int}", ContractRules.FieldNames, "field T_EXT of record Query has the name of Text, compared ignoring letter case and underscores" },
+        { "union {Cat {Name: string}, Dog {}}", "union {}", ContractRules.Unions, "union Pet has no case" },
+        { "{Text: string}", "{Text: unit}", ContractRules.NoValueOutsideEvents, "field Text of record Query has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit" },
+        { "member 0 method Save()", "member 0 method Save(value: unit)", ContractRules.NoValueOutsideEvents, "method Save has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit" },
+        { "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 state Person: unit\nstream 1 editable Title: Person", ContractRules.NoValueOutsideEvents, "stream Person has OahuUnit in its value, where only the whole value of an events stream may be OahuUnit" },
+        { "= keyed record {", "= record {", ContractRules.Rows, "the row of keyed list Rows is not a keyed record or union" },
+        { "{Key: string, Tags", "{Tags", ContractRules.Rows, "row Row has no field Key" },
+        { "{Key: string, Tags", "{Key: string?, Tags", ContractRules.Rows, "field Key of row Row is not a string that is never null" },
+        { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: int}, B {Key: int}}", ContractRules.Rows, "field Key of row Row, which each of its cases has, is not a string that is never null in each" },
+        { "Tags: list<string?>?", "I_D: string", ContractRules.Rows, "row Row has a field I_D: a row has no field Id, compared ignoring letter case and underscores" },
+        { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", ContractRules.Rows, "case B of row Row has a field id: a row has no field Id, compared ignoring letter case and underscores" },
+        { "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string, Id: int}, B {Key: string, Id: int}}", ContractRules.Rows, "the cases of row Row each have a field Id: a row has no field Id, compared ignoring letter case and underscores" },
+        { "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}", ContractRules.Buildable, "union Pet has no case that can be built" },
+        { "{Text: string}", "{Text: string, Next: Query}", ContractRules.Cycles, "record Query holds itself through records alone: Query.Next holds Query" },
+        { "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", ContractRules.Cycles, "record Mark holds itself through records alone, one of 3 records that hold each other: Mark.Back holds Query, Query.Next holds Note, Note.Next holds Mark" },
+        { "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", ContractRules.ListItems, "field Marks of record Query has a list whose item is record Mark, which is no bytes" },
+        {
+            "{Text: string}",
+            "{Value: Group}\ntype Group = record {A: Block, B: Block, C: Block}\ntype Block = record {A: Part, B: Part, C: Part, D: Part}\n" +
+            "type Part = record {A: Quad, B: Quad, C: Quad, D: Quad}\ntype Quad = record {A: Leaf, B: Leaf, C: Leaf, D: Leaf}\ntype Leaf = record {}",
+            ContractRules.ZeroByteConstruction, "reading record Query from no bytes constructs more than 256 records"
+        },
+        {
+            "{Text: string}",
+            "{Next: D1}\n" + string.Join("\n", Enumerable.Range(1, 63).Select(i => $"type D{i} = record {{Next: D{i + 1}}}")) + "\ntype D64 = record {N: int}",
+            ContractRules.MinimumWireDepth, "the value of method Find, Query, is nested at least 65 deep on the wire, past the 64 the wire allows"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public void A_rule_a_signature_breaks_is_the_rule_s_error_naming_what_breaks_it(string from, string to, string rule, string finding)
+    {
+        Assert.Contains(from, SignatureTexts.Sample, StringComparison.Ordinal);
+        var signature = SignatureTexts.Sample.Replace(from, to, StringComparison.Ordinal);
+        Assert.Null(ContractSignature.Parse(signature).Problem);
+
+        var set = Hand(("App.IScreen", signature), ("App.IOther", SignatureTexts.Sample.Replace("contract Screen", "contract Other", StringComparison.Ordinal)));
+
+        Assert.Equal(["App.IOther"], set.Contracts.Select(contract => contract.Stamp.FullName));
+        Assert.Equal([new NativeDiagnostic(rule, NativeSeverity.Error, Refused("App.IScreen", "App", finding), HandPath)], set.Diagnostics);
+    }
+
+    // The sample breaks no rule, so a row's finding is the change's alone.
+    [Fact]
+    public void The_sample_signature_breaks_no_rule()
+    {
+        var set = Hand(("App.IScreen", SignatureTexts.Sample));
+
+        Assert.Empty(set.Diagnostics);
+        Assert.Single(set.Contracts);
+    }
+
+    // OAHU022 and OAHU042 wait for their kernels to move out of the analyzer's ContractModelBuilder, and plug in where
+    // the set checks a contract; OAHU043, across contracts, after it. Until then a signature that breaks them is not
+    // refused here. When a kernel plugs in, its row moves to Broken.
+    [Theory]
+    [InlineData("type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}")]
+    [InlineData("type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}")]
+    [InlineData("Cat {Name: string}", "P_ET {Name: string}")]
+    [InlineData("Dog {}", "C_AT {}")]
+    public void The_rules_whose_kernels_have_not_moved_are_not_checked_yet(string from, string to)
+    {
+        var set = Hand(("App.IScreen", SignatureTexts.Sample.Replace(from, to, StringComparison.Ordinal)), ("App.IOther", SignatureTexts.Sample));
+
+        Assert.Empty(set.Diagnostics);
+        Assert.Equal(2, set.Contracts.Length);
+    }
+
+    private const string Several = """
+        using AdamE.Oahu;
+
+        namespace App.Deep
+        {
+            [OahuContract]
+            public interface IAlphaViewModel { IOahuState<string> Name { get; } }
+        }
+
+        namespace App
+        {
+            public static class Outer
+            {
+                [OahuContract]
+                public interface IBetaViewModel { IOahuState<int> Count { get; } }
+            }
+        }
+        """;
+
+    private static readonly string HandPath = Path.GetFullPath("App.dll");
+
+    // The contracts read from one assembly, App, whose signatures are written by hand.
+    private static ContractSet Hand(params (string FullName, string Signature)[] contracts) =>
+        ContractSet.Read(
+            ["App.dll"],
+            path => new AssemblyStamps(
+                path,
+                Guid.Empty,
+                contracts.Select(contract => new StampedContract(contract.FullName, "App", contract.Signature, ContractSignature.Parse(contract.Signature).Model!)).OrderBy(contract => contract.FullName, StringComparer.Ordinal).ToImmutableArray(),
+                ImmutableArray<NativeDiagnostic>.Empty),
+            TestContext.Current.CancellationToken);
+
+    private static string Refused(string contract, string assembly, string finding) =>
+        $"Contract {contract}, of assembly {assembly}, has a signature that breaks a rule of contracts: {finding}. Its assembly " +
+        "was built with another version of AdamE.Oahu, or its signature was changed after the build. Rebuild the assembly " +
+        $"with AdamE.Oahu {StampReader.PackageVersion}, the version of this build tool.";
+
+    // The contract with one more method, as its next version.
+    private static string Changed(string screen)
+    {
+        const string Save = "void Save(Note note);";
+        Assert.Contains(Save, screen, StringComparison.Ordinal);
+        return screen.Replace(Save, Save + "\n    void Clear();", StringComparison.Ordinal);
+    }
+
+    // The generated exporter of the screen's contract, moved to another namespace to be compiled into another assembly.
+    private static string ExporterElsewhere(StampReaderTests.Built contracts) =>
+        contracts.Exporter("App.ScreenViewModelExporter")
+            .Replace("global::App.ScreenViewModelExporter", "global::Elsewhere.ScreenViewModelExporter", StringComparison.Ordinal)
+            .Replace("namespace App\n", "namespace Elsewhere\n", StringComparison.Ordinal);
+
+    private string CopyOf(string path, string folder)
+    {
+        var copy = Path.Combine(Directory.CreateDirectory(Path.Combine(_directory.FullName, folder)).FullName, Path.GetFileName(path));
+        File.Copy(path, copy);
+        return copy;
+    }
+
+    private static string Min(string one, string other) => string.CompareOrdinal(one, other) <= 0 ? one : other;
+}
