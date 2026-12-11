@@ -79,7 +79,7 @@ internal sealed partial class ContractModelBuilder
                 var advice = call.Id switch
                 {
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
-                    "CS7068" => " An assembly the call reads was built against a version of a reference that declared the type, and the version the contract's project references does not declare it. Rebuild that assembly against the references the contract's project uses, or reference the version that declares the type.",
+                    "CS7068" => " An assembly the call reads was built against something that declared the type, and what the contract's project has in its place does not. Rebuild that assembly against what the contract's project uses, or use a version of it that was built so or that does not need the type, or, where the type comes from a reference, use a version of that reference that declares it.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
                 };
@@ -162,7 +162,8 @@ internal sealed partial class ContractModelBuilder
     // A type that failed to bind in its declaring project is that project's cause, and so is a call's CS0246, which
     // only such a project gives: one cause for a project, whatever the contract meets of it. Any other error of a call
     // is a cause by the compiler's words, which name the assembly to fix, except CS7068's, which name none: there the
-    // record's assembly tells two apart, as what it was built against is what lost the type. A record the compilation
+    // record's assembly is the key chosen to tell two apart, not where the type was lost, which can be the assembly of
+    // any type the call reads. A record the compilation
     // declares was built against nothing, and which type its call could not find the compiler does not say: the record
     // is the cause, one for each record whose call cannot bind, whatever the compiler's words, so no failing call goes
     // unreported.
