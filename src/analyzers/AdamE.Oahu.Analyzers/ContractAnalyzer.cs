@@ -686,7 +686,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 if (member.Alias is { } alias && changedField is null && (name == aliasedType || name == alias.Definition))
                     continue;
 
-                comparison.ReportBinding(member, edge.Field ?? member.Name, edge.Before, edge.After);
+                // A diagnostic for the parent's own change cannot account for an independently generated child.
+                comparison.ReportBinding(member, edge.Field ?? member.Name, edge.Before, edge.After,
+                    independentlyRebound: edge.Before != edge.After || direct.Contains(name) ? candidates.ContainsKey : null);
                 if (reportedTypes.Add(name))
                     yield return (type, member.Name, changedField);
             }

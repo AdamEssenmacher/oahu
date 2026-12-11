@@ -1798,6 +1798,73 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Fact]
+    public async Task A_generated_nested_record_and_its_independently_generated_child_are_reported_separately()
+    {
+        const string source = """
+            using Old;
+            namespace Old { public sealed record Detail(global::App.Amount Data); }
+            namespace App
+            {
+                public sealed record Amount(int X);
+                public partial class Outer { public sealed record Shape(Detail Item); }
+            }
+            """;
+        const string parent = """
+            namespace App
+            {
+                public partial class Outer
+                {
+                    public sealed record Detail(Amount Data, int Y)
+                    {
+                        public static implicit operator Old.Detail(Detail item) => new(item.Data);
+                    }
+                }
+            }
+            """;
+        const string child = """
+            namespace App
+            {
+                public partial class Outer
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator global::App.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), source];
+
+        var visible = await Run(sources, new Writes(parent + child, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var parentVisible = await Run(sources, new Writes(child, initialization: parent));
+        AssertRun(parentVisible, writesY: true, "Amount");
+
+        var childVisible = await Run(sources, new Writes(parent, initialization: child));
+        AssertRun(childVisible, writesY: false, "Detail");
+
+        var ordinary = await Run(sources, new Writes(parent + child));
+        AssertRun(ordinary, writesY: false, "Amount", "Detail");
+
+        static void AssertRun(Ran run, bool writesY, params string[] reported)
+        {
+            Assert.Empty(run.Compiler);
+            Assert.Empty(run.Generator);
+            Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+            Assert.Equal(writesY, run.Exporter.Contains("writer.WriteInt(value.Y)", StringComparison.Ordinal));
+            Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
+            AssertLocations(run, Enumerable.Repeat("Value", reported.Length));
+            foreach (var type in reported)
+                Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains($"App.Outer.{type}", StringComparison.Ordinal));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

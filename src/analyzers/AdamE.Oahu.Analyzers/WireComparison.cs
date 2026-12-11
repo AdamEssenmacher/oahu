@@ -118,7 +118,8 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
     }
 
     internal void ReportBinding(Member member, string use, ValueTypeModel? before, ValueTypeModel? after,
-        Dictionary<string, NamedTypeModel>? selectedInInputs = null, string? describedDefinition = null)
+        Dictionary<string, NamedTypeModel>? selectedInInputs = null, string? describedDefinition = null,
+        Func<string, bool>? independentlyRebound = null)
     {
         member.Reported.Bindings[use] = before;
         if (describedDefinition is not null)
@@ -144,6 +145,8 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
                 continue;
             // A child may have changed only within the replacement parent. Selecting that
             // parent alone would still have produced the child codec visible at generation.
+            if (name != newName && independentlyRebound?.Invoke(name) == true)
+                continue;
             if (selectedInInputs is not null && !BindingCanExplain(selectedInInputs, newName, name, current))
                 continue;
             member.Reported.ExplainDefinition(name, use);
