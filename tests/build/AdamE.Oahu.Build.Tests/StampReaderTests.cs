@@ -662,6 +662,108 @@ public sealed class StampReaderTests : IDisposable
         Assert.Equal(where == "none" ? ["App.IScreen"] : [], read.Contracts.Select(contract => contract.FullName));
     }
 
+    // Named arguments a registration does not use are read past without reading their values into memory, however long:
+    // a large array of bytes or a long string still leaves the contract read. One that ends past the value is refused,
+    // as a read past it is, and the registration is that attribute's diagnostic.
+    [Theory]
+    [InlineData("large bytes", true)]
+    [InlineData("large string", true)]
+    [InlineData("truncated ints", false)]
+    [InlineData("truncated string", false)]
+    public void An_unused_named_argument_is_read_past_without_its_value(string what, bool reads)
+    {
+        const int Large = 1_000_000;
+        var path = Path.Combine(_directory.FullName, "Crafted.dll");
+        var image = Crafted(
+            registered: RegisteredScreen,
+            marker: OahuMarker,
+            registration: value =>
+            {
+                value.WriteUInt16(1);
+                value.WriteUInt16(2);
+                value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
+                value.WriteByte((byte)SerializationTypeCode.String);
+                value.WriteSerializedString("Signature");
+                value.WriteSerializedString("oahu 1 contract Screen\nstream 0 state Title: string");
+                value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
+                switch (what)
+                {
+                    case "large bytes":
+                        value.WriteByte((byte)SerializationTypeCode.SZArray);
+                        value.WriteByte((byte)SerializationTypeCode.Byte);
+                        value.WriteSerializedString("Note");
+                        value.WriteUInt32(Large);
+                        value.WriteBytes(7, Large);
+                        break;
+                    case "large string":
+                        value.WriteByte((byte)SerializationTypeCode.String);
+                        value.WriteSerializedString("Note");
+                        value.WriteSerializedString(new string('n', Large));
+                        break;
+                    case "truncated ints":
+                        value.WriteByte((byte)SerializationTypeCode.SZArray);
+                        value.WriteByte((byte)SerializationTypeCode.Int32);
+                        value.WriteSerializedString("Note");
+                        value.WriteUInt32(10);
+                        value.WriteBytes(7, 12);
+                        break;
+                    default:
+                        value.WriteByte((byte)SerializationTypeCode.String);
+                        value.WriteSerializedString("Note");
+                        value.WriteCompressedInteger(1000);
+                        value.WriteBytes((byte)'n', 10);
+                        break;
+                }
+            });
+        File.WriteAllBytes(path, image);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var read = StampReader.Read(path);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        Assert.True(allocated < 1024 * 1024 + 2L * image.Length, $"Reading allocated {allocated} bytes.");
+        if (reads)
+        {
+            Assert.Empty(read.Diagnostics);
+            Assert.Equal(["App.IScreen"], read.Contracts.Select(contract => contract.FullName));
+        }
+        else
+        {
+            Assert.Empty(read.Contracts);
+            var diagnostic = Assert.Single(read.Diagnostics);
+            Assert.Equal((NativeRules.UnreadableAssembly, NativeSeverity.Error, path), (diagnostic.Id, diagnostic.Severity, diagnostic.Assembly));
+            Assert.StartsWith(
+                "The assembly attribute of class App.ScreenExporter+RegistrationAttribute cannot be read, so it registers nothing: ",
+                diagnostic.Message,
+                StringComparison.Ordinal);
+        }
+    }
+
+    // The registration's base: the core's registration of App.IScreen.
+    private static void RegisteredScreen(BlobBuilder blob, EntityHandle registration, EntityHandle contract)
+    {
+        blob.WriteByte((byte)SignatureTypeCode.GenericTypeInstance);
+        blob.WriteByte((byte)SignatureTypeKind.Class);
+        blob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(registration));
+        blob.WriteCompressedInteger(1);
+        blob.WriteByte((byte)SignatureTypeKind.Class);
+        blob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(contract));
+    }
+
+    // GeneratedCodeAttribute(string, string) naming Oahu's tool.
+    private static void OahuMarker(BlobBuilder signature, BlobBuilder value)
+    {
+        signature.WriteByte((byte)SignatureAttributes.Instance);
+        signature.WriteCompressedInteger(2);
+        signature.WriteByte((byte)SignatureTypeCode.Void);
+        signature.WriteByte((byte)SignatureTypeCode.String);
+        signature.WriteByte((byte)SignatureTypeCode.String);
+        value.WriteUInt16(1);
+        value.WriteSerializedString("AdamE.Oahu");
+        value.WriteSerializedString("1.0");
+        value.WriteUInt16(0);
+    }
+
     // An object holding an array of objects whose first item holds the next, to the depth: the tool's string is written
     // after the deepest.
     private static void Nested(BlobBuilder value, int depth)

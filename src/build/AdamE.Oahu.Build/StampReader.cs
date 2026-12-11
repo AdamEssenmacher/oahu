@@ -518,7 +518,8 @@ internal static class StampReader
         Skip(ref blob, type);
     }
 
-    // Reads past a value that is a number, a string or a type's name.
+    // Reads past a value that is a number, a string or a type's name, with the read of its width or by moving past its
+    // length: nothing is allocated.
     private static void Skip(ref BlobReader blob, SerializationTypeCode type)
     {
         var size = type switch
@@ -531,10 +532,36 @@ internal static class StampReader
             SerializationTypeCode.Enum => throw new NotReadable("it has an argument of an enum type, whose size is in an assembly that is not read."),
             _ => throw new NotReadable("it has an argument inside another, as no registration has."),
         };
-        if (size == 0)
-            blob.ReadSerializedString();
-        else
-            blob.ReadBytes(size);
+        switch (size)
+        {
+            case 1:
+                blob.ReadByte();
+                break;
+            case 2:
+                blob.ReadUInt16();
+                break;
+            case 4:
+                blob.ReadUInt32();
+                break;
+            case 8:
+                blob.ReadUInt64();
+                break;
+            default:
+                SkipString(ref blob);
+                break;
+        }
+    }
+
+    // Reads past a serialized string, null or not, without reading its text. Moving past the value's end is refused as
+    // every read past it is.
+    private static void SkipString(ref BlobReader blob)
+    {
+        if (blob.ReadByte() == 0xFF)
+            return;
+
+        blob.Offset--;
+        var length = blob.ReadCompressedInteger();
+        blob.Offset += length;
     }
 
     private static AssemblyStamps Unreadable(string path, string reason) =>
