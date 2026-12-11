@@ -879,17 +879,14 @@ public sealed class ValueDeclarationTests
 
     // Each contract asks whether it reaches the record in the direction of the conflict: [DisallowNull] where it decodes
     // the record, [AllowNull] where it writes it. One that reaches it only the other way keeps its exporter. The analyzer
-    // reports a problem of a declaration once however many contracts reach it with the same message. The [AllowNull]
-    // message names the stream that writes the record, so two contracts that write it through streams of different
-    // names each report theirs.
+    // reports a problem of a declaration once however many contracts reach it, through whichever streams.
     [Theory]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ViewExporter.g.cs" })]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
     [InlineData("[AllowNull] string Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ScreenExporter.g.cs" })]
-    [InlineData("[AllowNull] string Name", "IOahuEvents<Item> Value { get; }", "IOahuState<Item> Value { get; }", new string[0])]
-    [InlineData("[AllowNull] string Name", "IOahuEvents<Item> Shown { get; }", "IOahuState<Item> Value { get; }", new string[0], 2)]
+    [InlineData("[AllowNull] string Name", "IOahuEvents<Item> Shown { get; }", "IOahuState<Item> Value { get; }", new string[0])]
     public async Task Each_contract_that_reaches_a_shared_record_in_the_conflicts_direction_loses_its_exporter(
-        string field, string screen, string view, string[] files, int reports = 1)
+        string field, string screen, string view, string[] files)
     {
         var source = $$"""
             #nullable enable
@@ -900,7 +897,7 @@ public sealed class ValueDeclarationTests
             public sealed record Item({{field}});
             """;
 
-        Assert.Equal(Enumerable.Repeat("OAHU038 Name", reports), (await Diagnostics(source)).Select(Described));
+        Assert.Equal("OAHU038 Name", Described(Assert.Single(await Diagnostics(source))));
         var run = Generated.Run(source);
         Assert.Equal(files, run.Files.Select(file => file.HintName));
         Assert.Equal(2 - files.Length, run.Diagnostics.Count(error => error.Id == "OAHU900"));
@@ -991,7 +988,7 @@ public sealed class ValueDeclarationTests
         Assert.Equal("OAHU038 Name", Described(written));
         Assert.Equal(
             "Parameter Item.Name accepts null, but its wire type has no ?, so the app can build Item with a null Name, and " +
-            "stream Value would fault when it writes it. Declare a nullable type to carry null, or remove [AllowNull].",
+            "a stream that writes Item would fault. Declare a nullable type to carry null, or remove [AllowNull].",
             written.GetMessage(CultureInfo.InvariantCulture));
     }
 
@@ -1005,11 +1002,11 @@ public sealed class ValueDeclarationTests
     [InlineData("public abstract record Choice([AllowNull] string Label) { public sealed record One(string Label) : Choice(Label); }",
         "IOahuState<Choice> Value { get; }", "OAHU038 Label",
         "Parameter Choice.Label accepts null, but its wire type has no ?, so the app can build Choice with a null Label, and " +
-        "stream Value would fault when it writes it. Declare a nullable type to carry null, or remove [AllowNull].")]
+        "a stream that writes Choice would fault. Declare a nullable type to carry null, or remove [AllowNull].")]
     [InlineData("public abstract record Choice { public sealed record One([AllowNull] string Text) : Choice; }",
         "void Submit(Choice value); IOahuEvents<OahuList<Choice>> Seen { get; }", "OAHU038 Text",
         "Parameter One.Text accepts null, but its wire type has no ?, so the app can build One with a null Text, and " +
-        "stream Seen would fault when it writes it. Declare a nullable type to carry null, or remove [AllowNull].")]
+        "a stream that writes One would fault. Declare a nullable type to carry null, or remove [AllowNull].")]
     public async Task A_union_or_case_input_that_accepts_null_is_reported_where_it_is_declared_when_written(
         string union, string members, string? expected = null, string? message = null)
     {
@@ -1066,22 +1063,22 @@ public sealed class ValueDeclarationTests
     // only decodes it; a record the project declares that holds the referenced one is a use in source on that way. A
     // contract that only decodes the referenced record has nothing to report.
     [Theory]
-    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item);", null, null)]
-    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item);", null, null)]
-    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item);", null, null)]
-    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "Shown")]
-    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "Shown")]
-    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "Shown")]
-    [InlineData(Referenced.AsProject, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown", "Shown")]
-    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown", "Shown")]
-    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown", "Shown")]
-    [InlineData(Referenced.AsAssembly, "IOahuEvents<Referenced.Item> First { get; } IOahuState<Referenced.Item> Second { get; }", "First", "First")]
-    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Second { get; } IOahuEvents<Referenced.Item> First { get; }", "Second", "Second")]
-    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Outer> Shown { get; }", "Inner", "Shown")]
-    [InlineData(Referenced.AsAssembly, "IOahuEditable<Referenced.Item> Edited { get; } void Submit(Referenced.Item item);", "Edited", "Edited")]
-    [InlineData(Referenced.AsAssembly, "void Submit(Outer outer); IOahuEditable<Referenced.Item> Edited { get; }", "Edited", "Edited")]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item);", null)]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown")]
+    [InlineData(Referenced.AsProject, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown")]
+    [InlineData(Referenced.AsReferenceAssembly, "IOahuState<Referenced.Item> Shown { get; } void Submit(Referenced.Item item);", "Shown")]
+    [InlineData(Referenced.AsAssembly, "IOahuEvents<Referenced.Item> First { get; } IOahuState<Referenced.Item> Second { get; }", "First")]
+    [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Second { get; } IOahuEvents<Referenced.Item> First { get; }", "Second")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Outer> Shown { get; }", "Inner")]
+    [InlineData(Referenced.AsAssembly, "IOahuEditable<Referenced.Item> Edited { get; } void Submit(Referenced.Item item);", "Edited")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Outer outer); IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
     public async Task A_referenced_record_input_that_accepts_null_is_placed_at_a_use_that_writes_it(
-        Referenced how, string members, string? at, string? stream)
+        Referenced how, string members, string? at)
     {
         var values = Library("""
             using System.Diagnostics.CodeAnalysis;
@@ -1105,9 +1102,9 @@ public sealed class ValueDeclarationTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal($"OAHU038 {at}", Described(diagnostic));
         Assert.Equal(
-            $"Referenced.Item.Name, in Values: Parameter Item.Name accepts null, but its wire type has no ?, so the app can " +
-            $"build Item with a null Name, and stream {stream} would fault when it writes it. Declare a nullable type to " +
-            "carry null, or remove [AllowNull].",
+            "Referenced.Item.Name, in Values: Parameter Item.Name accepts null, but its wire type has no ?, so the app can " +
+            "build Item with a null Name, and a stream that writes Item would fault. Declare a nullable type to carry null, " +
+            "or remove [AllowNull].",
             diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 

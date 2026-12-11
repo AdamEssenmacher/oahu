@@ -153,10 +153,9 @@ internal sealed partial class ContractModelBuilder
     // attributes are met before its fields' types are read, so they are reported once every value is read. A record's
     // input matters only in the direction generated code can break it, so its conflict names that record, or its union,
     // as Owner, and whether it matters where the record is Written or where it is built: it is reported only if a value
-    // the exporter writes, or one it decodes, reaches the owner. Its message is given the member whose value first
-    // reaches the owner that way.
+    // the exporter writes, or one it decodes, reaches the owner.
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
-    private readonly List<(ITypeSymbol Type, ISymbol Symbol, Func<ISymbol?, string> Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
+    private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
 
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
@@ -877,16 +876,13 @@ internal sealed partial class ContractModelBuilder
         {
             if (owner is null)
             {
-                Problem(ContractRules.NullableReferenceTypes, symbol, message(null));
+                Problem(ContractRules.NullableReferenceTypes, symbol, message);
                 continue;
             }
 
             var ways = writes ? written ??= Ways(_encoded) : decoded ??= Ways(_decoded);
             if (ways.ContainsKey(owner))
-            {
-                var way = Way(ways, owner).ToArray();
-                _problems.Add(new ModelProblem(ContractRules.NullableReferenceTypes, symbol, message(way[way.Length - 1]), way));
-            }
+                _problems.Add(new ModelProblem(ContractRules.NullableReferenceTypes, symbol, message, Way(ways, owner)));
         }
 
         _nullabilityConflicts.Clear();
@@ -960,18 +956,17 @@ internal sealed partial class ContractModelBuilder
     // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
     private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>
         _nullabilityConflicts.Add((type, symbol,
-            _ => $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.",
+            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.",
             null, Written: true));
 
     // A record's input that accepts null, of a value whose wire type has no presence byte: the app can build the record
     // with null, and the writer refuses it. Only where generated code writes the record, its owner: a record the exporter
-    // only decodes is built from a value the wire always has, and never written. The message names the stream whose
-    // value first reaches the owner, where the problem is placed.
+    // only decodes is built from a value the wire always has, and never written.
     private void AcceptedNull(IParameterSymbol input, INamedTypeSymbol record, INamedTypeSymbol owner) =>
         _nullabilityConflicts.Add((input.Type, input,
-            stream => $"Parameter {record.Name}.{input.Name} accepts null, but its wire type has no ?, so the app can build " +
-                $"{record.Name} with a null {input.Name}, and stream {stream!.Name} would fault when it writes it. Declare a " +
-                "nullable type to carry null, or remove [AllowNull].",
+            $"Parameter {record.Name}.{input.Name} accepts null, but its wire type has no ?, so the app can build " +
+            $"{record.Name} with a null {input.Name}, and a stream that writes {record.Name} would fault. Declare a " +
+            "nullable type to carry null, or remove [AllowNull].",
             owner, Written: true));
 
     // An input that disallows null, of a value whose wire type has a presence byte: native code can send no value, and
@@ -979,8 +974,8 @@ internal sealed partial class ContractModelBuilder
     // owner: a record the exporter only writes is never built from the wire.
     private void DisallowedNull(ISymbol symbol, ITypeSymbol type, string subject, string consequence, INamedTypeSymbol? owner) =>
         _nullabilityConflicts.Add((type, symbol,
-            _ => $"{subject} disallows null, but its wire type has ?, so native code can send no value and {consequence}. " +
-                "Remove the ? to require a value, or remove [DisallowNull].", owner, Written: false));
+            $"{subject} disallows null, but its wire type has ?, so native code can send no value and {consequence}. " +
+            "Remove the ? to require a value, or remove [DisallowNull].", owner, Written: false));
 
     // A method's argument that disallows null on a nullable value: the method would get the null native code sends. Read
     // by ReadMethod, and by ValueCodec for an argument read alone. [NotNull] on a value parameter is a postcondition: the
