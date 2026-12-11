@@ -331,9 +331,10 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
-    // The fix the message gives for a call's CS0246, which only a referenced project that does not compile gives.
-    private const string ProjectErrors = " A referenced project does not compile, and the call reads a type it could not find. " +
-        "Fix the errors that project's own build reports, each where it reports it.";
+    // The fix the message gives for a call's CS0246, which only a referenced project that does not compile gives: the
+    // project whose own build gives the same error.
+    private static string ProjectErrors(string project) => $" {project} does not compile, and the call reads a type it could not find. " +
+        $"Fix the errors that {project}'s own build reports, each where it reports it.";
 
     // A call's CS0246 is an error of a referenced project that does not compile, whatever declaration of it the call
     // read. With another cause of the record's project it is that one cause, once. Alone, it is the call's, with the
@@ -355,11 +356,87 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(alone));
         Assert.Equal(
             "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name " +
-            "'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors,
+            "'IMissing' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors("Values"),
             await Message(alone));
         Assert.Empty(Generated.Run(withBase).Files);
         Assert.Empty(Generated.Run(alone).Files);
     }
+
+    // A call's CS0246 can come of a project other than the record's: here Item, of Others, implements an interface
+    // Others cannot find, and the call converts Entry, which implements IOut<Item>, to IOut<IDisposable>. It is the
+    // cause of the project whose own build says the same, and names it, beside the record's project's own cause. That
+    // holds for a generic type and for a type nested in one, which the compiler names by the generic type.
+    [Theory]
+    [InlineData("IMissing", "IMissing")]
+    [InlineData("IMissing<int>", "IMissing<>")]
+    [InlineData("Absent<int>.INested", "Absent<>")]
+    public async Task A_call_s_error_of_another_broken_project_is_that_project_s_cause(string missing, string said)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", $"public interface IOut<out T> {{ }} public class Item : {missing} {{ }}" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } public Holder(Missing m) : this(new Entry(0)) { } }" + marker;
+        var both = Compile(Head + contract, Project("Values", types, true, others, detail), others);
+        var one = Compile(Head + contract,
+            Project("Values", types.Replace(" public Holder(Missing m) : this(new Entry(0)) { }", "", StringComparison.Ordinal), true, others, detail), others);
+        var call = "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name " +
+            $"'{said}' could not be found (are you missing a using directive or an assembly reference?)" + ProjectErrors("Others");
+
+        Assert.Equal(["OAHU045 value", "OAHU045 value"], await Diagnostics(both));
+        var messages = await Messages(both);
+        Assert.EndsWith("and Values does not compile." + OwnErrors, messages[0], StringComparison.Ordinal);
+        Assert.Equal(call, messages[1]);
+        Assert.Equal(["OAHU045 value"], await Diagnostics(one));
+        Assert.Equal(call, await Message(one));
+        Assert.Empty(Generated.Run(both).Files);
+        Assert.Empty(Generated.Run(one).Files);
+    }
+
+    // Two projects whose own builds give the call's CS0246 are both named, the record's first, whatever the order of
+    // the references: the error is the record's project's one cause.
+    [Fact]
+    public async Task A_call_s_error_two_broken_projects_give_names_both()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        var others = Project("Others", "public interface IOut<out T> { } public class Item : IMissing { }" + marker, true, detail);
+        var values = Project("Values", "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } } public class Mine : IMissing { }" + marker, true, others, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", others, values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.EndsWith("CS0246: The type or namespace name 'IMissing' could not be found (are you missing a using directive or an assembly " +
+            "reference?) Values and Others do not compile, and each could not find the type the call reads. Fix the errors that their own " +
+            "builds report, each where it reports it.", await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A broken project the contract's project does not reference gives the call no CS0246: the call cannot read its
+    // types at all, and says which assembly to reference.
+    [Fact]
+    public async Task A_broken_project_the_contract_s_project_does_not_reference_is_named_by_the_compiler()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        var others = Project("Others", "public interface IOut<out T> { } public class Item : IMissing { }" + marker, true, detail);
+        var values = Project("Values", "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker, true, others, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0012: The type 'IOut<>' is " +
+            "defined in an assembly that is not referenced. You must add a reference to assembly 'Others, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    private static async Task<string[]> Messages(Compilation compilation) =>
+        [.. (await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
+            .Select(diagnostic => (diagnostic.Location.SourceSpan.Start, Message: diagnostic.GetMessage(CultureInfo.InvariantCulture)))
+            .OrderBy(diagnostic => diagnostic.Start).ThenBy(diagnostic => diagnostic.Message, StringComparer.Ordinal)
+            .Select(diagnostic => diagnostic.Message)];
 
     // A type the version referenced forwards to an assembly the compilation does not reference: through an argument's
     // interface the call gives CS0012, which names the assembly forwarded to. Through a field, the call gives CS1068, or
