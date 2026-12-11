@@ -159,12 +159,17 @@ internal sealed partial class ContractModelBuilder
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
     private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
 
+    // For tests: what the builder has recorded of the values it read.
+    internal int RequiredValueCount => _requiredValues.Count;
+    internal int NullabilityConflictCount => _nullabilityConflicts.Count;
+    internal bool IsRefusedValue(ITypeSymbol type) => _refusedValues.Contains(type);
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
     private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
-    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
+    internal ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
     {
         _contract = contract;
         _lookup = values.TypeLookup(cancellationToken);
@@ -788,8 +793,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         // A keyed list's row is never null either. Only the compiler's warning keeps a reference row from being nullable,
-        // and a project may turn that warning off or not see it, with nullable reference types disabled.
-        if (kind == StreamKind.KeyedList && nullable)
+        // and a project may turn that warning off or not see it, with nullable reference types disabled. The row is not
+        // read yet: whether it is a row is asked below, once it is.
+        if (kind == StreamKind.KeyedList && !ContractChecks.KeyedListRow(rowNullable: nullable, rowRead: false, rowIsRow: false).IsEmpty)
         {
             Problem(ContractRules.StreamShape, property,
                 $"Keyed list {property.Name}'s row is nullable. A row is never null: write the row's type without the `?`, " +
@@ -817,12 +823,13 @@ internal sealed partial class ContractModelBuilder
         // constraint, which does not compile, so it checks it itself. A nullable row is the stream's shape, refused above,
         // so the row is asked of its type without the ?. A value that is not one at all is already a problem, and only
         // that: its rules as a row are not asked. The row's own rules are its type's, as CheckRow says.
-        if (kind == StreamKind.KeyedList && value is not null)
+        if (kind == StreamKind.KeyedList)
         {
             var row = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
                 ? wrapped.TypeArguments[0]
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            if (!IsKeyed(row))
+            if (ContractChecks.KeyedListRow(rowNullable: nullable, rowRead: value is not null, rowIsRow: IsKeyed(row))
+                .Any(finding => finding.Problem == ContractChecks.ShapeProblem.NotARow))
             {
                 MeetInterfaces(row);
                 Problem(ContractRules.Rows, property,
@@ -1148,15 +1155,12 @@ internal sealed partial class ContractModelBuilder
     // all the same, and telling them from a duplicate is the compiler's comparison, which this does not repeat.
     private void CheckMemberNames(List<ISymbol> named)
     {
-        foreach (var group in ContractNames.Group(named, member => member.Name))
+        foreach (var finding in ContractChecks.MemberNames([.. named.Select(member => member.Name)]))
         {
-            var first = group.First();
-            foreach (var other in group.Skip(1))
-            {
-                Problem(ContractRules.MemberNames, other,
-                    $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
-                    "case and underscores. Native code calls and names each by its name alone: give each its own name.");
-            }
+            var (first, other) = (named[finding.First], named[finding.At]);
+            Problem(ContractRules.MemberNames, other,
+                $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
+                "case and underscores. Native code calls and names each by its name alone: give each its own name.");
         }
     }
 
@@ -1220,7 +1224,19 @@ internal sealed partial class ContractModelBuilder
             _qualifiedScopes.UnionWith(Qualifiers(field));
 
         Meet(type, where);
-        var value = ReadValue(type, where, unitAllowed, 0, out var named);
+        var value = ReadValue(type, where, 0, out var named);
+
+        // OahuUnit is read wherever it is, and refused here, where whether it is the whole of an events stream's value
+        // is known. Nothing between it and here records anything of a value that holds it: a list, a nullable value and
+        // OahuUnit itself have no definition, and are no required value.
+        if (value is not null && !ContractChecks.UnitOutsideEvents(value, wholeOfEvents: unitAllowed).IsEmpty)
+        {
+            Problem(ContractRules.NoValueOutsideEvents, where,
+                "OahuUnit is only ever the whole type of an events stream. A method with no value declares no " +
+                "parameter, and a value with no fields is a record with none.");
+            value = null;
+        }
+
         if (value is null)
             _refusedValues.Add(type);
         else if (named is not null)
@@ -1229,7 +1245,7 @@ internal sealed partial class ContractModelBuilder
     }
 
     // One list too many is reported where it is met, and what it holds is not read.
-    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists, out INamedTypeSymbol? definition)
+    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, int lists, out INamedTypeSymbol? definition)
     {
         definition = null;
         _cancellationToken.ThrowIfCancellationRequested();
@@ -1237,10 +1253,10 @@ internal sealed partial class ContractModelBuilder
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists, out definition));
+            return Nullable(ReadValue(nullable.TypeArguments[0], where, lists, out definition));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists, out definition));
+            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, lists, out definition));
 
         switch (type.SpecialType)
         {
@@ -1265,14 +1281,7 @@ internal sealed partial class ContractModelBuilder
             if (Is(named, _values.Color))
                 return new ValueTypeModel(ValueKind.Color, false);
             if (Is(named, _values.Unit))
-            {
-                if (unitAllowed)
-                    return new ValueTypeModel(ValueKind.Unit, false);
-                Problem(ContractRules.NoValueOutsideEvents, where,
-                    "OahuUnit is only ever the whole type of an events stream. A method with no value declares no " +
-                    "parameter, and a value with no fields is a record with none.");
-                return null;
-            }
+                return new ValueTypeModel(ValueKind.Unit, false);
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
@@ -1283,7 +1292,7 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 _lists.Add((named.TypeArguments[0], where));
-                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1, out definition) is { } item
+                return ReadValue(named.TypeArguments[0], where, lists + 1, out definition) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
