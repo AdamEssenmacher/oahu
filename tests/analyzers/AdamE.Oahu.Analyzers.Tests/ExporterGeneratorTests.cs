@@ -1010,7 +1010,9 @@ public sealed class ExporterGeneratorTests
             Assert.Equal(21337, snapshot.Length);
             Assert.True(expected.SetEquals(GeneratorInputs.Parse(snapshot)));
         }
-        Assert.Empty(GeneratorInputs.Read(run.Output.GetTypeByMetadataName("B.TwoExporter")!));
+        var parameterless = run.Output.GetTypeByMetadataName("B.TwoExporter")!;
+        Assert.Empty(GeneratorInputs.Read(parameterless));
+        Assert.Equal("oahu 1 contract Two\nmember 0 method Stop()", ExporterSignature.Recorded(parameterless, ExporterSignature.Signature));
     }
 
     [Fact]

@@ -17,6 +17,7 @@ public sealed class ProbeActivity : Activity
         try
         {
             VerifyCalls();
+            VerifyBorrowedBuffers();
             VerifyRejectedBatch();
             VerifyReadOnlyMessages();
             VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
@@ -44,6 +45,62 @@ public sealed class ProbeActivity : Activity
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
             throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
     }
+
+    private static unsafe void VerifyBorrowedBuffers()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
+        using var portType = new JniType("com/adamessenmacher/oahu/abi/OahuPort");
+        using var bufferType = new JniType("java/nio/ByteBuffer");
+        var run = portType.GetInstanceMethod("run", "(ILjava/nio/ByteBuffer;)V");
+        var duplicate = bufferType.GetInstanceMethod("duplicate", "()Ljava/nio/ByteBuffer;");
+        var args = stackalloc JniArgumentValue[2];
+        args[0] = new JniArgumentValue(0);
+        // Each call carries its own value, so a call that never reaches the exporter fails its own check.
+        var expected = exporter.Count.Current;
+        foreach (bool direct in new[] { false, true })
+        {
+            // A managed caller owns this peer. The second call gets a fresh Java view with no managed peer.
+            using var managed = direct ? Java.Nio.ByteBuffer.AllocateDirect(1)! : Java.Nio.ByteBuffer.Allocate(1)!;
+            managed.Put(0, EncodeSmallInt(++expected));
+            args[1] = new JniArgumentValue(managed.PeerReference);
+            JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+            if (exporter.Count.Current != expected)
+                throw new InvalidOperationException("A caller's own buffer did not reach the exporter.");
+            if (managed.Remaining() != 1 || !ReferenceEquals(JniEnvironment.Runtime.ValueManager.PeekPeer(managed.PeerReference), managed))
+                throw new InvalidOperationException("A member call disposed or replaced the caller's buffer peer.");
+
+            managed.Put(0, EncodeSmallInt(++expected));
+            var fresh = JniEnvironment.InstanceMethods.CallObjectMethod(managed.PeerReference, duplicate);
+            try
+            {
+                args[1] = new JniArgumentValue(fresh);
+                JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+                if (exporter.Count.Current != expected)
+                    throw new InvalidOperationException("A borrowed buffer did not reach the exporter.");
+                if (JniEnvironment.Runtime.ValueManager.PeekPeer(fresh) is not null)
+                    throw new InvalidOperationException("A member call registered a managed peer for a borrowed buffer.");
+            }
+            finally
+            {
+                JniObjectReference.Dispose(ref fresh);
+            }
+        }
+        if (host.Faults.Count != 0)
+            throw new InvalidOperationException("A borrowed buffer faulted.", host.Faults[0]);
+
+        // Managed callers can also invoke a Kotlin implementation through the interface binding.
+        using var kotlinPort = BridgeProbe.ForwardingPort(port);
+        using var payload = Java.Nio.ByteBuffer.Wrap([42])!;
+        kotlinPort.Run(0, payload);
+        if (host.Faults.Count != 0 || exporter.Count.Current != 21 || payload.Position() != 0)
+            throw new InvalidOperationException("The managed call through the Kotlin port lost its argument.");
+    }
+
+    // The one-byte wire form of a small non-negative int: its zigzag value.
+    private static sbyte EncodeSmallInt(int value) => checked((sbyte)(value * 2));
 
     private static void VerifyReadOnlyMessages()
     {

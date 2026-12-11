@@ -71,35 +71,57 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         }
     }
 
-    public unsafe void Run(int member, ByteBuffer argument)
+    public void Run(int member, ByteBuffer argument)
+    {
+        // A disposed buffer has no reference to pass. It is the caller's failure, not a null argument.
+        if (argument is { PeerReference.IsValid: false })
+        {
+            Fail(new ObjectDisposedException(argument.GetType().FullName));
+            return;
+        }
+
+        Run(member, argument?.PeerReference ?? default);
+        GC.KeepAlive(argument);
+    }
+
+    private static class ArgumentBuffer
+    {
+        internal static readonly JniType Type = new("java/nio/ByteBuffer");
+        internal static readonly JniMethodInfo Position = Type.GetInstanceMethod("position", "()I");
+        internal static readonly JniMethodInfo Remaining = Type.GetInstanceMethod("remaining", "()I");
+        internal static readonly JniMethodInfo Duplicate = Type.GetInstanceMethod("duplicate", "()Ljava/nio/ByteBuffer;");
+    }
+
+    internal unsafe void Run(int member, JniObjectReference argument)
     {
         try
         {
-            if (argument is null)
+            if (!argument.IsValid)
             {
                 Exporter.ReportFault(
                     $"Member {member.ToString(CultureInfo.InvariantCulture)} was run with a null argument buffer.");
                 return;
             }
 
-            var offset = argument.Position();
-            var length = argument.Limit() - offset;
+            var length = JniEnvironment.InstanceMethods.CallIntMethod(argument, ArgumentBuffer.Remaining);
             if (length == 0)
             {
                 Exporter.Run(member, []);
                 return;
             }
 
-            var address = JniEnvironment.IO.GetDirectBufferAddress(argument.PeerReference);
+            var address = JniEnvironment.IO.GetDirectBufferAddress(argument);
             if (address != IntPtr.Zero)
             {
+                var offset = JniEnvironment.InstanceMethods.CallIntMethod(argument, ArgumentBuffer.Position);
                 Exporter.Run(member, new ReadOnlySpan<byte>((byte*)address + offset, length));
-                GC.KeepAlive(argument);
                 return;
             }
 
             // The ABI accepts a heap buffer as well. Only advance our duplicate.
-            using var view = argument.Duplicate() ?? throw new InvalidOperationException("Could not duplicate the member buffer.");
+            var duplicate = JniEnvironment.InstanceMethods.CallObjectMethod(argument, ArgumentBuffer.Duplicate);
+            using var view = Java.Lang.Object.GetObject<ByteBuffer>(duplicate.Handle, JniHandleOwnership.TransferLocalRef)
+                ?? throw new InvalidOperationException("Could not duplicate the member buffer.");
             var bytes = new byte[length];
             view.Get(bytes);
             Exporter.Run(member, bytes);
