@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -592,6 +593,167 @@ public sealed class StampReaderTests : IDisposable
             Assert.Equal(exporter ? ["App.IScreenViewModel"] : [], read.Contracts.Select(contract => contract.FullName));
             Assert.Equal(exporter ? [] : [NativeRules.NoContracts], read.Diagnostics.Select(diagnostic => diagnostic.Id));
         }
+    }
+
+    // Hand-built metadata, as no compiler writes it: what is nested 100,000 deep is not read into, so there is no
+    // stack overflow and no more memory than the file's size asks for. A marker whose first argument is an array inside
+    // an array is no tool, and the class no exporter; a registration whose Signature, or another argument, holds one,
+    // or whose registered type is one, is that attribute's diagnostic.
+    public static TheoryData<string> Deep => ["none", "marker", "signature", "other argument", "registered type"];
+
+    [Theory]
+    [MemberData(nameof(Deep))]
+    public void What_is_nested_deep_is_not_read_into(string where)
+    {
+        const int Depth = 100_000;
+        const string Signature = "oahu 1 contract Screen\nstream 0 state Title: string";
+        var path = Path.Combine(_directory.FullName, "Crafted.dll");
+        var image = Crafted(
+            registered: (blob, registration, contract) =>
+            {
+                blob.WriteByte((byte)SignatureTypeCode.GenericTypeInstance);
+                blob.WriteByte((byte)SignatureTypeKind.Class);
+                blob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(registration));
+                blob.WriteCompressedInteger(1);
+                for (var level = 0; where == "registered type" && level < Depth; level++)
+                    blob.WriteByte((byte)SignatureTypeCode.SZArray);
+                blob.WriteByte((byte)SignatureTypeKind.Class);
+                blob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(contract));
+            },
+            marker: (signature, value) =>
+            {
+                signature.WriteByte((byte)SignatureAttributes.Instance);
+                signature.WriteCompressedInteger(where == "marker" ? 1 : 2);
+                signature.WriteByte((byte)SignatureTypeCode.Void);
+                if (where == "marker")
+                {
+                    signature.WriteByte((byte)SignatureTypeCode.Object);
+                    value.WriteUInt16(1);
+                    Nested(value, Depth);
+                    value.WriteSerializedString("AdamE.Oahu");
+                }
+                else
+                {
+                    signature.WriteByte((byte)SignatureTypeCode.String);
+                    signature.WriteByte((byte)SignatureTypeCode.String);
+                    value.WriteUInt16(1);
+                    value.WriteSerializedString("AdamE.Oahu");
+                    value.WriteSerializedString("1.0");
+                }
+
+                value.WriteUInt16(0);
+            },
+            registration: value =>
+            {
+                value.WriteUInt16(1);
+                value.WriteUInt16(where == "other argument" ? (ushort)2 : (ushort)1);
+                if (where == "other argument")
+                {
+                    value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
+                    value.WriteByte((byte)SerializationTypeCode.TaggedObject);
+                    value.WriteSerializedString("Note");
+                    Nested(value, Depth);
+                    value.WriteSerializedString("note");
+                }
+
+                value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
+                value.WriteByte((byte)(where == "signature" ? SerializationTypeCode.TaggedObject : SerializationTypeCode.String));
+                value.WriteSerializedString("Signature");
+                if (where == "signature")
+                    Nested(value, Depth);
+                value.WriteSerializedString(Signature);
+            });
+        File.WriteAllBytes(path, image);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var read = StampReader.Read(path);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
+        var expected = where switch
+        {
+            "none" => [],
+            "marker" => [new NativeDiagnostic(NativeRules.NoContracts, NativeSeverity.Warning, read.Diagnostics.Single().Message, path)],
+            _ => new[]
+            {
+                new NativeDiagnostic(
+                    NativeRules.UnreadableAssembly,
+                    NativeSeverity.Error,
+                    "The assembly attribute of class App.ScreenExporter+RegistrationAttribute cannot be read, so it registers nothing: " + where switch
+                    {
+                        "signature" => "it sets its signature more than once, or to what is not a string.",
+                        "other argument" => "it has an argument inside another, as no registration has.",
+                        _ => "it registers a type that is not a named type, as a contract's interface is.",
+                    },
+                    path),
+            },
+        };
+        Assert.Equal(expected, read.Diagnostics);
+        Assert.Equal(where == "none" ? ["App.IScreen"] : [], read.Contracts.Select(contract => contract.FullName));
+    }
+
+    // An object holding an array of objects whose first item holds the next, to the depth: the tool's string is written
+    // after the deepest.
+    private static void Nested(BlobBuilder value, int depth)
+    {
+        for (var level = 0; level < depth; level++)
+        {
+            value.WriteByte((byte)SerializationTypeCode.SZArray);
+            value.WriteByte((byte)SerializationTypeCode.TaggedObject);
+            value.WriteUInt32(1);
+        }
+
+        value.WriteByte((byte)SerializationTypeCode.String);
+    }
+
+    // An assembly Crafted with the contract App.IScreen and its exporter App.ScreenExporter, whose nested
+    // RegistrationAttribute derives from the given signature, and with the given marker and registration values.
+    private static byte[] Crafted(
+        Action<BlobBuilder, EntityHandle, EntityHandle> registered, Action<BlobBuilder, BlobBuilder> marker, Action<BlobBuilder> registration)
+    {
+        var metadata = new MetadataBuilder();
+        StringHandle Text(string text) => metadata.GetOrAddString(text);
+        metadata.AddModule(0, Text("Crafted.dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+        var assembly = metadata.AddAssembly(Text("Crafted"), new Version(1, 0, 0, 0), default, default, 0, AssemblyHashAlgorithm.None);
+        var core = metadata.AddAssemblyReference(Text("AdamE.Oahu"), new Version(0, 0, 0, 0), default, default, 0, default);
+        var runtime = metadata.AddAssemblyReference(Text("System.Runtime"), new Version(11, 0, 0, 0), default, default, 0, default);
+        var exporterBase = metadata.AddTypeReference(core, Text("AdamE.Oahu.Hosting"), Text("OahuExporter"));
+        var registrationBase = metadata.AddTypeReference(core, Text("AdamE.Oahu.Hosting"), Text("OahuExporterRegistrationAttribute`1"));
+        var generatedCode = metadata.AddTypeReference(runtime, Text("System.CodeDom.Compiler"), Text("GeneratedCodeAttribute"));
+
+        var fields = MetadataTokens.FieldDefinitionHandle(1);
+        var methods = MetadataTokens.MethodDefinitionHandle(1);
+        metadata.AddTypeDefinition(default, default, Text("<Module>"), default, fields, methods);
+        var contract = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract, Text("App"), Text("IScreen"), default, fields, methods);
+        var exporter = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Sealed, Text("App"), Text("ScreenExporter"), exporterBase, fields, methods);
+        var spec = new BlobBuilder();
+        registered(spec, registrationBase, contract);
+        var registrationType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedAssembly | TypeAttributes.Sealed, default, Text("RegistrationAttribute"),
+            metadata.AddTypeSpecification(metadata.GetOrAddBlob(spec)), fields, methods);
+        metadata.AddNestedType(registrationType, exporter);
+        var constructor = new BlobBuilder();
+        constructor.WriteByte((byte)SignatureAttributes.Instance);
+        constructor.WriteCompressedInteger(0);
+        constructor.WriteByte((byte)SignatureTypeCode.Void);
+        var registrationConstructor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, MethodImplAttributes.IL,
+            Text(".ctor"), metadata.GetOrAddBlob(constructor), -1, default);
+
+        var markerSignature = new BlobBuilder();
+        var markerValue = new BlobBuilder();
+        marker(markerSignature, markerValue);
+        var markerConstructor = metadata.AddMemberReference(generatedCode, Text(".ctor"), metadata.GetOrAddBlob(markerSignature));
+        metadata.AddCustomAttribute(exporter, markerConstructor, metadata.GetOrAddBlob(markerValue));
+        var registrationValue = new BlobBuilder();
+        registration(registrationValue);
+        metadata.AddCustomAttribute(assembly, registrationConstructor, metadata.GetOrAddBlob(registrationValue));
+
+        var image = new BlobBuilder();
+        new ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), new MetadataRootBuilder(metadata), new BlobBuilder()).Serialize(image);
+        return image.ToArray();
     }
 
     [Fact]
