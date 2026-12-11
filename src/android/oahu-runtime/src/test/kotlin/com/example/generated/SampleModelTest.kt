@@ -2,10 +2,13 @@
 
 package com.example.generated
 
+import com.adamessenmacher.oahu.runtime.ListOp
+import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
+import com.adamessenmacher.oahu.runtime.subscribeKeyedList
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -52,5 +55,18 @@ class SampleModelTest {
         assertEquals(0, port.liveSubscriptions)
         assertNull(port.reportedFault)
         assertEquals(listOf(0, 1), port.calls.map { it.member })
+    }
+
+    @Test
+    fun aKeyedListBatchReachesTheModelAsListOperations() {
+        val port = OahuPreviewPort()
+        port.setList(3, listOf(Task("a", "First")), { it.key }, TaskCodec::read, TaskCodec::write)
+        val batches = mutableListOf<List<ListOp<Task>>>()
+        OahuConnection(port).use { connection ->
+            connection.subscribeKeyedList(3, { it.key }, TaskCodec::read) { operations, _ -> batches += operations }
+        }
+        val replay = batches.single()
+        assertEquals(ListOp.Clear, replay[0])
+        assertEquals("a", (replay[1] as ListOp.Insert<Task>).item.key)
     }
 }
