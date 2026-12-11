@@ -332,6 +332,29 @@ public sealed class ExporterMatchesBuildTests
         Assert.Empty(await Analyze(stale, [edited]));
     }
 
+    // An exporter that an earlier package wrote can carry constants this one no longer reads: the parts it read, the
+    // partial classes without a base class, the types it read from references and the global aliases it saw. The
+    // analyzer reads it without complaint: it is not the exporter this generator writes, so the comparison waits for it.
+    [Fact]
+    public async Task An_exporter_with_constants_this_package_no_longer_reads_is_read_without_complaint()
+    {
+        var run = await Run([Contract("IOahuState<int> Value { get; }")]);
+        Assert.Empty(run.Analyzer);
+        var exporter = run.Output.SyntaxTrees.Single(tree => tree.ToString().Contains("internal const string OahuSignature = ", StringComparison.Ordinal));
+        var text = exporter.ToString();
+        var signature = text.IndexOf("        internal const string OahuSignature = ", StringComparison.Ordinal);
+        var older = text.Insert(signature, """
+                    private const string OahuRead = "0 global::App.Shape type Shape = record {}";
+                    private const string OahuClassesWithoutBase = "App.Outer";
+                    private const string OahuReferencedTypes = "Shape";
+                    private const string OahuGlobalAliases = "Detail=global::Old.Detail";
+
+            """);
+        var stale = run.Output.ReplaceSyntaxTree(exporter, exporter.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(older)));
+        Assert.Empty(stale.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(stale, run.ProjectSources));
+    }
+
     // An edit the generator has not run on yet can make the contract break a rule while the exporter it wrote before is
     // still in the compilation: the rule's own error is reported, and the next run writes no exporter.
     [Fact]

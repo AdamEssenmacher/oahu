@@ -877,7 +877,7 @@ internal sealed partial class ContractModelBuilder
             "Remove the ? to require a value, or remove [DisallowNull].", owner, Written: false));
 
     // A method's argument that disallows null on a nullable value: the method would get the null native code sends. Read
-    // by ReadMethod, and by ValueCodec for an argument read alone. [NotNull] on a value parameter is a postcondition: the
+    // by ReadMethod. [NotNull] on a value parameter is a postcondition: the
     // method itself refuses null, so it is not read. A parameter refused for its modifier is not read either.
     private void DisallowedNullArgument(IMethodSymbol method, IParameterSymbol parameter)
     {
