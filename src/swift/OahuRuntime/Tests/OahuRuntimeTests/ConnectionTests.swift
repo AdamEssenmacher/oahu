@@ -68,7 +68,8 @@ extension OahuConnection {
     func openInts(
         _ stream: Int32, requiresReplay: Bool = false, log: ConnectionLog,
         onApply: @escaping @MainActor (Int32) -> Void = { _ in },
-        refuse: @escaping @MainActor (Int32) -> String? = { _ in nil }
+        refuse: @escaping @MainActor (Int32) -> String? = { _ in nil },
+        onDecode: @escaping @MainActor (Int32) -> Void = { _ in }
     ) {
         open(
             stream: stream, requiresReplay: requiresReplay,
@@ -76,6 +77,7 @@ extension OahuConnection {
                 decode: { reader throws(StreamDecodeFailure) in
                     let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
                     log.add("decode \(stream): \(value)")
+                    onDecode(value)
                     if let reason = refuse(value) { throw .refused(reason) }
                     return {
                         log.add("apply \(stream): \(value)")
@@ -350,6 +352,84 @@ struct ConnectionTests {
             "stop Stream 2 refused a message: operation 2 of 3, list size 4.",
             "inner receive returned",
         ])
+    }
+
+    /// Stream 2's decoder delivers the next message from within its decode, as a member it runs might.
+    private func openChain(_ next: [Int32: (stream: Int32, value: Int32)], closeAt: Int32? = nil) {
+        for stream: Int32 in [2, 3] {
+            connection.openInts(
+                stream, log: log, refuse: { $0 == 13 ? "operation 1 of 1, list size 0." : nil },
+                onDecode: { [port, connection] value in
+                    if let (stream, value) = next[value] { port.sendInt(stream, value) }
+                    if value == closeAt { connection.close() }
+                })
+        }
+    }
+
+    private var applies: [String] { log.all.filter { $0.hasPrefix("apply") } }
+
+    @Test func aMessageDeliveredByADecoderAppliesAfterTheMessageBeingDecoded() {
+        openChain([20: (2, 30)])
+        port.sendInt(2, 20)
+        #expect(applies == ["apply 2: 20", "apply 2: 30"])
+    }
+
+    @Test func aMessageDeliveredByADecoderDuringAnApplyKeepsItsArrivalOrder() {
+        openChain([20: (2, 30)])
+        connection.openInts(1, log: log) { [port] _ in port.sendInt(2, 20) }
+        port.sendInt(1, 1)
+        #expect(applies == ["apply 1: 1", "apply 2: 20", "apply 2: 30"])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func messagesDeliveredThreeDecodersDeepApplyInArrivalOrder() {
+        openChain([20: (3, 30), 30: (2, 40)])
+        port.sendInt(2, 20)
+        #expect(applies == ["apply 2: 20", "apply 3: 30", "apply 2: 40"])
+        #expect(log.all.filter { $0.hasPrefix("decode") } == ["decode 2: 20", "decode 3: 30", "decode 2: 40"])
+    }
+
+    @Test func aDecoderThatClosesTheScreenAfterANestedDeliveryAppliesNeither() {
+        openChain([20: (3, 30)], closeAt: 20)
+        port.sendInt(2, 20)
+        #expect(applies.isEmpty)
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aFaultInANestedDecodeAppliesNeitherMessage() {
+        openChain([20: (3, 13)])
+        port.sendInt(2, 20)
+        #expect(applies.isEmpty)
+        #expect(log.faults == ["fault Stream 3 refused a message: operation 1 of 1, list size 0."])
+    }
+
+    @Test func aFinishingStepThatReopensItsStreamDuringCloseIsAnOpenAfterClose() {
+        connection.open(
+            stream: 1, requiresReplay: false,
+            handler: StreamHandler(
+                decode: { _ throws(StreamDecodeFailure) in {} },
+                finish: { [connection, log] in connection.openInts(1, log: log) }))
+        connection.close()
+        #expect(log.faults == ["fault Stream 1 was opened after the screen closed."])
+    }
+
+    @Test func reopeningAStreamDuringItsOwnUnsubscribeIsAFault() {
+        connection.openInts(4, log: log)
+        port.onUnsubscribe = { [connection, log] stream in connection.openInts(stream, log: log) }
+        connection.unsubscribe(4)
+        #expect(log.faults == ["fault Stream 4 was opened while it is still ending."])
+    }
+
+    @Test func aFinishingStepRunByUnsubscribeMayReopenTheStream() {
+        connection.open(
+            stream: 4, requiresReplay: false,
+            handler: StreamHandler(
+                decode: { _ throws(StreamDecodeFailure) in {} },
+                finish: { [connection, log] in connection.openInts(4, log: log) }))
+        connection.unsubscribe(4)
+        port.sendInt(4, 1)
+        #expect(log.all.last == "apply 4: 1")
+        #expect(log.faults.isEmpty)
     }
 
     @Test func anOpenDuringAnApplyReturnsBeforeItsReplayIsApplied() {

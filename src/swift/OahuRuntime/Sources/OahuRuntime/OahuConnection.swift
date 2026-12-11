@@ -15,7 +15,9 @@ public final class OahuConnection: NSObject, OahuSink {
     private var registrations: [Int32: Registration] = [:]
     // Subscription order, which close unsubscribes in.
     private var order: [Int32] = []
-    private var pending: [PendingApply] = []
+    // Messages in arrival order. Each takes its slot before it is decoded, so one delivered by a decoder applies
+    // after the message being decoded.
+    private var pending: [Slot] = []
     private var applying = false
     private var closed = false
 
@@ -31,15 +33,16 @@ public final class OahuConnection: NSObject, OahuSink {
         port.connect(self)
     }
 
-    /// Whether the screen has closed or the connection has faulted. Either way, it calls the port no more.
+    /// Whether the screen has closed or the connection has faulted. After close the connection calls the port only
+    /// to report a fault, and after a fault not at all.
     public var isClosed: Bool { closed || faultLine.isFaulted }
 
     /// Installs `handler` for the stream and subscribes it. The handler is in place before the port is called,
     /// so a replay delivered during the call is received.
     ///
-    /// These are faults: opening a stream that is already open, opening after the screen closed or after the port
-    /// was released, and, when `requiresReplay` is true, a subscribe during which no message for the stream arrived
-    /// or after whose replay the stream had ended or the screen had closed.
+    /// These are faults: opening after the screen closed, opening a stream that is already open or still ending,
+    /// opening after the port was released, and, when `requiresReplay` is true, a subscribe during which no message
+    /// for the stream arrived or after whose replay the stream had ended or the screen had closed.
     ///
     /// In an app a fault stops the process, so `open` returns only with the stream open and, if required, its
     /// replay received. It returns after a fault only when the stop returns, as in a test, and a typed opener must
@@ -48,12 +51,15 @@ public final class OahuConnection: NSObject, OahuSink {
     /// `unsubscribe(_:)` or `close()`.
     func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
         guard !faultLine.isFaulted else { return handler.finish() }
-        if registrations[stream] != nil {
-            fault("Stream \(stream) was opened while it is already open.")
-            return handler.finish()
-        }
+        // Closed first: a finishing step that close runs may reopen its own stream, which is still registered.
         if closed {
             fault("Stream \(stream) was opened after the screen closed.")
+            return handler.finish()
+        }
+        if let existing = registrations[stream] {
+            fault(existing.isLive
+                ? "Stream \(stream) was opened while it is already open."
+                : "Stream \(stream) was opened while it is still ending.")
             return handler.finish()
         }
         guard let port = faultLine.port else {
@@ -148,6 +154,8 @@ public final class OahuConnection: NSObject, OahuSink {
         // A stream being unsubscribed ignores its messages.
         guard registration.isLive else { return }
 
+        let slot = Slot(registration)
+        pending.append(slot)
         // A refusal is reported here, inside the delivery that carried the message, even when it is nested.
         var reader = OahuReader(message)
         let apply: StreamApply
@@ -164,29 +172,28 @@ public final class OahuConnection: NSObject, OahuSink {
             }
             return
         }
-        // The decoder may have closed the screen or ended the stream.
+        // The decoder may have closed the screen or ended the stream; its slot then stays empty and is skipped.
         guard registration.isLive, !faultLine.isFaulted else { return }
         registration.received = true
-        pending.append(PendingApply(registration: registration, apply: apply))
+        slot.apply = apply
         guard !applying else { return }
         applyPending()
     }
 
+    /// Applies from the front of the queue until it is empty or its front is still being decoded further down the
+    /// stack; the delivery decoding that message applies the queue when its decode returns.
     private func applyPending() {
         applying = true
-        defer {
-            applying = false
-            pending.removeAll(keepingCapacity: true)
-        }
-        var next = 0
-        while next < pending.count {
-            guard !faultLine.isFaulted else { return }
-            let registration = pending[next].registration
-            let apply = pending[next].apply
-            next += 1
+        defer { applying = false }
+        while let slot = pending.first {
+            guard !faultLine.isFaulted else { return pending.removeAll() }
+            // A slot whose decode failed was abandoned with the fault, so an empty slot here is still decoding,
+            // unless its stream has ended.
+            guard slot.apply != nil || !slot.registration.isLive else { return }
+            pending.removeFirst()
             // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
             // was reopened, or whose screen closed since the message arrived.
-            guard registration.isLive else { continue }
+            guard slot.registration.isLive, let apply = slot.apply else { continue }
             apply()
         }
     }
@@ -248,9 +255,14 @@ struct StreamHandler {
     }
 }
 
-private struct PendingApply {
+/// One message's place in the queue, taken when its delivery begins and filled when its decode succeeds.
+@MainActor
+private final class Slot {
     let registration: Registration
-    let apply: StreamApply
+    // Nil while the message is being decoded.
+    var apply: StreamApply?
+
+    init(_ registration: Registration) { self.registration = registration }
 }
 
 @MainActor

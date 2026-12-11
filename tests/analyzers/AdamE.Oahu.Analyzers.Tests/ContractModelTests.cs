@@ -45,6 +45,23 @@ public sealed partial class ContractModelTests
         }
     }
 
+    // The registration attribute records the signature for the build to read from the compiled assembly. It names the
+    // exporter's constant, so the text is written once.
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_exporter_writes_its_signature_once_and_its_registration_names_it(string vector)
+    {
+        var model = FromSource(File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs")));
+        var exporter = $"global::{model.Namespace}.{ExporterEmitter.ClassName(model)}";
+        var literal = SymbolDisplay.FormatLiteral(model.Signature, quote: true);
+
+        var text = ExporterEmitter.Emit(model);
+
+        Assert.Contains($"\n[assembly: {exporter}.RegistrationAttribute(Signature = {exporter}.OahuSignature)]\n", text, StringComparison.Ordinal);
+        Assert.Contains($"\n        internal const string OahuSignature = {literal};\n", text, StringComparison.Ordinal);
+        Assert.Equal(2, text.Split(literal).Length);
+    }
+
     // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
     // position, each an expression of exactly the field's type, and read each field. It compiles in the contract's
     // assembly for every record and case of every vector.
@@ -432,6 +449,47 @@ public sealed partial class ContractModelTests
         var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
 
         Assert.Equal(read, codec is not null);
+    }
+
+    // The mirror: a record's input that accepts null on a required field matters where generated code writes the record.
+    // A value read alone that is itself a stream's value is written, so it has no codec; a method's value is only
+    // decoded, so it has one, and a record's field is read for its wire definition only. A method's argument that itself
+    // accepts null on a required value is only decoded too. Where the value is a member's own, the full read agrees.
+    [Theory]
+    [InlineData("IOahuState<Item> Value { get; }", "Value", false)]
+    [InlineData("IOahuEvents<Item> Value { get; }", "Value", false)]
+    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
+    [InlineData("void Submit(Item Value);", "Submit", true)]
+    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true)]
+    [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
+    [InlineData("void Submit([System.Diagnostics.CodeAnalysis.AllowNull] string Value);", "Submit", true)]
+    [InlineData("void Submit(string Value);", "Submit", true)]
+    public void A_value_read_alone_has_no_codec_where_it_is_written_with_an_input_that_accepts_null(
+        string member, string name, bool read)
+    {
+        var compilation = Compile($$"""
+            #nullable enable
+            using AdamE.Oahu;
+
+            namespace Alone;
+
+            [OahuContract]
+            public interface IScreen { {{member}} }
+
+            public sealed record Outer(Item Inner);
+            public sealed record Item([System.Diagnostics.CodeAnalysis.AllowNull] string Name);
+            """);
+        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
+        ISymbol use = name == "Outer.Inner"
+            ? compilation.GetTypeByMetadataName("Alone.Outer")!.InstanceConstructors.Single(constructor => constructor.Parameters.Length == 1 &&
+                constructor.Parameters[0].Name == "Inner").Parameters[0]
+            : contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
+
+        var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(read, codec is not null);
+        if (name != "Outer.Inner")
+            Assert.Equal(read, Build(compilation, "Alone.IScreen").Model is not null);
     }
 
     // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,

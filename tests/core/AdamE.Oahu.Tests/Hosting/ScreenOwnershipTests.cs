@@ -693,6 +693,89 @@ public sealed class ScreenOwnershipTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // Before the registry has issued an ID there is nothing to remove at the request: the registry still resolves the
+    // ID it is issuing, and the close removes it once registration has returned.
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("exporter")]
+    public void A_close_requested_during_registration_removes_the_ID_when_the_close_runs(string closer)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registry = new Dictionary<long, Provider>();
+        string Lookup() => registry.ContainsKey(9) ? "lookup 9 found" : "lookup 9 none";
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        Action close = closer == "owner" ? screen.Dispose : exporter.Dispose;
+
+        var error = Record.Exception(() => screen.RegisterMount(handle =>
+        {
+            registry.Add(9, handle);
+            close();
+            log.Add(Lookup());
+            return 9;
+        }, id =>
+        {
+            log.Add($"remove {id}");
+            registry.Remove(id);
+        }));
+        log.Add(Lookup());
+
+        Assert.IsType<ObjectDisposedException>(error);
+        Assert.Equal(["lookup 9 found", "lookup 9 found"], log);
+        host.Dispatcher.RunPosted();
+        log.Add(Lookup());
+        Assert.Equal(["lookup 9 found", "lookup 9 found", "remove 9", "native", "owned", "lookup 9 none"], log);
+        screen.Dispose();
+        Assert.Equal(6, log.Count);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A close requested in the drain that ends presentation, inside the native call, removes a mount at once. A
+    // container's unreturned controller is still released when the close runs, just before the native close.
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("container")]
+    public void A_close_in_the_presentation_drain_removes_a_mount_at_once_and_releases_a_container_on_the_pass(
+        string presentation)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var exporter = new Exporter();
+        var provider = new Provider();
+        var screen = exporter.CreateOwnedScreen(provider, _ => log.Add("native"));
+        exporter.Subscribe(1);
+        provider.OnReceive = () =>
+        {
+            log.Add("delivery");
+            screen.Dispose();
+        };
+        Action present = presentation == "mount"
+            ? () => screen.RegisterMount(_ =>
+            {
+                exporter.State.Set(1);
+                return 9;
+            }, id => log.Add($"remove {id}"))
+            : () => screen.CreateContainer(_ =>
+            {
+                exporter.State.Set(1);
+                return new object();
+            }, _ => log.Add("release"));
+
+        Assert.Throws<ObjectDisposedException>(present);
+
+        string[] atReturn = presentation == "mount" ? ["delivery", "remove 9"] : ["delivery"];
+        Assert.Equal(atReturn, log);
+        host.Dispatcher.RunPosted();
+        string[] closed = presentation == "mount" ? ["delivery", "remove 9", "native"] : ["delivery", "release", "native"];
+        Assert.Equal(closed, log);
+        screen.Dispose();
+        Assert.Equal(closed, log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_worker_cannot_register_a_mount()
     {
@@ -735,7 +818,8 @@ public sealed class ScreenOwnershipTests
             exporter.Action = exporter.Dispose;
             exporter.Run(0, []);
             screen.Dispose();
-            Assert.Empty(log);
+            // The mount is removed at the request; the rest of the close waits.
+            Assert.Equal(["unregister"], log);
             Assert.False(exporter.Pending.Task.IsCompleted);
             host.Dispatcher.RunPosted();
         }
@@ -902,8 +986,9 @@ public sealed class ScreenOwnershipTests
         ];
         if (close.Contains("inside", StringComparison.Ordinal))
         {
-            // The close waits for a later dispatcher pass, where the owned resource runs outside any native call.
-            Assert.Empty(log);
+            // The mount is removed at the request. The rest of the close waits for a later dispatcher pass, where the
+            // owned resource runs outside any native call.
+            Assert.Equal(["first unregister 1"], log);
             host.Dispatcher.RunNext();
         }
         Assert.Equal(teardown, log);

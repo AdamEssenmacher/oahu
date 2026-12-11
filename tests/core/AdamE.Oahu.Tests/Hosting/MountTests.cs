@@ -56,13 +56,14 @@ public sealed class MountTests
 
         Assert.Equal(OahuMountState.Closing, inside);
         Assert.Equal(OahuMountState.Closing, mount.State);
-        Assert.Empty(log);
+        // The mount is removed at the request; the rest of the close waits.
+        Assert.Equal(["unregister 5"], log);
         // While the loop takes work, a further request leaves the close to the posted pass.
         mount.Dispose();
         screen.Dispose();
         exporter.Dispose();
         Assert.Equal(OahuMountState.Closing, mount.State);
-        Assert.Empty(log);
+        Assert.Equal(["unregister 5"], log);
 
         host.Dispatcher.RunPosted();
 
@@ -74,6 +75,7 @@ public sealed class MountTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The retry closes what the request left, and does not remove the mount a second time.
     [Theory]
     [InlineData("post refused")]
     [InlineData("loop disposed")]
@@ -81,7 +83,8 @@ public sealed class MountTests
     {
         using var host = new LoopHarness();
         var log = new List<string>();
-        var (exporter, _, mount) = Mount(log);
+        var registry = new Registry();
+        var (exporter, _, mount) = Mount(log, registry);
         exporter.Action = mount.Dispose;
         if (end == "post refused")
             host.Dispatcher.Mode = PostMode.Refuses;
@@ -92,14 +95,15 @@ public sealed class MountTests
 
         Assert.False(host.Loop.TakesWork);
         Assert.Equal(OahuMountState.Closing, mount.State);
-        Assert.Empty(log);
+        log.Add(registry.Lookup(5));
+        Assert.Equal(["unregister 5", "lookup 5 none"], log);
 
         mount.Dispose();
 
         Assert.Equal(OahuMountState.Closed, mount.State);
-        Assert.Equal(["unregister 5", "native", "owned"], log);
+        Assert.Equal(["unregister 5", "lookup 5 none", "native", "owned"], log);
         host.Dispatcher.RunPosted();
-        Assert.Equal(["unregister 5", "native", "owned"], log);
+        Assert.Equal(["unregister 5", "lookup 5 none", "native", "owned"], log);
         Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
@@ -200,10 +204,11 @@ public sealed class MountTests
 
         parentExporter.Run(0, []);
 
-        // The member's change reached the parent's screen before the call returned; the child's close waits.
+        // The member's change reached the parent's screen before the call returned. The child's ID no longer
+        // resolves; the rest of its close waits.
         Assert.Equal([null, 5L, null], parentProvider.Values);
         Assert.Equal(OahuMountState.Closing, parent.ChildState);
-        Assert.Empty(log);
+        Assert.Equal(["unregister 5"], log);
         host.Dispatcher.RunPosted();
         Assert.Equal(OahuMountState.Closed, parent.ChildState);
         Assert.Equal(["unregister 5", "native", "owned"], log);
@@ -256,10 +261,269 @@ public sealed class MountTests
 
         Assert.Equal(OahuMountState.Closing, inside);
         Assert.Equal(OahuMountState.Closing, mount.State);
-        Assert.Equal(["other native"], log);
+        Assert.Equal(["unregister 5", "other native"], log);
         host.Dispatcher.RunPosted();
         Assert.Equal(OahuMountState.Closed, mount.State);
-        Assert.Equal(["other native", "unregister 5", "native", "owned"], log);
+        Assert.Equal(["unregister 5", "other native", "native", "owned"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // From registration until close is requested, the ID resolves. A close requested inside a native call removes it
+    // in the request, once, however the close is requested and however often, and the deferred close does not remove
+    // it again. Until then the screen still runs members.
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("owner")]
+    [InlineData("exporter")]
+    public void A_close_requested_inside_a_native_call_removes_the_ID_in_the_request_once(string closer)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registry = new Registry();
+        var (exporter, screen, mount) = Mount(log, registry);
+        void RequestEach()
+        {
+            mount.Dispose();
+            screen.Dispose();
+            exporter.Dispose();
+        }
+        log.Add(registry.Lookup(5));
+        exporter.Action = () =>
+        {
+            Closer(closer, exporter, screen, mount)();
+            log.Add(registry.Lookup(5));
+            RequestEach();
+        };
+
+        exporter.Run(0, []);
+        log.Add(registry.Lookup(5));
+        RequestEach();
+        // The closing screen still runs a member, which requests the close again inside a native call.
+        exporter.Run(0, []);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        host.Dispatcher.RunPosted();
+        RequestEach();
+
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(
+            ["lookup 5 found", "unregister 5", "lookup 5 none", "lookup 5 none", "lookup 5 none", "native", "owned"],
+            log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A removal that fails at the request does not throw to the caller of Dispose. Its failure waits for the close and
+    // is reported first, with the others, in one report. A close that never runs reports nothing, removal included.
+    [Theory]
+    [InlineData("pass runs")]
+    [InlineData("host disposes again")]
+    [InlineData("close never runs")]
+    public void A_removal_failure_at_the_request_is_reported_first_when_the_close_runs(string end)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var removal = new FormatException();
+        var native = new InvalidOperationException();
+        var owned = new ArgumentException();
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ =>
+        {
+            log.Add("native");
+            throw native;
+        }, new Cleanup(() =>
+        {
+            log.Add("owned");
+            throw owned;
+        }));
+        var mount = screen.RegisterMount(_ => 5, id =>
+        {
+            log.Add($"unregister {id}");
+            throw removal;
+        });
+        Exception? thrown = new();
+        exporter.Action = () => thrown = Record.Exception(mount.Dispose);
+        if (end != "pass runs")
+            host.Dispatcher.Mode = PostMode.Refuses;
+
+        exporter.Run(0, []);
+
+        Assert.Null(thrown);
+        Assert.Equal(["unregister 5"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        if (end == "pass runs")
+            host.Dispatcher.RunPosted();
+        else if (end == "host disposes again")
+            mount.Dispose();
+
+        if (end == "close never runs")
+        {
+            Assert.False(host.Loop.TakesWork);
+            host.Dispatcher.RunPosted();
+            Assert.Equal(OahuMountState.Closing, mount.State);
+            Assert.Equal(["unregister 5"], log);
+            Assert.Empty(host.Failures.Failures);
+        }
+        else
+        {
+            Assert.Equal(OahuMountState.Closed, mount.State);
+            Assert.Equal(["unregister 5", "native", "owned"], log);
+            var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+            Assert.Equal([removal, native, owned], report.InnerExceptions);
+        }
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A removal at the request that raises a fault and throws it does not also report it as a failure when the close
+    // runs, and the rest of the close still runs.
+    [Fact]
+    public void A_fault_a_removal_at_the_request_throws_is_not_reported_again_as_a_failure()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var fault = new InvalidOperationException("A fault.");
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        var mount = screen.RegisterMount(_ => 5, id =>
+        {
+            log.Add($"unregister {id}");
+            host.Loop.RaiseFault(fault);
+            throw fault;
+        });
+        exporter.Action = mount.Dispose;
+
+        exporter.Run(0, []);
+        Assert.Equal(["unregister 5"], log);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["unregister 5", "native", "owned"], log);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Single(host.Sink.Faults);
+        Assert.DoesNotContain(host.Failures.Failures, failure =>
+            ReferenceEquals(failure, fault)
+            || failure is AggregateException aggregate && aggregate.InnerExceptions.Contains(fault));
+    }
+
+    // Removal is called once. An entry the throwing callback left in the registry still resolves after the request
+    // and after the close, as Oahu does not call the callback again.
+    [Fact]
+    public void An_entry_a_throwing_removal_leaves_in_place_still_resolves_and_is_not_removed_again()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registry = new Registry();
+        var removal = new FormatException();
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        var mount = screen.RegisterMount(handle =>
+        {
+            registry.Add(5, handle);
+            return 5;
+        }, id =>
+        {
+            log.Add($"unregister {id}");
+            throw removal;
+        });
+        exporter.Action = mount.Dispose;
+
+        exporter.Run(0, []);
+        log.Add(registry.Lookup(5));
+        host.Dispatcher.RunPosted();
+        log.Add(registry.Lookup(5));
+        mount.Dispose();
+
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(["unregister 5", "lookup 5 found", "native", "owned", "lookup 5 found"], log);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(removal, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // Outside any native call the close runs in the request, as it always has: the removal sees the screen Closed,
+    // and its failure reaches the sink before Dispose returns.
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("owner")]
+    [InlineData("exporter")]
+    public void A_close_requested_outside_a_native_call_removes_the_ID_as_the_close_runs(string closer)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registry = new Registry();
+        var removal = new FormatException();
+        OahuMount? mount = null;
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        mount = screen.RegisterMount(handle =>
+        {
+            registry.Add(5, handle);
+            return 5;
+        }, id =>
+        {
+            log.Add($"unregister {id}");
+            registry.Remove(id);
+            log.Add($"state {mount!.State}");
+            throw removal;
+        });
+
+        var thrown = Record.Exception(Closer(closer, exporter, screen, mount));
+        var reported = host.Failures.Failures.Count;
+        log.Add(registry.Lookup(5));
+
+        Assert.Null(thrown);
+        Assert.Equal(1, reported);
+        Assert.Equal(["unregister 5", "state Closed", "native", "owned", "lookup 5 none"], log);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(removal, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The removal runs inside the native call that requested the close. Code it runs reads Closing, and its requests
+    // to close start nothing. Dispatcher work it pumps waits, a change it makes reaches the still subscribed screen
+    // before the outermost call returns, and the call is counted out, so a later close outside a call runs at once.
+    [Fact]
+    public void A_removal_at_the_request_runs_inside_that_native_call_and_what_it_reenters_is_harmless()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var child = new StateSource<long?>(0);
+        var exporter = new Exporter(child);
+        var provider = new Provider();
+        var screen = exporter.CreateOwnedScreen(provider, _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
+        exporter.Subscribe(0);
+        OahuMount? mount = null;
+        mount = screen.RegisterMount(_ => 5, id =>
+        {
+            log.Add($"unregister {id}");
+            log.Add($"state {mount!.State}");
+            mount.Dispose();
+            screen.Dispose();
+            exporter.Dispose();
+            child.Set(7);
+            host.Dispatcher.RunPosted();
+            log.Add($"state {mount.State}");
+        });
+        exporter.Action = () =>
+        {
+            mount.Dispose();
+            log.Add("request returns");
+        };
+
+        exporter.Run(0, []);
+
+        Assert.Equal(["unregister 5", "state Closing", "state Closing", "request returns"], log);
+        Assert.Equal([0L, 7L], provider.Values);
+        Assert.Equal(OahuMountState.Closing, mount.State);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Equal(["unregister 5", "state Closing", "state Closing", "request returns", "native", "owned"], log);
+
+        var otherLog = new List<string>();
+        var (_, _, other) = Mount(otherLog);
+        other.Dispose();
+        Assert.Equal(OahuMountState.Closed, other.State);
+        Assert.Equal(["unregister 5", "native", "owned"], otherLog);
         Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
@@ -322,11 +586,20 @@ public sealed class MountTests
         GC.Collect();
     }
 
-    private static (Exporter Exporter, OahuScreen<Provider> Screen, OahuMount Mount) Mount(List<string> log)
+    private static (Exporter Exporter, OahuScreen<Provider> Screen, OahuMount Mount) Mount(List<string> log,
+        Registry? registry = null)
     {
         var exporter = new Exporter();
         var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("native"), new Cleanup(() => log.Add("owned")));
-        var mount = screen.RegisterMount(_ => 5, id => log.Add($"unregister {id}"));
+        var mount = screen.RegisterMount(handle =>
+        {
+            registry?.Add(5, handle);
+            return 5;
+        }, id =>
+        {
+            log.Add($"unregister {id}");
+            registry?.Remove(id);
+        });
         return (exporter, screen, mount);
     }
 
@@ -363,6 +636,18 @@ public sealed class MountTests
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();
+    }
+
+    // The native mount registry, as a native view reaches it.
+    private sealed class Registry
+    {
+        private readonly Dictionary<long, object> _screens = [];
+
+        public void Add(long id, object handle) => _screens.Add(id, handle);
+
+        public void Remove(long id) => _screens.Remove(id);
+
+        public string Lookup(long id) => _screens.ContainsKey(id) ? $"lookup {id} found" : $"lookup {id} none";
     }
 
     private sealed class Provider : IOahuScreenProvider<Provider>, IOahuSink
