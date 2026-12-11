@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -21,7 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
-import com.adamessenmacher.oahu.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
@@ -139,6 +140,30 @@ class OahuPresentationTest {
         ui.onNodeWithText("provider content").assertDoesNotExist()
         ui.runOnIdle { draw = true }
         ui.onNodeWithText("provider content").assertDoesNotExist()
+    }
+
+    @Test
+    fun cachedViewDrawnInAnotherViewWithTheSameIdLeavesThatViewsSavedState() {
+        val id = android.R.id.text1
+        val handle = OahuComposeScreen(ui.activity, {}) { BasicText("provider content") }
+        val cached = ui.runOnIdle { (handle.view as ComposeView).also { it.id = id } }
+        fun hostView(initial: Int, drawCached: Boolean) =
+            ComposeView(ui.activity).apply {
+                this.id = id
+                setContent {
+                    var value by rememberSaveable { mutableIntStateOf(initial) }
+                    BasicText("host $value", Modifier.clickable { value++ })
+                    if (drawCached) cached.Content()
+                }
+            }
+        ui.runOnIdle { ui.activity.setContentView(hostView(10, drawCached = true)) }
+        ui.onNodeWithText("provider content").assertExists()
+        ui.onNodeWithText("host 10").performClick()
+        ui.onNodeWithText("host 11").assertExists()
+        ui.runOnIdle { handle.close() }
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle { ui.activity.setContentView(hostView(-1, drawCached = false)) }
+        ui.onNodeWithText("host 11").assertExists()
     }
 
     @Test

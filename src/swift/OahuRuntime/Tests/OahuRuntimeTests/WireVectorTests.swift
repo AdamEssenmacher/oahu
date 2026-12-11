@@ -1,5 +1,5 @@
 import Foundation
-import OahuRuntime
+@testable import OahuRuntime
 import Testing
 
 private enum Primitive: String, CaseIterable, Sendable {
@@ -309,7 +309,7 @@ private struct VectorCodec: Sendable {
         }
     }
 
-    private func key(of row: Value, in rowType: String) -> String {
+    func key(of row: Value, in rowType: String) -> String {
         let fields: [Field]
         let values: [Value]
         switch (declaration(rowType), row) {
@@ -720,5 +720,94 @@ struct WireVectorTests {
         for problem in try onLargeStack({ try vector.problems() }) {
             Issue.record(Comment(rawValue: problem))
         }
+    }
+}
+
+/// A row of a vector's batch, keyed by its declared `Key` field.
+private struct VectorRow: OahuKeyedRow, Equatable {
+    let value: Value
+    let key: String
+}
+
+/// What a keyed list does with one message: the rows it then has, or the fault it reports.
+private enum ListOutcome: Equatable {
+    case rows([VectorRow])
+    case fault(String)
+}
+
+/// Each batch vector the reader accepts or rejects, sent to a keyed list through the connection. A malformed one is
+/// reported as the reader rejects it. A well-formed one is checked as the plain rules check it: as a replay when it is
+/// a valid one, and as a change to an empty list.
+@MainActor
+struct KeyedListVectorTests {
+    @Test func everyBatchVectorDrivesAKeyedListAsThePlainRulesSay() throws {
+        let vectors = try onLargeStack { try VectorFile.vectors() }.filter { vector in
+            guard case .batch = vector.type else { return false }
+            return ["round-trip", "decode-only", "reject"].contains(vector.kind)
+        }
+        var outcomes: [String: Int] = [:]
+        for vector in vectors {
+            guard case .batch(let rowType) = vector.type, vector.problem == nil, let input = vector.hex else {
+                Issue.record("\(vector.name) cannot be run")
+                continue
+            }
+            let codec = vector.codec
+            let readRow = { (reader: inout OahuReader) throws(OahuFormatError) -> VectorRow in
+                let value = try codec.read(.declared(rowType), from: &reader)
+                return VectorRow(value: value, key: codec.key(of: value, in: rowType))
+            }
+            var reader = OahuReader(input)
+            let operations: [ListOp<VectorRow>]
+            do throws(OahuFormatError) {
+                operations = try reader.readBatch(readRow)
+                try reader.ensureEnd()
+            } catch {
+                let expected = ListOutcome.fault(
+                    "fault Stream 9 received a message that does not decode: \(error.reason) at byte \(error.offset).")
+                #expect(vector.kind == "reject", "\(vector.name)")
+                #expect(change(input, readRow) == expected, "\(vector.name)")
+                outcomes["malformed", default: 0] += 1
+                continue
+            }
+            if case .success(let rows) = naiveBatch(operations, to: nil) {
+                #expect(replay(input, readRow) == rows, "\(vector.name)")
+                outcomes["replay", default: 0] += 1
+            }
+            let expected: ListOutcome
+            switch naiveBatch(operations, to: []) {
+            case .success(let rows):
+                expected = .rows(rows)
+                outcomes["accepted", default: 0] += 1
+            case .failure(let rejection):
+                expected = .fault("fault Stream 9 refused a message: \(rejection.message)")
+                outcomes["refused", default: 0] += 1
+            }
+            #expect(change(input, readRow) == expected, "\(vector.name)")
+        }
+        // Every way through is taken.
+        #expect(outcomes.keys.sorted() == ["accepted", "malformed", "refused", "replay"])
+    }
+
+    /// The rows a list opens with when `input` is its replay.
+    private func replay(
+        _ input: [UInt8], _ readRow: @escaping (inout OahuReader) throws(OahuFormatError) -> VectorRow
+    ) -> [VectorRow] {
+        let port = ConnectionPort(ConnectionLog())
+        port.replay = { [unowned port] stream in input.withUnsafeBytes { port.sink!.receive(stream, bytes: $0.baseAddress, length: $0.count) } }
+        return Array(connect(port).openList(9, readRow: readRow).initial)
+    }
+
+    /// What a list opened empty does when `input` arrives.
+    private func change(
+        _ input: [UInt8], _ readRow: @escaping (inout OahuReader) throws(OahuFormatError) -> VectorRow
+    ) -> ListOutcome {
+        let port = ConnectionPort(ConnectionLog())
+        port.replay = { [unowned port] stream in port.send(stream) { writer throws(OahuWriteError) in try writer.writeBatch([ListOp<VectorRow>.clear], key: \.key) { _, _ in } } }
+        let connection = connect(port)
+        var rows: [VectorRow] = []
+        connection.openList(9, readRow: readRow).onChange { rows = Array($0) }
+        input.withUnsafeBytes { port.sink!.receive(9, bytes: $0.baseAddress, length: $0.count) }
+        if let fault = port.log.faults.first { return .fault(fault) }
+        return .rows(rows)
     }
 }

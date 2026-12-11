@@ -1,12 +1,18 @@
 import groovy.xml.MarkupBuilder
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
-    kotlin("jvm") version "2.4.0"
+    alias(libs.plugins.kotlin.jvm)
 }
+
+// A .NET build names a directory that only its own Gradle command writes, so the classes, resources and JARs it takes
+// cannot be replaced by another Gradle run between their build and the .NET build moving the JARs out.
+providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it)) }
 
 repositories {
     mavenCentral()
@@ -25,24 +31,31 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         allWarningsAsErrors.set(true)
+        // The runtime and its own tests use the surface it marks for generated code.
+        optIn.add("com.adamessenmacher.oahu.runtime.OahuGeneratedApi")
     }
+    // Pin the public surface. After a reviewed change, run updateKotlinAbi and commit the dump in api/.
+    @OptIn(ExperimentalAbiValidation::class)
+    abiValidation()
 }
 
 val animalSniffer = configurations.create("animalSniffer")
 val androidSignature = configurations.create("androidSignature")
 val r8 = configurations.create("r8")
+val kotlinCompiler = configurations.create("kotlinCompiler")
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
-    animalSniffer("org.apache.ant:ant:1.10.15")
-    animalSniffer("org.codehaus.mojo:animal-sniffer-ant-tasks:1.29")
-    androidSignature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
-    // The R8 release that the .NET Android SDK 37.2 workload runs for Release builds.
-    r8("com.android.tools:r8:9.5.26")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    animalSniffer(libs.ant)
+    animalSniffer(libs.animal.sniffer.ant.tasks)
+    androidSignature(variantOf(libs.android.signature.api28) { artifactType("signature") })
+    r8(libs.r8)
+    kotlinCompiler(libs.kotlin.compiler.embeddable)
+    // Events are a Flow and a keyed list a StateFlow in the surface generated code calls.
+    api(libs.kotlinx.coroutines.core)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("com.google.code.gson:gson:2.11.0")
+    testImplementation(libs.junit)
+    testImplementation(libs.gson)
 }
 
 // Run the upstream signature checker directly so its Gradle reporting adapter is not required.
@@ -288,3 +301,114 @@ tasks.register<Jar>("jniSmokeJar") {
     from(sourceSets.test.get().output)
     include("com/adamessenmacher/oahu/smoke/**")
 }
+
+/**
+ * Compiles code written as generated code against the runtime as a Gradle consumer of its API sees it: a sample model
+ * and its test. Once as written, which must succeed, and once with every `@file:OptIn(OahuGeneratedApi::class)` line
+ * taken out, which must fail with only the opt-in error, at each marked name the files use. So a hand-written screen
+ * that calls the connection, the codecs, the list operations or the preview port's codec members cannot compile.
+ */
+abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Classpath abstract val compiler: ConfigurableFileCollection
+    @get:Classpath abstract val classpath: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val sources: ConfigurableFileCollection
+    @get:Input abstract val optInLine: Property<String>
+    @get:Input abstract val optInMessage: Property<String>
+    @get:Input abstract val markedNames: SetProperty<String>
+    @get:OutputDirectory abstract val workDirectory: DirectoryProperty
+
+    @TaskAction
+    fun check() {
+        val work = workDirectory.get().asFile
+        work.deleteRecursively()
+        work.mkdirs()
+
+        val opted = compile(work.resolve("opted-in"), sources.files.toList())
+        if (opted.first != 0) {
+            throw GradleException("The samples did not compile against the runtime's API:\n${opted.second}")
+        }
+
+        val stripped = sources.files.associate { file ->
+            val text = file.readText()
+            val without = text.replace(optInLine.get() + "\n", "")
+            check(without != text) { "${file.name} has no line '${optInLine.get()}'." }
+            file.name to without
+        }
+        val directory = work.resolve("without-opt-in/src")
+        directory.mkdirs()
+        val copies = stripped.map { (name, text) -> directory.resolve(name).apply { writeText(text) } }
+        val (exit, output) = compile(work.resolve("without-opt-in"), copies)
+        val errors = output.lines().filter { ": error: " in it }
+        if (exit == 0 || errors.isEmpty() || errors.any { optInMessage.get() !in it }) {
+            throw GradleException(
+                "Without the opt-in, the samples must fail to compile with only the opt-in error. Exit $exit:\n$output"
+            )
+        }
+        // The name at each error's file, line and column. Every marked declaration the samples use must be refused.
+        val refused = errors.mapNotNull { Regex("""([^/\\]+\.kt):(\d+):(\d+): error: """).find(it) }.map { match ->
+            val (name, line, column) = match.destructured
+            val text = stripped[name] ?: throw GradleException("An error names an unknown file: ${match.value}")
+            text.lines()[line.toInt() - 1].drop(column.toInt() - 1).takeWhile { it.isLetterOrDigit() || it == '_' }
+        }.toSet()
+        val missing = markedNames.get() - refused
+        if (missing.isNotEmpty()) {
+            throw GradleException("Without the opt-in, the samples still used $missing. They were refused only at $refused.")
+        }
+        logger.lifecycle("Without the opt-in, the samples fail with ${errors.size} opt-in errors and no others, at $refused.")
+    }
+
+    private fun compile(directory: File, files: List<File>): Pair<Int, String> {
+        val output = ByteArrayOutputStream()
+        val result = exec.javaexec {
+            isIgnoreExitValue = true
+            classpath = compiler
+            mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+            args("-no-stdlib", "-no-reflect", "-jvm-target", "17", "-module-name", "outside-the-runtime")
+            args("-classpath", this@GeneratedApiOptInCheck.classpath.asPath, "-d", directory.resolve("classes").absolutePath)
+            args(files.map { it.absolutePath })
+            standardOutput = output
+            errorOutput = output
+        }
+        return result.exitValue to output.toString()
+    }
+}
+
+// What a module that depends on the runtime compiles against: the runtime's API variant, so its JAR and its api
+// dependencies only. The samples' own test library is declared beside it.
+val optInCheckClasspath = configurations.create("optInCheckClasspath") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes {
+        val compile = configurations.compileClasspath.get().attributes
+        for (key in compile.keySet()) {
+            @Suppress("UNCHECKED_CAST")
+            attribute(key as Attribute<Any>, compile.getAttribute(key)!!)
+        }
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+    }
+}
+
+dependencies {
+    optInCheckClasspath(project(":oahu-runtime"))
+    optInCheckClasspath(libs.junit)
+}
+
+val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedApiOptInCheck") {
+    group = "verification"
+    description = "Check that only code that opts in to OahuGeneratedApi can call the connection from another module."
+    compiler.from(kotlinCompiler)
+    classpath.from(optInCheckClasspath)
+    val samples = layout.projectDirectory.dir("src/test/kotlin/com/example/generated")
+    sources.from(samples.file("SampleModel.kt"), samples.file("SampleModelTest.kt"))
+    optInLine.set("@file:OptIn(OahuGeneratedApi::class)")
+    optInMessage.set("Oahu runtime API is for generated code and may change without notice.")
+    markedNames.set(
+        listOf(
+            "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
+            "OahuReader", "OahuWriter", "ListOp", "setState", "setList", "publish", "onMethod", "onEdit",
+        )
+    )
+    workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))
+}
+
+tasks.check { dependsOn(generatedApiOptInCheck) }

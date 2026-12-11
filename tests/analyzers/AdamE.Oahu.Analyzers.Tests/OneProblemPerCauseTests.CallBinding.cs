@@ -169,6 +169,141 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A record a rule refuses a member of has that problem alone: the generated call that would build it gives an error
+    // for the same declaration, here CS9035 for the required member it does not set, and that error is the problem seen
+    // again, not a cause of its own.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_a_rule_refuses_a_member_of_has_that_problem_and_not_the_call_s(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder(int N) { public required int X { get; init; } public Holder(object value) : this(0) { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(declared ? ["OAHU002 X", "OAHU025 X", "OAHU029 X"] : ["OAHU002 value", "OAHU025 value", "OAHU029 value"],
+            await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder.X, in Values: ") + "X of Holder is required. Generated code builds a value through " +
+            "its primary constructor, with no object initializer, so nothing would set it.", (await Messages(compilation))[2]);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record with no parameter list and no constructor without parameters is refused for that, and the generated
+    // call that would build it gives CS7036 for the parameter it does not pass: the record's refusal alone is reported.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_no_constructor_of_which_takes_its_fields_has_that_problem_and_not_the_call_s(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder { public Holder(int code) { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([declared ? "OAHU028 Holder" : "OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder, in Values: ") + "Holder has no parameter list and no accessible constructor " +
+            "without parameters. A record with no fields is built by the constructor without parameters.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record with no parameter list whose constructors take only optional parameters is refused for having none
+    // without parameters, and the generated call that would build it is ambiguous between them (CS0121): the record's
+    // refusal alone is reported.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_whose_optional_constructors_make_the_call_ambiguous_has_its_own_problem(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder { public Holder(int n = 0) { } public Holder(string n = \"\") { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([declared ? "OAHU028 Holder" : "OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder, in Values: ") + "Holder has no parameter list and no accessible constructor " +
+            "without parameters. A record with no fields is built by the constructor without parameters.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record the contract's source declares with a compiler error in its own declaration, here a constructor declared
+    // twice (CS0111), makes the generated call ambiguous (CS0121). The call's error is reported all the same, and no
+    // exporter is written. The message is redundant beside the compiler's error here, and that is chosen over withholding
+    // it: a compiler error in the record need not be the call's cause, and an exporter written without the call's error
+    // would not compile.
+    [Fact]
+    public async Task A_declared_record_with_its_own_compiler_error_still_has_the_call_s_error()
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(int N) : this(0) { } public Holder(string s) : this(0) { } }";
+        var compilation = Compile(Head + types + "\n[OahuContract] public interface IScreen { void Save(Holder value); }");
+
+        Assert.Equal(["CS0111", "CS0121"], Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("The generated call that constructs Holder does not compile here: CS0121: The call is ambiguous between the " +
+            "following methods or properties: 'Holder.Holder(int)' and 'Holder.Holder(int)'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A compiler error in another member of a record the contract's source declares does not hide the call's own error:
+    // the call's CS7068 is still the contract's cause, and no exporter is written, which would not compile.
+    [Fact]
+    public async Task An_unrelated_compiler_error_in_a_declared_record_leaves_the_call_s_error()
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } " +
+            "public static int Compute() => MissingHelper.Number; }\n[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+
+        Assert.Equal(["CS0103"], Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "The generated call that constructs Holder does not compile here: CS7068: Reference to type 'IDetail' claims it is " +
+            "defined in this assembly, but it is not defined in source or any added modules." + Undeclared,
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // The same record in a referenced project whose build fails on it: the contract's project has no error of its own,
+    // so the call's error is the contract's cause, in the compiler's words, and there is no exporter.
+    [Fact]
+    public async Task A_project_record_with_its_own_compiler_error_is_the_call_s_cause()
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(int N) : this(0) { } public Holder(string s) : this(0) { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", Project("Values", types, true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0121: The call is ambiguous " +
+            "between the following methods or properties: 'Holder.Holder(int)' and 'Holder.Holder(int)'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A constructor above the one that takes the fields by [OverloadResolutionPriority] is refused, and the generated call
+    // that would take it reads a type it takes that the contract's project does not reference: the refusal alone is
+    // reported, and removing the attribute removes the read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_refused_for_a_constructor_s_priority_has_that_problem_and_not_the_call_s(bool compiled)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string types = "public sealed record Holder(int N) { [System.Runtime.CompilerServices.OverloadResolutionPriority(1)] " +
+            "public Holder(long n, Detail? d = null) : this(N: (int)n) { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Each call is the record's own: of two records, or two cases of one union, the one whose call reads the dependency
     // is the cause, at the use that decodes it.
     [Theory]
@@ -330,6 +465,56 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(both).Files);
     }
 
+    // Two records of one assembly whose calls read types of two dependencies, each lost a type of one short name: the
+    // compiler's words are the same for both calls and name neither dependency, and each record is its own cause, at
+    // its own use. Fixing one dependency leaves the other record's.
+    [Fact]
+    public async Task Types_of_one_name_two_dependencies_have_lost_are_a_cause_for_each_record_of_one_assembly()
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        const string words = "The generated call that constructs {0} does not compile here: CS7068: Reference to type 'IDetail' claims " +
+            "it is defined in this assembly, but it is not defined in source or any added modules." + Undeclared;
+        var builtA = Library("DetailA", "namespace N { public interface IDetail { } }");
+        var builtB = Library("DetailB", "namespace N { public interface IDetail { } }");
+        var a = Library("ValuesA", "public sealed record EntryA(int N) : N.IDetail;", builtA);
+        var b = Library("ValuesB", "public sealed record EntryB(int N) : N.IDetail;", builtB);
+        var holders = Library("Holders",
+            "public sealed record Holder(EntryA E) { public Holder(System.IDisposable x) : this(E: new EntryA(0)) { } }\n" +
+            "public sealed record Keeper(EntryB E) { public Keeper(System.IDisposable x) : this(E: new EntryB(0)) { } }", a, b);
+        var complete = Generated.Run(Compile(Head + contract, holders, a, b, builtA, builtB));
+        var both = Compile(Head + contract, holders, a, b, Project("DetailA", "public interface IOther { }"),
+            Project("DetailB", "public interface IOther { }"));
+        var one = Compile(Head + contract, holders, a, b, builtA, Project("DetailB", "public interface IOther { }"));
+
+        Assert.Equal(["CS7068"], Errors(both.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))).Distinct());
+        Assert.Empty(Errors(both));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(both));
+        Assert.Equal(
+            ["Holder, in Holders: " + string.Format(words, "Holder"), "Keeper, in Holders: " + string.Format(words, "Keeper")],
+            await Messages(both));
+        Assert.Equal(["OAHU045 second"], await Diagnostics(one));
+        Assert.Empty(Generated.Run(both).Files);
+    }
+
+    // One lost type behind two records of one assembly is a cause for each record: the compiler's words do not say
+    // which type a call could not find, and one fix clears both.
+    [Fact]
+    public async Task A_type_one_dependency_has_lost_is_a_cause_for_each_record_of_one_assembly()
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var holders = Library("Holders",
+            "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "public sealed record Keeper(Entry E) { public Keeper(System.IDisposable x) : this(E: new Entry(0)) { } }", values);
+        var lost = Compile(Head + contract, holders, values, Project("Detail", "public interface IOther { }"));
+
+        Assert.Empty(Errors(Generated.Run(Compile(Head + contract, holders, values, built)).Output));
+        Assert.Empty(Errors(lost));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(lost));
+        Assert.Empty(Generated.Run(lost).Files);
+    }
+
     // An error whose words name the assembly to reference is one cause for records of two assemblies: referencing it
     // fixes both calls.
     [Fact]
@@ -450,6 +635,73 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 value"], await Diagnostics(fixedValues));
         Assert.Equal(call + SaidBy("Others"), await Message(fixedValues));
         Assert.Empty(Generated.Run(broken).Files);
+    }
+
+    // The other errors that say a name could not be found are said as CS0246 is: a type of a namespace that is there
+    // (CS0234), and a type of the global namespace (CS0400). Only Others' build gives them, and the exporter, which
+    // would not compile, is not written.
+    [Theory]
+    [InlineData("Lost.IMissing", "CS0234: The type or namespace name 'IMissing' does not exist in the namespace 'Lost' (are you missing an assembly reference?)")]
+    [InlineData("global::IMissing", "CS0400: The type or namespace name 'IMissing' could not be found in the global namespace (are you missing an assembly reference?)")]
+    public async Task A_call_s_name_another_project_could_not_find_is_said_as_a_type_s(string missing, string said)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "namespace Lost { public interface IOther { } } public interface IOut<out T> { } " +
+            $"public class Item : {missing} {{ }}" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker;
+        var compilation = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: " + said + SaidBy("Others"),
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // Where the record's own project's build gives the same CS0234, the error is that project's cause, as a CS0246 is.
+    [Fact]
+    public async Task A_call_s_name_the_record_s_project_also_could_not_find_is_that_project_s_cause()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "namespace Lost { public interface IOther { } } public interface IOut<out T> { } " +
+            "public class Item : Lost.IMissing { }" + marker, true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } } public class Mine : Lost.IMissing { }" + marker;
+        var broken = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(broken));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0234: The type or namespace " +
+            "name 'IMissing' does not exist in the namespace 'Lost' (are you missing an assembly reference?)" + ProjectErrors,
+            await Message(broken));
+        Assert.Empty(Generated.Run(broken).Files);
+    }
+
+    // An error of the call no rule knows is the call's cause too, in the compiler's words and with no advice: the
+    // exporter would not compile. Here a type Others' build cannot find in a type (CS0426).
+    [Fact]
+    public async Task A_call_s_error_no_rule_knows_is_its_cause_in_the_compiler_s_words()
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string marker = " public class Marker { public Detail? Item => null; }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var others = Project("Others", "public class Outer { } public interface IOut<out T> { } public class Item : Outer.IMissing { }" + marker,
+            true, detail);
+        const string types = "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { " +
+            "public Holder(IOut<System.IDisposable> e) : this(new Entry(0)) { } }" + marker;
+        var compilation = Compile(Head + contract, others, Project("Values", types, true, others, detail));
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS0426: The type name 'IMissing' " +
+            "does not exist in the type 'Outer'.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // Two other projects whose builds give the call's CS0246 in the same words, one of them for an unrelated
@@ -618,22 +870,116 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(shared));
     }
 
-    // An error of the call that does not say a type cannot be read is not the call's to report. A record obsolete as an
-    // error is the compiler's error in the contract's own source, as on main, where the exporter it writes has it too.
-    // An experimental record the contract's source allows is allowed in the generated file, which turns warnings off,
-    // and the exporter compiles.
+    // A record obsolete as an error that the contract reaches only as another record's field: the call that builds it
+    // gives CS0619, and so its cause is reported at the use, as any error of the call is, and no exporter is written.
+    // Where the outer record is the contract's own, the compiler also reports CS0619 at its field, and the message is
+    // redundant beside it; where it is referenced, the contract's source has no error, and the message is the only one.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task An_error_of_the_call_that_reads_every_type_is_not_the_call_s(bool compiled)
+    public async Task A_record_obsolete_as_an_error_reached_as_a_field_is_the_call_s_cause(bool outerInSource)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Outer value); }";
+        const string inner = "[System.Obsolete(\"Use another.\", true)] public sealed record Inner(int N);";
+        var compilation = outerInSource
+            ? Compile(Head + "public sealed record Outer(Inner I);\n" + contract, Library("Values", inner))
+            : Compile(Head + contract, Library("Values", inner + " [System.Obsolete(\"Old.\")] public sealed record Outer(Inner I);"));
+
+        Assert.Equal(outerInSource ? ["CS0619"] : [], Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Inner, in Values: The generated call that constructs Inner does not compile here: CS0619: 'Inner' is " +
+            "obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A union obsolete as an error that the contract reaches only as another record's field: the call that builds a case
+    // names the union as the case's qualifier, where the compiler puts CS0619, and that is the call's cause.
+    [Fact]
+    public async Task A_union_obsolete_as_an_error_reached_as_a_field_is_its_case_s_call_s_cause()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Outer value); }", Library("Values",
+            "[System.Obsolete(\"Use another.\", true)] public abstract record Shape { public sealed record Dot(int N) : Shape; } " +
+            "[System.Obsolete(\"Old.\")] public sealed record Outer(Shape S);"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Shape.Dot, in Values: The generated call that constructs Shape.Dot does not compile here: CS0619: 'Shape' " +
+            "is obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record whose constructor that takes its fields is obsolete as an error, its type's use legal: the contract's
+    // source has no error, and the call that builds the record gives CS0619 on the whole creation, which is its cause.
+    // The call is bound for a record with no other constructor too, as the attribute is one the rules do not read, a
+    // linked module's included. That one has no parameter list: the rules read a positional record's fields from the
+    // declaration's syntax when the compilation's assembly declares it, and a linked module's has none.
+    [Theory]
+    [InlineData("only that constructor, compiled")]
+    [InlineData("another constructor, a project")]
+    [InlineData("only that constructor, declared")]
+    [InlineData("only that constructor, a linked module")]
+    public async Task A_record_whose_field_constructor_is_obsolete_as_an_error_is_the_call_s_cause(string shape)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        const string positional = "[method: System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N);";
+        const string other = "[method: System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N) " +
+            "{ [System.Obsolete] public Holder(object o) : this(0) { } }";
+        const string empty = "public sealed record Holder { [System.Obsolete(\"Use another.\", true)] public Holder() { } }";
+        var linked = shape.EndsWith("a linked module", StringComparison.Ordinal);
+        var compilation = shape switch
+        {
+            "only that constructor, compiled" => Compile(Head + contract, Library("Values", positional)),
+            "another constructor, a project" => Compile(Head + contract, Project("Values", other)),
+            "only that constructor, a linked module" => Compile(Head + contract, Module("Values", empty)),
+            _ => Compile(Head + positional + "\n" + contract),
+        };
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        var prefix = shape.EndsWith("declared", StringComparison.Ordinal) ? "" : linked ? "Holder, in Contracts: " : "Holder, in Values: ";
+        Assert.Equal(prefix + "The generated call that constructs Holder does not compile here: CS0619: " +
+            (linked ? "'Holder.Holder()'" : "'Holder.Holder(int)'") + " is obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A linked module's record whose constructors' parameters name a type the contract's project cannot read has that
+    // lost type reported by the rules, once for each parameter. Its call, bound here for the [Obsolete] on the other
+    // constructor, meets the same type in the optional parameter overload resolution weighs, CS0012: that is the cause
+    // already reported, not another one.
+    [Fact]
+    public async Task A_linked_module_record_s_lost_parameter_type_is_not_reported_again_as_its_call_s_error()
+    {
+        const string holder = "public sealed record Holder { [System.Obsolete(\"Old.\")] public Holder() { } " +
+            "public Holder(Detail d = default) : this() { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            Module("Values", holder, Library("Detail", DetailTypes)));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder.d, in Contracts: Detail, which Values.netmodule uses here, cannot be read: the compiler looked for " +
+            "it in the assembly Detail. Reference that assembly from the contract's project, in a version that declares the type.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record obsolete as an error that the contract names is the compiler's error in the contract's own source, and the
+    // call that builds it gives the same error: it is reported as any error of the call is, redundant beside the
+    // compiler's, and no exporter is written. An experimental record the contract's source allows is allowed in the
+    // generated file, which turns warnings off, and the exporter compiles.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_obsolete_as_an_error_is_the_call_s_cause_beside_the_compiler_s(bool compiled)
     {
         const string obsolete = "[System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N) { public Holder(object value) : this(0) { } }";
         var stale = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
             compiled ? Library("Values", obsolete) : Project("Values", obsolete));
 
         Assert.Equal(["CS0619"], Errors(stale));
-        Assert.Empty(await Diagnostics(stale));
-        Assert.Equal(["CS0619"], Errors(Generated.Run(stale).Output));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(stale));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0619: 'Holder' is " +
+            "obsolete: 'Use another.'.", await Message(stale));
+        Assert.Empty(Generated.Run(stale).Files);
 
         const string experimental = "[System.Diagnostics.CodeAnalysis.Experimental(\"OAHUTEST1\")] public sealed record Holder(int N) " +
             "{ public Holder(object value) : this(0) { } }";
@@ -834,7 +1180,10 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A constructor that takes __arglist after its parameters is one the call could take with one more argument than
-    // it has parameters, so the call reads a type it takes. A field that needs the type is its own cause.
+    // it has parameters, so the call reads a type it takes. The constructor is refused, and the call of a record a rule
+    // refuses reports nothing: the field that needs the type is its own cause, and while it is, the contract's other
+    // problems are not read. Once the field is fixed, the record's own refusal is what is reported, and removing the
+    // constructor removes the call's read too.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -845,9 +1194,12 @@ public sealed partial class OneProblemPerCauseTests
             "public sealed record Keeper(Detail D);", detail);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { " +
             (callFirst ? "void Save(Holder value); void Keep(Keeper next);" : "void Keep(Keeper next); void Save(Holder value);") + " }", values);
+        var keeperFixed = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
 
-        Assert.Equal(callFirst ? ["OAHU045 value", "OAHU045 next"] : ["OAHU045 next", "OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU045 next"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(keeperFixed));
         Assert.Empty(Generated.Run(compilation).Files);
+        Assert.Empty(Generated.Run(keeperFixed).Files);
     }
 
     // A broken project's parameter type nested in a type the project cannot find: the call's error names the outer type,
@@ -871,11 +1223,13 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A project's constructor that takes __arglist after as many parameters as the record has fields is one the call
-    // could take with one more argument, so its signature is read in the project: a type the project itself cannot
-    // find there is the project's cause, before the constructor is refused for its __arglist. With another count of
-    // parameters the call cannot reach it, the signature is not read, and the constructor is refused.
+    // could take with one more argument, so the call would read its signature in the project, where a type the project
+    // itself cannot find is the project's cause. But the constructor is refused for its __arglist, and a project's
+    // signature that the call of a refused record reads is that problem seen again: the refusal alone is reported, and
+    // removing the constructor removes the read. With another count of parameters the call cannot reach it at all, and
+    // the constructor is refused the same.
     [Theory]
-    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU045 first")]
+    [InlineData("public sealed record Holder(int N, int M) { public Holder(Absent d, __arglist) : this(0, 0) { } }", "OAHU028 first")]
     [InlineData("public sealed record Holder(int N) { public Holder(Absent d, __arglist) : this(0) { } }", "OAHU028 first")]
     public async Task A_broken_project_s_vararg_constructor_is_read_only_where_the_call_could_reach_it(string types, string expected)
     {
@@ -883,6 +1237,22 @@ public sealed partial class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         Assert.Equal([expected], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A project record refused for a constructor that takes __arglist and a type the project cannot find: the call of
+    // a refused record reads nothing, its signature in the project included, so the refusal alone is reported.
+    [Fact]
+    public async Task A_refused_vararg_constructor_s_unresolved_project_signature_is_not_read()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            Project("Values", "public sealed record Holder(int N, int M) { public Holder(Missing item, __arglist) : this(0, 0) { } }", true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder.Holder(Missing, __arglist), in Values: Holder has the constructor Holder.Holder(Missing, __arglist), " +
+            "which takes a variable argument list. No constructor of a contract record takes __arglist: generated code builds " +
+            "the record through its constructors, and not every .NET runtime can call one that does.", await Message(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
 

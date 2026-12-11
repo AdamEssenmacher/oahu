@@ -6,18 +6,20 @@ import java.nio.charset.CodingErrorAction
 import java.time.Instant
 
 /** A value the wire format cannot represent. */
+@PublishedApi
 internal class OahuEncodingException(val reason: String) : IllegalArgumentException(reason)
 
 /** Writes one message. Only a successful encode gives the caller the completed bytes. */
-internal class OahuWriter private constructor(private val previewFields: MutableList<PreviewField>? = null) {
-    private val output = ByteArrayOutputStream()
-    private var depth = 0
-    private var openComposites = 0
-    private var readingAccessor = false
-    private var failure: Throwable? = null
+@OahuGeneratedApi
+public class OahuWriter private constructor(private val previewFields: MutableList<PreviewField>? = null) {
+    @PublishedApi internal val output: ByteArrayOutputStream = ByteArrayOutputStream()
+    @PublishedApi internal var depth: Int = 0
+    @PublishedApi internal var openComposites: Int = 0
+    @PublishedApi internal var readingAccessor: Boolean = false
+    @PublishedApi internal var failure: Throwable? = null
 
     // A codec can catch a refusal or callback exception after part of a value has been written.
-    private inline fun writing(block: () -> Unit) {
+    @PublishedApi internal inline fun writing(block: () -> Unit) {
         failure?.let { throw it }
         try {
             check(!readingAccessor) { "A collection or key accessor cannot write to the message." }
@@ -28,7 +30,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         }
     }
 
-    private inline fun <T> readAccessor(read: () -> T): T {
+    @PublishedApi internal inline fun <T> readAccessor(read: () -> T): T {
         failure?.let { throw it }
         readingAccessor = true
         try {
@@ -40,7 +42,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         }
     }
 
-    fun writeVarUInt(value: ULong) = writing {
+    internal fun writeVarUInt(value: ULong) = writing {
         var bits = value
         while (bits >= 0x80uL) {
             output.write((bits.toInt() and 0x7f) or 0x80)
@@ -49,23 +51,23 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         output.write(bits.toInt())
     }
 
-    fun writeCount(value: Int) = writing {
+    @PublishedApi internal fun writeCount(value: Int): Unit = writing {
         if (value < 0) throw OahuEncodingException("negative-count")
         writeVarUInt(value.toULong())
     }
 
-    fun writeIndex(index: Int, count: Int) = writing {
+    public fun writeIndex(index: Int, count: Int): Unit = writing {
         require(index in 0 until count) { "Invalid index $index for $count cases." }
         writeCount(index)
     }
 
-    fun writeBool(value: Boolean) = writing { output.write(if (value) 1 else 0) }
+    public fun writeBool(value: Boolean): Unit = writing { output.write(if (value) 1 else 0) }
 
-    fun writeInt(value: Int) = writeLong(value.toLong())
+    public fun writeInt(value: Int): Unit = writeLong(value.toLong())
 
-    fun writeLong(value: Long) = writeVarUInt(((value shl 1) xor (value shr 63)).toULong())
+    public fun writeLong(value: Long): Unit = writeVarUInt(((value shl 1) xor (value shr 63)).toULong())
 
-    fun writeDouble(value: Double) = writing {
+    public fun writeDouble(value: Double): Unit = writing {
         // Only signed zeros and NaNs have equal values with different double encodings.
         if (previewFields != null && (value == 0.0 || value.isNaN())) {
             val start = output.size()
@@ -75,7 +77,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         for (shift in 0 until 64 step 8) output.write((bits ushr shift).toInt())
     }
 
-    fun writeInstant(value: Instant) = writing {
+    public fun writeInstant(value: Instant): Unit = writing {
         // Check seconds first. Instant.MIN and Instant.MAX overflow toEpochMilli().
         if (value.epochSecond !in instantMilliseconds.first / 1000..instantMilliseconds.last / 1000) {
             throw OahuEncodingException("instant-range")
@@ -89,16 +91,16 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         }
     }
 
-    fun writeDurationTicks(ticks: Long) = writeLong(ticks)
+    public fun writeDurationTicks(ticks: Long): Unit = writeLong(ticks)
 
-    fun writeColor(value: OahuColor) = writing {
+    public fun writeColor(value: OahuColor): Unit = writing {
         output.write(value.red)
         output.write(value.green)
         output.write(value.blue)
         output.write(value.alpha)
     }
 
-    fun writeString(value: String) = writing {
+    public fun writeString(value: String): Unit = writing {
         // Oahu replaces each lone surrogate with U+FFFD. The JVM's default replacement is '?'.
         val bytes = Charsets.UTF_8.newEncoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
@@ -119,18 +121,18 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
 
     // Inline the callbacks so recursive codecs can suspend in callRecursive. A non-local
     // return from a callback leaves the composite open and encode must refuse its bytes.
-    private inline fun composite(block: () -> Unit) = writing {
+    @PublishedApi internal inline fun composite(block: () -> Unit): Unit = writing {
         openComposites++
         block()
         openComposites--
     }
 
-    inline fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) = composite {
+    public inline fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit): Unit = composite {
         writeBool(value != null)
         if (value != null) write(this, value)
     }
 
-    inline fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) = composite {
+    public inline fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit): Unit = composite {
         val count = readAccessor { items.size }
         writeCount(count)
         if (count > 0) {
@@ -139,20 +141,20 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         }
     }
 
-    private inline fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
+    @PublishedApi internal inline fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
         val before = output.size()
         write(this, item)
         check(output.size() > before) { "A list item must occupy at least one byte." }
     }
 
-    inline fun <T : Any> writeBatch(operations: List<ListOp<T>>, noinline key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = composite {
+    internal inline fun <T : Any> writeBatch(operations: List<ListOp<T>>, noinline key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = composite {
         val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
         writeCount(count)
         writeBatchBody(operations, count, key, writeRow)
     }
 
-    inline fun <T : Any> writeBatchBody(
+    internal inline fun <T : Any> writeBatchBody(
         operations: List<ListOp<T>>,
         count: Int,
         noinline key: (T) -> String,
@@ -186,7 +188,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         writeItem(item, writeRow)
     }
 
-    inline fun nested(write: () -> Unit) = composite {
+    public inline fun nested(write: () -> Unit): Unit = composite {
         if (depth == MAX_NESTING_DEPTH) throw OahuEncodingException("too-deep")
         depth++
         try {
@@ -203,7 +205,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         return output.toByteArray()
     }
 
-    companion object {
+    internal companion object {
         fun encodePreview(state: Boolean, write: (OahuWriter) -> Unit): PreviewMessage {
             if (!state) return PreviewMessage(encode(write), emptyList())
             val fields = mutableListOf<PreviewField>()

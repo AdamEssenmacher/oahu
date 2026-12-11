@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.Android.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
@@ -27,49 +28,112 @@
         <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradlew;../gradlew.bat" />
         <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/wrapper/*" />
         <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
-        <KotlinRuntimeGradleJar Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
         <KotlinRuntimeJar Include="$(KotlinRuntimeJarDir)oahu-runtime.jar;$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
     </ItemGroup>
 
     <!-- Each target's own state, shared by every configuration and runtime identifier. -->
     <PropertyGroup>
+        <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
+        <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
         <KotlinRuntimeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
         <KotlinRuntimeStamp>$(BaseIntermediateOutputPath)kotlin-runtime.stamp</KotlinRuntimeStamp>
+        <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
+             nothing can delete a directory a running build of any configuration or runtime identifier uses. -->
+        <KotlinRuntimeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinRuntimeGradleRoot>
     </PropertyGroup>
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
          target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
          and not for a file that was only touched.
-         The stamp holds the list as the build that wrote it captured it. A stamp for other inputs is deleted, which
-         reruns Gradle, so an overlapping older build cannot mark a newer list as built. -->
+         The stamp holds the list as the build that wrote it captured it, and the name and content hash of each jar
+         that build's Gradle command produced. A stamp for other inputs or other jars is deleted, which reruns Gradle,
+         so neither an overlapping older build nor one that replaced the jars after another wrote its stamp can mark
+         the jars as built from the current inputs. -->
     <Target Name="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
         <GetFileHash Files="@(KotlinRuntimeInput)">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeInputHash" />
         </GetFileHash>
         <ItemGroup>
             <_KotlinRuntimeCaptured Include="@(_KotlinRuntimeInputHash->'%(Identity)|%(FileHash)')" />
+            <_KotlinRuntimeHeldJar Include="@(KotlinRuntimeJar)" Condition="Exists('%(FullPath)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
+             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
+             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <GetFileHash Files="@(_KotlinRuntimeHeldJar)" Condition="'@(_KotlinRuntimeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
+            <Output TaskParameter="Items" ItemName="_KotlinRuntimeHeldJarHash" />
+        </GetFileHash>
+        <PropertyGroup>
+            <_KotlinRuntimeHeldHashed>$(MSBuildLastTaskResult)</_KotlinRuntimeHeldHashed>
+        </PropertyGroup>
+        <ItemGroup>
+            <_KotlinRuntimeHeld Include="@(_KotlinRuntimeCaptured)" />
+            <_KotlinRuntimeHeld Include="@(_KotlinRuntimeHeldJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+        </ItemGroup>
         <ReadLinesFromFile File="$(KotlinRuntimeStamp)" Condition="Exists('$(KotlinRuntimeStamp)')">
             <Output TaskParameter="Lines" ItemName="_KotlinRuntimeBuilt" />
         </ReadLinesFromFile>
-        <Delete Files="$(KotlinRuntimeStamp)" Condition="'@(_KotlinRuntimeBuilt)' != '@(_KotlinRuntimeCaptured)'" />
+        <Delete Files="$(KotlinRuntimeStamp)" Condition="'$(_KotlinRuntimeHeldHashed)' != 'true' or '@(_KotlinRuntimeBuilt)' != '@(_KotlinRuntimeHeld)'" />
     </Target>
 
-    <!-- The build consumes copies in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
-         them look current. The stamp is deleted first and written last, with the inputs this build captured: a failed
-         or interrupted run leaves no stamp, and the next build reruns Gradle. The copies are touched because a copy
-         can keep Gradle's older time. -->
+    <!-- The build consumes jars in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
+         them look current. Gradle builds into a new directory of this run's own, which no other Gradle command
+         writes: another build, or a Gradle run from the command line, cannot replace the classes, resources or jars
+         between their build and the move into obj/. The stamp is deleted first and written last, with the inputs
+         this build captured and the hashes of the jars its own Gradle command produced: a failed or interrupted run
+         leaves no stamp, and a run whose jars another build replaced before the stamp leaves one that no longer
+         matches. Either reruns Gradle in the next build. The jars are touched so that they are newer than the
+         input list whatever time Gradle gave them. -->
     <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
+        <!-- A short name keeps Gradle's deepest paths under Windows' limit. The run reserves its directory with mkdir,
+             which fails if the directory exists, so two runs can never share one: a run whose name is taken, by a
+             live run or one that was killed, fails before it writes anything, and the next run picks another name.
+             The path reaches mkdir through the environment, so no shell or cmd.exe quoting applies to it. -->
+        <PropertyGroup>
+            <_KotlinRuntimeGradleCandidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(KotlinRuntimeGradleRoot)', $([System.Guid]::NewGuid().ToString('N').Substring(0, 8))))</_KotlinRuntimeGradleCandidate>
+            <_KotlinRuntimeMkdir Condition="'$(OS)' != 'Windows_NT'">mkdir "$OAHU_GRADLE_DIR"</_KotlinRuntimeMkdir>
+            <_KotlinRuntimeMkdir Condition="'$(OS)' == 'Windows_NT'">mkdir "%OAHU_GRADLE_DIR%"</_KotlinRuntimeMkdir>
+        </PropertyGroup>
+        <MakeDir Directories="$(KotlinRuntimeGradleRoot)" />
+        <Exec Command="$(_KotlinRuntimeMkdir)" EnvironmentVariables="OAHU_GRADLE_DIR=$([MSBuild]::Escape('$(_KotlinRuntimeGradleCandidate)'))" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardErrorImportance="low">
+            <Output TaskParameter="ExitCode" PropertyName="_KotlinRuntimeGradleReserved" />
+        </Exec>
+        <Error Condition="'$(_KotlinRuntimeGradleReserved)' != '0'" Text="Could not create the Gradle directory '$(_KotlinRuntimeGradleCandidate)', which may already exist. Build again to use another name." />
+        <PropertyGroup>
+            <_KotlinRuntimeGradleDir>$(_KotlinRuntimeGradleCandidate)</_KotlinRuntimeGradleDir>
+        </PropertyGroup>
+        <ItemGroup>
+            <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime.jar;$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" />
+        </ItemGroup>
         <Delete Files="$(KotlinRuntimeStamp)" />
-        <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
-        <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <Copy SourceFiles="@(KotlinRuntimeGradleJar)" DestinationFolder="$(KotlinRuntimeJarDir)" />
+        <!-- Gradle reads the directory from the environment, so no shell or cmd.exe quoting applies to its path. -->
+        <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinRuntimeGradleDir)'))" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinRuntimeGradleDir)'))" Condition="'$(OS)' == 'Windows_NT'" />
+        <GetFileHash Files="@(_KotlinRuntimeGradleJar)">
+            <Output TaskParameter="Items" ItemName="_KotlinRuntimeProducedJarHash" />
+        </GetFileHash>
+        <Move SourceFiles="@(_KotlinRuntimeGradleJar)" DestinationFolder="$(KotlinRuntimeJarDir)" OverwriteReadOnlyFiles="true" />
         <Touch Files="@(KotlinRuntimeJar)" />
-        <WriteLinesToFile File="$(KotlinRuntimeStamp)" Lines="@(_KotlinRuntimeCaptured)" Overwrite="true" />
+        <ItemGroup>
+            <_KotlinRuntimeProduced Include="@(_KotlinRuntimeCaptured)" />
+            <_KotlinRuntimeProduced Include="@(_KotlinRuntimeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+        </ItemGroup>
+        <WriteLinesToFile File="$(KotlinRuntimeStamp)" Lines="@(_KotlinRuntimeProduced)" Overwrite="true" />
+        <!-- The stamp is already written. A directory Gradle's daemon still holds open is left, as a killed run's is. -->
+        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" ContinueOnError="WarnAndContinue" />
+        <OnError ExecuteTargets="RemoveKotlinRuntimeGradleDir" />
     </Target>
 
+    <!-- Removes the directory of a failed run, which no later build reads. A run that failed to reserve a name has
+         none of its own. -->
+    <Target Name="RemoveKotlinRuntimeGradleDir">
+        <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
+    </Target>
+
+    <!-- Clean leaves obj/kotlin-gradle: it cannot tell a killed run's directory from a running build's. Deleting obj
+         removes what killed runs left. -->
     <Target Name="CleanKotlinRuntime" AfterTargets="Clean">
         <Delete Files="$(KotlinRuntimeInputList);$(KotlinRuntimeStamp);@(KotlinRuntimeJar)" />
     </Target>

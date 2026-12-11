@@ -25,23 +25,7 @@ CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `B
 
 ### Exporter registration after publishing
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. CI does not build the iOS variant: check it by hand with the commands below until the iOS host milestone adds a simulator job.
-
-On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
-
-```sh
-probe=tests/analyzers/RegistrationProbe
-dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64 &&
-    xcrun simctl install booted "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" &&
-    xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 2>&1 |
-        grep -F 'PASS registered ItemViewModel'
-```
-
-To compile the NativeAOT build for an iOS device without signing or packaging an IPA, run this separately.
-
-```sh
-dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
-```
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. The `Run the registration probe on an iOS simulator` job builds the fully trimmed iOS simulator variant, runs it on a simulator of its own, and compiles the NativeAOT build for an iOS device without signing. It runs on `main` and on a pull request that changes what it builds or runs, and is not one of the required checks; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
 
 For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. The log wait ends when the probe reports success, when Android reports an uncaught exception in the probe's process, or after 30 seconds. The check succeeds only when it sees the success marker.
 
@@ -72,22 +56,33 @@ On macOS with Xcode and Swift 6, run the Swift tests from the repository root, i
 ```sh
 swift test --package-path src/swift/OahuRuntime
 swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+swift test --package-path src/swift/OahuSwiftUI
+swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+swift run --package-path tests/swift/OneRuntime
 ```
 
-The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
+The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The last command builds a small app that links both libraries and checks that it has one runtime.
 
-The Kotlin runtime builds separately with JDK 17 or 21. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
+
+```sh
+xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
+```
+
+The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-runtime:build
 ```
 
-The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The build checks the compiled runtime against the Android 9 (API 28) platform signature. CI also checks that the check is cached, and that it rejects a violation: in a copy of the tree with a class calling the covariant `ByteBuffer.flip()`, which Android 9 lacks, `animalsnifferMain` must fail and name that call. The build also runs R8 on the runtime JAR with only the keep rules the JAR ships, and checks that the JNI interfaces the managed binding resolves by name keep their names and method descriptors (see [Verify the shrunk JNI interfaces](tests/android/README.md#verify-the-shrunk-jni-interfaces)). The first build downloads the pinned R8 from Google's Maven repository. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17 and without an Android SDK in the environment. The build checks the compiled runtime against the Android 9 (API 28) platform signature. CI also checks that the check is cached, and that it rejects a violation: in a copy of the tree with a class calling the covariant `ByteBuffer.flip()`, which Android 9 lacks, `animalsnifferMain` must fail and name that call. The build also runs R8 on the runtime JAR with only the keep rules the JAR ships, and checks that the JNI interfaces the managed binding resolves by name keep their names and method descriptors (see [Verify the shrunk JNI interfaces](tests/android/README.md#verify-the-shrunk-jni-interfaces)). The first build downloads the pinned R8 from Google's Maven repository. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
 
-The Compose presentation library uses the same wrapper. With JDK 21 and Android SDK platform 37 installed, run release lint, build its Release AAR and run the Robolectric UI tests from the repository root.
+The build also compares the runtime's public surface with the dump checked in at `src/android/oahu-runtime/api/oahu-runtime.api`, and fails on any difference. After a reviewed change to the surface, run `./src/android/gradlew -p src/android :oahu-runtime:updateKotlinAbi` and commit the new dump. The build then compiles a model written as generated code against the runtime JAR, as another module would: with its `OahuGeneratedApi` opt-in it must compile, and without it it must fail with the opt-in error alone. The Compose library's surface is not pinned, because the Kotlin Gradle plugin's ABI validation does not see the Kotlin that the Android Gradle plugin compiles.
+
+The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects.
 
 ```sh
-./src/android/gradlew -p src/android/oahu-compose lintRelease assembleRelease testDebugUnitTest
+./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
 ```
 
 The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the Debug build of the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the smoke app's Release build, published with the SDK's Release defaults so that the binding is trimmed, and requires a fresh `PASS` again. Last it runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.

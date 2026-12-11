@@ -28,6 +28,20 @@
         <Compile Include="$(ModelDirectory)EquatableArray.cs" Link="Model/%(Filename)%(Extension)" />
     </ItemGroup>
 
+    <!--
+        The rule kernels the analyzer checks a contract with, and their adapters to the contract model, with the rules'
+        IDs and how names compare: the contract set checks each model read from a signature with the same code. None of
+        them uses the compiler either. ContractChecks.Names.cs is compiled for what ContractChecks.Model.cs uses of
+        it: the contract set does not yet apply the name rules OAHU022, OAHU042 and OAHU043 to a signature.
+    -->
+    <ItemGroup>
+        <Compile Include="$(ModelDirectory)ContractRules.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractChecks.Graph.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractChecks.Shape.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractChecks.Model.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractChecks.Names.cs" Link="Model/%(Filename)%(Extension)" />
+    </ItemGroup>
+
     <ItemGroup>
         <InternalsVisibleTo Include="AdamE.Oahu.Build.Tests" />
     </ItemGroup>

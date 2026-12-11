@@ -81,9 +81,6 @@ public sealed partial class ContractModelTests
             ExternAliases = ImmutableArray.Create("Models"),
             ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
             ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
-            Types = model.Types.Select(type => type.Kind == NamedKind.Union
-                ? type with { CaseCandidates = ImmutableArray.Create(type.QualifiedName + ".Extra RootAlias") }
-                : type).ToImmutableArray(),
         };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
@@ -221,6 +218,38 @@ public sealed partial class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(new SignatureProblem(line, message), problem);
+    }
+
+    // Only the refusal of another version is one: each other refusal, of the first line too, is not. Every other
+    // refusal of the first line is the grammar's, which starts with its column, and no other refusal is of line 1.
+    [Theory]
+    [MemberData(nameof(SignatureTexts.NotSignatures), MemberType = typeof(SignatureTexts))]
+    public void Only_a_signature_of_another_version_is_refused_for_its_version(string what, string from, string to, int line, string message)
+    {
+        var index = Sample.IndexOf(from, StringComparison.Ordinal);
+
+        var problem = ContractSignature.Parse(Sample.Remove(index, from.Length).Insert(index, to)).Problem!;
+
+        var otherVersion = what is "another version";
+        Assert.Equal(otherVersion, problem.IsOtherVersion);
+        Assert.Equal(otherVersion, message.StartsWith(ContractSignature.OtherVersion, StringComparison.Ordinal));
+        Assert.True(otherVersion || line != 1 || message.StartsWith("At column ", StringComparison.Ordinal), $"{what}: {message}");
+    }
+
+    // First lines that hold the reason's words, or stop after the version, or name a version past any number: only a
+    // version that is not this one is refused for it, before the rest of the line is read.
+    [Theory]
+    [InlineData("oahu 1 contract")]
+    [InlineData("oahu 1 contract The signature is of version 2")]
+    [InlineData("The signature is of version 2, and this reads version 1.")]
+    [InlineData("oahu 2")]
+    [InlineData("oahu 99999999999999999999 contract Screen")]
+    public void A_first_line_is_refused_for_its_version_only_when_it_names_another(string signature)
+    {
+        var problem = ContractSignature.Parse(signature).Problem!;
+
+        Assert.Equal(1, problem.Line);
+        Assert.Equal(signature.StartsWith("oahu 2", StringComparison.Ordinal) || signature.StartsWith("oahu 9", StringComparison.Ordinal), problem.IsOtherVersion);
     }
 
     // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
@@ -479,7 +508,6 @@ public sealed partial class ContractModelTests
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
         [ContractRules.ConvertedField] = "the conversion used by a generated field writer",
-        [ContractRules.UnseenCase] = "which nested records and base names the generator saw before a base bound to the union",
         [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
         [ContractRules.ExporterName] = "the other types and namespaces of the contract's assembly",

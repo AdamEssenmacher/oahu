@@ -60,15 +60,22 @@ internal sealed partial class ContractModelBuilder
                 bound[tree] = fork;
         }
 
+        var byRules = _unfound.Count;
         foreach (var site in sites)
         {
+            if (AlreadyReported(site.Record, byRules))
+                continue;
+
+            // An error is the call's where it lies in the name of the type the call constructs, any part of it, as a
+            // containing type's CS0619 on the qualifier, or on the whole creation, as a constructor's CS0619; nothing in
+            // the arguments is.
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
-                .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
-                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7068" or "CS7069" or "CS7079")
-                .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
+                .Where(error => error.Severity == DiagnosticSeverity.Error)
+                .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan, getInnermostNodeForTie: true)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
-                    creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
+                    (creation.Type.Span.Contains(error.Location.SourceSpan) || creation.Span == error.Location.SourceSpan) &&
+                    creation.Type.ToString() == site.Name)
                 // In the order of the generated file, and at one place by the compiler's words: the first is the one a
                 // cause that several errors share is reported with, whatever order the compiler gives them in.
                 .OrderBy(error => error.Location.SourceSpan.Start)
@@ -79,14 +86,13 @@ internal sealed partial class ContractModelBuilder
 
             // A project's compilation can lend the call its own symbols, and the call then shows no error for a
             // signature that failed to bind in the project. So the signature is read in the declaring project, in
-            // either representation, and is the project's cause, ahead of the call's errors: a CS0246 among them
-            // has the project's key, and is then not reported again. Any other error is the call's own cause, in the
-            // compiler's words: no rule here says which declaration the compiler needed.
+            // either representation, and is the project's cause, ahead of the call's errors: one among them that says a
+            // name could not be found has the project's key, and is then not reported again. Any other error is the
+            // call's own cause, in the compiler's words: no rule here says which declaration the compiler needed.
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
-                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error,
-                    Declared: _values.Compiles(site.Record)));
+                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)
@@ -117,6 +123,32 @@ internal sealed partial class ContractModelBuilder
                 sites.Add(new(record, parameters, binding, name, CSharpSyntaxTree.ParseText(source, options, cancellationToken: _cancellationToken)));
             }
         }
+    }
+
+    // A call's error is reported unless something already reports the record's cause, and then neither the call's
+    // errors nor a project's signature it reads, a lost type included, are: they are that cause seen again, and an error
+    // the call still gives once it is fixed is reported then. A rule of the builder reports it with a problem, or a type
+    // it cannot find (the first byRules of _unfound), on the record or any of its members, constructors or parameters:
+    // every rule of the declaration has run when calls are bound, and either refuses the exporter (BuildWithTypes gives
+    // no model beside one). So a linked module's lost parameter type is reported once, not again as the call's CS0012.
+    // A compiler error in the record's own declaration is not taken as reporting the call's error: it need not be the
+    // call's cause, and an exporter written without the call's error would not compile.
+    private bool AlreadyReported(INamedTypeSymbol record, int byRules) =>
+        _problems.Any(problem => Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, record)) ||
+        _unfound.Take(byRules).Any(unfound => Is(unfound.Where as INamedTypeSymbol ?? unfound.Where.ContainingType, record));
+
+    // Whether the call that builds the record can meet an [Obsolete] the rules do not read: on the record, a type that
+    // contains it, or the constructor that takes its fields. The attribute only says to bind the call; whether it is an
+    // error there, CS0619, the compiler says, as for any other error of the call.
+    private static bool Obsolete(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional) =>
+        new ISymbol[] { record }.Concat(record.InstanceConstructors.Where(constructor => MatchesFieldParameters(constructor, positional)))
+            .Concat(Containing(record)).Any(symbol => symbol.GetAttributes()
+                .Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute"));
+
+    private static IEnumerable<INamedTypeSymbol> Containing(INamedTypeSymbol type)
+    {
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+            yield return outer;
     }
 
     // The compilation of the project's references, options, language version and assembly name, with the files given
