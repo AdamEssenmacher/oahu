@@ -8,6 +8,7 @@ using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -101,6 +102,53 @@ public sealed class ExporterNameTests
         Assert.Empty(run.Analyzer);
     }
 
+    // A module linked into the contract's assembly is the assembly's too: what it declares takes the name, and has no
+    // place in source, so the problem names the module.
+    [Theory]
+    [InlineData("namespace A { public sealed class ScreenExporter { } }", "class")]
+    [InlineData("namespace A.ScreenExporter { public sealed class Inner { } }", "namespace")]
+    public async Task A_type_or_a_namespace_of_a_linked_module_takes_the_name(string module, string kind)
+    {
+        var run = await Run([Contract()], module: module);
+
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Compiler);
+        var withheld = Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith(
+            $"No exporter is generated for contract A.IScreen, and its name, ScreenExporter, is the project's {kind} A.ScreenExporter: ",
+            withheld,
+            StringComparison.Ordinal);
+        var reported = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.ExporterName, reported.Id);
+        Assert.Empty(reported.AdditionalLocations);
+        Assert.Equal(
+            $"Contract A.IScreen's exporter is A.ScreenExporter, and the project declares the {kind} A.ScreenExporter as well, in its " +
+            $"module Taker.netmodule. The app constructs the exporter by that name, so the generator does not choose another: rename " +
+            $"the {kind} or the interface.",
+            reported.GetMessage(CultureInfo.InvariantCulture));
+        Assert.EndsWith(reported.GetMessage(CultureInfo.InvariantCulture), withheld, StringComparison.Ordinal);
+    }
+
+    // A type that cannot be found leaves the contract's other problems unread, but not the exporter's name taken, which
+    // depends on nothing the contract uses: the generator's error says what the name is, and quotes the problem.
+    [Fact]
+    public async Task A_type_that_cannot_be_found_leaves_the_exporters_name_taken()
+    {
+        var run = await Run([Contract("void Go(Missing value);"), "namespace A { public sealed class ScreenExporter { } }"]);
+
+        Assert.Empty(run.Files);
+        Assert.Equal(["CS0246"], run.Compiler);
+        var withheld = Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith(
+            "No exporter is generated for contract A.IScreen, and its name, ScreenExporter, is the project's class A.ScreenExporter: " +
+            "code that names the exporter names that instead, and that is the cause of each compiler error there. The contract has " +
+            "1 problem. Problem: OAHU053 on interface A.IScreen at ",
+            withheld,
+            StringComparison.Ordinal);
+        Assert.Contains("The contract uses Missing, which could not be read", withheld, StringComparison.Ordinal);
+        Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
     // A contract in the global namespace has its exporter there, and a type there takes its name.
     [Theory]
     [InlineData("public sealed class ScreenExporter { }", true)]
@@ -153,9 +201,10 @@ public sealed class ExporterNameTests
 
     // A class in source that looks like the exporter, as a generated file copied into the project, is not the exporter:
     // the generator's input never has the exporter it writes, so there the class takes the name, and the generator writes
-    // no exporter beside it, which would be the compiler's CS0101.
+    // no exporter beside it, which would be the compiler's CS0101. The analyzer asks the generator's input too, and
+    // reports the problem.
     [Fact]
-    public async Task A_class_in_source_that_looks_like_the_exporter_takes_the_name_for_the_generator()
+    public async Task A_class_in_source_that_looks_like_the_exporter_takes_the_name()
     {
         const string LookAlike = """
             namespace A
@@ -176,11 +225,42 @@ public sealed class ExporterNameTests
             "No exporter is generated for contract A.IScreen, and its name, ScreenExporter, is the project's class A.ScreenExporter: ",
             Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
+        var reported = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.ExporterName, reported.Id);
+        Assert.Equal("Source1.cs", Assert.Single(reported.AdditionalLocations).SourceTree!.FilePath);
+        Assert.EndsWith(reported.GetMessage(CultureInfo.InvariantCulture), Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
 
-        // The analyzer's compilation can have the exporter the generator wrote, and it takes a class that looks like one
-        // for one, as it does to compare what the generator read: it reports nothing. The generator's error, which a
-        // build prints, gives the cause.
-        Assert.Empty(run.Analyzer);
+    // A generated file copied into the project as the generator wrote it, with what it read, is a copy all the same.
+    [Fact]
+    public async Task A_generated_exporter_copied_into_the_project_takes_the_name()
+    {
+        var generated = Generated.Run(Contract("IOahuState<int> Count { get; }")).Files.Single().Text;
+
+        var run = await Run([Contract("IOahuState<int> Count { get; }"), generated]);
+
+        Assert.Empty(run.Files);
+        Assert.Contains("Problem: OAHU053 ", Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // The exporter the generator wrote is not in its input, as a file the project's source has: it takes no name, before
+    // an edit the generator has not run on yet as after it.
+    [Fact]
+    public async Task The_exporter_the_generator_wrote_takes_no_name_before_or_after_a_pending_edit()
+    {
+        var run = Generated.Run(Contract("IOahuState<int> Count { get; }"));
+        var contract = run.Output.SyntaxTrees.First();
+        var edited = run.Output.ReplaceSyntaxTree(contract, contract.WithChangedText(SourceText.From(Contract("IOahuState<int> Count { get; } void Go();"))));
+        var sources = edited.SyntaxTrees.Where(tree => !run.GeneratedTrees.Contains(tree)).ToArray();
+
+        foreach (var compilation in new[] { run.Output, edited })
+        {
+            var analyzed = await compilation.WithAnalyzers(
+                    [new ContractAnalyzer()], new AnalyzerOptions([], new ProjectSourceOptions(compilation == edited ? sources : run.Input.SyntaxTrees, [])))
+                .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(analyzed, diagnostic => diagnostic.Id == ContractRules.ExporterName);
+        }
     }
 
     // Another contract's interface that has the name takes it: the first contract has no exporter, and the second has
@@ -306,9 +386,22 @@ public sealed class ExporterNameTests
         Assert.Equal([ContractRules.ExporterName], run.Analyzer.Select(diagnostic => diagnostic.Id));
     }
 
-    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, string library = "")
+    // The generator's run, the compiler's errors after it, and the analyzer's diagnostics, with the given sources marked
+    // as the project's, as a build marks them, and the files generators write not.
+    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, string library = "", string module = "")
     {
         var input = GeneratorCompilations.Create(sources);
+        if (module.Length > 0)
+        {
+            var compiled = CSharpCompilation.Create(
+                "Taker", [CSharpSyntaxTree.ParseText(module, cancellationToken: TestContext.Current.CancellationToken)], input.References,
+                new CSharpCompilationOptions(OutputKind.NetModule));
+            using var image = new MemoryStream();
+            var emitted = compiled.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+            input = input.AddReferences(ModuleMetadata.CreateFromImage(image.ToArray()).GetReference(display: "Taker.netmodule"));
+        }
+
         if (library.Length > 0)
         {
             var compiled = CSharpCompilation.Create(
@@ -329,7 +422,9 @@ public sealed class ExporterNameTests
             generator,
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error)
                 .Select(error => error.Id).Distinct().Order(StringComparer.Ordinal)],
-            await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+            await output.WithAnalyzers(
+                    [new ContractAnalyzer()], new AnalyzerOptions([], new ProjectSourceOptions(input.SyntaxTrees, [])))
+                .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
     }
 
     private sealed record Ran(string[] Files, System.Collections.Immutable.ImmutableArray<Diagnostic> Generator, string[] Compiler, System.Collections.Immutable.ImmutableArray<Diagnostic> Analyzer);

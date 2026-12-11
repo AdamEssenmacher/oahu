@@ -431,8 +431,9 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
+            // The generator's input, which never has the exporters it writes.
             var previous = GeneratorInputs.Current(compilation, options, InputFiles(inputs));
-            comparison = (previous, ContractValues.Create(previous));
+            comparison = (previous, ContractValues.Create(previous, exportersWritten: false));
             _generatorInputs.Add(inputs, comparison);
         }
         return comparison;

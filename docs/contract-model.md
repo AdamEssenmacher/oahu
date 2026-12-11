@@ -183,7 +183,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU050` | A stream value, keyed-list row or method argument has at least one representation within the wire depth limit of 64. |
 | `OAHU051` | The exporter generator discovers the contract interface and its attribute during a build. |
 | `OAHU052` | An unseen global alias makes a generated field writer call a user-defined conversion between types with matching wire definitions. This warning also applies when the conversion copies every field. |
-| `OAHU053` | No type or namespace of the contract's assembly other than the generated exporter has the exporter's full name: a namespace, or a type with no type parameters that is not file-local. |
+| `OAHU053` | No type or namespace of the contract's assembly, in its source or in a module linked into it, other than the exporter the generator wrote, has the exporter's full name: a namespace, or a type with no type parameters that is not file-local. |
 
 ### Rules that only source shows
 

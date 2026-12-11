@@ -146,8 +146,8 @@ internal sealed class ContractValues
 
     /// <summary>
     /// The compilation's values, or null when it does not reference the core. A compilation the analyzer reads, or one
-    /// made from it, has the exporters Oahu's generator wrote; the generator's own input has none, so the generator
-    /// says so, and nothing there that looks like an exporter is taken for one.
+    /// made from it, has the exporters Oahu's generator wrote. The generator's own input has none, and neither has the
+    /// analyzer's copy of that input: each says so, and nothing there that looks like an exporter is taken for one.
     /// </summary>
     internal static ContractValues? Create(Compilation compilation, bool exportersWritten = true)
     {

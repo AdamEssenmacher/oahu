@@ -307,6 +307,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
+            if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
+                CopiedExporter(contract, compilation, exporterSignature, options, cancellationToken) is { } copied)
+            {
+                // No exporter was written, so there is nothing of one to compare.
+                Add(contract, copied);
+                model = null;
+            }
             if (model is not null)
             {
                 foreach (var problem in ExporterOmissions(contract, model, types, values, exporterSignature, options, cancellationToken))
@@ -347,6 +354,29 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 owned.Add(owner, diagnostics = []);
             diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Also.IsDefault ? null : problem.Also, message));
         }
+    }
+
+    // A class that looks like the exporter, of one declaration, is the one the generator wrote only where its file is
+    // not one the generator read. One in a file it read, as a generated file copied into the project's source, takes
+    // the exporter's name in the generator's input, which never has the exporter it writes, and the generator wrote no
+    // exporter. So the names are asked there, as the generator asks them, and that problem is the analyzer's too.
+    private static ModelProblem? CopiedExporter(
+        INamedTypeSymbol contract, Compilation compilation, ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options,
+        CancellationToken cancellationToken)
+    {
+        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name)), 0)
+            .FirstOrDefault(type => type.DeclaringSyntaxReferences.Length == 1 && ExporterEmitter.IsExporter(type));
+        if (exporter is null)
+            return null;
+
+        var inputs = GeneratorInputs.Read(exporter);
+        if (!GeneratorInputs.IsInput(compilation, exporter.DeclaringSyntaxReferences[0].SyntaxTree, exporterSignature.InputFiles(inputs), options))
+            return null;
+
+        var (generatorInputs, values) = exporterSignature.InputsFor(inputs);
+        return values is not null && generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is { } read
+            ? ContractModelBuilder.ExporterNameProblem(contract, ContractModelBuilder.ExporterNameTakers(read, values.ExportersWritten, cancellationToken))
+            : null;
     }
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type

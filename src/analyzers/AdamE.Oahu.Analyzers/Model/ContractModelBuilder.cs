@@ -186,8 +186,11 @@ internal sealed partial class ContractModelBuilder
         var model = builder.Read(contract);
         if (builder._unfound.Count > 0)
         {
+            // A type that cannot be found leaves the contract's other problems unread, as they may depend on it. Its
+            // exporter's name taken depends on nothing it uses, and is kept.
             var (problems, names, writers) = builder.Unknown(values);
-            return (null, problems, ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
+            return (null, [.. builder._problems.Where(problem => problem.Rule == ContractRules.ExporterName), .. problems],
+                ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
         }
 
         var reachedFrom = builder.ReachedFrom();
@@ -489,17 +492,27 @@ internal sealed partial class ContractModelBuilder
                 "declare every member on the contract itself.");
         }
 
-        var takers = ExporterNameTakers(contract, _values.ExportersWritten, _cancellationToken);
-        if (!takers.IsEmpty)
-        {
-            var (taker, at) = takers[0];
-            var exporter = Exporter(contract);
-            _problems.Add(new ModelProblem(ContractRules.ExporterName, contract,
-                $"Contract {contract.ToDisplayString()}'s exporter is {exporter}, and the project declares the " +
-                $"{NoExporter.Kind(taker)} {exporter} as well, at {NoExporter.Place(at)}. The app constructs the exporter " +
-                $"by that name, so the generator does not choose another: rename the {NoExporter.Kind(taker)} or the interface.",
-                [], [.. takers.Select(each => each.At)]));
-        }
+        if (ExporterNameProblem(contract, ExporterNameTakers(contract, _values.ExportersWritten, _cancellationToken)) is { } taken)
+            _problems.Add(taken);
+    }
+
+    /// <summary>
+    /// The problem that what is given takes the contract's exporter's name, as <see cref="ExporterNameTakers"/> finds
+    /// them, or null when nothing does. It names the first, and shows each that is declared in source.
+    /// </summary>
+    internal static ModelProblem? ExporterNameProblem(INamedTypeSymbol contract, ImmutableArray<(ISymbol Taker, Location At)> takers)
+    {
+        if (takers.IsEmpty)
+            return null;
+
+        var (taker, at) = takers[0];
+        var exporter = Exporter(contract);
+        var where = at.IsInSource ? $"at {NoExporter.Place(at)}" : $"in its module {ModuleOf(taker, at)}";
+        return new ModelProblem(ContractRules.ExporterName, contract,
+            $"Contract {contract.ToDisplayString()}'s exporter is {exporter}, and the project declares the " +
+            $"{NoExporter.Kind(taker)} {exporter} as well, {where}. The app constructs the exporter " +
+            $"by that name, so the generator does not choose another: rename the {NoExporter.Kind(taker)} or the interface.",
+            [], [.. takers.Select(each => each.At).Where(location => location.IsInSource)]);
     }
 
     /// <summary>
@@ -513,13 +526,14 @@ internal sealed partial class ContractModelBuilder
 
     /// <summary>
     /// What takes the contract's exporter's full name in the contract's assembly, each with a place it is declared, in
-    /// the order of those places: a namespace of that name, or a type of it that the exporter's file sees, one with no
+    /// the order of those places, those in source first, then those of a module linked into the assembly, by the
+    /// module's name: a namespace of that name, or a type of it that the exporter's file sees, one with no
     /// type parameters that is not file-local. Where the compilation can have the exporters the generator wrote, as the
     /// analyzer's has, the exporter as the generator writes it is not one of them. The generator's own input has no
     /// exporter, so there a class that looks like one, as a generated file copied into source, takes the name. The
     /// exporter is a class that is not partial, so any of these is the compiler's error, CS0101 or CS0260, beside it, whatever
     /// another generator adds, and the generator writes no exporter there. A type or namespace of a referenced assembly
-    /// is not a member of the contract's namespace: the exporter hides it, which is no error. The generator does not
+    /// is not the assembly's: the exporter hides it, which is no error. The generator does not
     /// see a declaration that another generator writes in its ordinary output. The analyzer does, beside the exporter
     /// the generator wrote: the compiler makes one class of the two, with two declarations, and the place given is the
     /// one that is not in the exporter's file.
@@ -530,7 +544,20 @@ internal sealed partial class ContractModelBuilder
         var name = NoExporter.Exporter(NativeName(contract.Name));
         var own = "/" + typeof(ExporterGenerator).FullName + "/" + name + ".g.cs";
         var takers = new List<(ISymbol Taker, Location At)>();
-        foreach (var member in contract.ContainingNamespace.GetMembers(name))
+
+        // The contract's namespace as its assembly has it, across the assembly's modules: the source module's alone
+        // does not have what a linked module declares.
+        var spaces = new Stack<string>();
+        for (var space = contract.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
+            spaces.Push(space.Name);
+        INamespaceSymbol? assembly = contract.ContainingAssembly.GlobalNamespace;
+        while (assembly is not null && spaces.Count > 0)
+        {
+            var part = spaces.Pop();
+            assembly = assembly.GetNamespaceMembers().FirstOrDefault(each => each.Name == part);
+        }
+
+        foreach (var member in assembly?.GetMembers(name) ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (member is not (INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false }) ||
@@ -539,14 +566,24 @@ internal sealed partial class ContractModelBuilder
                 continue;
             }
 
-            // The contract's namespace is its assembly's, so each of its members is declared in source.
+            // A member of the assembly's namespace is declared in its source or in a linked module, whose place is in
+            // metadata. Of a namespace in both, the place in source is given.
             var places = member.Locations;
-            takers.Add((member, places.FirstOrDefault(location =>
-                !location.SourceTree!.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal)) ?? places[0]));
+            takers.Add((member, places.FirstOrDefault(location => location.SourceTree is { } tree &&
+                !tree.FilePath.Replace('\\', '/').EndsWith(own, StringComparison.Ordinal)) ?? places[0]));
         }
 
-        return [.. takers.OrderBy(taker => taker.At.SourceTree!.FilePath, StringComparer.Ordinal).ThenBy(taker => taker.At.SourceSpan.Start)];
+        return
+        [
+            .. takers.OrderBy(taker => taker.At.IsInSource ? 0 : 1)
+                .ThenBy(taker => taker.At.SourceTree?.FilePath ?? ModuleOf(taker.Taker, taker.At), StringComparer.Ordinal)
+                .ThenBy(taker => taker.At.SourceSpan.Start),
+        ];
     }
+
+    // The name of the module that declares what has no place in source: its place's module, which a namespace in
+    // more than one module has as well.
+    private static string ModuleOf(ISymbol symbol, Location at) => at.MetadataModule?.Name ?? symbol.ContainingModule?.Name ?? "";
 
     // Whether the type and every type it is nested in are public or internal, and not file-local.
     private static bool IsAccessible(INamedTypeSymbol type)
