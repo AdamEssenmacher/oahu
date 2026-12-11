@@ -62,8 +62,17 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var site in sites)
         {
+            // Every rule of the record's declaration has run. One that refused the record or any of its members,
+            // constructors or parameters has a problem here, and every problem refuses the contract's exporter
+            // (BuildWithTypes gives no model beside one). The call's errors, a lost type it reads included, are then
+            // that problem seen again, and none is reported: the record is refused either way, and an error the call
+            // still gives once that problem is fixed is reported then.
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
-            var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
+            var refused = _problems.Any(problem =>
+                Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, site.Record));
+            var errors = refused
+                ? []
+                : semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error && !ReportedAtItsCause(error.Id))
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
@@ -119,11 +128,11 @@ internal sealed partial class ContractModelBuilder
 
     // An error on the type name of the generated call means the exporter written with it does not compile, so each is
     // the call's cause, whatever its code, unless the user already has a diagnostic for it at its cause. That is the
-    // test for a code here, argued for each, and no other. CS0619: a record obsolete as an error is the compiler's error
-    // in the contract's own source, at the record's use. CS7036: a call no constructor takes is of a record another of
-    // Oahu's rules refuses. The rows that keep the exporter beside CS0619 and those of a record's arglist constructor
-    // test this set.
-    private static bool ReportedAtItsCause(string id) => id is "CS0619" or "CS7036";
+    // test for a code here, argued for each, and no other; a record a rule refuses needs none, as its problem is that
+    // diagnostic. CS0619: a record obsolete as an error is the compiler's error in the contract's own source, at the
+    // record's use. A nested record the contract's source does not name is tracked separately. The row that keeps the
+    // exporter beside CS0619 tests this set.
+    private static bool ReportedAtItsCause(string id) => id is "CS0619";
 
     // The compilation of the project's references, options, language version and assembly name, with the files given
     // and no source of the project's. A call that names only referenced types, each as global:: or an extern alias names

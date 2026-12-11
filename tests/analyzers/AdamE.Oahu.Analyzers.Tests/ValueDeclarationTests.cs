@@ -1263,8 +1263,8 @@ public sealed class ValueDeclarationTests
     // No constructor of a record, a union or a case takes a variable argument list, called or not. A case can pass one to
     // its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
     // generated code reaches the call by building the case. Each is one problem, on the constructor: not also an extra
-    // argument of the case, a priority above the constructor that takes the fields, or a missing constructor: the
-    // generated call's CS7036 is one of the errors it leaves to their cause (ReportedAtItsCause).
+    // argument of the case, a priority above the constructor that takes the fields, or a missing constructor, nor the
+    // generated call's CS7036: the call of a record a rule refuses reports nothing.
     [Theory]
     [InlineData("public abstract record Choice() { protected Choice(__arglist) : this() { } " +
         "public sealed record One() : Choice(__arglist()); }", "Choice")]

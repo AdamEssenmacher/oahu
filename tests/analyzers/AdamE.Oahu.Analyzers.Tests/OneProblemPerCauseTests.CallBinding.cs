@@ -169,6 +169,67 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A record a rule refuses a member of has that problem alone: the generated call that would build it gives an error
+    // for the same declaration, here CS9035 for the required member it does not set, and that error is the problem seen
+    // again, not a cause of its own.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_a_rule_refuses_a_member_of_has_that_problem_and_not_the_call_s(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder(int N) { public required int X { get; init; } public Holder(object value) : this(0) { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(declared ? ["OAHU002 X", "OAHU025 X", "OAHU029 X"] : ["OAHU002 value", "OAHU025 value", "OAHU029 value"],
+            await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder.X, in Values: ") + "X of Holder is required. Generated code builds a value through " +
+            "its primary constructor, with no object initializer, so nothing would set it.", (await Messages(compilation))[2]);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record with no parameter list and no constructor without parameters is refused for that, and the generated
+    // call that would build it gives CS7036 for the parameter it does not pass: the record's refusal alone is reported.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_no_constructor_of_which_takes_its_fields_has_that_problem_and_not_the_call_s(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder { public Holder(int code) { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([declared ? "OAHU028 Holder" : "OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder, in Values: ") + "Holder has no parameter list and no accessible constructor " +
+            "without parameters. A record with no fields is built by the constructor without parameters.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A constructor above the one that takes the fields by [OverloadResolutionPriority] is refused, and the generated call
+    // that would take it reads a type it takes that the contract's project does not reference: the refusal alone is
+    // reported, and removing the attribute removes the read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_refused_for_a_constructor_s_priority_has_that_problem_and_not_the_call_s(bool compiled)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string types = "public sealed record Holder(int N) { [System.Runtime.CompilerServices.OverloadResolutionPriority(1)] " +
+            "public Holder(long n, Detail? d = null) : this(N: (int)n) { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Each call is the record's own: of two records, or two cases of one union, the one whose call reads the dependency
     // is the cause, at the use that decodes it.
     [Theory]
@@ -951,7 +1012,10 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A constructor that takes __arglist after its parameters is one the call could take with one more argument than
-    // it has parameters, so the call reads a type it takes. A field that needs the type is its own cause.
+    // it has parameters, so the call reads a type it takes. The constructor is refused, and the call of a record a rule
+    // refuses reports nothing: the field that needs the type is its own cause, and while it is, the contract's other
+    // problems are not read. Once the field is fixed, the record's own refusal is what is reported, and removing the
+    // constructor removes the call's read too.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -962,9 +1026,12 @@ public sealed partial class OneProblemPerCauseTests
             "public sealed record Keeper(Detail D);", detail);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { " +
             (callFirst ? "void Save(Holder value); void Keep(Keeper next);" : "void Keep(Keeper next); void Save(Holder value);") + " }", values);
+        var keeperFixed = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
 
-        Assert.Equal(callFirst ? ["OAHU045 value", "OAHU045 next"] : ["OAHU045 next", "OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU045 next"], await Diagnostics(compilation));
+        Assert.Equal(["OAHU028 value"], await Diagnostics(keeperFixed));
         Assert.Empty(Generated.Run(compilation).Files);
+        Assert.Empty(Generated.Run(keeperFixed).Files);
     }
 
     // A broken project's parameter type nested in a type the project cannot find: the call's error names the outer type,
