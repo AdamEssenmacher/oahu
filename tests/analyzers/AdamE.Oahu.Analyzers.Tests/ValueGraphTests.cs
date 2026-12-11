@@ -598,6 +598,68 @@ public sealed class ValueGraphTests
         Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // Records the message names that share a name are each named in full, with their namespaces and the types they are
+    // nested in, so that the message says which field to change. A record that shares its name with none stays named by
+    // its name alone, and names that differ only in letter case are not shared. The contract is refused as well for
+    // using two types of one name, which is another problem.
+    [Theory]
+    [InlineData("A.Node", "namespace A { public sealed record Node(B.Node Next); }\nnamespace B { public sealed record Node(A.Node Next); }",
+        "Record A.Node holds itself through record fields alone: A.Node.Next holds B.Node, B.Node.Next holds A.Node. No " +
+        "value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("Shapes.Outer1.Node", "namespace Shapes\n{\n    public static class Outer1 { public sealed record Node(Outer2.Node Next); }\n" +
+        "    public static class Outer2 { public sealed record Node(Outer1.Node Back); }\n}",
+        "Record Shapes.Outer1.Node holds itself through record fields alone: Shapes.Outer1.Node.Next holds Shapes.Outer2.Node, " +
+        "Shapes.Outer2.Node.Back holds Shapes.Outer1.Node. No value of it could ever be built. Make a field on the way " +
+        "nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("A.First", "namespace A { public sealed record First(Node Next); public sealed record Node(B.Node Next); }\n" +
+        "namespace B { public sealed record Node(A.First Back); }",
+        "Record First holds itself through record fields alone: First.Next holds A.Node, A.Node.Next holds B.Node, " +
+        "B.Node.Back holds First. No value of it could ever be built. Make a field on the way nullable or a list, or hold " +
+        "a union with a case that ends it.")]
+    [InlineData("A.NodeId", "namespace A { public sealed record NodeId(B.NodeID Next); }\nnamespace B { public sealed record NodeID(A.NodeId Next); }",
+        "Record NodeId holds itself through record fields alone: NodeId.Next holds NodeID, NodeID.Next holds NodeId. No " +
+        "value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    public async Task Records_of_one_name_on_a_way_back_are_named_in_full(string top, string types, string message)
+    {
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            $"using AdamE.Oahu;\n[OahuContract]\npublic interface IScreen {{ IOahuState<{top}> Value {{ get; }} }}\n{types}");
+
+        Assert.Equal(["OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(message, Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A way back that is shortened names the records of its first 8 steps and of its last, and only those of them that
+    // share a name are named in full. In a ring of 18 records, Ring.T0 to Ring.T17, one is replaced by Twin.T0: at 12 it
+    // is in no step that is shown, so every name stays alone; at 8 the eighth step holds it; at 17 the last step is its own.
+    [Theory]
+    [InlineData(12, "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
+        "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 fields more, then " +
+        "T17.Next holds T0")]
+    [InlineData(8, "Record Ring.T0 holds itself through record fields alone: Ring.T0.Next holds T1, T1.Next holds T2, " +
+        "T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds Twin.T0, " +
+        "then 9 fields more, then T17.Next holds Ring.T0")]
+    [InlineData(17, "Record Ring.T0 holds itself through record fields alone: Ring.T0.Next holds T1, T1.Next holds T2, " +
+        "T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 " +
+        "fields more, then Twin.T0.Next holds Ring.T0")]
+    public void A_shortened_way_back_names_in_full_only_the_records_of_one_name_that_it_shows(int twin, string way)
+    {
+        const int Length = 18;
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IRing { IOahuState<Ring.T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
+        {
+            var next = (i + 1) % Length;
+            source.Append(CultureInfo.InvariantCulture, $"namespace {(i == twin ? "Twin" : "Ring")} {{ public sealed record T{(i == twin ? 0 : i)}(");
+            source.Append(CultureInfo.InvariantCulture, $"{(next == twin ? "Twin.T0" : $"Ring.T{next}")} Next); }}\n");
+        }
+
+        var problems = Measure(source.ToString(), "IRing").Problems;
+
+        Assert.Equal([ContractRules.TypeNames, ContractRules.Cycles], problems.Select(problem => problem.Rule).Order(StringComparer.Ordinal));
+        Assert.Equal($"{way}. No value of it could ever be built. Make a field on the way nullable or a list, or hold a union " +
+            "with a case that ends it.", Assert.Single(problems, problem => problem.Rule == ContractRules.Cycles).Message);
+    }
+
     // Two records of one full name hold each other: one the project declares, and one of an assembly it references by
     // an extern alias, built against the project's assembly. Two contracts reach the set from different ends, and each
     // reports it at the same record, so that it is one problem: the project's own, which comes first by its assembly.
