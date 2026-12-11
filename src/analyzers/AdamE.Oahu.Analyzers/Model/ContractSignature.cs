@@ -8,7 +8,15 @@ using System.Text;
 namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>Why a text is not a signature, and the line of it that says so, counted from 1.</summary>
-internal sealed record SignatureProblem(int Line, string Message);
+internal sealed record SignatureProblem(int Line, string Message)
+{
+    /// <summary>
+    /// Whether the text is refused only for its version: it starts as a signature does, with another version than
+    /// <see cref="ContractSignature.Version"/>, which the reader names in the message it starts with
+    /// <see cref="ContractSignature.OtherVersion"/>.
+    /// </summary>
+    internal bool IsOtherVersion => Line == 1 && Message.StartsWith(ContractSignature.OtherVersion, StringComparison.Ordinal);
+}
 
 /// <summary>
 /// The canonical signature of a contract, and its hash. The signature is what the native code is generated from, as
@@ -21,6 +29,9 @@ internal static partial class ContractSignature
 {
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
     internal const int Version = 1;
+
+    /// <summary>The start of the reason a signature of another version is refused, which names that version next.</summary>
+    internal const string OtherVersion = "The signature is of version ";
 
     /// <summary>The word before <c>record</c> or <c>union</c> in the line of a type that is a row.</summary>
     internal const string KeyedWord = "keyed";
