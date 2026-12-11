@@ -192,21 +192,15 @@ public sealed partial class ContractModelTests
             }));
     }
 
-    // A type that holds itself, directly or through another, has an identity: two contracts that use one Node, which
-    // holds itself and a Leaf that holds it, share it; a third whose Leaf differs has another Node and another Leaf.
+    // Types that hold themselves, directly or through each other, are compared through all they reach: two contracts
+    // that use one Node, which holds itself and a Leaf that holds it, share both; a third whose Leaf differs has another
+    // Node and another Leaf.
     [Fact]
-    public void A_type_that_holds_itself_has_an_identity()
+    public void Types_that_hold_themselves_are_compared_through_all_they_reach()
     {
         const string Text = "oahu 1 contract {0}\nstream 0 state Shown: Node\ntype Node = record {{Next: Node?, Leaf: Leaf?}}\n" +
             "type Leaf = record {{Back: Node?, Mark: {1}}}";
         var model = Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "A", "int"));
-
-        Assert.Equal(
-            [
-                "type Node = record {Next: Node?, Leaf: Leaf?}\ntype Leaf = record {Back: Node?, Mark: int}",
-                "type Leaf = record {Back: Node?, Mark: int}\ntype Node = record {Next: Node?, Leaf: Leaf?}",
-            ],
-            ContractChecks.Identities(model));
 
         var across = ContractChecks.CheckAcrossContracts(
         [
