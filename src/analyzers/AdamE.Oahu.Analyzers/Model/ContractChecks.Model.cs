@@ -302,7 +302,9 @@ internal static partial class ContractChecks
     /// The C# builder orders contracts by full name alone, as all are of one assembly, and the types of one name by their
     /// full names, which a signature does not keep. So where three or more contracts or types clash, the one a finding
     /// names first, and so the message, can differ from the analyzer's; which contracts and uses break the rule, and
-    /// the counts, are the same.
+    /// the counts, are the same. The builder tells types apart by their identity, and a model by its line: two types
+    /// of one name and one line, as one record declared alike in two assemblies, are two types there, which clash, and
+    /// one here, which does not.
     /// </remarks>
     internal static AcrossContracts CheckAcrossContracts(IReadOnlyList<(string Assembly, string FullName, ContractModel Model)> contracts)
     {
