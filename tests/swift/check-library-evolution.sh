@@ -31,11 +31,17 @@ for module in $named; do
 done
 
 # Only the interface, so the compiler builds the module from it as it does for a binary client.
-target=$(head -n 3 "$interface" | sed -n 's/.*-target \([^ ]*\).*/\1/p')
+target=$(sed -n 's/^\/\/ swift-module-flags:.* -target \([^ ]*\).*/\1/p' "$interface" | head -n 1)
+[[ -n $target ]] || { echo "The interface does not say what target it was built for." >&2; exit 1; }
+echo "The interface is for $target."
 rm -rf "$work/client"
 mkdir -p "$work/client/OahuRuntime.swiftmodule"
-# The file is named for the target without its OS version, as in a framework's Modules folder.
-cp "$interface" "$work/client/OahuRuntime.swiftmodule/$(sed 's/[0-9.]*$//' <<< "$target").swiftinterface"
+# The file is named as in a framework's Modules folder: for the target without its OS version, under both spellings
+# of the OS that compilers have looked for, and for the architecture alone, which every compiler falls back to.
+unversioned=$(sed -E 's/[0-9.]+$//' <<< "$target")
+for name in "$unversioned" "${unversioned/macosx/macos}" "${target%%-*}"; do
+    cp "$interface" "$work/client/OahuRuntime.swiftmodule/$name.swiftinterface"
+done
 xcrun swiftc -swift-version 6 -warnings-as-errors -O -target "$target" -I "$work/client" \
     -module-cache-path "$work/client/cache" -L "$products" -lOahuRuntime -Xlinker -rpath -Xlinker "$products" \
     "$root/tests/swift/binary-client.swift" -o "$work/client/binary-client"
