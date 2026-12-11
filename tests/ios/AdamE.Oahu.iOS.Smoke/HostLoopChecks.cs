@@ -144,14 +144,17 @@ internal static class HostLoopChecks
         {
             ((IOahuFailureSink)host).ReportFailure(hostile);
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
-            return IosMainThreadHost.Describe(hostile);
+            return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }));
         if (Volatile.Read(ref ends) != 1)
             throw new InvalidOperationException("The default fault handler did not end the process once.");
         if (hostile.Reads != 0)
             throw new InvalidOperationException("The default handlers called a virtual member of the exception.");
-        if (described != typeof(HostileException).FullName)
-            throw new InvalidOperationException("The default handlers did not name the exception's type: " + described);
+
+        var expected = typeof(AggregateException).FullName + "\n  inner 1: " + typeof(ArgumentException).FullName +
+            "\n  inner 2: " + typeof(HostileException).FullName;
+        if (described != expected)
+            throw new InvalidOperationException("The default handlers did not list the inner exceptions: " + described);
     }
 
     // A fault raised on a worker runs OnFault on that worker and ends the process there, once, with nothing posted.

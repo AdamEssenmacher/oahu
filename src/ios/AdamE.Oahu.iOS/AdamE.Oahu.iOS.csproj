@@ -10,6 +10,7 @@
 
     <ItemGroup>
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.iOS.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>

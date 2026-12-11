@@ -83,28 +83,14 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
 
     // The defaults call no virtual member of the exception, which can be the app's code and could throw, block, or
     // raise another fault inside the failure or fault path, and format no stack trace, whose text reads the UI culture.
+    // They write the types of the exception and of its inner exceptions, and the message of an exception of Oahu's
+    // own, which Oahu wrote, as every host's defaults do. The fault default leaves the stack out: the process ends at
+    // once after it.
     internal static void LogFailure(Exception exception) =>
-        s_log.Log(OSLogLevel.Error, "An Oahu method failed: " + Describe(exception));
+        s_log.Log(OSLogLevel.Error, "An Oahu method failed: " + OahuExceptionDescription.Describe(exception));
 
     internal static void LogFault(Exception cause) =>
-        s_log.Log(OSLogLevel.Error, "An Oahu fault ends the app: " + Describe(cause));
-
-    /// <summary>The most characters of a description.</summary>
-    internal const int MaxDescription = 256;
-
-    /// <summary>The exception's type, cut to <see cref="MaxDescription"/> characters. Reads no virtual member.</summary>
-    // Replaced by the shared description when src/hosts lands.
-    internal static string Describe(Exception exception)
-    {
-        var type = exception.GetType();
-        var name = type.FullName ?? type.Name;
-        if (name.Length <= MaxDescription)
-            return name;
-        var length = MaxDescription - 1;
-        if (char.IsHighSurrogate(name[length - 1]))
-            length--;
-        return string.Concat(name.AsSpan(0, length), "…");
-    }
+        s_log.Log(OSLogLevel.Error, "An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
 
     private bool PostCallback()
     {
@@ -131,7 +117,7 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
         catch (Exception unexpected)
         {
             // An exception must not leave a native callback. Reached only if a test's fail-fast throws.
-            Environment.FailFast("An Oahu main-thread callback threw " + Describe(unexpected) + ".");
+            Environment.FailFast("An Oahu main-thread callback threw " + OahuExceptionDescription.TypeName(unexpected) + ".");
         }
     }
 
@@ -150,7 +136,8 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
         catch (Exception sinkFailure)
         {
             _failFast(
-                "An Oahu fault ended the app: " + Describe(fault) + ". The fault sink threw " + Describe(sinkFailure) +
+                "An Oahu fault ended the app: " + OahuExceptionDescription.TypeName(fault) + ". The fault sink threw " +
+                OahuExceptionDescription.TypeName(sinkFailure) +
                 " as it handled it.");
         }
     }
