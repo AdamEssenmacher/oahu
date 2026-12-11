@@ -376,7 +376,7 @@ internal sealed partial class ContractModelBuilder
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
         // would choose. A vararg constructor needs an __arglist argument beyond the fields.
-        bool Takes(IMethodSymbol constructor) => TakesFields(constructor, positional);
+        bool Takes(IMethodSymbol constructor) => !constructor.IsVararg && MatchesFieldParameters(constructor, positional);
         var taken = Inputs(record, positional);
         // An input refused for its modifier, below, is unknown to the checks that read it: its nullability is not read,
         // nor that of its property.
@@ -446,8 +446,9 @@ internal sealed partial class ContractModelBuilder
 
         if (sourcePrimary is not { IsVararg: true })
         {
+            // An accessible constructor with matching fields that also needs __arglist is already refused above.
             if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-                Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+                MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
                 Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                     ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -475,8 +476,8 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    private static bool TakesFields(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
-        !constructor.IsVararg && constructor.Parameters.Length == positional.Length &&
+    private static bool MatchesFieldParameters(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
+        constructor.Parameters.Length == positional.Length &&
         constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
             input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
             SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
@@ -485,7 +486,8 @@ internal sealed partial class ContractModelBuilder
     private ImmutableArray<IParameterSymbol> Inputs(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional) =>
         _values.Declares(record)
             ? positional
-            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && TakesFields(constructor, positional))
+            : record.InstanceConstructors.Where(constructor =>
+                !constructor.IsVararg && _values.Shows(constructor) && MatchesFieldParameters(constructor, positional))
                 .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
 

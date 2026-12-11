@@ -875,21 +875,26 @@ public sealed class ValueDeclarationTests
         Assert.StartsWith(expected, $"{Described(diagnostic)}: {diagnostic.GetMessage(CultureInfo.InvariantCulture)}", StringComparison.Ordinal);
     }
 
-    // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
-    // name and type. One whose only marked Deconstruct gives a field no constructor takes is refused.
+    // A referenced record has an accessible constructor taking its fields by name and type. A vararg constructor
+    // with a different signature does not explain the missing constructor. An inaccessible constructor does not count.
     [Theory]
-    [InlineData("int Other", false)]
-    [InlineData("int Other", true)]
-    [InlineData("string Length", false)]
-    [InlineData("string Length", true)]
-    public async Task A_referenced_record_with_no_constructor_that_takes_its_fields_is_refused(string parameter, bool referenceOnly)
+    [InlineData("public Item(int Other)", false, false)]
+    [InlineData("public Item(int Other)", true, false)]
+    [InlineData("public Item(string Length)", false, false)]
+    [InlineData("public Item(string Length)", true, false)]
+    [InlineData("public Item(int Other, __arglist)", false, true)]
+    [InlineData("public Item(int Other, __arglist)", true, true)]
+    [InlineData("private Item(int Length, __arglist)", false, false)]
+    [InlineData("private Item(int Length, __arglist)", true, false)]
+    public async Task A_referenced_record_with_no_constructor_that_takes_its_fields_is_refused(
+        string constructor, bool referenceOnly, bool showsVararg)
     {
         var values = Library($$"""
             namespace Referenced;
 
             public sealed record Item
             {
-                public Item({{parameter}}) { }
+                {{constructor}} { }
 
                 public int Length { get; init; }
 
@@ -908,10 +913,41 @@ public sealed class ValueDeclarationTests
             }
             """, values);
 
+        Assert.Equal(showsVararg ? 2 : 1, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU028 Item", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
+            "Referenced.Item, in Values: Item has no accessible constructor that takes its fields, (Length).", StringComparison.Ordinal));
+        if (showsVararg)
+        {
+            Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)
+                .Contains("takes a variable argument list", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(Referenced.AsProject, "string Name, __arglist")]
+    [InlineData(Referenced.AsProject, "__arglist")]
+    [InlineData(Referenced.AsAssembly, "string Name, __arglist")]
+    [InlineData(Referenced.AsAssembly, "__arglist")]
+    [InlineData(Referenced.AsReferenceAssembly, "string Name, __arglist")]
+    [InlineData(Referenced.AsReferenceAssembly, "__arglist")]
+    public async Task A_referenced_vararg_primary_constructor_is_reported_once(Referenced how, string parameters)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+            public sealed record Item({{parameters}});
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Referenced.Item Value); }
+            """, values);
+
         var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 Item", Described(diagnostic));
-        Assert.StartsWith("Referenced.Item, in Values: Item has no accessible constructor that takes its fields, (Length).",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("OAHU028 Value", Described(diagnostic));
+        Assert.Contains("takes a variable argument list", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Theory]
