@@ -20,11 +20,12 @@ internal sealed partial class ContractModelBuilder
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
-    /// exporter's call that builds the record Where, which is then Type and Writer too.
+    /// exporter's call that builds the record Where, which is then Type and Writer too, and Declared where the
+    /// compilation declares that record.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
         ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
-        Diagnostic? Call = null);
+        Diagnostic? Call = null, bool Declared = false);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -47,10 +48,11 @@ internal sealed partial class ContractModelBuilder
             .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
         foreach (var entry in inUseOrder)
         {
-            var (type, where, writer, _, _, reader, baseUse, call) = entry;
+            var (type, where, writer, _, _, reader, baseUse, call, _) = entry;
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
-            if (values.Compiles(writer))
+            // A call's error is in the generated file, never in the project's source, whoever declares the record.
+            if (call is null && values.Compiles(writer))
             {
                 writers.Add(writer);
                 if (!IsOmitted(type) && !names.Contains(shown))
@@ -70,15 +72,20 @@ internal sealed partial class ContractModelBuilder
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
                 // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
-                // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in.
+                // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in,
+                // which for a record the project declares is that of an argument's type, not the record's.
+                var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
+                    "CS7068" when own => " What a referenced assembly was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of the referenced assembly that does not need it.",
                     "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
                 };
-                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                // A record the project declares compiles as it is: the call is the contract's, so the problem is on
+                // the use that decodes the record, as a referenced record's is.
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, own ? reader!.Use : where,
                     $"The generated call that constructs {where.ToDisplayString()} does not compile here: {call.Id}: {said}{stop}{advice}", [reader!.Use]));
                 continue;
             }
@@ -155,9 +162,14 @@ internal sealed partial class ContractModelBuilder
     // A type that failed to bind in its declaring project is that project's cause, and so is a call's CS0246, which
     // only such a project gives: one cause for a project, whatever the contract meets of it. Any other error of a call
     // is a cause by the compiler's words, which name the assembly to fix, except CS7068's, which name none: there the
-    // record's assembly tells two apart.
+    // record's assembly tells two apart, as what it was built against is what lost the type. A record the compilation
+    // declares was built against nothing, and which type its call could not find the compiler does not say: the record
+    // is the cause, one for each record whose call cannot bind, whatever the compiler's words, so no failing call goes
+    // unreported.
     private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original) =>
-        original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
+        entry is { Declared: true, Call.Id: "CS7068" }
+            ? (entry.Call.Id, null, "record " + Definition(entry.Type))
+            : original is IErrorTypeSymbol || entry.Call?.Id == "CS0246"
             ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
             : entry.Call is { } call
                 ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), call.Id == "CS7068" ? entry.Writer.ContainingAssembly?.Identity.ToString() : null)

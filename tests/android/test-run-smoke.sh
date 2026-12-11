@@ -13,8 +13,9 @@ cat > "$test_dir/adb" <<'ADB'
 set -euo pipefail
 
 read -r polls < "$POLL_COUNT_FILE"
+# Only the app the runner was asked for answers, so a call that names another fails the case.
 case "$*" in
-    'install -r smoke.apk'|'shell am force-stop '*)
+    "install -r $EXPECT_APK"|"shell am force-stop $EXPECT_PACKAGE")
         ;;
     'logcat -b main -c')
         read -r clears < "$CLEAR_COUNT_FILE"
@@ -26,7 +27,7 @@ case "$*" in
                 ;;
         esac
         ;;
-    'shell am start -n '*)
+    "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY")
         case "$SMOKE_CASE" in
             missing_activity)
                 echo 'Starting: Intent'
@@ -38,18 +39,18 @@ case "$*" in
                 ;;
         esac
         ;;
-    'shell pidof '*)
+    "shell pidof $EXPECT_PACKAGE || echo gone")
         case "$SMOKE_CASE:$polls" in
             # A failed call says nothing about the process.
             failed_process_check:1)
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
-            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
+            delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|registration_crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
-    'logcat -b main -d -v raw -s OahuJniSmoke:I')
+    "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
             delayed_start:1|slow_start:7|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
@@ -60,7 +61,12 @@ case "$*" in
             late_result:1) exit 1 ;;
             stalled_poll:0) exec sleep 20 ;;
             missing_activity:0) echo 'FAIL log polling started after a rejected launch' ;;
-            failed_probe:0) echo 'FAIL example failure' ;;
+            failed_probe:0|registration_failed:0) echo 'FAIL example failure' ;;
+            registration:1) echo 'PASS registered ItemViewModel' ;;
+            # The other app's success line is not this one's.
+            registration_default_pass:*) echo PASS ;;
+            # A success line that starts with a dash is text, not a grep option.
+            dash_pass:*) echo '--PASS' ;;
         esac
         ;;
     'logcat -b main -d')
@@ -78,13 +84,24 @@ esac
 ADB
 chmod +x "$test_dir/adb"
 
+smoke_app=(com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke)
+registration_app=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel')
+# The arguments after the APK, which select another app. None run the smoke app.
+runner_args=()
+
 check() {
-    local scenario=$1 expected_status=$2 output status=0
+    local scenario=$1 expected_status=$2 output status=0 apk=smoke.apk app=("${smoke_app[@]}")
     shift 2
+    if (( ${#runner_args[@]} )); then
+        apk=app.apk
+        app=("${runner_args[@]}")
+    fi
     echo 0 > "$POLL_COUNT_FILE"
     echo 0 > "$CLEAR_COUNT_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
-    output=$(SMOKE_CASE="$scenario" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" smoke.apk 2>&1) || status=$?
+    output=$(SMOKE_CASE="$scenario" EXPECT_APK="$apk" EXPECT_PACKAGE="${app[0]}" EXPECT_ACTIVITY="${app[1]}" \
+        EXPECT_TAG="${app[2]-}" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" "$apk" ${runner_args[@]+"${runner_args[@]}"} 2>&1) ||
+        status=$?
     if [[ $status != "$expected_status" ]]; then
         printf '%s returned %s (expected %s)\n%s\n' "$scenario" "$status" "$expected_status" "$output" >&2
         exit 1
@@ -99,18 +116,41 @@ check() {
     printf 'Passed %s\n' "$scenario"
 }
 
-check delayed_start 0 'Oahu JNI smoke passed.'
+check delayed_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The process first appears after more than five seconds.
-check slow_start 0 'Oahu JNI smoke passed.'
-check busy_log 0 'Oahu JNI smoke passed.'
+check slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check busy_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check uncleared_log 1 'Could not clear the main log before launch.'
-check failed_process_check 0 'Oahu JNI smoke passed.'
-check late_result 0 'Oahu JNI smoke passed.'
-check stalled_poll 0 'Oahu JNI smoke passed.'
-check missing_activity 1 'The smoke activity did not start.' 'Error: Activity class does not exist.'
-check failed_launch 1 'The smoke activity did not start.' 'adb: device offline'
+check failed_process_check 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check late_result 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check stalled_poll 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check missing_activity 1 'The activity com.adamessenmacher.oahu.jnismoke/.ProbeActivity did not start.' 'Error: Activity class does not exist.'
+check failed_launch 1 'The activity com.adamessenmacher.oahu.jnismoke/.ProbeActivity did not start.' 'adb: device offline'
 check failed_probe 1 'FAIL example failure'
-check crash 1 'The smoke process exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
-check stalled_diagnostics 1 'The smoke process exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
-SMOKE_TIMEOUT_SECONDS=3 check never_started 1 'The smoke activity did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
-SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'The smoke activity did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
+check crash 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+SMOKE_TIMEOUT_SECONDS=3 check never_started 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
+SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
+
+runner_args=("${registration_app[@]}")
+check registration 0 'com.adamessenmacher.oahu.registrationprobe passed.'
+check registration_failed 1 'FAIL example failure'
+check registration_crash 1 'The process of com.adamessenmacher.oahu.registrationprobe exited without logging PASS registered ItemViewModel or FAIL.' \
+    'main diagnostics' 'crash diagnostics'
+SMOKE_TIMEOUT_SECONDS=3 check registration_default_pass 1 \
+    'com.adamessenmacher.oahu.registrationprobe did not log PASS registered ItemViewModel within 3 seconds.'
+
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration --PASS)
+check dash_pass 0 'com.adamessenmacher.oahu.registrationprobe passed.'
+
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main)
+check wrong_arguments 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+# Each refused before any adb call, so the empty log read that an empty pass line would match never happens.
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration '')
+check empty_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration $'\nPASS registered ItemViewModel')
+check split_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=('' .Main OahuRegistration 'PASS registered ItemViewModel')
+check empty_package 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+runner_args=(com.adamessenmacher.oahu.registrationprobe .Main '' 'PASS registered ItemViewModel')
+check empty_tag 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
