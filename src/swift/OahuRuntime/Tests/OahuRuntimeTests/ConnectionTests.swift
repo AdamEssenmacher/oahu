@@ -63,21 +63,23 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
 }
 
 extension OahuConnection {
-    /// Opens a stream of ints whose handler logs each decode, apply and finish.
-    @discardableResult
+    /// Opens a stream of ints whose handler logs each decode, apply and finish, and refuses a value when `refuse`
+    /// gives a reason.
     func openInts(
         _ stream: Int32, requiresReplay: Bool = false, log: ConnectionLog,
-        onApply: @escaping @MainActor (Int32) throws(StreamApplyFailure) -> Void = { _ in }
-    ) -> Bool {
+        onApply: @escaping @MainActor (Int32) -> Void = { _ in },
+        refuse: @escaping @MainActor (Int32) -> String? = { _ in nil }
+    ) {
         open(
             stream: stream, requiresReplay: requiresReplay,
             handler: StreamHandler(
-                decode: { reader throws(OahuFormatError) in
-                    let value = try reader.readInt()
+                decode: { reader throws(StreamDecodeFailure) in
+                    let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
                     log.add("decode \(stream): \(value)")
-                    return { () throws(StreamApplyFailure) in
+                    if let reason = refuse(value) { throw .refused(reason) }
+                    return {
                         log.add("apply \(stream): \(value)")
-                        try onApply(value)
+                        onApply(value)
                     }
                 },
                 finish: { log.add("finish \(stream)") }))
@@ -110,9 +112,8 @@ struct ConnectionTests {
 
     @Test func aReplayIsAppliedWithinTheSubscribe() {
         port.replay = { [port] stream in port.sendInt(stream, 7) }
-        let opened = connection.openInts(3, requiresReplay: true, log: log)
+        connection.openInts(3, requiresReplay: true, log: log)
         log.add("opened")
-        #expect(opened)
         #expect(log.all == ["connect", "subscribe 3", "decode 3: 7", "apply 3: 7", "opened"])
     }
 
@@ -129,12 +130,12 @@ struct ConnectionTests {
     @Test func aMessageIsDecodedWholeAndCheckedForItsEndBeforeItIsApplied() {
         connection.open(
             stream: 4, requiresReplay: false,
-            handler: StreamHandler(decode: { [log] reader throws(OahuFormatError) in
-                let first = try reader.readInt()
+            handler: StreamHandler(decode: { [log] reader throws(StreamDecodeFailure) in
+                let first = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
                 log.add("decoded \(first)")
-                let second = try reader.readInt()
+                let second = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.readInt() }
                 log.add("decoded \(second)")
-                return { () throws(StreamApplyFailure) in log.add("apply \(first) \(second)") }
+                return { log.add("apply \(first) \(second)") }
             }))
         port.send(4) { writer in
             writer.writeInt(1)
@@ -326,19 +327,111 @@ struct ConnectionTests {
         var encoded = false
         connection.run(1) { _ in encoded = true }
         connection.unsubscribe(1)
-        #expect(!connection.openInts(1, log: log))
         connection.receive(1, bytes: nil, length: 4)
-        connection.close()
         #expect(!encoded)
         #expect(log.all == ["connect"])
 
-        // A stream that needs its replay cannot have one, so that is a fault, with no port to report to.
-        let other = ConnectionLog()
-        let orphan: OahuConnection = autoreleasepool {
-            OahuConnection(port: ConnectionPort(other), stop: { other.add("stop \($0)") })
+        // Opening is a fault with no port to report to, so it only stops, and the refused handler is finished.
+        connection.openInts(1, log: log)
+        connection.close()
+        #expect(log.all == ["connect", "stop Stream 1 was opened after its port was released.", "finish 1"])
+    }
+
+    @Test func aRefusalIsReportedInsideTheDeliveryThatCarriedItEvenWhenNested() {
+        connection.openInts(2, log: log, refuse: { $0 == 13 ? "operation 2 of 3, list size 4." : nil })
+        connection.openInts(1, log: log) { [port, log] _ in
+            port.sendInt(2, 13)
+            log.add("inner receive returned")
         }
-        #expect(!orphan.openInts(2, requiresReplay: true, log: other))
-        #expect(other.all == ["connect", "stop Stream 2 received no current value during subscribe."])
+        port.sendInt(1, 1)
+        #expect(log.all.suffix(6) == [
+            "decode 1: 1", "apply 1: 1", "decode 2: 13",
+            "fault Stream 2 refused a message: operation 2 of 3, list size 4.",
+            "stop Stream 2 refused a message: operation 2 of 3, list size 4.",
+            "inner receive returned",
+        ])
+    }
+
+    @Test func anOpenDuringAnApplyReturnsBeforeItsReplayIsApplied() {
+        port.replay = { [port] stream in if stream == 2 { port.sendInt(2, 7) } }
+        connection.openInts(1, log: log) { [connection, log] _ in
+            connection.openInts(2, requiresReplay: true, log: log)
+            log.add("opened")
+        }
+        port.sendInt(1, 1)
+        #expect(log.all.suffix(6) == [
+            "decode 1: 1", "apply 1: 1", "subscribe 2", "decode 2: 7", "opened", "apply 2: 7",
+        ])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func openingAfterCloseIsReportedForEveryStreamKind() {
+        connection.close()
+        connection.openInts(2, log: log)
+        #expect(log.all == [
+            "connect", "fault Stream 2 was opened after the screen closed.",
+            "stop Stream 2 was opened after the screen closed.", "finish 2",
+        ])
+    }
+
+    @Test func aPortThatClosesTheScreenBeforeTheReplayIsReported() {
+        port.replay = { [connection] _ in connection.close() }
+        connection.openInts(3, requiresReplay: true, log: log)
+        #expect(log.all.suffix(5) == [
+            "subscribe 3", "finish 3", "unsubscribe 3",
+            "fault The screen closed during stream 3's replay.", "stop The screen closed during stream 3's replay.",
+        ])
+    }
+
+    @Test(arguments: [false, true])
+    func aReplayThatEndsItsStreamOrClosesTheScreenIsReported(_ closes: Bool) {
+        port.replay = { [port] stream in port.sendInt(stream, 7) }
+        connection.openInts(3, requiresReplay: true, log: log) { [connection] _ in
+            if closes { connection.close() } else { connection.unsubscribe(3) }
+        }
+        let expected = closes ? "The screen closed during stream 3's replay." : "Stream 3 ended during its replay."
+        // Close finishes before it unsubscribes; unsubscribe finishes after the port detaches.
+        let ending = closes ? ["finish 3", "unsubscribe 3"] : ["unsubscribe 3", "finish 3"]
+        #expect(Array(log.all.suffix(5)) == ["apply 3: 7"] + ending + ["fault \(expected)", "stop \(expected)"])
+    }
+
+    @Test func aStreamWithoutAReplayMayEndDuringItsSubscribe() {
+        port.replay = { [connection] stream in connection.unsubscribe(stream) }
+        connection.openInts(3, log: log)
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aFaultCausedInsideARunsCodecSendsNothing() {
+        connection.run(4) { [port] writer in
+            port.sendInt(99, 1)
+            writer.writeInt(1)
+        }
+        #expect(log.faults == ["fault Stream 99 received a message but is not open."])
+        #expect(!log.all.contains { $0.hasPrefix("run") })
+    }
+
+    @Test func aReportThatClosesTheScreenEndsTheHandlersWithoutThePort() {
+        connection.openInts(1, log: log)
+        port.onFault = { [connection] in connection.close() }
+        port.sendInt(77, 1)
+        #expect(log.all.suffix(3) == [
+            "fault Stream 77 received a message but is not open.", "finish 1",
+            "stop Stream 77 received a message but is not open.",
+        ])
+        #expect(!log.all.contains { $0.hasPrefix("unsubscribe") })
+    }
+
+    @Test func aDecoderThatClosesTheScreenAppliesNothing() {
+        connection.openInts(1, log: log)
+        connection.open(
+            stream: 2, requiresReplay: false,
+            handler: StreamHandler(decode: { [connection, log] _ throws(StreamDecodeFailure) in
+                connection.close()
+                return { log.add("apply 2") }
+            }))
+        port.send(2)
+        #expect(log.all.suffix(3) == ["finish 1", "unsubscribe 1", "unsubscribe 2"])
+        #expect(log.faults.isEmpty)
     }
 }
 
@@ -346,7 +439,7 @@ struct ConnectionTests {
 @MainActor
 struct ConnectionFaultTests {
     enum Kind: String, CaseIterable, Sendable {
-        case neverOpened, malformed, leftover, nullBytes, negativeLength, missingReplay, openTwice, rejectedApply,
+        case neverOpened, malformed, leftover, nullBytes, negativeLength, missingReplay, openTwice, refusedDecode,
             refusedArgument
     }
 
@@ -358,9 +451,7 @@ struct ConnectionFaultTests {
         let log = ConnectionLog()
         let port = ConnectionPort(log)
         let connection = connect(port)
-        connection.openInts(1, log: log) { value throws(StreamApplyFailure) in
-            if value == 13 { throw StreamApplyFailure(detail: "operation 2 of 3, list size 4.") }
-        }
+        connection.openInts(1, log: log, refuse: { $0 == 13 ? "operation 2 of 3, list size 4." : nil })
         // A fault's report can call the sink back, and that message is ignored.
         port.onFault = { port.sendInt(1, 50) }
         let expected: String
@@ -388,14 +479,14 @@ struct ConnectionFaultTests {
             byte.withUnsafeBytes { port.sink!.receive(1, bytes: $0.baseAddress, length: -1) }
             expected = "Stream 1 arrived with a negative length, -1."
         case .missingReplay:
-            #expect(!connection.openInts(2, requiresReplay: true, log: log))
+            connection.openInts(2, requiresReplay: true, log: log)
             expected = "Stream 2 received no current value during subscribe."
         case .openTwice:
-            #expect(!connection.openInts(1, log: log))
+            connection.openInts(1, log: log)
             expected = "Stream 1 was opened while it is already open."
-        case .rejectedApply:
+        case .refusedDecode:
             port.sendInt(1, 13)
-            expected = "Stream 1 could not apply a message: operation 2 of 3, list size 4."
+            expected = "Stream 1 refused a message: operation 2 of 3, list size 4."
         case .refusedArgument:
             connection.run(3) { writer throws(OahuWriteError) in
                 try writer.writeString(Self.secret)
@@ -403,8 +494,11 @@ struct ConnectionFaultTests {
             }
             expected = "Member 3 has an argument the wire format refuses: invalidRowKey."
         }
+        // A second handler for an open stream is not installed, so it is finished at once.
+        let refused = kind == .openTwice ? ["finish 1"] : []
         #expect(log.faults == ["fault \(expected)"])
-        #expect(log.all.suffix(2) == ["fault \(expected)", "stop \(expected)"])
+        #expect(Array(log.all.suffix(2 + refused.count)) == ["fault \(expected)", "stop \(expected)"] + refused)
+        #expect(!log.all.contains("apply 1: 13"))
         #expect(!log.all.contains { $0.contains(Self.secret) })
         #expect(connection.isClosed)
 
@@ -413,10 +507,13 @@ struct ConnectionFaultTests {
         port.sendInt(1, 51)
         port.sendInt(9, 1)
         connection.run(4) { _ in }
-        #expect(!connection.openInts(5, log: log))
+        connection.openInts(5, log: log)
+        connection.unsubscribe(1)
         connection.close()
-        // A stream whose replay never came stays open until close.
-        #expect(log.all.dropFirst(before.count) == (kind == .missingReplay ? ["finish 1", "finish 2"] : ["finish 1"]))
+        // The refused open is finished at once; unsubscribe and close finish the rest without calling the port. A
+        // stream whose replay never came stays open until close.
+        let finished = kind == .missingReplay ? ["finish 5", "finish 1", "finish 2"] : ["finish 5", "finish 1"]
+        #expect(Array(log.all.dropFirst(before.count)) == finished)
     }
 
     @Test func aFaultWhileApplyingDropsTheMessagesWaitingToApply() {

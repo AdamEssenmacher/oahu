@@ -34,32 +34,44 @@ public final class OahuConnection: NSObject, OahuSink {
     /// Whether the screen has closed or the connection has faulted. Either way, it calls the port no more.
     public var isClosed: Bool { closed || faultLine.isFaulted }
 
-    /// Registers `handler` for the stream and subscribes it. The handler is in place before the port is called,
+    /// Installs `handler` for the stream and subscribes it. The handler is in place before the port is called,
     /// so a replay delivered during the call is received.
     ///
-    /// When `requiresReplay` is true, a subscribe during which no message for this stream arrived is a fault, and so
-    /// is opening after close. Opening a stream that is already open is a fault. Returns whether the stream opened
-    /// and, if required, received its replay; it returns false after a fault only when the stop returns, as in a
-    /// test. After close or once the port is gone, an open that needs no replay does nothing and returns false.
-    @discardableResult
-    func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) -> Bool {
-        guard !faultLine.isFaulted else { return false }
-        guard registrations[stream] == nil else {
+    /// These are faults: opening a stream that is already open, opening after the screen closed or after the port
+    /// was released, and, when `requiresReplay` is true, a subscribe during which no message for the stream arrived
+    /// or after whose replay the stream had ended or the screen had closed.
+    ///
+    /// In an app a fault stops the process, so `open` returns only with the stream open and, if required, its
+    /// replay received. It returns after a fault only when the stop returns, as in a test, and a typed opener must
+    /// then trap itself rather than go on without a value. A handler that `open` does not install, after a fault or
+    /// because of one, is finished before `open` returns. A handler installed before a fault is finished by a later
+    /// `unsubscribe(_:)` or `close()`.
+    func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
+        guard !faultLine.isFaulted else { return handler.finish() }
+        if registrations[stream] != nil {
             fault("Stream \(stream) was opened while it is already open.")
-            return false
+            return handler.finish()
         }
-        if !closed, let port = faultLine.port {
-            let registration = Registration(stream: stream, handler: handler)
-            registrations[stream] = registration
-            order.append(stream)
-            port.subscribe(stream)
-            guard !faultLine.isFaulted else { return false }
-            if !requiresReplay || registration.received { return true }
-        } else if !requiresReplay {
-            return false
+        if closed {
+            fault("Stream \(stream) was opened after the screen closed.")
+            return handler.finish()
         }
-        fault("Stream \(stream) received no current value during subscribe.")
-        return false
+        guard let port = faultLine.port else {
+            fault("Stream \(stream) was opened after its port was released.")
+            return handler.finish()
+        }
+        let registration = Registration(stream: stream, handler: handler)
+        registrations[stream] = registration
+        order.append(stream)
+        port.subscribe(stream)
+        guard requiresReplay, !faultLine.isFaulted else { return }
+        if closed {
+            fault("The screen closed during stream \(stream)'s replay.")
+        } else if !registration.isLive {
+            fault("Stream \(stream) ended during its replay.")
+        } else if !registration.received {
+            fault("Stream \(stream) received no current value during subscribe.")
+        }
     }
 
     /// Runs a member with the argument that `write` encodes. Each call encodes into its own buffer, so a nested call
@@ -74,7 +86,7 @@ public final class OahuConnection: NSObject, OahuSink {
             fault("Member \(member) has an argument the wire format refuses: \(error).")
             return
         }
-        // The codec may have closed the screen.
+        // The codec may have closed the screen or caused a fault.
         guard !isClosed, let port = faultLine.port else { return }
         argument.withUnsafeBytes { port.run(member, bytes: $0.baseAddress, length: $0.count) }
     }
@@ -91,10 +103,12 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     /// Closes the screen. The handlers end at once, then each stream's finishing step runs, then each stream is
-    /// unsubscribed in the order it was subscribed, and the port is dropped. A second call does nothing.
+    /// unsubscribed in the order it was subscribed. After that the port is called only to report a fault, such as
+    /// an open after close. A second call does nothing.
     public func close() {
         guard !closed else { return }
         closed = true
+        faultLine.markClosed()
         // A stream being unsubscribed when close begins is finished by that unsubscribe.
         let ending = order.compactMap { registrations[$0] }.filter(\.isLive)
         for registration in ending { registration.isLive = false }
@@ -103,17 +117,17 @@ public final class OahuConnection: NSObject, OahuSink {
             for registration in ending { port.unsubscribe(registration.stream) }
         }
         for registration in ending { remove(registration) }
-        faultLine.dropPort()
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.
     nonisolated public func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) {
         guard Thread.isMainThread else {
-            // Only the lock-guarded state can be read here. A closed screen has dropped its port.
+            // Only the lock-guarded state can be read here. A closed screen ignores the call.
             faultLine.raiseIfConnected("Stream \(stream) arrived off the main thread.")
             return
         }
-        // The bytes are valid only during this call, so the copy that decoding reads is made here.
+        // The bytes are valid only during this call, so the copy that decoding reads is made here. A length beyond
+        // the buffer breaks the caller's side of the sink's contract and cannot be detected.
         let message = length >= 0 && (bytes != nil || length == 0)
             ? Array(UnsafeRawBufferPointer(start: bytes, count: length)) : nil
         MainActor.assumeIsolated { deliver(stream, message: message, length: length) }
@@ -134,15 +148,24 @@ public final class OahuConnection: NSObject, OahuSink {
         // A stream being unsubscribed ignores its messages.
         guard registration.isLive else { return }
 
+        // A refusal is reported here, inside the delivery that carried the message, even when it is nested.
         var reader = OahuReader(message)
         let apply: StreamApply
-        do throws(OahuFormatError) {
+        do throws(StreamDecodeFailure) {
             apply = try registration.handler.decode(&reader)
-            try reader.ensureEnd()
+            try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.ensureEnd() }
         } catch {
-            fault("Stream \(stream) received a message that does not decode: \(error.reason) at byte \(error.offset).")
+            switch error {
+            case .format(let error):
+                let place = "\(error.reason) at byte \(error.offset)"
+                fault("Stream \(stream) received a message that does not decode: \(place).")
+            case .refused(let detail):
+                fault("Stream \(stream) refused a message: \(detail)")
+            }
             return
         }
+        // The decoder may have closed the screen or ended the stream.
+        guard registration.isLive, !faultLine.isFaulted else { return }
         registration.received = true
         pending.append(PendingApply(registration: registration, apply: apply))
         guard !applying else { return }
@@ -161,14 +184,10 @@ public final class OahuConnection: NSObject, OahuSink {
             let registration = pending[next].registration
             let apply = pending[next].apply
             next += 1
-            // The stream may have been unsubscribed or the screen closed since the message arrived.
-            guard !closed, registration.isLive, registrations[registration.stream] === registration else { continue }
-            do throws(StreamApplyFailure) {
-                try apply()
-            } catch {
-                fault("Stream \(registration.stream) could not apply a message: \(error.detail)")
-                return
-            }
+            // Unsubscribe and close mark a registration dead before removing it, so this covers a stream that ended,
+            // was reopened, or whose screen closed since the message arrived.
+            guard registration.isLive else { continue }
+            apply()
         }
     }
 
@@ -183,24 +202,45 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 }
 
-/// Applies one decoded message. It runs after every message that arrived before it, and may refuse the message.
-typealias StreamApply = @MainActor () throws(StreamApplyFailure) -> Void
+/// Applies one decoded message. It runs after every message that arrived before it, and cannot refuse it.
+typealias StreamApply = @MainActor () -> Void
 
-/// A decoded message that cannot be applied, such as a keyed-list batch with an invalid operation.
-struct StreamApplyFailure: Error {
-    /// Positions and counts that identify the failure, never the content of a value.
-    let detail: String
+/// Why a handler could not decode a message: the bytes were malformed, or the handler refused the value.
+enum StreamDecodeFailure: Error {
+    case format(OahuFormatError)
+    /// Positions, counts and reasons that identify the refusal, never the content of a value.
+    case refused(String)
+
+    /// Runs reader code, turning its format error into this failure.
+    static func reading<Value>(
+        _ read: () throws(OahuFormatError) -> Value
+    ) throws(StreamDecodeFailure) -> Value {
+        do throws(OahuFormatError) {
+            return try read()
+        } catch {
+            throw .format(error)
+        }
+    }
 }
 
 /// What the connection calls for one stream: each typed opener builds one.
+///
+/// `decode` runs inside the `receive` call that carried the message, and `apply` later, after every message that
+/// arrived before it. So a check that can refuse a message must run in `decode`, where a refusal is reported inside
+/// that delivery. A handler that checks against state, as a keyed list checks a batch, checks against its own
+/// projected copy: the applied state with every message it has decoded but not yet applied carried forward.
+///
+/// A typed opener takes a stream's initial value from `decode`, when the replay arrives, not from `apply`: an open
+/// made during an apply returns before its replay is applied.
 struct StreamHandler {
-    /// Decodes one whole message and returns how to apply it. It must not apply anything itself.
-    let decode: @MainActor (inout OahuReader) throws(OahuFormatError) -> StreamApply
-    /// Runs once when the stream is unsubscribed or the screen closes, after its last apply.
+    /// Decodes one whole message and returns how to apply it. It must not change what the screen shows.
+    let decode: @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> StreamApply
+    /// Runs once: when the stream is unsubscribed, when the screen closes, or when `open` does not install the
+    /// handler. No apply follows it.
     let finish: @MainActor () -> Void
 
     init(
-        decode: @escaping @MainActor (inout OahuReader) throws(OahuFormatError) -> StreamApply,
+        decode: @escaping @MainActor (inout OahuReader) throws(StreamDecodeFailure) -> StreamApply,
         finish: @escaping @MainActor () -> Void = {}
     ) {
         self.decode = decode
@@ -208,7 +248,6 @@ struct StreamHandler {
     }
 }
 
-// A struct, not a tuple: a typed-throws function type as a generic argument needs macOS 15.
 private struct PendingApply {
     let registration: Registration
     let apply: StreamApply
@@ -229,11 +268,13 @@ private final class Registration {
     }
 }
 
-/// The state the fault path reads, which a call on another thread can reach: the port and the latch.
+/// The state the fault path reads, which a call on another thread can reach: the port, the latch and whether the
+/// screen has closed. The port stays here after close so a later fault can still be reported.
 private final class FaultLine: @unchecked Sendable {
     private let lock = NSLock()
     private weak var port_: OahuPort?
     private var faulted = false
+    private var closed = false
     private let stop: @Sendable (String) -> Void
 
     init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
@@ -245,9 +286,9 @@ private final class FaultLine: @unchecked Sendable {
 
     var isFaulted: Bool { lock.withLock { faulted } }
 
-    func dropPort() { lock.withLock { port_ = nil } }
+    func markClosed() { lock.withLock { closed = true } }
 
-    /// Latches, reports to the port if there is one, then stops. A second fault does nothing.
+    /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing.
     func raise(_ message: String) {
         let (first, port) = lock.withLock { () -> (Bool, OahuPort?) in
             defer { faulted = true }
@@ -259,10 +300,10 @@ private final class FaultLine: @unchecked Sendable {
         stop(message)
     }
 
-    /// Raises the fault only while a port is connected, as a call to a closed screen is ignored.
+    /// Raises the fault only while the screen is open and its port alive, as a message to a closed screen is ignored.
     func raiseIfConnected(_ message: String) {
         let port = lock.withLock { () -> OahuPort? in
-            guard !faulted, let port = port_ else { return nil }
+            guard !faulted, !closed, let port = port_ else { return nil }
             faulted = true
             return port
         }
