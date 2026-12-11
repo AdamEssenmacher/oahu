@@ -22,7 +22,8 @@ public final class OahuConnection: NSObject, OahuSink {
     private var pending: [Slot?] = []
     private var head = 0
     private var applying = false
-    // Whether a sink call is running, and how many messages the outermost one has taken from the queue.
+    // Whether a delivery is running, and how many messages its outermost call has applied. A sink call and a held
+    // value's apply each start one, or join the one in progress.
     private var delivering = false
     private var taken = 0
     private var closed = false
@@ -165,13 +166,8 @@ public final class OahuConnection: NSObject, OahuSink {
 
     private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
         guard !isClosed, faultLine.port != nil else { return }
-        // The limit on applied messages counts per outermost sink call, as the managed loop counts per turn.
-        let outermost = !delivering
-        if outermost {
-            delivering = true
-            taken = 0
-        }
-        defer { if outermost { delivering = false } }
+        let started = beginDelivery()
+        defer { endDelivery(started) }
         guard let message else {
             fault(length < 0
                 ? "Stream \(stream) arrived with a negative length, \(length)."
@@ -233,13 +229,44 @@ public final class OahuConnection: NSObject, OahuSink {
     /// unsubscribe, after it, and once the screen has closed or the connection has faulted. The stream's handler may
     /// not have been finished yet, as while the port detaches it. A stream number names one opening here, because a
     /// stream cannot be opened again until its handler has been finished.
+    ///
+    /// The held value's apply is a delivery, as a sink call is: called outside one it starts a delivery, and it counts
+    /// as one message toward the limit on messages one delivery applies.
     func runAsApply(_ stream: Int32, _ apply: StreamApply) {
         guard !isClosed, registrations[stream]?.isLive == true else { return }
+        let started = beginDelivery()
+        defer { endDelivery(started) }
+        guard countApply(of: stream) else { return }
         guard !applying else { return apply() }
         applying = true
         apply()
         applying = false
         applyPending()
+    }
+
+    /// Starts a delivery, unless one is in progress, which this call then joins. The limit on applied messages counts
+    /// per outermost delivery, as the managed loop counts per turn, so only a call that starts one resets the count.
+    /// Every entry point that can apply messages, a sink call or a held value's apply, begins with it. Returns whether
+    /// this call started the delivery, to pass to ``endDelivery(_:)``.
+    private func beginDelivery() -> Bool {
+        guard !delivering else { return false }
+        delivering = true
+        taken = 0
+        return true
+    }
+
+    private func endDelivery(_ started: Bool) {
+        if started { delivering = false }
+    }
+
+    /// Counts one applied message of `stream` toward the delivery's limit. Past the limit, it faults, naming the
+    /// stream, and returns false. Bounds feedback, such as a handler that reopens its stream on every replay, as a
+    /// delivery turn does.
+    private func countApply(of stream: Int32) -> Bool {
+        taken += 1
+        guard taken > maxAppliesPerDelivery else { return true }
+        fault(applyLimitMessage(stream: stream))
+        return false
     }
 
     /// Applies from the front of the queue until it is empty or its front is still being decoded further down the
@@ -254,13 +281,8 @@ public final class OahuConnection: NSObject, OahuSink {
             guard !faultLine.isFaulted else { return clearPending() }
             // A fault empties the queue, so an empty slot that was not abandoned is still being decoded.
             guard slot.apply != nil || slot.isAbandoned else { return }
-            // Bounds feedback, such as a handler that reopens its stream on every replay, as a delivery turn does.
             // Every message taken counts, a replay or one whose stream has ended included.
-            taken += 1
-            if taken > maxAppliesPerDelivery {
-                let stream = slot.registration.stream
-                return fault("Stream \(stream) exceeded the limit of 1,000,000 messages applied in one delivery.")
-            }
+            guard countApply(of: slot.registration.stream) else { return }
             pending[head] = nil
             head += 1
             // Taken slots hold nothing, so dropping them here runs no deinitializer.
@@ -316,6 +338,22 @@ public final class OahuConnection: NSObject, OahuSink {
 
 /// The managed loop's limit on observer deliveries in one turn, applied to the messages of one outermost sink call.
 let maxAppliesPerDelivery = 1_000_000
+
+/// The fault for a delivery that would apply more than `limit` messages, in the text Kotlin's connection reports.
+func applyLimitMessage(stream: Int32, limit: Int = maxAppliesPerDelivery) -> String {
+    "Stream \(stream) exceeded the limit of \(groupedThousands(limit)) messages applied in one delivery."
+}
+
+/// Writes a count with a comma between each group of three digits, as 1,000,000, whatever the device's locale.
+func groupedThousands(_ count: Int) -> String {
+    let digits = String(count.magnitude)
+    var grouped = ""
+    for (index, digit) in digits.enumerated() {
+        if index > 0, (digits.count - index) % 3 == 0 { grouped.append(",") }
+        grouped.append(digit)
+    }
+    return count < 0 ? "-" + grouped : grouped
+}
 
 // The fewest taken slots worth dropping while a drain runs.
 private let minCompaction = 1_024

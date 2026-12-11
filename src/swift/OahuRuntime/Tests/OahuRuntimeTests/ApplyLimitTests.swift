@@ -10,11 +10,12 @@ struct ApplyLimitTests {
         var sink: OahuSink?
         var replays = false
         var faults: [String] = []
+        var onRun: (Int32) -> Void = { _ in }
 
         func connect(_ sink: OahuSink) { self.sink = sink }
         func subscribe(_ stream: Int32) { if replays { sendInt(stream, 1) } }
         func unsubscribe(_ stream: Int32) {}
-        func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) {}
+        func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { onRun(member) }
         func reportFault(_ message: String) { faults.append(message) }
 
         func sendInt(_ stream: Int32, _ value: Int32) {
@@ -101,6 +102,18 @@ struct ApplyLimitTests {
         #expect(connection.queueStorageCount == 0)
     }
 
+    @Test func theLimitFaultReadsAsKotlinsForTheCurrentLimit() {
+        let kotlin = "Stream 3 exceeded the limit of 1,000,000 messages applied in one delivery."
+        #expect(maxAppliesPerDelivery == 1_000_000)
+        #expect(applyLimitMessage(stream: 3) == kotlin)
+    }
+
+    @Test(arguments: [(1, "1"), (999, "999"), (1_000, "1,000"), (2_500, "2,500"), (12_345_678, "12,345,678")])
+    func theLimitFaultTakesItsNumberFromTheLimit(_ limit: Int, _ written: String) {
+        #expect(applyLimitMessage(stream: 7, limit: limit)
+            == "Stream 7 exceeded the limit of \(written) messages applied in one delivery.")
+    }
+
     @Test func aLargeNestedBurstBelowTheLimitAppliesInArrivalOrder() {
         var seen: [Int32] = []
         for stream: Int32 in [5, 6] { openInts(stream) { seen.append($0) } }
@@ -146,5 +159,65 @@ struct ApplyLimitTests {
         port.sendInt(0, 0)
         #expect(applied == 1_199_998)
         #expect(port.faults.isEmpty)
+    }
+
+    /// Opens state `stream`, whose replay is 0, and gives it a change the model has not registered for yet.
+    func openHeldState(_ stream: Int32) -> OahuOpened<Int32> {
+        port.replays = true
+        let opened = connection.openState(stream) { reader throws(OahuFormatError) in try reader.readInt() }
+        port.replays = false
+        port.sendInt(stream, 1)
+        return opened
+    }
+
+    /// Registers a change that runs member `stream`, whose port answers with the next value of the same stream, until
+    /// `last` changes have been applied, or a few past the limit, so a connection without it ends the test.
+    func feedBack(_ opened: OahuOpened<Int32>, _ stream: Int32, last: Int = 1_000_010) -> () -> Int {
+        var changes = 0
+        port.onRun = { [port] member in port.sendInt(member, 2) }
+        opened.onChange { [connection] _ in
+            changes += 1
+            guard changes < last else { return }
+            connection.run(stream) { _ in }
+        }
+        return { changes }
+    }
+
+    // Issue 632: the drain a held value's apply starts is one delivery, so feedback from it reaches the limit.
+    @Test func feedbackFromAHeldValueOutsideASinkCallFaultsAtTheDeliveryLimit() {
+        let opened = openHeldState(1)
+        let changes = feedBack(opened, 1)
+        // The held value's apply and 999,999 changes: the next is refused.
+        #expect(changes() == 1_000_000)
+        #expect(port.faults == ["Stream 1 exceeded the limit of 1,000,000 messages applied in one delivery."])
+        #expect(connection.isClosed)
+        #expect(connection.queueStorageCount == 0)
+    }
+
+    @Test func aHeldValueAndItsFeedbackWithinTheLimitApply() {
+        let opened = openHeldState(1)
+        let changes = feedBack(opened, 1, last: 1_000_000)
+        #expect(changes() == 1_000_000)
+        #expect(port.faults.isEmpty)
+    }
+
+    @Test func theCountStartsAgainWithEachDeliveryAHeldValueStarts() {
+        let first = openHeldState(1)
+        let second = openHeldState(2)
+        let firstChanges = feedBack(first, 1, last: 600_000)
+        let secondChanges = feedBack(second, 2, last: 600_000)
+        #expect(firstChanges() == 600_000)
+        #expect(secondChanges() == 600_000)
+        #expect(port.faults.isEmpty)
+    }
+
+    @Test func aHeldValueAppliedInsideASinkCallCountsTowardThatDelivery() {
+        let opened = openHeldState(1)
+        var changes: () -> Int = { 0 }
+        // The sink call's own message counts one, the held value one, and 999,998 changes reach the limit.
+        openInts(0) { _ in changes = feedBack(opened, 1) }
+        port.sendInt(0, 0)
+        #expect(changes() == 999_999)
+        #expect(port.faults == ["Stream 1 exceeded the limit of 1,000,000 messages applied in one delivery."])
     }
 }

@@ -55,7 +55,7 @@ struct KeyedListLifetimeTests {
     }
 
     @Test func aRowWhoseDeinitializerUnsubscribesWhenTheListLetsItGoFindsTheProjectionConsistent() {
-        let recorded = openDoomed { [connection, log] in
+        let recorded = openDoomed { [unowned connection, log] in
             log.add("deinit")
             connection.unsubscribe(4)
         }
@@ -71,7 +71,7 @@ struct KeyedListLifetimeTests {
     }
 
     @Test func aRowWhoseDeinitializerClosesTheScreenFindsTheProjectionConsistent() {
-        let recorded = openDoomed { [connection, log] in
+        let recorded = openDoomed { [unowned connection, log] in
             log.add("deinit")
             connection.close()
         }
@@ -84,7 +84,7 @@ struct KeyedListLifetimeTests {
 
     @Test func aRowWhoseDeinitializerReopensTheListFindsTheProjectionConsistent() {
         var reopened: ListModel<TaskRow>?
-        let recorded = openDoomed { [connection, port] in
+        let recorded = openDoomed { [unowned connection, unowned port] in
             connection.unsubscribe(4)
             port.replayRows(rows("x"))
             reopened = ListModel(connection.openTasks(4))
@@ -100,7 +100,7 @@ struct KeyedListLifetimeTests {
 
     @Test func aRowWhoseDeinitializerDeliversABatchHasItCheckedAndAppliedAfterTheOneThatLetItGo() {
         port.onRun = { [unowned port] member, _, _ in if member == 5 { port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))]) } }
-        let recorded = openDoomed { [connection] in connection.run(5) { _ in } }
+        let recorded = openDoomed { [unowned connection] in connection.run(5) { _ in } }
         port.sendBatch(4, [.replace(index: 0, item: TaskRow("a", "kept"))])
         #expect(recorded.keys == [["a"], ["a", "b"]])
         #expect(log.faults.isEmpty)
@@ -117,6 +117,7 @@ struct KeyedListLifetimeTests {
         }
         struct SampledRow: OahuKeyedRow {
             let stored: String
+            let title: Int
             let sampler: Sampler
 
             var key: String {
@@ -127,20 +128,22 @@ struct KeyedListLifetimeTests {
         let sampler = Sampler()
         let projection = ListProjection<SampledRow>()
         sampler.projection = projection
-        // The replay is still being read while 5,000 later batches arrive and are read.
+        // The replay is still being read while 5,000 later batches arrive and are read. Each replaces the one row,
+        // so every list stays one row long.
         let replay = projection.arrive()
         let count = 5_000
         let later = (0..<count).map { index in
             let batch = projection.arrive()
-            batch.operations = [.insert(index: index, item: SampledRow(stored: "k\(index)", sampler: sampler))]
+            batch.operations = [.replace(index: 0, item: SampledRow(stored: "k", title: index + 1, sampler: sampler))]
             try? projection.check()
             return batch
         }
         #expect(later.allSatisfy { $0.list == nil })
         #expect(projection.waitingStorageCount == count + 1)
-        replay.operations = [.clear]
+        replay.operations = [.clear, .insert(index: 0, item: SampledRow(stored: "k", title: 0, sampler: sampler))]
         try projection.check()
-        #expect(later.last?.list?.count == count)
+        #expect(later.last?.list?.count == 1)
+        #expect(later.last?.list?.first?.title == count)
         #expect(projection.waitingStorageCount == 0)
         // Removing each checked batch from the front would leave a new length for every batch, and move
         // count²/2 references; compacting in bulk changes the length a few times only.
