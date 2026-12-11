@@ -54,6 +54,78 @@ struct ReaderRestoreTests {
         #expect(failure?.error.offset == 0)
     }
 
+    @Test func restoringACopyFromBeforeAWholeListLeavesTheOpenListsBalanced() throws {
+        // A list of two ints, read, then read again from a copy saved before it.
+        var reader = OahuReader([2, 2, 4])
+        let saved = reader
+        for pass in 0..<2 {
+            var list = try reader.readListCount()
+            while reader.nextItem(&list) { _ = try reader.readInt() }
+            if pass == 0 { reader = saved }
+        }
+        try reader.ensureEnd()
+    }
+
+    @Test func restoringACopyFromBeforeAListInsideItsLoopCannotHideIt() throws {
+        // The list is left open, and read again whole from the copy: the first list's cursor never ended.
+        var reader = OahuReader([1, 2])
+        let saved = reader
+        var first = try reader.readListCount()
+        _ = reader.nextItem(&first)
+        _ = try reader.readInt()
+        reader = saved
+        var second = try reader.readListCount()
+        while reader.nextItem(&second) { _ = try reader.readInt() }
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func restoringACopyFromInsideAListThatHasEndedIsRejected() throws {
+        // The copy's offset is after the first of two items, so the rest of the list would read as other fields.
+        var reader = OahuReader([2, 2, 4])
+        var saved = reader
+        var list = try reader.readListCount()
+        var read = 0
+        while reader.nextItem(&list) {
+            _ = try reader.readInt()
+            read += 1
+            if read == 1 { saved = reader }
+        }
+        reader = saved
+        _ = try reader.readInt()
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    // Issue 609: a restored copy brought back its own count of open lists, so a list could be ended twice, or one
+    // ended in place of another. The count is the reader's, shared by its copies, and each cursor ends once.
+    @Test func aListEndedAfterARestoreCannotCancelAnotherLeftEarly() throws {
+        // A's count is read, the copy restored, and A's loop reads the count byte as its item; B is left early.
+        var reader = OahuReader([1, 2, 2, 14])
+        let saved = reader
+        var first = try reader.readListCount()
+        reader = saved
+        while reader.nextItem(&first) { _ = try reader.readInt() }
+        var second = try reader.readListCount()
+        if reader.nextItem(&second) { _ = try reader.readInt() }
+        _ = try reader.readInt()
+        #expect(reader.remaining == 0)
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
+    @Test func aStaleCursorCannotEndAnotherList() throws {
+        // A is opened and the copy restored; B is opened at the next byte, and A's cursor reads B's item and ends.
+        var reader = OahuReader([1, 2, 2, 4])
+        let saved = reader
+        var first = try reader.readListCount()
+        reader = saved
+        _ = try reader.readInt()
+        let second = try reader.readListCount()
+        _ = consume second
+        while reader.nextItem(&first) { _ = try reader.readInt() }
+        _ = try reader.readInt()
+        #expect(reader.remaining == 0)
+        #expect(endFailure(reader)?.reason == .unfinishedList)
+    }
+
     @Test func swappingInAnotherReaderInsideNestedLeavesBothDepthsBalanced() throws {
         var reader = OahuReader(chain(64))
         var other = OahuReader(chain(64))

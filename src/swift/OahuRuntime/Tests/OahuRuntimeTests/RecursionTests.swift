@@ -196,15 +196,15 @@ private enum Codec: CaseIterable, Sendable {
     }
 }
 
-// The codecs recurse on the call stack. Measured from the top of the thread's stack at entry to the 64th Node of
-// chain(64), the closure codec has used 369 KiB to write and 345 KiB to read unoptimized, and 177 KiB and 117 KiB
-// optimized; the inline codec 145 KiB and 128 KiB unoptimized, and 37 KiB and 29 KiB optimized. At the 64th Wrapped
-// record of wrappedChain(64), the closure codec has used 507 KiB and 474 KiB unoptimized, and 274 KiB and 120 KiB
-// optimized; the inline codec 258 KiB and 187 KiB unoptimized, and 37 KiB and 29 KiB optimized. 512 KiB, the
-// default stack of a secondary thread on Apple platforms, holds each of them with more than the reader's and
-// writer's 64 KiB reserve left except the unoptimized closure codec of Wrapped, which the floor refuses. The tests
-// of the deepest values run on a thread asked for that size and check what they found on the test's own thread.
-// A Thread reports 12 KiB more than it asked for, 524 KiB here.
+// The codecs recurse on the call stack. The deepest point of the thread's stack reached, from its top, found by filling
+// the unused stack with a pattern: for chain(64), the closure codec reaches 371 KiB to write and 355 KiB to read
+// unoptimized, and 176 KiB and 127 KiB optimized; the inline codec 148 KiB and 138 KiB unoptimized, and 38 KiB and
+// 32 KiB optimized. For wrappedChain(64), the closure codec reaches 508 KiB and 482 KiB unoptimized, and 273 KiB and
+// 130 KiB optimized; the inline codec 262 KiB and 197 KiB unoptimized, and 38 KiB and 32 KiB optimized. 512 KiB,
+// the default stack of a secondary thread on Apple platforms, holds each of them, with 141 KiB to spare at least,
+// except the unoptimized closure codec of Wrapped: its last records start within the reader's and writer's 64 KiB
+// reserve, so the floor refuses them. The tests of the deepest values run on a thread asked for that size and check
+// what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {

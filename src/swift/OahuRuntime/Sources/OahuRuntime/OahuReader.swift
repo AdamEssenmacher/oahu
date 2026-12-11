@@ -60,25 +60,32 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-/// The nesting depth of one reader and of every copy of it. A codec can save a copy of the reader and restore it,
-/// which brings back the copy's offset. The copies share this object from the reader's creation, so a restore
-/// cannot change the depth, inside a record or after it.
-private final class ReaderDepth {
+/// What the checks of one reader and every copy of it rely on, apart from the offset. A codec can save a copy of
+/// the reader and restore it, which brings back the copy's offset. The copies share this object from the reader's
+/// creation, so a restore cannot change the depth or the open lists, inside a record or a list or after it.
+private final class ReaderScope {
     /// The number of record and union values entered and not yet left. Only `nested` changes it, and it sets it
     /// back to the value it found, so it is never below the depth of the `nested` calls on the stack.
-    var value = 0
+    var depth = 0
+    /// The lists from `readListCount` whose end `nextItem` has not yet reported. Each cursor raises it once and
+    /// lowers it once, so a list left open stays counted whatever is restored.
+    var openLists = 0
+    /// Marks this reader's cursors, so that one cannot be used with another reader. Zero until the first list.
+    var listOwner: UInt32 = 0
 }
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
 public struct OahuReader {
     private let input: [UInt8]
     private var offset = 0
-    private let depth = ReaderDepth()
+    private let scope = ReaderScope()
+    // The lists that the offset is inside: opened by readListCount and not yet ended. A copy that a codec restores
+    // brings it back with its offset, so it says whether the reader ends inside a list. It goes below zero when a
+    // list's count was taken back by a restore and its loop then ended.
+    private var listsAtOffset = 0
+    // Saves time only: the floor checks that the kept stack holds the position, and finds it again otherwise, so a
+    // copy that brings back an older cache is still checked against its own thread's stack.
     private var stack = StackFloor()
-    // Lists from readListCount whose nextItem has not yet reported the end.
-    private var openLists = 0
-    // Marks this reader's cursors, so that one cannot close a list of another reader. Zero until the first list.
-    private var listOwner: UInt32 = 0
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
     public init(_ input: [UInt8]) {
@@ -297,21 +304,25 @@ public struct OahuReader {
     /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
         let count = try readSequenceCount(isBatch: false)
-        if listOwner == 0 { listOwner = ListOwner.next() }
-        openLists += 1
-        return ListCursor(count: count, owner: listOwner)
+        let scope = scope
+        if scope.listOwner == 0 { scope.listOwner = ListOwner.next() }
+        scope.openLists += 1
+        listsAtOffset += 1
+        return ListCursor(count: count, owner: scope.listOwner)
     }
 
     /// Checks that the item before read at least one byte, then returns whether another item follows.
     /// An item that read no bytes is a codec fault and stops the process, as in `readList`.
     /// A cursor from another reader is a codec fault and stops the process.
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
-        precondition(list.owner == listOwner, "A list cursor was used with a reader other than the one that made it.")
+        let scope = scope
+        precondition(list.owner == scope.listOwner, "A list cursor was used with a reader other than the one that made it.")
         guard Int(list.started) <= list.count else { return false }
         precondition(list.started == 0 || offset > list.itemStart, "A list item must consume at least one byte.")
         guard Int(list.started) < list.count else {
             list.started += 1
-            openLists -= 1
+            scope.openLists -= 1
+            listsAtOffset -= 1
             return false
         }
         list.started += 1
@@ -349,11 +360,11 @@ public struct OahuReader {
     ) throws(OahuFormatError) -> Value {
         // Keep this reader's own object and the depth found, so the exit restores them even if the codec restores
         // a copy or swaps in another reader.
-        let depth = depth
-        let entry = depth.value
+        let scope = scope
+        let entry = scope.depth
         try enterNested(at: entry)
-        depth.value = entry + 1
-        defer { depth.value = entry }
+        scope.depth = entry + 1
+        defer { scope.depth = entry }
         return try read(&self)
     }
 
@@ -369,7 +380,11 @@ public struct OahuReader {
     /// Checks that the codec consumed the entire message before its value is applied, and that every list from
     /// `readListCount()` was read until `nextItem(_:)` reported its end.
     public func ensureEnd() throws(OahuFormatError) {
-        guard openLists == 0 else { throw OahuFormatError(reason: .unfinishedList, offset: offset) }
+        // The shared count holds every list opened, whatever was restored since; the reader's own holds the lists
+        // its offset is in. Both must be closed.
+        guard scope.openLists == 0, listsAtOffset == 0 else {
+            throw OahuFormatError(reason: .unfinishedList, offset: offset)
+        }
         guard remaining == 0 else { throw OahuFormatError(reason: .leftoverBytes, offset: offset) }
     }
 }

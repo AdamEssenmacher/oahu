@@ -1,16 +1,6 @@
 import OahuRuntime
 import Testing
 
-/// What `ensureEnd()` throws for the reader, if anything.
-private func endFailure(_ reader: OahuReader) -> OahuFormatError? {
-    do throws(OahuFormatError) {
-        try reader.ensureEnd()
-        return nil
-    } catch {
-        return error
-    }
-}
-
 /// A collection whose `count` says one number and whose iteration gives another.
 private struct MiscountedCollection: Collection {
     let count: Int
