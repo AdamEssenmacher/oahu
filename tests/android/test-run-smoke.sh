@@ -29,6 +29,10 @@ case "$*" in
         ;;
     'shell pidof '*)
         case "$SMOKE_CASE:$polls" in
+            slow_startup_poll:0)
+                sleep 3
+                echo gone
+                ;;
             delayed_start:0|late_result:1|late_result:2|crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
             *) echo 1234 ;;
         esac
@@ -36,7 +40,9 @@ case "$*" in
     'logcat -b main -d -v raw -s OahuJniSmoke:I')
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|late_result:2|stalled_poll:1) echo PASS ;;
+            delayed_start:1|late_result:2|stalled_poll:1|slow_startup_poll:1) echo PASS ;;
+            # Both ADB calls finish in time, but together they cross the startup grace period.
+            slow_startup_poll:0) sleep 3 ;;
             late_result:1) exit 1 ;;
             stalled_poll:0) exec sleep 20 ;;
             missing_activity:0) echo 'FAIL log polling started after a rejected launch' ;;
@@ -79,6 +85,7 @@ check() {
 }
 
 check delayed_start 0 'Oahu JNI smoke passed.'
+check slow_startup_poll 0 'Oahu JNI smoke passed.'
 check late_result 0 'Oahu JNI smoke passed.'
 check stalled_poll 0 'Oahu JNI smoke passed.'
 check missing_activity 1 'The smoke activity did not start.' 'Error: Activity class does not exist.'

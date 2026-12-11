@@ -58,6 +58,7 @@ saw_process=
 while (( SECONDS < deadline )); do
     # Check the process before reading the log, so a result logged just before it exits still counts.
     # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
+    process_check_started=$SECONDS
     process=$(poll_adb shell "pidof $package || echo gone") || process=
     if [[ -n $process && $process != gone ]]; then
         saw_process=1
@@ -77,8 +78,8 @@ while (( SECONDS < deadline )); do
         echo 'Oahu JNI smoke passed.'
         exit 0
     fi
-    # The launch can return before the process appears. Give it time to start.
-    if [[ $process == gone ]] && { [[ -n $saw_process ]] || (( SECONDS >= startup_deadline )); }; then
+    # A process check started during the grace period can miss an activity that starts during the log read.
+    if [[ $process == gone ]] && { [[ -n $saw_process ]] || (( process_check_started >= startup_deadline )); }; then
         # A fatal bridge error can end the process before either entry appears.
         echo 'The smoke process is missing and did not log PASS or FAIL.' >&2
         report_logs
