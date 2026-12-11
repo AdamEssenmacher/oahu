@@ -282,10 +282,18 @@ public struct OahuReader {
     public mutating func readList<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> [Item] {
-        var list = try readListCount()
+        // A counted loop and no cursor: the list cannot be left early, a closure that throws leaves no list open,
+        // and a closure may put another reader in place of its own, as with any closure that takes the reader.
+        let count = try readSequenceCount(isBatch: false)
         var items: [Item] = []
-        items.reserveCapacity(list.count)
-        while nextItem(&list) { items.append(try read(&self)) }
+        items.reserveCapacity(count)
+        var left = count
+        while left > 0 {
+            let before = offset
+            items.append(try read(&self))
+            precondition(offset > before, "A list item must consume at least one byte.")
+            left -= 1
+        }
         return items
     }
 

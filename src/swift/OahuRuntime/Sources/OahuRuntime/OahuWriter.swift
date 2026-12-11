@@ -44,10 +44,8 @@ private final class EncodeCall {
     var stack = StackFloor()
 }
 
-// A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list on a refusal: an item
-// that wrote nothing after its codec caught one, or a collection that disagreed with its count.
+// A cursor's `remaining` once `nextItem` has reported the end.
 private let endedList: Int32 = -1
-private let endedOnRefusal: Int32 = -2
 
 /// Builds one message by appending values in wire order.
 public struct OahuWriter {
@@ -220,12 +218,15 @@ public struct OahuWriter {
     }
 
     /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
+    /// A collection that iterates more or fewer items than its count is refused with `.listCountMismatch`.
     public mutating func writeList<Items: Collection>(
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
-        var list = try writeListCount(items)
+        // No cursor: the list cannot be left early, and a closure that throws leaves no list open. The items are
+        // counted and checked by calls of their own, which keeps writeList's frame small in an unoptimized build.
+        var left = try ItemsLeft(of: items, writtenBy: &self)
         // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
-        while let item = try nextListItem(&list) {
+        while let item = try nextListItem(&left) {
             do throws(OahuWriteError) {
                 try write(&self, item)
             } catch {
@@ -234,15 +235,41 @@ public struct OahuWriter {
         }
     }
 
-    // nextItem for writeList, which throws the first refusal of the list's own call when one ended the list: after
-    // an item that wrote nothing because its codec caught one, as checkItemWrote does for a batch row, after a
-    // collection that disagreed with its count, and after an item's codec left another call's writer in place of
-    // this one. Checking in the loop's condition, not after the loop, keeps writeList's frame small in an
-    // unoptimized build.
-    private mutating func nextListItem<Items>(_ list: inout ListCursor<Items>) throws(OahuWriteError) -> Items.Element? {
-        let item = nextItem(&list)
-        if item == nil, list.remaining == endedOnRefusal, let failure = list.owner.firstRefusal { throw failure }
-        return item
+    // A call of its own, like the cursor's nextItem, so writeList's loop keeps no temporaries of the check.
+    private mutating func nextListItem<Items>(_ left: inout ItemsLeft<Items>) throws(OahuWriteError) -> Items.Element? {
+        try left.next(after: self)
+    }
+
+    /// The items `writeList` has still to write, counted against the count it wrote.
+    private struct ItemsLeft<Items: Collection> {
+        private var iterator: Items.Iterator
+        private var left: Int
+        private let call: EncodeCall
+        // Where the item handed out last began, or -1 before the first.
+        private var itemStart = -1
+
+        init(of items: Items, writtenBy writer: inout OahuWriter) throws(OahuWriteError) {
+            left = items.count
+            try writer.writeCount(left)
+            iterator = items.makeIterator()
+            call = writer.call
+        }
+
+        /// Checks the item before, then returns the next item, or nil after the last. A closure that left another
+        /// call's writer in place of this one refuses the list's own message with `.foreignWriter`, an item that
+        /// wrote nothing is checked as a batch row is, and a collection that disagrees with its count is refused.
+        mutating func next(after writer: borrowing OahuWriter) throws(OahuWriteError) -> Items.Element? {
+            guard writer.call === call else {
+                if call.firstRefusal == nil { call.firstRefusal = .foreignWriter }
+                throw call.firstRefusal!
+            }
+            if itemStart >= 0 { try writer.checkItemWrote(after: itemStart) }
+            let item = iterator.next()
+            guard (item != nil) == (left > 0) else { throw writer.refuse(.listCountMismatch) }
+            left -= 1
+            itemStart = writer.bytes.count
+            return item
+        }
     }
 
     /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
@@ -286,22 +313,20 @@ public struct OahuWriter {
         guard list.owner === call else {
             // Refuse the cursor's own message, which already holds the list's count.
             if list.owner.firstRefusal == nil { list.owner.firstRefusal = .foreignWriter }
-            list.remaining = endedOnRefusal
+            list.remaining = endedList
             return nil
         }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
-            list.remaining = endedOnRefusal
+            list.remaining = endedList
             call.openLists -= 1
             listsInBytes -= 1
             return nil
         }
         let item = list.iterator.next()
         guard let item, list.remaining > 0 else {
-            // A collection that disagrees with its count ends on that refusal, so writeList throws it.
-            let mismatch = item != nil || list.remaining != 0
-            if mismatch { _ = refuse(.listCountMismatch) }
-            list.remaining = mismatch ? endedOnRefusal : endedList
+            if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
+            list.remaining = endedList
             call.openLists -= 1
             listsInBytes -= 1
             return nil

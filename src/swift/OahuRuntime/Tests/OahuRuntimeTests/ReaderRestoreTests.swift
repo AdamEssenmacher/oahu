@@ -102,6 +102,21 @@ struct ReaderRestoreTests {
         try reader.ensureEnd()
     }
 
+    @Test func aListItemClosureCanPutAnotherReaderAtTheSameOffsetInPlace() throws {
+        let bytes: [UInt8] = [1, 2]
+        var reader = OahuReader(bytes)
+        let items = try reader.readList { reader throws(OahuFormatError) in
+            let item = try reader.readInt()
+            var other = OahuReader(bytes)
+            _ = try other.readCount()
+            _ = try other.readInt()
+            reader = other
+            return item
+        }
+        #expect(items == [1])
+        try reader.ensureEnd()
+    }
+
     @Test func restoringACopyFromInsideAListThatHasEndedIsRejected() throws {
         // The copy's offset is after the first of two items, so the rest of the list would read as other fields.
         var reader = OahuReader([2, 2, 4])
