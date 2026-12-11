@@ -110,8 +110,7 @@ internal sealed partial class ContractModelBuilder
                 // their number, so the message stays short however large the set is.
                 var others = cycle.Records - cycle.Path.Count;
                 Problem(ContractRules.Cycles, type,
-                    $"Record {type.Name} holds itself through record fields alone: {Describe(cycle.Path)}. No value of " +
-                    "it could ever be built. " +
+                    $"{Describe(cycle.Path)}. No value of it could ever be built. " +
                     (others > 0 ? $"It and {others} more record{(others == 1 ? "" : "s")} not on this way hold each other " +
                         "through record fields alone: once this way is fixed, a way back left among them is reported. " : "") +
                     "Make a field on the way nullable or a list, or hold a union with a case that ends it.");
@@ -127,7 +126,7 @@ internal sealed partial class ContractModelBuilder
             {
                 var blocked = parts[type].Select(part =>
                     $"{part.Owner.Name}.{part.Fields.First(field => field.Type is { } held && !built.Contains(held)).Field.Name}");
-                Problem(ContractRules.Buildable, type,
+                UnionProblem(ContractRules.Buildable, type,
                     $"Union {type.Name} has no case that can be built: each holds a value that cannot be built, through " +
                     $"{string.Join(", ", blocked)}. No value of it could ever be sent. Add a case that ends it, or make a " +
                     "field on the way nullable or a list.");
@@ -353,10 +352,12 @@ internal sealed partial class ContractModelBuilder
                         for (var at = start; path.Count == 0 || !SymbolEqualityComparer.Default.Equals(at, start);)
                         {
                             var step = cameFrom[at];
-                            path.Insert(0, (step.Part, step.Holding));
+                            path.Add((step.Part, step.Holding));
                             at = step.From;
                         }
 
+                        // The steps were found from the last to the first.
+                        path.Reverse();
                         return path;
                     }
 
@@ -368,18 +369,32 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    // A way back, each step of it while it is short, and otherwise its first steps and its last, with the number of the
-    // steps between them.
+    // The record a way back is from, and the way: each step of it while it is short, and otherwise its first steps and
+    // its last, with the number of the steps between them. A record is named by its name alone, as long as no other
+    // record the message names has that name: those that share one are each named in full, with their namespaces and
+    // the types they are nested in, so that the message says which is meant. A record of a step that is not shown is
+    // not named, and so changes no name. Records of one full name, of two assemblies, keep the name alone when no
+    // record of another full name shares it: the full name does not tell them apart either.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
-        static string Step((Part Part, Holding Holding) step) =>
-            $"{step.Part.Owner.Name}.{step.Holding.Field.Name} holds {step.Holding.Type!.Name}";
-
         const int Shown = 8;
-        if (path.Count <= 2 * Shown)
-            return string.Join(", ", path.Select(Step));
+        var last = path[path.Count - 1];
+        var whole = path.Count <= 2 * Shown;
+        var first = whole ? path : path.Take(Shown).ToList();
+        var shared = new HashSet<string>(
+            first.Append(last).SelectMany(step => new[] { step.Part.Owner, step.Holding.Type! })
+                .GroupBy(named => named.Name, StringComparer.Ordinal)
+                .Where(named => named.Select(record => record.ToDisplayString()).Distinct(StringComparer.Ordinal).Count() > 1)
+                .Select(named => named.Key),
+            StringComparer.Ordinal);
+        string Name(INamedTypeSymbol record) => shared.Contains(record.Name) ? record.ToDisplayString() : record.Name;
+        string Step((Part Part, Holding Holding) step) =>
+            $"{Name(step.Part.Owner)}.{step.Holding.Field.Name} holds {Name(step.Holding.Type!)}";
 
-        return $"{string.Join(", ", path.Take(Shown).Select(Step))}, then {path.Count - Shown - 1} fields more, then {Step(path[path.Count - 1])}";
+        // The way's last step holds the record the way is from.
+        var way = string.Join(", ", first.Select(Step));
+        return $"Record {Name(last.Holding.Type!)} holds itself through record fields alone: " +
+            (whole ? way : $"{way}, then {path.Count - Shown - 1} fields more, then {Step(last)}");
     }
 
     // A record's fields, or one case's.

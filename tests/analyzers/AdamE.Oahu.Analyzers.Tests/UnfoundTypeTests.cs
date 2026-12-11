@@ -147,9 +147,11 @@ public sealed partial class UnfoundTypeTests
         Assert.True(reported >= 15, found);
     }
 
-    // The problems of a contract, each as its rule, its symbol and its message.
+    // The problems of a contract the analyzer reports, each as its rule, its symbol and its message: not a union's that
+    // rests on a nested type whose base cannot be bound, which the analyzer leaves to the compiler's error there.
     private static string[] Problems(INamedTypeSymbol contract, ContractValues values) =>
         [.. ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Problems
+            .Where(problem => problem.Unbound.IsEmpty)
             .Select(problem => $"{problem.Rule} {problem.Symbol.ToDisplayString()}: {problem.Message}")];
 
     // A declaration of each type the compiler cannot find, with its arity: an interface where its name is an interface's,

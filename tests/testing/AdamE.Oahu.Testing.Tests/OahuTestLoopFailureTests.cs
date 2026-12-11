@@ -104,6 +104,46 @@ public sealed class OahuTestLoopFailureTests
         Assert.Equal(2, Assert.IsType<AggregateException>(thrown.InnerException).InnerExceptions.Count);
     }
 
+    // Finish takes the failures before it throws them, so nothing it builds afterwards may read the UI culture.
+    [Fact]
+    public void Finish_throws_both_failures_in_order_when_the_UI_culture_name_cannot_be_read() =>
+        OnItsOwnThread(() =>
+        {
+            var test = new OahuTestLoop();
+            var screen = new Screen();
+            var load = new InvalidOperationException("Load broke.");
+            screen.ViewModel.Pending.SetException(load);
+            test.Run(() => screen.Run(FailsLater));
+            test.Run(() => screen.Run(Fails));
+
+            Exception? thrown = null;
+            var previous = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = new UnreadableUICulture();
+            try
+            {
+                test.Finish();
+            }
+            catch (Exception exception)
+            {
+                // Kept unread until the culture is restored.
+                thrown = exception;
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = previous;
+            }
+
+            var error = Assert.IsType<InvalidOperationException>(thrown);
+            Assert.StartsWith("The test loop finished with 2 failure(s)", error.Message);
+            var carried = Assert.IsType<AggregateException>(error.InnerException);
+            Assert.StartsWith("The test loop recorded multiple exceptions.", carried.Message);
+            Assert.Collection(carried.InnerExceptions,
+                first => Assert.Same(load, first),
+                second => Assert.Equal("Save broke.", second.Message));
+            Assert.Empty(test.TakeFailures());
+            test.Dispose();
+        });
+
     [Fact]
     public void Finish_throws_the_first_fault_before_a_failure()
     {
@@ -494,14 +534,6 @@ public sealed class OahuTestLoopFailureTests
         thread.Start();
         thread.Join();
         return thrown;
-    }
-
-    private sealed class UnreadableUICulture() : CultureInfo(string.Empty)
-    {
-        // The runtime reads Name while installing the culture. Only throw once it is in use.
-        public override string Name => ReferenceEquals(CurrentUICulture, this)
-            ? throw new FormatException("The UI culture's name was read.")
-            : base.Name;
     }
 
     private sealed class Screen

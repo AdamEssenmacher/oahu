@@ -139,3 +139,31 @@ internal abstract record WideChildren
         public End() => LayeredExporterTests.SampleReaderStack();
     }
 }
+
+[OahuContract]
+internal interface IWideCaseViewModel
+{
+    void Take(WideTree value);
+}
+
+// A union that contains itself through a case with a wide inline field.
+internal abstract record WideTree
+{
+    public sealed record Node(WideField Field, WideTree Next) : WideTree;
+
+    public sealed record End : WideTree
+    {
+        public End() => LayeredExporterTests.SampleReaderStack();
+    }
+}
+
+[OahuContract]
+internal interface IWideHolderViewModel
+{
+    void Take(HeldLayer value);
+}
+
+// A record that contains itself and holds a record with a wide inline field that does not contain itself.
+internal sealed record HeldLayer(WideHolder Holder, HeldLayer? Next);
+
+internal sealed record WideHolder(WideField Field, StackMarker Marker);

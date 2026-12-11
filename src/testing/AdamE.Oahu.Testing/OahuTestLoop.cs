@@ -42,6 +42,12 @@ public sealed class OahuTestLoop : IDisposable
         " The inner exception carries the loop's first fault, if recorded, and any untaken failures. " +
         "Multiple exceptions are aggregated with the fault first. The refusal leaves them available to the owning thread.";
 
+    // Given to every AggregateException built here. Its default message reads the thread's UI culture, which is the
+    // test's and can throw. Every default message of the runtime's does, so each exception built here has its own
+    // message, and none has a part that the runtime adds to Message from its own text as Message is read, except an
+    // argument exception's parameter name and an ArgumentOutOfRangeException's "Actual value was" line.
+    private const string AggregateMessage = "The test loop recorded multiple exceptions.";
+
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
     // this record is weak and the next successful constructor replaces it.
@@ -119,7 +125,8 @@ public sealed class OahuTestLoop : IDisposable
         get => _runTimeout;
         set
         {
-            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            if (value <= TimeSpan.Zero)
+                throw NotPositive(value);
             _runTimeout = value;
         }
     }
@@ -144,7 +151,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void Run(Action action)
     {
-        ArgumentNullException.ThrowIfNull(action);
+        if (action is null)
+            throw NullArgument(nameof(action));
         CheckRun();
         InRun(() =>
         {
@@ -174,7 +182,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void Run(Func<Task> asyncCode)
     {
-        ArgumentNullException.ThrowIfNull(asyncCode);
+        if (asyncCode is null)
+            throw NullArgument(nameof(asyncCode));
         CheckRun();
         InRun(() =>
         {
@@ -201,7 +210,21 @@ public sealed class OahuTestLoop : IDisposable
                 stopWaiting.Cancel();
             }
 
-            task.GetAwaiter().GetResult();
+            // A task cancelled without an exception has one made for it as it is awaited, with the runtime's default
+            // message, which reads the UI culture. If that throws, the run throws a cancellation with its own message
+            // in its place, with what the culture threw inside. A culture that throws an OperationCanceledException
+            // cannot be told from the task's own cancellation, and is thrown as it is: nothing public asks a cancelled
+            // task whether it holds an exception of its own, and awaiting it a second time to find out rewrites the
+            // stack trace of the exception it holds. Decided in the filter, so that what the task holds leaves with
+            // the stack trace it has from this await alone.
+            try
+            {
+                task.GetAwaiter().GetResult();
+            }
+            catch (Exception thrown) when (task.IsCanceled && thrown is not OperationCanceledException)
+            {
+                throw new TaskCanceledException("A task was canceled.", thrown);
+            }
         });
     }
 
@@ -259,7 +282,7 @@ public sealed class OahuTestLoop : IDisposable
                 $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
                 "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
                 "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
-                failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                failures.Count == 1 ? failures[0] : new AggregateException(AggregateMessage, failures));
         }
 
         if (left)
@@ -460,9 +483,20 @@ public sealed class OahuTestLoop : IDisposable
         }
     }
 
+    // No object name: the exception would add it to Message in the runtime's text, which reads the UI culture, as
+    // Message is read. The message says what is over.
     private static ObjectDisposedException Over() =>
-        new(nameof(OahuTestLoop), "The test loop is over. Posted work threw, a run timed out, a run threw this loop's " +
+        new(null, "The test loop is over. Posted work threw, a run timed out, a run threw this loop's " +
             "first-fault diagnostic, or the loop was finished or disposed.");
+
+    // The text of the runtime's check, which reads the UI culture as it throws. A time span is written with no culture.
+    private static ArgumentOutOfRangeException NotPositive(TimeSpan value) =>
+        new(nameof(value), value, "value ('" + value + "') must be greater than '" + TimeSpan.Zero + "'.");
+
+    // The text of the runtime's check, which reads the UI culture as it throws. The parameter's name is kept, as a
+    // test checks it, though the exception adds it to Message in the runtime's text, which reads the UI culture, as
+    // Message is read.
+    private static ArgumentNullException NullArgument(string paramName) => new(paramName, "Value cannot be null.");
 
     // A run that timed out ends the test loop and disposes its loop here, as queued work that threw does. What the run
     // was waiting for may still post, and is dropped.
@@ -489,7 +523,7 @@ public sealed class OahuTestLoop : IDisposable
             0 => new InvalidOperationException(AbandonedMessage),
             1 => new InvalidOperationException(AbandonedMessage + ObservedMessage, observed[0]),
             _ => new InvalidOperationException(AbandonedMessage + ObservedMessage,
-                new AggregateException("The test loop recorded multiple exceptions.", observed)),
+                new AggregateException(AggregateMessage, observed)),
         };
     }
 

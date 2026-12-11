@@ -92,7 +92,11 @@ public sealed class ValueGraphTests
         { "a union row whose shared Key property may return null", ["BoardRow(string Key", "BoardRow([property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key"], ["OAHU037 Key"] },
         { "a union row whose own Key parameter accepts null", ["BoardRow(string Key", "BoardRow([System.Diagnostics.CodeAnalysis.AllowNull] string Key"], ["OAHU037 Key"] },
         { "a keyed case whose union's Key property may return null", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice([property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key)\n{\n    public sealed record One(string Key) : Choice(Key), IOahuKeyed;\n}"], ["OAHU037 Key"] },
-        { "a record that is not a row, whose Key parameter accepts null, which keeps the rules", [Stream, Stream + "\n    IOahuState<Plain> Plain { get; }", Types, Types + "\n\npublic sealed record Plain([System.Diagnostics.CodeAnalysis.AllowNull] string Key, int N);"], [] },
+        { "a keyed case whose union's Key parameter accepts null", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice([System.Diagnostics.CodeAnalysis.AllowNull] string Key)\n{\n    public sealed record One(string Key) : Choice(Key), IOahuKeyed;\n}"], ["OAHU037 Key"] },
+        { "a union whose Key parameter accepts null, with no keyed case", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice([System.Diagnostics.CodeAnalysis.AllowNull] string Key)\n{\n    public sealed record One(string Key) : Choice(Key);\n}"], ["OAHU038 Key"] },
+        { "a keyed case with no positional Key whose union's Key parameter accepts null", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice([System.Diagnostics.CodeAnalysis.AllowNull] string Key)\n{\n    public sealed record One(string Name) : Choice(Name), IOahuKeyed;\n}"], ["OAHU027 One", "OAHU037 One", "OAHU038 Key"] },
+        { "a record that is no union, with a nested keyed record that derives from it, whose Key parameter accepts null", [Stream, Stream + "\n    IOahuState<Plain> Plain { get; }", Types, Types + "\n\npublic record Plain([System.Diagnostics.CodeAnalysis.AllowNull] string Key)\n{\n    public sealed record Sub(string Key) : Plain(Key), IOahuKeyed;\n}"], ["OAHU027 Plain", "OAHU038 Key"] },
+        { "a plain record whose required Key parameter accepts null", [Stream, Stream + "\n    IOahuState<Plain> Plain { get; }", Types, Types + "\n\npublic sealed record Plain([System.Diagnostics.CodeAnalysis.AllowNull] string Key, int N);"], ["OAHU038 Key"] },
         { "a row whose Key is an int", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(int Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a row that implements its key otherwise", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row whose case implements its key otherwise", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }"], ["OAHU037 Key"] },
@@ -596,6 +600,68 @@ public sealed class ValueGraphTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal("OAHU035", diagnostic.Id);
         Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Records the message names that share a name are each named in full, with their namespaces and the types they are
+    // nested in, so that the message says which field to change. A record that shares its name with none stays named by
+    // its name alone, and names that differ only in letter case are not shared. The contract is refused as well for
+    // using two types of one name, which is another problem.
+    [Theory]
+    [InlineData("A.Node", "namespace A { public sealed record Node(B.Node Next); }\nnamespace B { public sealed record Node(A.Node Next); }",
+        "Record A.Node holds itself through record fields alone: A.Node.Next holds B.Node, B.Node.Next holds A.Node. No " +
+        "value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("Shapes.Outer1.Node", "namespace Shapes\n{\n    public static class Outer1 { public sealed record Node(Outer2.Node Next); }\n" +
+        "    public static class Outer2 { public sealed record Node(Outer1.Node Back); }\n}",
+        "Record Shapes.Outer1.Node holds itself through record fields alone: Shapes.Outer1.Node.Next holds Shapes.Outer2.Node, " +
+        "Shapes.Outer2.Node.Back holds Shapes.Outer1.Node. No value of it could ever be built. Make a field on the way " +
+        "nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("A.First", "namespace A { public sealed record First(Node Next); public sealed record Node(B.Node Next); }\n" +
+        "namespace B { public sealed record Node(A.First Back); }",
+        "Record First holds itself through record fields alone: First.Next holds A.Node, A.Node.Next holds B.Node, " +
+        "B.Node.Back holds First. No value of it could ever be built. Make a field on the way nullable or a list, or hold " +
+        "a union with a case that ends it.")]
+    [InlineData("A.NodeId", "namespace A { public sealed record NodeId(B.NodeID Next); }\nnamespace B { public sealed record NodeID(A.NodeId Next); }",
+        "Record NodeId holds itself through record fields alone: NodeId.Next holds NodeID, NodeID.Next holds NodeId. No " +
+        "value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    public async Task Records_of_one_name_on_a_way_back_are_named_in_full(string top, string types, string message)
+    {
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            $"using AdamE.Oahu;\n[OahuContract]\npublic interface IScreen {{ IOahuState<{top}> Value {{ get; }} }}\n{types}");
+
+        Assert.Equal(["OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(message, Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A way back that is shortened names the records of its first 8 steps and of its last, and only those of them that
+    // share a name are named in full. In a ring of 18 records, Ring.T0 to Ring.T17, one is replaced by Twin.T0: at 12 it
+    // is in no step that is shown, so every name stays alone; at 8 the eighth step holds it; at 17 the last step is its own.
+    [Theory]
+    [InlineData(12, "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
+        "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 fields more, then " +
+        "T17.Next holds T0")]
+    [InlineData(8, "Record Ring.T0 holds itself through record fields alone: Ring.T0.Next holds T1, T1.Next holds T2, " +
+        "T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds Twin.T0, " +
+        "then 9 fields more, then T17.Next holds Ring.T0")]
+    [InlineData(17, "Record Ring.T0 holds itself through record fields alone: Ring.T0.Next holds T1, T1.Next holds T2, " +
+        "T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 " +
+        "fields more, then Twin.T0.Next holds Ring.T0")]
+    public void A_shortened_way_back_names_in_full_only_the_records_of_one_name_that_it_shows(int twin, string way)
+    {
+        const int Length = 18;
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IRing { IOahuState<Ring.T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
+        {
+            var next = (i + 1) % Length;
+            source.Append(CultureInfo.InvariantCulture, $"namespace {(i == twin ? "Twin" : "Ring")} {{ public sealed record T{(i == twin ? 0 : i)}(");
+            source.Append(CultureInfo.InvariantCulture, $"{(next == twin ? "Twin.T0" : $"Ring.T{next}")} Next); }}\n");
+        }
+
+        var problems = Measure(source.ToString(), "IRing").Problems;
+
+        Assert.Equal([ContractRules.TypeNames, ContractRules.Cycles], problems.Select(problem => problem.Rule).Order(StringComparer.Ordinal));
+        Assert.Equal($"{way}. No value of it could ever be built. Make a field on the way nullable or a list, or hold a union " +
+            "with a case that ends it.", Assert.Single(problems, problem => problem.Rule == ContractRules.Cycles).Message);
     }
 
     // Two records of one full name hold each other: one the project declares, and one of an assembly it references by

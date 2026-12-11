@@ -129,7 +129,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is a row", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
-        ContractRules.NullableReferenceTypes, "A contract's and its values' reference types have nullable annotations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NullableReferenceTypes, "A contract's reference values declare their wire nullability", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AsciiNamesRule = new(
         ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -305,7 +305,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
             read.Add((contract, types));
-            foreach (var problem in problems)
+
+            // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
+            // bind here, where every generator's output is, is left to the compiler's error at that base. Fixing the
+            // base either gives the union its case, or brings this problem back without the nested type to rest on.
+            foreach (var problem in problems.Where(problem => problem.Unbound.IsEmpty))
                 Add(contract, problem);
             if (!problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
                 CopiedExporter(contract, options, cancellationToken) is { } copied)

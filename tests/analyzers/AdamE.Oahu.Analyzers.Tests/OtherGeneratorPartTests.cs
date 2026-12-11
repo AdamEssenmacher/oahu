@@ -136,7 +136,7 @@ public sealed class OtherGeneratorPartTests
     }
 
     // When the part also adds a field, the part's diagnostic names only the field, and the row-identity diagnostic
-    // still names the row. Detail gives the exporter a field of its own, so it carries the signature compared.
+    // still names the row. Detail gives the contract a field that the generator read; the next test has none.
     [Fact]
     public async Task A_generated_part_with_a_field_and_a_generated_row_interface_are_reported_apart()
     {
@@ -152,6 +152,26 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("its exporter was written without its field Key. ", messages[0], StringComparison.Ordinal);
         Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
         Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
+    }
+
+    // The same when the part's field is the only one in the contract: the exporter carries the signature compared
+    // whether or not a type the generator read has a field.
+    [Fact]
+    public async Task A_generated_part_with_the_only_field_and_a_generated_row_interface_are_reported_apart()
+    {
+        var run = await Run([Contract(), "namespace App; public sealed partial record Shape : IRow;"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape(string Key);"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("OahuSignature = \"oahu 1 contract Screen\\nstream 0 state Value: Shape\\ntype Shape = record {}\";", run.Exporter, StringComparison.Ordinal);
+        var messages = run.Analyzer.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).OrderBy(text => text, StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, messages.Length);
+        Assert.Contains("its exporter was written without its field Key. ", messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
+        AssertLocations(run, ["Shape", "Shape"]);
+        Assert.All(run.Analyzer, error => Assert.Contains(error.Location.SourceTree, run.ProjectSources));
     }
 
     [Fact]
@@ -2338,6 +2358,62 @@ public sealed class OtherGeneratorPartTests
             Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             Assert.Contains("0xcf1779915e541b4fUL", run.Exporter, StringComparison.Ordinal);
             Assert.Empty(run.Analyzer);
+        }
+    }
+
+    // The other stream already gives the exporter a writer for Parent.Detail, so the missing codec cannot show the
+    // rebinding. Only the field's own codec does: the exporter writes it as the duration the alias named.
+    [Theory]
+    [InlineData(Output.Ordinary)]
+    [InlineData(Output.Initialization)]
+    [InlineData(null)]
+    public async Task A_generated_base_that_hides_an_alias_is_reported_when_another_stream_already_has_the_inherited_writer(Output? output)
+    {
+        const string source = """
+            using Detail = System.TimeSpan;
+            namespace App;
+
+            public partial class Outer { public sealed record Shape(Detail Item); }
+
+            public class Parent
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator global::System.TimeSpan(Detail d) =>
+                        global::System.TimeSpan.FromTicks(d.X);
+                }
+            }
+            """;
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; } IOahuState<Parent.Detail> Other { get; }");
+        var run = output is { } generated
+            ? await Run([contract, source], new Writes(OuterBase, generated))
+            : await Run([contract, source, OuterBase]);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(run.Output.GetTypeByMetadataName("App.Outer+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Detail", item.Type.ToDisplayString());
+        Assert.Contains("WriteDetail(global::AdamE.Oahu.Wire.OahuWriter writer, global::App.Parent.Detail value)", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        if (output == Output.Ordinary)
+        {
+            Assert.Contains("writer.WriteDuration(value.Item)", run.Exporter, StringComparison.Ordinal);
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Equal("The exporter of Screen was written for System.TimeSpan at App.Outer.Shape.Item, but the built contract uses App.Parent.Detail. " +
+                "The wire definition at this use differs from the exporter's. " +
+                "Declare the base class (Outer : Parent) in source or post-initialization output so Oahu sees the same field type.",
+                error.GetMessage(CultureInfo.InvariantCulture));
+            Assert.Contains(error.Location.SourceTree, run.ProjectSources);
+            Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
+            Assert.Equal(error.Location, documentError.Location);
+            Assert.Equal(error.Id, documentError.Id);
+        }
+        else
+        {
+            Assert.Empty(run.Analyzer);
+            Assert.Contains("Codec.WriteDetail(writer, global::AdamE.Oahu.Wire.OahuWriter.NotNull<global::App.Parent.Detail>(value.Item, \"Shape.Item\"))", run.Exporter, StringComparison.Ordinal);
+            Assert.DoesNotContain("writer.WriteDuration(value.Item)", run.Exporter, StringComparison.Ordinal);
         }
     }
 
