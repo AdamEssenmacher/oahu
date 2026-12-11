@@ -282,7 +282,7 @@ jobs:
           fi
 
   ios:
-    name: Run the registration probe on an iOS simulator
+    name: Run the iOS host smoke and the registration probe on a simulator
     needs: ios-changes
     if: needs.ios-changes.outputs.run == 'true'
     # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
@@ -290,6 +290,7 @@ jobs:
     timeout-minutes: 45
     env:
       PROBE: tests/analyzers/RegistrationProbe
+      SMOKE: tests/ios/AdamE.Oahu.iOS.Smoke
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,6 +338,21 @@ jobs:
       - name: Compile the registration probe for an iOS device with NativeAOT
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
+      # The iOS host's smoke app checks the main thread's loop. Its steps run whenever Xcode was selected, also after a
+      # failed probe step, so that neither hides the other.
+      - name: Build the iOS host smoke app for the simulator
+        id: smoke-app
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
+
+      - name: Run the iOS host smoke app on an iOS simulator
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host loop'
+
+      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
   build:
     name: Build and test (${{ matrix.name }})
