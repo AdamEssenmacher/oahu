@@ -14,7 +14,10 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     readRow: (OahuReader) -> T,
 ): StateFlow<List<T>> = subscribeKeyedList(stream, keyOf, readRow) { _, _ -> }
 
-/** Delivers accepted batches and their snapshots in order, including during replay and nested calls. */
+/**
+ * Delivers accepted batches and their snapshots in order, including during replay and nested calls. Each
+ * batch is checked inside the sink call that delivered it, against the rows after every earlier accepted batch.
+ */
 internal fun <T : Any> OahuConnection.subscribeKeyedList(
     stream: Int,
     keyOf: (T) -> String,
@@ -22,26 +25,23 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     onBatch: (operations: List<ListOp<T>>, rows: List<T>) -> Unit,
 ): StateFlow<List<T>> {
     var state: MutableStateFlow<List<T>>? = null
-    val pending = ArrayDeque<Pair<List<ListOp<T>>, List<T>>>()
-    openSubscription(stream, { it.readBatch(readRow) }, hasReplay = { state != null }) { operations, isActive ->
-        // Validate inside this sink call, including when earlier batches still await publication.
-        val next = applyBatch(pending.lastOrNull()?.second ?: state?.value, operations, keyOf)
-        if (!isActive()) return@openSubscription
-        pending.addLast(operations to next)
-        if (pending.size > 1) return@openSubscription
-
-        try {
-            while (pending.isNotEmpty() && isActive()) {
-                // Keep this entry in the queue while either observer can trigger another delivery.
-                val (batch, rows) = pending.first()
-                val current = state
-                if (current == null) state = MutableStateFlow(rows) else current.value = rows
-                if (isActive()) onBatch(batch, rows)
-                pending.removeFirst()
-            }
-        } finally {
-            pending.clear()
-        }
+    // The rows after the last accepted batch, which may still wait to be published.
+    var accepted: List<T>? = null
+    openSubscription(
+        stream,
+        { it.readBatch(readRow) },
+        { operations ->
+            val rows = applyBatch(accepted, operations, keyOf)
+            accepted = rows
+            // A replay that waits behind another message still starts the flow for the caller.
+            if (state == null) state = MutableStateFlow(rows)
+            operations to rows
+        },
+        requiresReplay = true,
+    ) { (operations, rows), isActive ->
+        checkNotNull(state).value = rows
+        // A collector resumed by the new snapshot can end this subscription.
+        if (isActive()) onBatch(operations, rows)
     }
     return checkNotNull(state).asStateFlow()
 }

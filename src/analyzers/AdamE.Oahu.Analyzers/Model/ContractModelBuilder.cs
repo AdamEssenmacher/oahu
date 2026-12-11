@@ -153,9 +153,9 @@ internal sealed partial class ContractModelBuilder
     // The types refused as values, and the nullability attributes met on a required reference value, each with the
     // value's type. A refused type is unknown as a whole, so an attribute on a value of one is not reported. A record's
     // attributes are met before its fields' types are read, so they are reported once every value is read. A record's
-    // input matters only in the direction generated code can break it, so its conflict names that record, or its union,
-    // as Owner, and whether it matters where the record is Written or where it is built: it is reported only if a value
-    // the exporter writes, or one it decodes, reaches the owner.
+    // input or property matters only in the direction generated code can break it, so its conflict names that record, or
+    // its union, as Owner, and whether it matters where the record is Written or where it is built: it is reported only
+    // if a value the exporter writes, or one it decodes, reaches the owner.
     private readonly HashSet<ITypeSymbol> _refusedValues = new(SymbolEqualityComparer.Default);
     private readonly List<(ITypeSymbol Type, ISymbol Symbol, string Message, INamedTypeSymbol? Owner, bool Written)> _nullabilityConflicts = [];
 
@@ -955,11 +955,21 @@ internal sealed partial class ContractModelBuilder
             };
     }
 
-    // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
-    private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>
-        _nullabilityConflicts.Add((type, symbol,
-            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.",
-            null, Written: true));
+    // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says. A
+    // record's positional property that accepts or may return null, of a value whose wire type has no presence byte: the
+    // writer reads the property and refuses the null. Only where generated code writes the record, its owner: a record
+    // the exporter only decodes is built by its constructor, and generated code never reads or sets its properties.
+    private void ConflictingNullability(IPropertySymbol property, INamedTypeSymbol record, bool accepts, bool returns, INamedTypeSymbol owner) =>
+        _nullabilityConflicts.Add((property.Type, property,
+            $"Field {record.Name}.{property.Name} " +
+            (accepts && returns
+                ? $"accepts and may return null, but its wire type has no ?, so a stream that writes {record.Name} would fault when {property.Name} is null. "
+                : accepts
+                ? $"accepts null, but its wire type has no ?, so the app can set {property.Name} to null, and a stream that writes {record.Name} would fault. "
+                : $"may return null, but its wire type has no ?, so a stream that writes {record.Name} would fault when {property.Name} returns null. ") +
+            "Declare a nullable type to carry null, or remove " +
+            (accepts && returns ? "[AllowNull] and [MaybeNull]." : accepts ? "[AllowNull]." : "[MaybeNull]."),
+            owner, Written: true));
 
     // A record's input that accepts null, of a value whose wire type has no presence byte: the app can build the record
     // with null, and the writer refuses it. Only where generated code writes the record, its owner: a record the exporter
