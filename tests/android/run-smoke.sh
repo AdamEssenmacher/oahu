@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+run_adb() {
+    local limit=$1
+    shift
+    # The alarm survives exec, so it also bounds an adb call that stops responding.
+    perl -e 'alarm shift; exec @ARGV or die "Could not run adb: $!\n"' "$limit" adb "$@"
+}
+
 # The caller selects a dedicated test emulator with ANDROID_SERIAL if needed.
 package=com.adamessenmacher.oahu.jnismoke
-adb install -r "${1:?Pass the signed smoke APK path}"
-adb shell am force-stop "$package"
+run_adb 120 install -r "${1:?Pass the signed smoke APK path}"
+run_adb 10 shell am force-stop "$package"
 
 # Clearing the log just after boot can fail while logd is busy, so retry it.
 # An uncleared log could hold an old PASS, so the run stops if every attempt fails.
 cleared=
 for _ in 1 2 3 4 5; do
-    if adb logcat -b main -c; then
+    if run_adb 10 logcat -b main -c; then
         cleared=1
         break
     fi
@@ -23,7 +30,7 @@ fi
 
 # The activity finishes from OnCreate, so waiting for its window with -W can hang.
 # A rejected launch can exit 0 and print an error to stderr.
-if ! launch=$(adb shell am start -n "$package/.ProbeActivity" 2>&1) ||
+if ! launch=$(run_adb 10 shell am start -n "$package/.ProbeActivity" 2>&1) ||
     grep -q '^Error' <<< "$launch"; then
     printf '%s\n' "$launch" >&2
     echo 'The smoke activity did not start.' >&2
@@ -33,25 +40,35 @@ printf '%s\n' "$launch"
 
 report_logs() {
     # The runtime's own message is in the main log, the signal in the crash log.
-    adb logcat -b main -d >&2 || true
-    adb logcat -b crash -d >&2 || true
+    run_adb 3 logcat -b main -d >&2 || true
+    run_adb 3 logcat -b crash -d >&2 || true
 }
 
 deadline=$((SECONDS + 60))
 startup_deadline=$((SECONDS + 5))
+
+poll_adb() {
+    local remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || return 1
+    # Leave time for another attempt when the transport stalls briefly.
+    run_adb "$((remaining < 5 ? remaining : 5))" "$@"
+}
+
 saw_process=
 while (( SECONDS < deadline )); do
     # Check the process before reading the log, so a result logged just before it exits still counts.
     # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
-    process=$(adb shell "pidof $package || echo gone") || process=
+    process=$(poll_adb shell "pidof $package || echo gone") || process=
     if [[ -n $process && $process != gone ]]; then
         saw_process=1
     fi
     # A failed poll is retried until the deadline instead of ending the script.
-    if ! messages=$(adb logcat -b main -d -v raw -s OahuJniSmoke:I); then
+    if ! messages=$(poll_adb logcat -b main -d -v raw -s OahuJniSmoke:I); then
+        (( SECONDS < deadline )) || break
         sleep 1
         continue
     fi
+    (( SECONDS < deadline )) || break
     if grep -q '^FAIL' <<< "$messages"; then
         echo "$messages" >&2
         exit 1

@@ -29,20 +29,26 @@ case "$*" in
         ;;
     'shell pidof '*)
         case "$SMOKE_CASE:$polls" in
-            delayed_start:0|late_result:1|late_result:2|crash:1|never_started:*) echo gone ;;
+            delayed_start:0|late_result:1|late_result:2|crash:1|stalled_diagnostics:1|never_started:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
     'logcat -b main -d -v raw -s OahuJniSmoke:I')
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|late_result:2) echo PASS ;;
+            delayed_start:1|late_result:2|stalled_poll:1) echo PASS ;;
             late_result:1) exit 1 ;;
+            stalled_poll:0) exec sleep 20 ;;
             missing_activity:0) echo 'FAIL log polling started after a rejected launch' ;;
             failed_probe:0) echo 'FAIL example failure' ;;
         esac
         ;;
-    'logcat -b main -d') echo 'main diagnostics' ;;
+    'logcat -b main -d')
+        echo 'main diagnostics'
+        if [[ $SMOKE_CASE == stalled_diagnostics ]]; then
+            exec sleep 20
+        fi
+        ;;
     'logcat -b crash -d') echo 'crash diagnostics' ;;
     *)
         echo "Unexpected adb arguments: $*" >&2
@@ -56,7 +62,8 @@ check() {
     local scenario=$1 expected_status=$2 output status=0
     shift 2
     echo 0 > "$POLL_COUNT_FILE"
-    output=$(SMOKE_CASE="$scenario" bash "$runner" smoke.apk 2>&1) || status=$?
+    # Bound the test itself in case the runner stops enforcing an adb timeout.
+    output=$(SMOKE_CASE="$scenario" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" smoke.apk 2>&1) || status=$?
     if [[ $status != "$expected_status" ]]; then
         printf '%s returned %s (expected %s)\n%s\n' "$scenario" "$status" "$expected_status" "$output" >&2
         exit 1
@@ -73,8 +80,10 @@ check() {
 
 check delayed_start 0 'Oahu JNI smoke passed.'
 check late_result 0 'Oahu JNI smoke passed.'
+check stalled_poll 0 'Oahu JNI smoke passed.'
 check missing_activity 1 'The smoke activity did not start.' 'Error: Activity class does not exist.'
 check failed_launch 1 'The smoke activity did not start.' 'adb: device offline'
 check failed_probe 1 'FAIL example failure'
 check crash 1 'The smoke process is missing and did not log PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+check stalled_diagnostics 1 'The smoke process is missing and did not log PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
 check never_started 1 'The smoke process is missing and did not log PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
