@@ -102,6 +102,8 @@ internal sealed partial class ContractModelBuilder
     private readonly Dictionary<INamedTypeSymbol, (ISymbol Through, INamedTypeSymbol? Reader)> _reachedThrough =
         new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
+    private readonly HashSet<INamedTypeSymbol> _qualifiedScopes = new(SymbolEqualityComparer.Default);
+    private readonly TypeLookup _lookup;
     private readonly bool _recordCaseCandidates;
 
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
@@ -131,6 +133,7 @@ internal sealed partial class ContractModelBuilder
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
     {
         _contract = contract;
+        _lookup = values.TypeLookup(cancellationToken);
         _recordCaseCandidates = recordCaseCandidates;
         _values = values;
         _cancellationToken = cancellationToken;
@@ -207,17 +210,23 @@ internal sealed partial class ContractModelBuilder
         var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
         var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
         if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
-            builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
+            builder.CodecDefinitions() is not { } definitions)
             return null;
+        return (type, definitions);
+    }
 
+    private Dictionary<string, NamedTypeModel>? CodecDefinitions()
+    {
+        if (_problems.Count > 0 || _unfound.Count > 0 || _left.Count > 0)
+            return null;
         var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
-        foreach (var definition in builder._types.Values)
+        foreach (var definition in _types.Values)
         {
             if (definition is null || definitions.ContainsKey(definition.Name))
                 return null;
             definitions.Add(definition.Name, definition);
         }
-        return (type, definitions);
+        return definitions;
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
@@ -378,7 +387,60 @@ internal sealed partial class ContractModelBuilder
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
         MeetDecodedConstructors();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
+            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes, ClassesWithoutBase());
+    }
+
+    // A base added to a partial class can change the lookup of a name inside a record or its containing types.
+    // Record where a base chain could grow, including a partial ancestor reached through a source-declared base.
+    private ImmutableArray<string> ClassesWithoutBase()
+    {
+        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var names = new List<string>();
+        var scopes = new Stack<INamedTypeSymbol>(_qualifiedScopes);
+        foreach (var used in _order.Append(_contract))
+        {
+            if (used.ContainingType is { } scope)
+                scopes.Push(scope);
+        }
+
+        while (scopes.Count > 0)
+        {
+            var type = scopes.Pop().OriginalDefinition;
+            if (!visited.Add(type) || !_values.Declares(type))
+                continue;
+
+            // Lookup in a handwritten base list can itself inherit a name from an enclosing class.
+            if (type.ContainingType is { } outer)
+                scopes.Push(outer);
+            if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
+            {
+                scopes.Push(parent);
+                foreach (var part in type.DeclaringSyntaxReferences)
+                {
+                    if (part.GetSyntax(_cancellationToken) is TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
+                    {
+                        foreach (var qualifier in Qualifiers(bases[0].Type))
+                            scopes.Push(qualifier);
+                    }
+                }
+            }
+            else if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
+                IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
+                names.Add(ExporterGenerator.MetadataName(type));
+        }
+
+        return [.. names.OrderBy(name => name, StringComparer.Ordinal)];
+    }
+
+    // A qualified name can inherit a member through a class outside the field's enclosing types.
+    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type)
+    {
+        foreach (var (name, model) in _lookup.Names(type))
+        {
+            if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name &&
+                model.GetSymbolInfo(qualified.Left, _cancellationToken).Symbol is INamedTypeSymbol scope)
+                yield return scope;
+        }
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -820,6 +882,10 @@ internal sealed partial class ContractModelBuilder
 
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
+        if (where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
+            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
+            _qualifiedScopes.UnionWith(Qualifiers(field));
+
         Meet(type, where);
         var value = ReadValue(type, where, unitAllowed, 0, out var named);
         if (value is not null && named is not null)
