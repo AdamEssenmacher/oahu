@@ -40,10 +40,12 @@ jobs:
           cache-provider: basic
 
       - name: Build and run the wire conformance tests on the JVM
+        id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
         run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
 
       - name: Verify the unchanged Android API check is up to date
+        id: gradle-up-to-date
         working-directory: 'checkout;api28-$$/src/android'
         shell: bash
         run: |
@@ -51,6 +53,7 @@ jobs:
           grep -Fx '> Task :oahu-runtime:animalsnifferMain UP-TO-DATE' "$RUNNER_TEMP/api-check.log"
 
       - name: Verify the Android API check is cached across checkouts
+        id: gradle-relocated
         working-directory: 'checkout;api28-$$'
         shell: bash
         run: |
@@ -65,6 +68,7 @@ jobs:
       # runs without the build cache, so it stores nothing in it. It is not offline: this step compiles Kotlin, and
       # an earlier step that took its classes from the build cache may not have downloaded the compiler.
       - name: Verify the Android API check rejects a call missing from API 28
+        id: gradle-violation
         working-directory: 'checkout;api28-$$'
         shell: bash
         run: |
@@ -93,6 +97,18 @@ jobs:
             echo "::error::The Android API check failed without naming ByteBuffer.flip() in ApiViolationKt"
             exit 1
           fi
+
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
+      # throttled one or an earlier failure skipped one, would keep a partial entry until the Gradle files change.
+      # So the home is saved only if every step of this job that runs Gradle succeeded; otherwise these directories
+      # go and the post step has nothing to save. A failure elsewhere after those steps keeps the complete home.
+      # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
+      # steps above that run after a failure still use the Gradle home.
+      - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && !(steps.gradle-build.outcome == 'success' && steps.gradle-up-to-date.outcome == 'success' && steps.gradle-relocated.outcome == 'success' && steps.gradle-violation.outcome == 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
   android:
     name: Run the Android JNI smoke APK
@@ -130,6 +146,7 @@ jobs:
           dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
 
       - name: Build the ARM64 smoke APK
+        id: smoke-arm64-apk
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64
 
       - name: Build the x86-64 smoke APK
@@ -147,6 +164,7 @@ jobs:
       # Change a runtime source's content and run only the two jar targets: each must start Gradle again. The source is
       # restored afterwards; the APKs are already built.
       - name: Verify a changed Kotlin source starts Gradle
+        id: kotlin-changed
         run: |
           set -o pipefail
           source=src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuColor.kt
@@ -207,6 +225,18 @@ jobs:
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
             fi;
             exit $status
+
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
+      # throttled one or an earlier failure skipped one, would keep a partial entry until the Gradle files change.
+      # So the home is saved only if every step of this job that runs Gradle succeeded; otherwise these directories
+      # go and the post step has nothing to save. A failure elsewhere after those steps keeps the complete home.
+      # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
+      # steps above that run after a failure still use the Gradle home.
+      - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
   build:
     name: Build and test (${{ matrix.name }})
