@@ -156,11 +156,8 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("writer.WriteDouble(value.Amount)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains("type Price = record {Amount: double} for App.Shape.Value, but the built contract uses type Price = record {Amount: int}", error.GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Price = record {Amount: double}", "type Price = record {Amount: int}",
+            Rebound("Price", "Old.Price", "New.Price"));
     }
 
     // A field of a record the contract only writes is still compared with the exporter when the record it holds has an
@@ -195,11 +192,8 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Contract(), source], new Writes(alias));
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains("for App.Shape.Value, but the built contract uses type Price = record {Amount: int, Note: string?}",
-            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Price = record {Amount: double, Note: string?}",
+            "type Price = record {Amount: int, Note: string?}", Rebound("Price", "Old.Price", "New.Price"));
     }
 
     [Theory]
@@ -490,11 +484,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains("double for App.Shape.Count, but the built contract uses Double", error.GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {Count: double}", "type Shape = record {Count: Double}");
     }
 
     [Fact]
@@ -507,10 +497,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("double for App.Shape.Count, but the built contract uses int", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {Count: double}", "type Shape = record {Count: int}");
 
         var visible = await Run([Contract(), shape, generated]);
         Assert.Empty(visible.Compiler);
@@ -547,7 +534,7 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Each_stale_exporter_is_compared_with_its_own_inputs_and_aliases(bool aliasWasVisible)
+    public async Task Each_stale_exporter_is_compared_with_its_own_inputs(bool aliasWasVisible)
     {
         const string contracts = """
             using AdamE.Oahu;
@@ -568,8 +555,10 @@ public sealed class OtherGeneratorPartTests
             }
             """;
 
-        // Only One's exporter was refreshed. It saw either this alias name, or this input path before the alias
-        // was added to it. In both cases the stale double for First is an editor edit.
+        // Only One's exporter was refreshed. It saw either this alias in a file the build no longer has it in, or this
+        // input path before the alias was added to it. In the first, the generator's inputs as they are now write One's
+        // exporter again, and the alias is in another generator's output, which is reported; in the second, the alias is
+        // an editor edit in an input, which regeneration writes.
         var before = await Run(aliasWasVisible ? [contracts, shapes, ""] : [contracts, shapes], markInputs: false);
         var refreshed = await Run([contracts, shapes, aliasWasVisible ? "global using Double = System.Double;" : ""], markInputs: false);
         var original = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("OneExporter.g.cs", StringComparison.Ordinal));
@@ -580,13 +569,17 @@ public sealed class OtherGeneratorPartTests
         var output = before.Output.ReplaceSyntaxTree(original, replacement).AddSyntaxTrees(alias);
         Assert.Empty(output.GetDiagnostics(token).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
 
-        // The other two exporters saw neither. Removing the alias leaves Double ambiguous for both, requiring
-        // the fallback to each exporter's generator inputs.
+        // The other two exporters saw neither: each is reported.
         var errors = await Analyze(output, []);
-        Assert.Equal(2, errors.Count);
+        string[] reported = aliasWasVisible ? ["First", "Second", "Third"] : ["Second", "Third"];
+        Assert.Equal(reported.Length, errors.Count);
         Assert.All(errors, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
-        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Second.Count", StringComparison.Ordinal));
-        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Third.Count", StringComparison.Ordinal));
+        foreach (var name in reported)
+        {
+            Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(
+                $"'type {name} = record {{Count: double}}' in the exporter and 'type {name} = record {{Count: int}}' in the built contract.",
+                StringComparison.Ordinal));
+        }
     }
 
     [Fact]
@@ -661,11 +654,8 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Generator);
         Assert.NotNull(Dispatch(late.Output).ReducedFrom);
         Assert.Contains($"type Detail = {oldDefinition}", late.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(late.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains($"type Detail = {oldDefinition} for App.IScreen.Apply parameter item, but the built contract uses type Detail = {newDefinition}",
-            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(late.Analyzer), "item", $"type Detail = {oldDefinition}", $"type Detail = {newDefinition}",
+            Rebound("Detail", "Old.Detail", "New.Detail"));
 
         var visible = await Run([contract, source, generated]);
         Assert.Empty(visible.Compiler);
@@ -775,9 +765,8 @@ public sealed class OtherGeneratorPartTests
         var onlyApply = contract.Replace("void Save(Child other);", "", StringComparison.Ordinal);
         var singleUse = await Run([onlyApply, original], new Writes(generated));
         Assert.Empty(singleUse.Compiler);
-        var alias = Assert.Single(singleUse.Analyzer);
-        Assert.Contains("type Child = record {Value: int} for App.Holder.IScreen.Apply parameter item",
-            alias.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(singleUse.Analyzer), "item", "type Child = record {Value: int}", "type Child = record {Value: string}",
+            Rebound("Child", "Old.Types.Child", "App.Holder.Child"));
 
         var suppressed = await Run(["#define SUPPRESS_APPLY\n" + contract, original], new Writes(generated));
         Assert.Empty(suppressed.Compiler);
@@ -810,8 +799,8 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
-    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "the screen's cancellation token", "int")]
-    [InlineData("Int32", "System.Threading.CancellationToken", "int", "int", "the screen's cancellation token")]
+    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "member 0 method Apply()", "member 0 method Apply(item: int)")]
+    [InlineData("Int32", "System.Threading.CancellationToken", "int", "member 0 method Apply(item: int)", "member 0 method Apply()")]
     public async Task A_generated_alias_switches_a_method_parameter_between_a_value_and_the_screen_token(
         string name, string target, string extensionType, string oldRole, string newRole)
     {
@@ -830,10 +819,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(ordinary.Compiler);
         Assert.Empty(ordinary.Generator);
         Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
-        var error = Assert.Single(ordinary.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains($"uses {oldRole} for App.IScreen.Apply parameter item, but the built contract uses {newRole}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(ordinary.Analyzer), "item", oldRole, newRole);
 
         var visible = await Run([contract, support, alias]);
         Assert.Empty(visible.Compiler);
@@ -891,30 +877,12 @@ public sealed class OtherGeneratorPartTests
         var error = Assert.Single(await Analyze(edited, []));
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal(Location.None, error.Location);
-        var message = error.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("double for App.Shape.Count, but the built contract uses int", message, StringComparison.Ordinal);
-        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
-        Assert.Contains("If another generator supplies the global using alias Double", message, StringComparison.Ordinal);
+        Assert.Equal(General("type Shape = record {Count: double}", "type Shape = record {Count: int}"), error.GetMessage(CultureInfo.InvariantCulture));
 
         Assert.Empty(regenerated.Generator);
         Assert.Empty(regenerated.Compiler);
         Assert.Empty(regenerated.Analyzer);
         Assert.Contains("writer.WriteInt(value.Count)", regenerated.Exporter, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task The_field_diagnostic_lists_all_unseen_aliases_as_candidates()
-    {
-        var run = await Run([Contract(), CountRecord, "global using Visible = System.Boolean;"],
-            new Writes("global using Text = System.String; " + CountAlias));
-
-        Assert.Empty(run.Compiler);
-        Assert.Empty(run.Generator);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        var message = error.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("double for App.Shape.Count, but the built contract uses int", message, StringComparison.Ordinal);
-        Assert.Contains("any of these global using aliases (Double, Text)", message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -929,11 +897,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
         Assert.Contains("0x596a68aa6733cfd3UL", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Contains("Shape.Count", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("double", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("int", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(error, "Value", "type Shape = record {Count: double}", "type Shape = record {Count: int}");
         Assert.Equal(error.Location, Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree)).Location);
     }
 
@@ -971,7 +935,7 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Contains("double for App.Shape.Count", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {Count: double}", "type Shape = record {Count: int}");
     }
 
     [Fact]
@@ -984,10 +948,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.Contains("reader.ReadInt()", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("int for App.Shape.Circle.Count, but the built contract uses double", error.GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "value", "type Shape = union {Circle {Count: int}}", "type Shape = union {Circle {Count: double}}");
     }
 
     [Fact]
@@ -1343,12 +1304,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(ordinary.Generator);
         Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(ordinary.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        var message = error.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
-        Assert.Contains("Inner : Parent", message, StringComparison.Ordinal);
-        Assert.DoesNotContain("Unrelated", message, StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(ordinary.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"));
     }
 
     [Fact]
@@ -1374,9 +1330,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([source], new Writes(OuterBase));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        var message = Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("App.Parent.Detail", message, StringComparison.Ordinal);
-        Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "item", DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"));
     }
 
     [Fact]
@@ -1407,12 +1361,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(ordinary.Generator);
         Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteDuration(value.Item)", ordinary.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(ordinary.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        var message = error.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
-        Assert.Contains("System.TimeSpan", message, StringComparison.Ordinal);
-        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(ordinary.Analyzer), "Value", "type Shape = record {Item: TimeSpan}", "type Shape = record {Item: duration}");
     }
 
     [Fact]
@@ -1479,8 +1428,11 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("App.Parent.Group.Box.TimeSpan", Assert.IsAssignableFrom<IPropertySymbol>(
             Assert.Single(run.Output.GetTypeByMetadataName("App.Shape")!.GetMembers("Item"))).Type.ToDisplayString());
         var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        if (originallyDuration)
+            AssertGeneral(error, "Value", "type Shape = record {Item: duration}", "type Shape = record {Item: TimeSpan}");
+        else
+            AssertGeneral(error, "Value", "type TimeSpan = record {X: int}", "type TimeSpan = record {X: int, Y: int}",
+                Rebound("TimeSpan", "Fallback.TimeSpan", "App.Parent.Group.Box.TimeSpan"));
     }
 
     [Fact]
@@ -1540,9 +1492,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Contains("Codec.ReadTimeSpan", run.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("ReadDuration()", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "item", "member 0 method Apply(item: TimeSpan)", "member 0 method Apply(item: duration)");
     }
 
     [Theory]
@@ -1551,7 +1501,7 @@ public sealed class OtherGeneratorPartTests
     [InlineData(true, false, "Data")]
     [InlineData(true, true, "Data")]
     [InlineData(true, true, "Payload")]
-    public async Task A_shared_child_reports_once_no_diagnostic_names_its_parent_field(bool aliasAndBase, bool sharedEnvelope, string replacementField)
+    public async Task A_shared_child_and_its_replaced_parent_are_one_error_on_the_stream(bool aliasAndBase, bool sharedEnvelope, string replacementField)
     {
         const string originalAmount = "namespace Fallback; public sealed record Amount(int X);";
         const string newAmount = """
@@ -1591,34 +1541,23 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
         Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
 
+        // The stream's one error is the first line that differs: the child's, whose name is first, while it is unseen.
+        var amount = Rebound("Amount", "Fallback.Amount", aliasAndBase ? "App.Amounts.Amount" : "App.Holder.Amount");
         var handwrittenBase = await Run([.. Sources(false), outerBase], new Writes(added));
         Assert.Contains("writer.WriteInt(value.Y)", handwrittenBase.Exporter, StringComparison.Ordinal);
-        AssertMissingAmount(handwrittenBase, ["Value"]);
+        AssertMissingAmount(handwrittenBase);
 
         var visibleAmount = await Run(Sources(false), new Writes(outerBase, initialization: added));
         Assert.Empty(visibleAmount.Compiler);
         Assert.Empty(visibleAmount.Generator);
         Assert.Contains("writer.WriteInt(value.Z)", visibleAmount.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", visibleAmount.Exporter, StringComparison.Ordinal);
-        AssertLocations(visibleAmount, ["Outer"]);
+        AssertGeneral(Assert.Single(visibleAmount.Analyzer), "Value", $"type Detail = record {{Data: {fieldType}}}",
+            $"type Detail = record {{{replacementField}: {fieldType}, Y: int}}", Rebound("Detail", "App.Holder.Detail", "App.Holder.Parent.Detail"));
 
-        foreach (var suppressOuter in new[] { true, false })
-        {
-            var ordinary = await Run(Sources(suppressOuter), new Writes(added + basePart));
-            Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-            if (!aliasAndBase)
-            {
-                AssertMissingAmount(ordinary, suppressOuter ? ["Value"] : ["Outer", "Value"]);
-                continue;
-            }
-
-            // No single declaration explains the child here, so only the general check can report it. The stream
-            // already has the base's diagnostic, and the child is reported once that base is in source, as above.
-            Assert.Empty(ordinary.Compiler);
-            Assert.Empty(ordinary.Generator);
-            Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
-            AssertLocations(ordinary, suppressOuter ? [] : ["Outer"]);
-        }
+        var ordinary = await Run(Sources(false), new Writes(added + basePart));
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        AssertMissingAmount(ordinary);
 
         string[] Sources(bool suppressOuter) =>
         [
@@ -1626,15 +1565,13 @@ public sealed class OtherGeneratorPartTests
             "namespace App;\n" + WithSuppression("public partial class Holder { public partial class Outer { public sealed record Shape(Detail Item); } }", suppressOuter),
         ];
 
-        void AssertMissingAmount(Ran run, string[] locations)
+        void AssertMissingAmount(Ran run)
         {
             Assert.Empty(run.Compiler);
             Assert.Empty(run.Generator);
             Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, locations);
-            var message = aliasAndBase ? "type Amount = record {X: int, Z: int}" : "App.Holder.Amount";
-            Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(message, StringComparison.Ordinal));
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}", amount);
         }
     }
 
@@ -1690,13 +1627,11 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Y)", bindingInSource.Exporter, StringComparison.Ordinal);
         AssertMissingChild(bindingInSource);
 
-        // With the nested Amount already visible, selecting the replacement parent explains both fields.
+        // With the nested Amount in source, the replacement parent is still unseen, and the stream's one error is the first
+        // line that differs: the child's, whose name is first.
         var childInSource = await Run([.. sources, child], new Writes(binding + lateTag));
-        Assert.Empty(childInSource.Compiler);
-        Assert.Empty(childInSource.Generator);
-        Assert.Empty(childInSource.Analyzer);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", childInSource.Exporter, StringComparison.Ordinal);
-        Assert.DoesNotContain("writer.WriteInt(value.Z)", childInSource.Exporter, StringComparison.Ordinal);
+        AssertMissingChild(childInSource);
 
         var visible = await Run(sources, new Writes(binding + child + lateTag, Output.Initialization));
         Assert.Empty(visible.Compiler);
@@ -1711,8 +1646,8 @@ public sealed class OtherGeneratorPartTests
             Assert.Empty(run.Generator);
             Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, ["Value"]);
-            Assert.Contains("App.Parent.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}",
+                Rebound("Amount", "App.Amount", "App.Parent.Amount"));
         }
     }
 
@@ -1783,13 +1718,13 @@ public sealed class OtherGeneratorPartTests
             Assert.Empty(run.Generator);
             Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, ["Value"]);
-            Assert.Contains("App.Parent.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}",
+                Rebound("Amount", "App.Amount", "App.Parent.Amount"));
         }
     }
 
     [Fact]
-    public async Task A_generated_nested_record_and_its_independently_generated_child_are_reported_separately()
+    public async Task A_generated_nested_record_and_its_generated_child_are_one_error_on_the_stream()
     {
         const string source = """
             using Old;
@@ -1833,30 +1768,31 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
         Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
 
+        // The stream's one error is the first line that differs, the child's, whose name is first, whichever is unseen:
+        // the record the exporter reads its field from is App.Amount until the generator sees the replacement parent.
         var parentVisible = await Run(sources, new Writes(child, initialization: parent));
-        AssertRun(parentVisible, writesY: true, "Amount");
+        AssertRun(parentVisible, writesY: true);
 
         var childVisible = await Run(sources, new Writes(parent, initialization: child));
-        AssertRun(childVisible, writesY: false, "Detail");
+        AssertRun(childVisible, writesY: false);
 
         var ordinary = await Run(sources, new Writes(parent + child));
-        AssertRun(ordinary, writesY: false, "Amount", "Detail");
+        AssertRun(ordinary, writesY: false);
 
-        static void AssertRun(Ran run, bool writesY, params string[] reported)
+        static void AssertRun(Ran run, bool writesY)
         {
             Assert.Empty(run.Compiler);
             Assert.Empty(run.Generator);
             Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
             Assert.Equal(writesY, run.Exporter.Contains("writer.WriteInt(value.Y)", StringComparison.Ordinal));
             Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, Enumerable.Repeat("Value", reported.Length));
-            foreach (var type in reported)
-                Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains($"App.Outer.{type}", StringComparison.Ordinal));
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}",
+                Rebound("Amount", "App.Amount", "App.Outer.Amount"));
         }
     }
 
     [Fact]
-    public async Task A_child_rebound_by_both_an_alias_and_a_base_is_reported_once_its_replacement_parent_is_visible()
+    public async Task A_child_rebound_by_both_an_alias_and_a_base_is_the_stream_s_one_error()
     {
         const string source = """
             using Old;
@@ -1903,26 +1839,26 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(parentVisible.Generator);
         Assert.Contains("writer.WriteInt(value.Y)", parentVisible.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", parentVisible.Exporter, StringComparison.Ordinal);
-        Assert.Contains("Z: int", Assert.Single(parentVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertFallbackAmount(parentVisible);
 
         var childBindingsVisible = await Run(sources, new Writes(import + parent, initialization: alias + basePart));
         Assert.Empty(childBindingsVisible.Compiler);
         Assert.Empty(childBindingsVisible.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", childBindingsVisible.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", childBindingsVisible.Exporter, StringComparison.Ordinal);
-        AssertLocations(childBindingsVisible, ["Value"]);
-        Assert.Contains("App.Outer.Detail", Assert.Single(childBindingsVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertFallbackAmount(childBindingsVisible);
 
         var ordinary = await Run(sources, new Writes(alias + import + basePart + parent));
         Assert.Empty(ordinary.Compiler);
         Assert.Empty(ordinary.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
-        // The stream has the replacement record's diagnostic. The child that no single declaration explains is
-        // reported once the record is visible to the generator, as in the run above.
-        AssertLocations(ordinary, ["Value"]);
-        Assert.Contains("App.Outer.Detail", Assert.Single(ordinary.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        // The stream's one error is the first line that differs, the child's, whose name is first.
+        AssertFallbackAmount(ordinary);
     }
+
+    private static void AssertFallbackAmount(Ran run) => AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}",
+        "type Amount = record {X: int, Z: int}", Rebound("Amount", "Fallback.Amount", "App.Amounts.Amount"));
 
     [Fact]
     public async Task A_replacement_record_keeps_a_child_diagnostic_below_an_aliased_envelope()
@@ -1984,22 +1920,18 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(parentVisible.Generator);
         Assert.Contains("writer.WriteInt(value.Y)", parentVisible.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", parentVisible.Exporter, StringComparison.Ordinal);
-        AssertLocations(parentVisible, ["Value"]);
-        Assert.Contains("Z: int", Assert.Single(parentVisible.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertFallbackAmount(parentVisible);
 
         var ordinary = await Run(sources, new Writes(aliases + import + basePart + parent));
         Assert.Empty(ordinary.Compiler);
         Assert.Empty(ordinary.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", ordinary.Exporter, StringComparison.Ordinal);
-        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Outer.Detail", StringComparison.Ordinal));
-        Assert.Contains(ordinary.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("Z: int", StringComparison.Ordinal));
+        AssertFallbackAmount(ordinary);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task An_alias_diagnostic_comes_before_an_independent_amount_change_on_the_stream(bool suppressItem)
+    [Fact]
+    public async Task An_alias_and_an_independent_amount_change_are_one_error_on_the_stream()
     {
         const string declarations = """
             using Old;
@@ -2031,7 +1963,7 @@ public sealed class OtherGeneratorPartTests
             """;
         const string detailAlias = "global using Detail = New.Detail;";
         const string amount = "global using Amount = App.Amounts.Amount; namespace App; public partial class Holder : Amounts { }";
-        var shape = "using Old; namespace App;\n" + WithSuppression("public sealed record Shape(Detail Item);", suppressItem);
+        const string shape = "using Old; namespace App;\npublic sealed record Shape(Detail Item);";
         string[] sources = [Contract(), declarations, shape];
         var visible = await Run(sources, new Writes(detailAlias + amount, Output.Initialization));
         Assert.Empty(visible.Compiler);
@@ -2041,47 +1973,39 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
 
         var amountVisible = await Run([.. sources, amount], new Writes(detailAlias));
-        AssertRepair(amountVisible, "Z", "Y", "type Price = record {X: int, Y: int}", suppressItem ? [] : ["Item"]);
+        AssertRepair(amountVisible, "Z", "Y", "type Price = record {X: int}", "type Price = record {X: int, Y: int}", Rebound("Price", "Old.Price", "New.Price"));
         var detailVisible = await Run([.. sources, detailAlias], new Writes(amount));
-        AssertRepair(detailVisible, "Y", "Z", "type Amount = record {X: int, Z: int}", ["Value"]);
+        AssertRepair(detailVisible, "Y", "Z", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}", Rebound("Amount", "Old.Amount", "App.Amounts.Amount"));
 
         var run = await Run(sources, new Writes(detailAlias + amount));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-        // The stream has the alias diagnostic on Item. The amount change, which only the general check can
-        // report, appears on the stream once the alias is visible to the generator, as in detailVisible.
-        AssertLocations(run, suppressItem ? [] : ["Item"]);
-        if (!suppressItem)
-        {
-            // The alias diagnostic quotes the first definition that differs below Item, whichever declaration changed it.
-            Assert.Contains("for App.Shape.Item", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        }
+        // The stream's one error is the first line that differs: the amount's, whose name is first.
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Amount = record {X: int}", "type Amount = record {X: int, Z: int}",
+            Rebound("Amount", "Old.Amount", "App.Amounts.Amount"));
 
-        static void AssertRepair(Ran run, string written, string omitted, string difference, string[] locations)
+        static void AssertRepair(Ran run, string written, string omitted, string exporter, string built, string rebound)
         {
             Assert.Empty(run.Compiler);
             Assert.Empty(run.Generator);
             Assert.Contains($"writer.WriteInt(value.{written})", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain($"writer.WriteInt(value.{omitted})", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, locations);
-            Assert.All(run.Analyzer, diagnostic => Assert.Contains(difference, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", exporter, built, rebound);
         }
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_generated_base_and_an_independent_nested_type_are_reported_at_their_own_uses(bool baseFirst)
+    public async Task A_generated_base_and_an_independent_nested_type_are_reported_on_each_stream(bool baseFirst)
     {
         const string source = """
             namespace App;
             public sealed record Detail(int X);
             public partial class Parent { public sealed record Existing(Detail Item); }
-            #pragma warning disable OAHU047
             public partial class Outer { public sealed record SecondShape(Detail Item); }
-            #pragma warning restore OAHU047
             """;
         const string added = """
             namespace App;
@@ -2106,9 +2030,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("First", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGenerals(run, DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"), baseFirst ? ["Second", "First"] : ["First", "Second"]);
     }
 
     [Theory]
@@ -2215,7 +2137,7 @@ public sealed class OtherGeneratorPartTests
 
     [Theory]
     [MemberData(nameof(FieldCoverageCases))]
-    public async Task Each_stream_keeps_its_own_generated_base_diagnostic(bool shared, bool handwritten, Output output, string? suppressed)
+    public async Task Each_stream_has_its_own_error_of_a_generated_base(bool shared, bool handwritten, Output output, string? suppressed)
     {
         var declarations = shared ? InheritedDetail : InheritedDetail.Replace("record Shape(Detail Item);",
             "record Shape(Detail Item); public sealed record Other(Detail Item);", StringComparison.Ordinal);
@@ -2237,10 +2159,8 @@ public sealed class OtherGeneratorPartTests
         }
 
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-        var expected = handwritten ? (shared ? new[] { "Outer" } : ["Outer", "Outer"]) :
-            new[] { "First", "Second" }.Where(member => member != suppressed).ToArray();
-        AssertLocations(run, expected);
-        Assert.All(run.Analyzer, diagnostic => Assert.Contains("Outer : Parent", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        AssertGenerals(run, DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"),
+            [.. new[] { "First", "Second" }.Where(member => member != suppressed)]);
     }
 
     [Theory]
@@ -2297,12 +2217,7 @@ public sealed class OtherGeneratorPartTests
             Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
             var error = Assert.Single(run.Analyzer);
-            Assert.Equal(ContractRules.UnseenParts, error.Id);
-            var message = error.GetMessage(CultureInfo.InvariantCulture);
-            Assert.Contains("App.Detail", message, StringComparison.Ordinal);
-            Assert.Contains("App.Parent.Detail", message, StringComparison.Ordinal);
-            Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
-            Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            AssertGeneral(error, "Value", DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"));
             var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
             Assert.Equal(error.Location, documentError.Location);
             Assert.Equal(error.Id, documentError.Id);
@@ -2315,8 +2230,8 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
-    // The other stream already gives the exporter a writer for Parent.Detail, so the missing codec cannot show the
-    // rebinding. Only the field's own codec does: the exporter writes it as the duration the alias named.
+    // The other stream already gives the exporter a writer for Parent.Detail. The field's own line shows the rebinding:
+    // the exporter writes it as the duration the alias named.
     [Theory]
     [InlineData(Output.Ordinary)]
     [InlineData(Output.Initialization)]
@@ -2352,13 +2267,7 @@ public sealed class OtherGeneratorPartTests
         {
             Assert.Contains("writer.WriteDuration(value.Item)", run.Exporter, StringComparison.Ordinal);
             var error = Assert.Single(run.Analyzer);
-            Assert.Equal(ContractRules.UnseenParts, error.Id);
-            Assert.Equal("The exporter of Screen was written for System.TimeSpan at App.Outer.Shape.Item, but the built contract uses App.Parent.Detail. " +
-                "The wire definition at this use differs from the exporter's. " +
-                "Declare the base class (Outer : Parent) in source or post-initialization output so Oahu sees the same field type.",
-                error.GetMessage(CultureInfo.InvariantCulture));
-            Assert.Contains(error.Location.SourceTree, run.ProjectSources);
-            Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            AssertGeneral(error, "Value", "type Shape = record {Item: duration}", "type Shape = record {Item: Detail}");
             var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
             Assert.Equal(error.Location, documentError.Location);
             Assert.Equal(error.Id, documentError.Id);
@@ -2402,11 +2311,7 @@ public sealed class OtherGeneratorPartTests
         if (output == Output.Ordinary)
         {
             Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-            var error = Assert.Single(run.Analyzer);
-            Assert.Equal(ContractRules.UnseenParts, error.Id);
-            var message = error.GetMessage(CultureInfo.InvariantCulture);
-            Assert.Contains("App.Parent.Group.Detail", message, StringComparison.Ordinal);
-            Assert.Contains($"{derived} : Parent", message, StringComparison.Ordinal);
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Detail", "App.Parent.Group.Detail"));
         }
         else
         {
@@ -2444,9 +2349,7 @@ public sealed class OtherGeneratorPartTests
         if (output == Output.Ordinary)
         {
             Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-            var error = Assert.Single(run.Analyzer);
-            Assert.Equal(ContractRules.UnseenParts, error.Id);
-            Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            AssertGeneral(Assert.Single(run.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Detail", "App.Parent.Group.Detail"));
         }
         else
         {
@@ -2471,10 +2374,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(ordinary.Generator);
         Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(ordinary.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(ordinary.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Detail", "App.Parent.Group.Detail"));
 
         var visible = await Run(sources, new Writes(OuterBase, Output.Initialization));
         Assert.Empty(visible.Compiler);
@@ -2512,9 +2412,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(error, "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Detail", "App.Detail"));
         var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
         Assert.Equal(error.Location, documentError.Location);
 
@@ -2563,10 +2461,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("App.Parent.Group.Box.Detail", item.Type.ToDisplayString());
         Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(ordinary.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(ordinary.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Box.Detail", "App.Parent.Group.Box.Detail"));
 
         var visible = await Run(sources, new Writes(OuterBase, Output.Initialization));
         Assert.Empty(visible.Compiler);
@@ -2649,8 +2544,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(missed.Compiler);
         Assert.Empty(missed.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", missed.Exporter, StringComparison.Ordinal);
-        AssertLocations(missed, ["Outer"]);
-        Assert.Contains("Outer : Parent", Assert.Single(missed.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(missed.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "Fallback.Detail", "App.Parent.Detail"));
     }
 
     [Fact]
@@ -2663,13 +2557,11 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", DetailX, DetailXY, Rebound("Detail", "App.Group.Box.Detail", "App.Parent.Group.Box.Detail"));
     }
 
     [Fact]
-    public async Task A_base_on_a_constructed_ancestor_is_reported_on_its_declaration()
+    public async Task A_base_on_a_constructed_ancestor_is_reported_on_the_stream()
     {
         var source = InheritedDetail.Replace("class Outer {", "class Outer : Wrapper<int>.Middle {", StringComparison.Ordinal)
             + "\npublic partial record Wrapper<T> { public partial class Middle { } }";
@@ -2680,8 +2572,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Middle", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(error, "Value", DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"));
         var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
         Assert.Equal(error.Location, documentError.Location);
         Assert.Equal(error.Id, documentError.Id);
@@ -2749,7 +2640,7 @@ public sealed class OtherGeneratorPartTests
                 }
             }
             """;
-        await AssertMissingCodec(source, added, "WriteLegacy(", "App.Outer.Detail");
+        await AssertMissingCodec(source, added, "WriteLegacy(", "type Shape = record {Item: Legacy}", "type Shape = record {Item: Detail}");
     }
 
     [Fact]
@@ -2771,10 +2662,10 @@ public sealed class OtherGeneratorPartTests
                 }
             }
             """;
-        await AssertMissingCodec(source, added, "writer.WriteDuration(value.Item)", "App.Outer.TimeSpan");
+        await AssertMissingCodec(source, added, "writer.WriteDuration(value.Item)", "type Shape = record {Item: duration}", "type Shape = record {Item: TimeSpan}");
     }
 
-    private static async Task AssertMissingCodec(string source, string added, string oldWriter, string nestedType)
+    private static async Task AssertMissingCodec(string source, string added, string oldWriter, string exporterLine, string builtLine)
     {
         var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
         var generated = await Run([contract, source], new Writes(added));
@@ -2782,9 +2673,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(generated.Generator);
         Assert.Contains(oldWriter, generated.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", generated.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(generated.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains(nestedType, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(generated.Analyzer), "Value", exporterLine, builtLine);
 
         var inSource = await Run([contract, source, added]);
         Assert.Empty(inSource.Compiler);
@@ -2937,10 +2826,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("ReadCancellationToken", generated.Exporter, StringComparison.Ordinal);
         Assert.Contains(nested ? "CallTask<global::App.Outer.CancellationToken>" : "CallTask<global::App.CancellationToken>", source.Exporter, StringComparison.Ordinal);
         Assert.Contains("Codec.ReadCancellationToken", source.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(generated.Analyzer);
-        Assert.Contains("cancellation token to Apply", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(generated.Analyzer), "item", "member 0 method Apply()", "member 0 method Apply(item: CancellationToken)");
     }
 
     [Theory]
@@ -3109,16 +2995,17 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Leaf = record {X: int}", "type Leaf = record {X: int, Y: int}",
+            Rebound("Leaf", "App.Leaf", "Models.Leaf"));
     }
 
     [Theory]
-    [InlineData("System.Nullable<Models.Detail>", "writer.WritePresence(true)", false)]
-    [InlineData("AdamE.Oahu.OahuList<Models.Detail>", "writer.WriteList<global::Models.Detail>", true)]
-    [InlineData("Models.Legacy", "writer.WriteInt(value.Version)", false)]
-    public async Task A_rebinding_that_changes_only_the_field_using_the_record_is_reported_at_that_stream(string alias, string staleWrite, bool union)
+    [InlineData("System.Nullable<Models.Detail>", "writer.WritePresence(true)", false, "type Shape = record {Item: Detail?}", "type Shape = record {Item: Detail}")]
+    [InlineData("AdamE.Oahu.OahuList<Models.Detail>", "writer.WriteList<global::Models.Detail>", true,
+        "type Shape = union {Selected {Item: list<Detail>}, Other {Item: int}}", "type Shape = union {Selected {Item: Detail}, Other {Item: int}}")]
+    [InlineData("Models.Legacy", "writer.WriteInt(value.Version)", false, "type Shape = record {Item: Legacy}", "type Shape = record {Item: Detail}")]
+    public async Task A_rebinding_that_changes_only_the_field_using_the_record_is_reported_at_that_stream(
+        string alias, string staleWrite, bool union, string exporterLine, string builtLine)
     {
         // Both streams end up using Outer.Detail. Only the second stream changes its field's wire type.
         var contract = Contract("IOahuState<Outer.Compatible> First { get; } IOahuState<Outer.Shape> Second { get; }");
@@ -3158,17 +3045,11 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains(staleWrite, generated.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain(staleWrite, inSource.Exporter, StringComparison.Ordinal);
         Assert.Empty(inSource.Analyzer);
-        var error = Assert.Single(generated.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains(union ? "Shape.Selected.Item" : "Shape.Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(generated.Analyzer), "Second", exporterLine, builtLine);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_late_alias_to_a_nested_record_from_post_initialization_is_reported_only_on_the_field(bool suppressField)
+    [Fact]
+    public async Task A_late_alias_to_a_nested_record_from_post_initialization_is_reported_on_the_stream()
     {
         const string nested = """
             namespace New;
@@ -3180,22 +3061,12 @@ public sealed class OtherGeneratorPartTests
                 }
             }
             """;
-        var shape = suppressField ? "#pragma warning disable OAHU047\n" + CountRecord : CountRecord;
-        var run = await Run([Contract(), shape], new Writes("global using Double = New.Models.Double;", initialization: nested));
+        var run = await Run([Contract(), CountRecord], new Writes("global using Double = New.Models.Double;", initialization: nested));
 
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
-        if (suppressField)
-        {
-            Assert.Empty(run.Analyzer);
-            return;
-        }
-
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("global using alias Double", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {Count: double}", "type Shape = record {Count: Double}");
     }
 
     [Theory]
@@ -4392,17 +4263,13 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(["CS0426"], run.Compiler);
         Assert.Equal(["CS0436"], run.Output.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Warning).Select(diagnostic => diagnostic.Id).Distinct());
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Equal("The exporter of Screen was written for Lib.Detail from a referenced assembly, but the built contract uses the type " +
-            "of that name in this project. The wire definition at this use differs from the exporter's. Declare the type in source, or " +
-            "have its generator write it in post-initialization output so Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Detail = union {Old {}}", "type Detail = union {New {}}",
+            "Detail is Lib.Detail from referenced assembly Library in the exporter and the type of that name in this project in the built contract. ");
     }
 
     // Another generator's union of the same name in the contract's namespace replaces the one in source, and their cases
-    // differ. Each case still derives from its own union: the replacement is what the generated-type diagnostic names,
-    // and no case is reported.
+    // differ. Each case still derives from its own union: the replacement is what the general error names, and no case
+    // is reported.
     [Fact]
     public async Task A_generated_union_that_replaces_one_with_other_cases_reports_no_case()
     {
@@ -4411,12 +4278,8 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Screen, Detail], new Writes("namespace App.Screens; public abstract record Detail { public sealed record B : Detail; }"));
         Assert.Empty(run.Generator);
         Assert.Equal(["CS1503"], run.Compiler);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Equal("The exporter of Screen uses App.Detail, but the built contract uses App.Screens.Detail. The wire definition at this " +
-            "use differs from the exporter's. Declare the type in source, or have its generator write it in post-initialization output so " +
-            "Oahu's generator sees it.", error.GetMessage(CultureInfo.InvariantCulture));
+        AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Detail = union {A {}}", "type Detail = union {B {}}",
+            Rebound("Detail", "App.Detail", "App.Screens.Detail"));
     }
 
     [Fact]
@@ -4594,9 +4457,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(
             [
                 ("Value", MissingCase("Extra")),
-                ("Count", "The exporter uses double for App.Shape.End.Count, but the built contract uses int. Regenerate the exporter " +
-                    "after a source edit. If another generator supplies any of these global using aliases (Double, RootAlias), use " +
-                    "project source or post-initialization output so Oahu sees the same aliases."),
+                ("Value", General("type Shape = union {End {Count: double}}", "type Shape = union {End {Count: int}, Extra {}}")),
             ],
             run.Analyzer.OrderBy(diagnostic => diagnostic.Location.SourceTree!.FilePath, StringComparer.Ordinal)
                 .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
@@ -4605,17 +4466,32 @@ public sealed class OtherGeneratorPartTests
     }
 
     // The general error: the first line in which the wire signature of the exporter and of the built contract differ.
-    private static string General(string exporter, string built) =>
+    private const string DetailX = "type Detail = record {X: int}", DetailXY = "type Detail = record {X: int, Y: int}";
+
+    private static string General(string exporter, string built, string rebound = "") =>
         $"Exporter ScreenExporter and the built contract have different wire signatures. The first difference is '{exporter}' in the " +
-        $"exporter and '{built}' in the built contract. Regenerate after a source edit. If another generator changes the contract, move " +
+        $"exporter and '{built}' in the built contract. {rebound}Regenerate after a source edit. If another generator changes the contract, move " +
         "its declaration to project source or post-initialization output.";
 
+    // The sentence that names a type of one wire name that is another type in the build.
+    private static string Rebound(string name, string exporter, string built) =>
+        $"{name} is {exporter} in the exporter and {built} in the built contract. ";
+
     // The general error, on the contract's member that reaches the difference.
-    private static void AssertGeneral(Diagnostic error, string at, string exporter, string built)
+    private static void AssertGeneral(Diagnostic error, string at, string exporter, string built, string rebound = "")
     {
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal(at, error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.Equal(General(exporter, built), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(General(exporter, built, rebound), error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // The general error on each member, in the order of the members' locations.
+    private static void AssertGenerals(Ran run, string exporter, string built, string rebound, params string[] at)
+    {
+        var errors = run.Analyzer.OrderBy(error => error.Location.SourceSpan.Start).ToArray();
+        Assert.Equal(at.Length, errors.Length);
+        for (var i = 0; i < at.Length; i++)
+            AssertGeneral(errors[i], at[i], exporter, built, rebound);
     }
 
     // The error for a case of union Shape that the built contract has and the exporter does not write.

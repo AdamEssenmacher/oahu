@@ -95,15 +95,6 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (names, _) => Clashing(names))
             .WithTrackingName(ClashingStep);
 
-        // A global alias already visible to this run cannot be an unseen alias, even if the editor later changes
-        // a field to use it before running generators again. Alias names are identifiers, so spaces separate them.
-        var globalAliases = context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => node is CompilationUnitSyntax { Usings.Count: > 0 },
-                static (syntax, _) => GlobalAliasesIn((CompilationUnitSyntax)syntax.Node).ToImmutableArray())
-            .SelectMany(static (names, _) => names)
-            .Collect()
-            .Select(static (names, _) => FormatAliases(names));
-
         // Project the resolver separately so an edit can reuse the marker and path of each unchanged tree.
         // CSharpCompilation already owns this immutable array, including empty and post-initialization trees.
         var pathOptions = context.CompilationProvider.Select(static (compilation, _) => compilation.Options.SourceReferenceResolver)
@@ -124,8 +115,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
-            .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => WithInputs(pair.Left, pair.Right.Left, pair.Right.Right))
+            .Combine(inputFiles)
+            .Select(static (pair, _) => WithInputs(pair.Left, pair.Right))
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.
@@ -186,17 +177,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         return GeneratorInputs.Encode(files);
     }
 
-    internal static IEnumerable<string> GlobalAliasesIn(CompilationUnitSyntax root) =>
-        root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 && directive.Alias is not null)
-            .Select(directive => directive.Alias!.Name.Identifier.ValueText);
-
-    internal static string FormatAliases(IEnumerable<string> names) =>
-        string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
-
     // Every exporter records them, as the analyzer reads them to tell whether the generator's inputs as they are now write
     // it again: a contract with no value still names its interface and the types its methods return.
-    internal static ContractModel WithInputs(ContractModel model, string aliases, string inputs) =>
-        model with { GlobalAliases = aliases, InputFiles = inputs };
+    internal static ContractModel WithInputs(ContractModel model, string inputs) => model with { InputFiles = inputs };
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
     // only their text goes on. A failure in the reading is that contract's error, and the others are read.

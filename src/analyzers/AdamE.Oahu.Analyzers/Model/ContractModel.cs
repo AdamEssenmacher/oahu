@@ -29,9 +29,6 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
 /// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
-/// <param name="ReferencedTypes">The names of the records, unions and enums read from a referenced assembly.</param>
-/// <param name="ClassesWithoutBase">Partial classes in the contract's type lookup scopes that derived directly from object when read.</param>
-/// <param name="GlobalAliases">The global using alias names visible when this exporter was generated, separated by spaces.</param>
 /// <param name="InputFiles">The path fingerprints of generator inputs without MSBuild source markers.</param>
 internal sealed record ContractModel(
     string NativeName,
@@ -42,9 +39,6 @@ internal sealed record ContractModel(
     [property: CSharpOnly] string Namespace,
     [property: CSharpOnly] bool IsPublic,
     [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
-    [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default,
-    [property: CSharpOnly] EquatableArray<string> ClassesWithoutBase = default,
-    [property: CSharpOnly] string GlobalAliases = "",
     [property: CSharpOnly] string InputFiles = "")
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>

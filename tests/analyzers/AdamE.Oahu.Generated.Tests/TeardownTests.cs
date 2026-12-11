@@ -217,7 +217,7 @@ public sealed class TeardownTests
             // String constants record the generator's inputs for the analyzer, and the signature for the registration
             // attribute. They hold no runtime state.
             var own = exporter.GetFields(Declared).Where(field => !(field.IsLiteral && field.FieldType == typeof(string) &&
-                ((field.IsAssembly && field.Name is "OahuSignature") || (field.IsPrivate && field.Name is "OahuClassesWithoutBase" or "OahuGlobalAliases" or "OahuInputFiles" or "OahuRead" or "OahuReferencedTypes" or "OahuTokenOnlyMethods")))).ToArray();
+                ((field.IsAssembly && field.Name is "OahuSignature") || (field.IsPrivate && field.Name is "OahuInputFiles" or "OahuTokenOnlyMethods")))).ToArray();
             if (own is not [{ Name: "_viewModel", IsStatic: false, IsInitOnly: true, FieldType.IsInterface: true } viewModel] ||
                 viewModel.FieldType.GetCustomAttribute<OahuContractAttribute>() is null)
             {

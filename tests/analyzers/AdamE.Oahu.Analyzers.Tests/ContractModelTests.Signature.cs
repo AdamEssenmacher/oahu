@@ -76,11 +76,8 @@ public sealed partial class ContractModelTests
         // as such a reference gives it.
         model = model with
         {
-            GlobalAliases = "Double",
             InputFiles = "1234",
             ExternAliases = ImmutableArray.Create("Models"),
-            ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
-            ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
         };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
