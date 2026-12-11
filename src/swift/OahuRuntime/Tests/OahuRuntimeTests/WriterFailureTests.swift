@@ -42,6 +42,25 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func anItemThatCaughtARefusalBeforeWritingAnythingThrowsIt() {
+        // Without the refusal, an item that writes no bytes stops the process.
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeList([1]) { writer, _ throws(OahuWriteError) in try? writer.writeCount(-1) }
+            }
+        }
+    }
+
+    @Test func aRowThatCaughtARefusalBeforeWritingAnythingThrowsIt() {
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch([ListOp.insert(index: 0, item: "row")], key: { $0 }) {
+                    writer, _ throws(OahuWriteError) in try? writer.writeCount(-1)
+                }
+            }
+        }
+    }
+
     @Test func theFirstRefusalIsTheOneReported() {
         #expect(throws: OahuWriteError.tooDeep) {
             try OahuWriter.encode { writer throws(OahuWriteError) in

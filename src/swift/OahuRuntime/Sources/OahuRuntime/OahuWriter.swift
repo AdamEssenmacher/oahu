@@ -161,7 +161,16 @@ public struct OahuWriter {
         } catch {
             throw refuse(error)
         }
-        precondition(bytes.count > before, "A list item must occupy at least one byte.")
+        try checkItemWrote(after: before)
+    }
+
+    /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
+    /// process. It runs after the item's codec returns, so it adds no frame to a recursive codec's stack.
+    private func checkItemWrote(after before: Int) throws(OahuWriteError) {
+        guard bytes.count > before else {
+            if let failure { throw failure }
+            preconditionFailure("A list item must occupy at least one byte.")
+        }
     }
 
     /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
@@ -169,7 +178,7 @@ public struct OahuWriter {
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         try writeCount(items.count)
-        // The item check is written out here, not called, to keep a frame out of each level of recursion.
+        // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
         for item in items {
             let before = bytes.count
             do throws(OahuWriteError) {
@@ -177,7 +186,7 @@ public struct OahuWriter {
             } catch {
                 throw refuse(error)
             }
-            precondition(bytes.count > before, "A list item must occupy at least one byte.")
+            try checkItemWrote(after: before)
         }
     }
 
