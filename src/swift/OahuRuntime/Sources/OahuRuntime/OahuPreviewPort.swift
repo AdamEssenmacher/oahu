@@ -278,23 +278,26 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         history.append(OahuPreviewCall(member: member, argument: argument))
         guard let handler = members[member] else { return }
         var reader = OahuReader(argument)
-        let decoded = runningPreviewCode("member \(member)'s reader") {
-            Result { () throws(OahuFormatError) -> @MainActor (OahuPreviewPort) -> Void in
-                let perform = try handler.decode(&reader)
+        // The decoded argument leaves the guarded reader before anything can release it, on every path: an argument
+        // whose deinitializer calls the port is not code inside the reader.
+        var perform: (@MainActor (OahuPreviewPort) -> Void)?
+        let failure = runningPreviewCode("member \(member)'s reader") { () -> OahuFormatError? in
+            do throws(OahuFormatError) {
+                perform = try handler.decode(&reader)
                 try reader.ensureEnd()
-                return perform
+                return nil
+            } catch {
+                return error
             }
         }
+        // The handler and its argument go only when this call returns, even if `perform` replaced the handler.
+        defer { withExtendedLifetime((handler, perform)) {} }
         // A reader that called the port has faulted it; the member then does nothing.
         guard !isFaulted else { return }
-        switch decoded {
-        case .success(let perform):
-            perform(self)
-            // The handler and its argument go only now, even if `perform` replaced the handler.
-            withExtendedLifetime((handler, perform)) {}
-        case .failure(let error):
-            fail("Member \(member) has an argument that does not decode: \(error.reason) at byte \(error.offset).")
+        if let failure {
+            return fail("Member \(member) has an argument that does not decode: \(failure.reason) at byte \(failure.offset).")
         }
+        perform?(self)
     }
 
     nonisolated public func reportFault(_ message: String) {

@@ -376,6 +376,25 @@ struct PreviewPortTests {
         #expect(log.all == ["stop \(report)"])
     }
 
+    @Test func anArgumentReleasedAfterItsDecodeFailsIsNotCodeInsideTheReader() {
+        let port = previewPort(log)
+        port.setState(0) { writer throws(OahuWriteError) in writer.writeInt(0) }
+        let connection = OahuConnection(previewPort: port)
+        var ran = false
+        port.on(3, read: { [port, log] reader throws(OahuFormatError) -> Witness in
+            _ = try reader.readInt()
+            return Witness(port, log)
+        }, perform: { _, _ in ran = true })
+        connection.run(3) { writer throws(OahuWriteError) in
+            writer.writeInt(1)
+            writer.writeInt(2)
+        }
+        let report = "Member 3 has an argument that does not decode: leftoverBytes at byte 1."
+        #expect(port.reportedFault == report)
+        #expect(log.all == ["stop \(report)", "released"])
+        #expect(!ran)
+    }
+
     @Test(arguments: [
         ("state on rows", "Stream 2 is a keyed list, so it has rows, not a state value."),
         ("rows on state", "Stream 0 is a state, so it has a value, not rows."),
