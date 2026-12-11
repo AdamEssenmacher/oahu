@@ -46,6 +46,14 @@ internal interface IOahuWatchedState
     bool IsVersioned { get; }
 
     /// <summary>
+    /// Whether <see cref="CurrentVersion"/> can be relied on between two moves of <see cref="StateWatch.Changes"/>
+    /// only while the state is watched: true for a state made with <see cref="OahuState.FromNotification{T}"/>, which
+    /// hears of its changes only while it listens, and for a derived state that keeps its value over one. A derived
+    /// state with such an input does not take its kept value on trust while it is not watching its inputs.
+    /// </summary>
+    bool VersionedOnlyWhileWatched { get; }
+
+    /// <summary>
     /// A count that moves whenever the state's value changes. A derived state brings itself up to date first, which
     /// runs its function if an input changed, and throws what the function throws. Only when
     /// <see cref="IsVersioned"/> is true.

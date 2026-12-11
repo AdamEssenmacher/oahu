@@ -56,6 +56,10 @@ internal sealed class DerivedState<T>
 
     // Last result and input versions, accessed exclusively by the graph's current reader.
     private readonly long[]? _seen;
+
+    // Whether an input below it hears of its changes only while it is watched. Then the kept value is taken on trust
+    // only while this state watches its inputs, which makes every such input below it listen.
+    private readonly bool _versionedOnlyWhileWatched;
     private bool _kept;
     private T _value = default!;
     private long _checked;
@@ -110,6 +114,7 @@ internal sealed class DerivedState<T>
             _builtInInputs = Array.ConvertAll(inputs, static input => (IOahuWatchedState)input);
             _seen = new long[inputs.Length];
             _derivedInputs = [];
+            _versionedOnlyWhileWatched = Array.Exists(_builtInInputs, static input => input.VersionedOnlyWhileWatched);
         }
         else
         {
@@ -155,6 +160,8 @@ internal sealed class DerivedState<T>
 
     bool IOahuWatchedState.IsVersioned => _seen is not null;
 
+    bool IOahuWatchedState.VersionedOnlyWhileWatched => _versionedOnlyWhileWatched;
+
     long IOahuWatchedState.CurrentVersion()
     {
         UpToDate(out var version);
@@ -171,7 +178,7 @@ internal sealed class DerivedState<T>
         while (true)
         {
             var changes = StateWatch.Changes;
-            if (_kept && _checked == changes)
+            if (_kept && _checked == changes && (!_versionedOnlyWhileWatched || _inputs is not null))
             {
                 version = _version;
                 return _value;

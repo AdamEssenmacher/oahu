@@ -13,14 +13,16 @@ namespace AdamE.Oahu;
 /// and neither changes a source nor subscribes to one. Oahu does not check this.
 /// </para>
 /// <para>
-/// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and derived
-/// states over those, a derived state keeps its last value. Its function runs again at the next read of
+/// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/>, a state made
+/// with <see cref="FromNotification{T}"/> and derived states over those, a derived state keeps its last value. Its function runs again at the next read of
 /// <see cref="IOahuState{T}.Current"/>, subscription replay or delivery after an input's value has changed, with
 /// the inputs' values at that time, and not before. So several changes between two reads run it once, with the
 /// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
 /// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it.
 /// So a function that reads anything but its inputs gives a stale value, and a derived state holds its last value
-/// until it computes another. If the function throws, or the result's own Equals does, nothing is kept and the next
+/// until it computes another. Over a state made with <see cref="FromNotification{T}"/> it keeps its value only while
+/// it has observers, or a derived state over it does, since only then does that state listen: at other times each
+/// read computes afresh. If the function throws, or the result's own Equals does, nothing is kept and the next
 /// read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
 /// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
@@ -34,8 +36,8 @@ namespace AdamE.Oahu;
 /// equal reaches it as none.
 /// </para>
 /// <para>
-/// <b>Order.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and other derived states, a
-/// derived state's delivery is queued when a source it is computed from changes, at the first such change since its
+/// <b>Order.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/>, a state made with
+/// <see cref="FromNotification{T}"/> and other derived states, a derived state's delivery is queued when a source it is computed from changes, at the first such change since its
 /// last delivery. So it takes its place in the order the sources changed: a view model that sets a state and then
 /// publishes an event delivers the derived value before the event, even when the dispatcher publishes it inside
 /// <see cref="Hosting.IOahuDispatcher.TryPost"/> as it accepts the turn. One change queues the source's own delivery
@@ -44,7 +46,8 @@ namespace AdamE.Oahu;
 /// queued by an earlier change of another source delivers ahead of them, with the value current then. Over any other
 /// implementation of
 /// <see cref="IOahuState{T}"/>, a derived state can only hear the input deliver, and delivers later in that same
-/// turn, after the entries already queued.
+/// turn, after the entries already queued. An adapter over a system that notifies without the value can take its
+/// place in the order with <see cref="FromNotification{T}"/>.
 /// </para>
 /// <para>
 /// <b>Depth.</b> A derived state over sources has a depth of 1, and a derived state over other derived states is
@@ -257,5 +260,84 @@ public static class OahuState
                 Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
                 Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))),
             first, second, third, fourth);
+    }
+
+    /// <summary>
+    /// A state over a value another system holds, which that system tells of a change without the value, such as a
+    /// property with a change notification or an observable stream. <paramref name="read"/> gives the value, and
+    /// <paramref name="listen"/> starts the notifications: each call of the action it is given is a signal that the
+    /// value may have changed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Values.</b> <see cref="IOahuState{T}.Current"/> calls <paramref name="read"/> each time it is read, on the
+    /// thread that reads it. A delivery calls it once, and a subscribe once for the replay. Keep it cheap, and make it
+    /// only read.
+    /// </para>
+    /// <para>
+    /// <b>Signals.</b> A signal is to this state what <see cref="StateSource{T}.Set"/> is to a state source. It reads
+    /// nothing: it records a change, so that a derived state over this one computes again at its next read and keeps
+    /// its value until then, and it queues this state's delivery and every derived state over it, behind it, inside
+    /// the signal, at the first signal since its last delivery. So a derived state over it takes its place in the
+    /// order the sources changed, in the same round. The delivery reads the value and gives it to each observer that
+    /// last received a different one, as <see cref="EqualityComparer{T}.Default"/> compares them: a signal after which
+    /// <paramref name="read"/> gives an equal value delivers nothing to an observer, and a derived state over it that
+    /// computes an equal result delivers nothing either. A signal during a delivery turn, including one that
+    /// <paramref name="read"/> sends itself, is delivered later in that turn, as a set during an observer's callback
+    /// is. A read that signals every time it runs never settles, and the turn faults at its round limit.
+    /// </para>
+    /// <para>
+    /// <b>Listening.</b> The state calls <paramref name="listen"/> only while it has an observer, or a derived state
+    /// over it has one: at its first subscribe, or as the first such derived state starts watching it, and on the loop's
+    /// thread. When the last of them leaves, it disposes what <paramref name="listen"/> returned, and the action it
+    /// was given changes nothing from then on, on the loop's thread; a later subscribe calls
+    /// <paramref name="listen"/> again with a new action. The action may be called during <paramref name="listen"/>,
+    /// as a source that replays its value does. While the state does not listen, nothing can tell it of a change: a
+    /// derived state over it computes afresh at each read, and when the state starts to listen again, a derived state
+    /// that kept a value computes again before it gives one. The state listens whether or not its loop has ended, so
+    /// a derived state over it never keeps a stale value.
+    /// </para>
+    /// <para>
+    /// <b>The loop and threads.</b> The state binds to a loop at its first subscribe, or as a derived state over it
+    /// starts watching it, on a thread that has a loop, and never to another: before that, a subscribe on a thread with
+    /// no loop throws an <see cref="InvalidOperationException"/> and subscribes nothing. Since it listens only once it
+    /// is bound, a signal never comes before the binding. Once it is bound, a subscribe, disposing a subscription or a
+    /// signal on another thread is a fault, as a set of a bound state source on another thread is: it is reported, the
+    /// caller is thrown an <see cref="OahuFaultException"/>, and nothing changes. That holds for a signal through an
+    /// action whose listening has ended too. A signal is never posted to the loop's thread: move the notification to
+    /// that thread before it reaches the action. Reading <see cref="IOahuState{T}.Current"/> is not checked, except
+    /// through a derived state, which checks as it does for a state source. Once its loop has stopped, faulted or been
+    /// disposed, a signal still records the change, and no delivery runs.
+    /// </para>
+    /// <para>
+    /// <b>Failures.</b> What <paramref name="read"/> throws goes to the code that read <see cref="IOahuState{T}.Current"/>,
+    /// or to the subscriber, and then nothing is subscribed and, if no one else uses the state, it stops listening. In
+    /// a delivery it is a fault, and no observer receives a value from that delivery. What <paramref name="listen"/>
+    /// throws goes to the code that subscribed, to this state or to a derived state over it, and nothing is subscribed
+    /// or listened to, as for an input of a derived state whose <see cref="IObservable{T}.Subscribe"/> throws. A
+    /// <paramref name="listen"/> that returns null is refused the same way, with an
+    /// <see cref="InvalidOperationException"/>, and its action changes nothing. A disposable that throws when it is
+    /// disposed is a fault, never thrown to the code that disposed the last subscription. <paramref name="listen"/>
+    /// and the disposable it returns must not subscribe to this state: such a subscribe throws an
+    /// <see cref="InvalidOperationException"/> and subscribes nothing.
+    /// </para>
+    /// <para>
+    /// <b>In a graph and on a screen.</b> The state counts as a source: a derived state over it has a depth of 1. A
+    /// contract property typed <see cref="IOahuState{T}"/> may return it, and the exporter checks its loop as it does
+    /// for <see cref="StateSource{T}"/>.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
+    /// <param name="read">Gives the value now.</param>
+    /// <param name="listen">
+    /// Starts telling the given action of each change, and returns what stops it when it is disposed.
+    /// </param>
+    /// <returns>The state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static IOahuState<T> FromNotification<T>(Func<T> read, Func<Action, IDisposable> listen)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(listen);
+        return new NotificationState<T>(read, listen);
     }
 }
