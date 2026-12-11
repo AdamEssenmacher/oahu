@@ -10,27 +10,43 @@ namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>
 /// How a message names the assembly of a type: after the type, set off by a comma, as in <c>R, in Library</c>. A message
-/// that names types by text names with its assembly each of them that it would otherwise name as another, as one full
-/// name of two assemblies referenced by extern aliases is: by the assembly's name, or by its whole identity, with its
-/// version, culture and key, where another of them is of an assembly of that name too, as two versions of one signed
-/// assembly are. Only the types the message names count.
+/// that names types by text names with its assembly each of them that it would otherwise name as another, where those
+/// are of more than one assembly, as one full name of two assemblies referenced by extern aliases is: by the assembly's
+/// name, or by its whole identity, with its version, culture and key, where another of them is of an assembly of that
+/// name too, as two versions of one signed assembly are. Where two of those identities are one, as the project's own
+/// assembly and a reference of the same identity have, the project's is named as this project's assembly and the
+/// other as the referenced assembly. Only the types the message names count. Types of one assembly that read alike,
+/// as file-local types of one full name in two files do, are named as they are: their assembly would read alike too.
 /// </summary>
 internal sealed class AssemblyLabels
 {
     private readonly Dictionary<INamedTypeSymbol, string> _labels = new(SymbolEqualityComparer.Default);
 
-    /// <summary>The labels of the types a message names, each named by the text <paramref name="named"/> gives.</summary>
-    internal AssemblyLabels(IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, string> named)
+    /// <summary>
+    /// The labels of the types a message names, each named by the text <paramref name="named"/> gives, in the
+    /// compilation whose own assembly is <paramref name="own"/>.
+    /// </summary>
+    internal AssemblyLabels(IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, string> named, IAssemblySymbol own)
     {
         var distinct = types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var alike in distinct.GroupBy(named, StringComparer.Ordinal).Where(alike => alike.Count() > 1))
         {
-            // No two match: unquoted names have no comma, identities always do, and quoted names start with a quote.
-            foreach (var type in alike)
+            if (alike.Select(type => type.ContainingAssembly).Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default).Count() < 2)
+                continue;
+
+            // No two match but where two identities are one: unquoted names have no comma, identities always do, and
+            // quoted names start with a quote. The words before such an identity have a space, which no unquoted name
+            // has, and do not start with a quote.
+            var labels = alike.Select(type => (Type: type, Label: alike.Count(other => other.ContainingAssembly.Name == type.ContainingAssembly.Name) > 1
+                ? Identity(type.ContainingAssembly.Identity)
+                : Quoted(type.ContainingAssembly.Name))).ToArray();
+            foreach (var (type, label) in labels)
             {
-                _labels.Add(type, alike.Count(other => other.ContainingAssembly.Name == type.ContainingAssembly.Name) > 1
-                    ? Identity(type.ContainingAssembly.Identity)
-                    : Quoted(type.ContainingAssembly.Name));
+                _labels.Add(type, labels.Count(other => other.Label == label) == 1
+                    ? label
+                    : SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, own)
+                        ? $"this project's assembly {label}"
+                        : $"the referenced assembly {label}");
             }
         }
     }

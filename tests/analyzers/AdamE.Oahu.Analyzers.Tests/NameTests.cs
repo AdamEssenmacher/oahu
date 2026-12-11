@@ -722,6 +722,57 @@ public sealed class NameTests
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // A reference of the project's own identity, an assembly named Contracts of the same version, culture and key, can
+    // declare the Lib.R the project declares. Their identities read alike, so the project's is named as this project's
+    // assembly and the other as the referenced assembly.
+    [Fact]
+    public async Task A_type_of_a_reference_of_the_project_s_own_identity_is_named_as_the_referenced_assembly_s()
+    {
+        var other = ValueGraphTests.Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(int N); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Mine { get; } IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(
+            "Contract IScreen uses the types Lib.R, in this project's assembly Contracts, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null, and Lib.R, in the referenced assembly Contracts, Version=0.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=null, whose names are equal compared ignoring letter case and underscores. Native code names a " +
+            "type by its name alone: rename one.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU022").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two contracts, each file-local in a file of its own, each use the file-local Lib.R of their file. The two Rs read
+    // alike but are of one assembly, which would read alike too, so OAHU043 names them as they are, beside the
+    // accessibility errors of each. A contract cannot use two of them: a file-local type is named in its own file alone.
+    [Fact]
+    public async Task Two_types_of_one_full_name_of_one_assembly_are_named_without_it()
+    {
+        SyntaxTree Tree(string contract, string path) => CSharpSyntaxTree.ParseText(
+            $"namespace Lib {{ [AdamE.Oahu.OahuContract] file interface {contract} {{ AdamE.Oahu.IOahuState<R> Value {{ get; }} }} " +
+            "file sealed record R(int N); }",
+            ValueDeclarationTests.Parse, path: $"/{path}.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("Contracts", [Tree("IOne", "One"), Tree("ITwo", "Two")], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU005");
+        Assert.Equal(
+            [
+                "Contract Lib.IOne uses the type Lib.R, and contract Lib.ITwo uses the type Lib.R, whose names are equal " +
+                "compared ignoring letter case and underscores. Native code names a type by its name alone, and every " +
+                "contract's types are in one generated module: rename one.",
+                "Contract Lib.ITwo uses the type Lib.R, and contract Lib.IOne uses the type Lib.R, whose names are equal " +
+                "compared ignoring letter case and underscores. Native code names a type by its name alone, and every " +
+                "contract's types are in one generated module: rename one.",
+            ],
+            diagnostics.Where(diagnostic => diagnostic.Id == "OAHU043").Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))
+                .Order(StringComparer.Ordinal));
+    }
+
     // Two contracts that use two types of one full name, each its own, name each type with its assembly in OAHU043.
     [Fact]
     public async Task Two_types_of_one_full_name_two_contracts_use_are_named_with_their_assemblies()

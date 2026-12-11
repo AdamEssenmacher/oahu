@@ -95,7 +95,7 @@ internal sealed partial class ContractModelBuilder
                 {
                     // A type of a referenced assembly can have a contract's full name: each is then named with its assembly.
                     var first = ofNative.First(other => !Is(other.Contract, contract));
-                    var labels = new AssemblyLabels([type, first.Contract], each => each.ToDisplayString());
+                    var labels = new AssemblyLabels([type, first.Contract], each => each.ToDisplayString(), contract.ContainingAssembly);
                     var shown = labels.Named(first.Name, first.Contract);
                     yield return (contract, new ModelProblem(
                         ContractRules.NativeNames,
@@ -117,7 +117,7 @@ internal sealed partial class ContractModelBuilder
                 if (othersCount > 0)
                 {
                     var first = ofName.First(other => !mine.Contains(other.Type));
-                    var labels = new AssemblyLabels([type, first.Type], each => each.ToDisplayString());
+                    var labels = new AssemblyLabels([type, first.Type], each => each.ToDisplayString(), contract.ContainingAssembly);
                     yield return (contract, new ModelProblem(
                         ContractRules.NativeNames,
                         use,

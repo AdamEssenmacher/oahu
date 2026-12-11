@@ -1144,7 +1144,7 @@ internal sealed partial class ContractModelBuilder
                 // A type of a referenced assembly can have the contract's full name: the contract is then named in full,
                 // and each with its assembly.
                 reachedFrom ??= ReachedFrom();
-                var own = new AssemblyLabels([_contract, first], type => type.ToDisplayString());
+                var own = new AssemblyLabels([_contract, first], type => type.ToDisplayString(), _contract.ContainingAssembly);
                 var contract = own.Has(_contract) ? $"{own.Named(_contract.ToDisplayString(), _contract)}," : _contract.Name;
                 Problem(ContractRules.TypeNames, reachedFrom[first],
                     $"Contract {contract} uses the type {own.Named(first.ToDisplayString(), first)}, whose name is the contract's native " +
@@ -1156,7 +1156,7 @@ internal sealed partial class ContractModelBuilder
             {
                 reachedFrom ??= ReachedFrom();
                 // A type's assembly is set off by commas, as in Lib.R, in Contracts, and Lib.R, in Other.
-                var labels = new AssemblyLabels([first, other], type => type.ToDisplayString());
+                var labels = new AssemblyLabels([first, other], type => type.ToDisplayString(), _contract.ContainingAssembly);
                 Problem(ContractRules.TypeNames, reachedFrom[other],
                     $"Contract {_contract.Name} uses the types {labels.Named(first.ToDisplayString(), first)}" +
                     $"{(labels.Has(first) ? "," : "")} and {labels.Named(other.ToDisplayString(), other)}, " +

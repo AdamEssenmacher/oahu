@@ -110,7 +110,7 @@ internal sealed partial class ContractModelBuilder
                 // their number, so the message stays short however large the set is.
                 var others = cycle.Records - cycle.Path.Count;
                 Problem(ContractRules.Cycles, type,
-                    $"{Describe(cycle.Path)}. No value of it could ever be built. " +
+                    $"{Describe(cycle.Path, _contract.ContainingAssembly)}. No value of it could ever be built. " +
                     (others > 0 ? $"It and {others} more record{(others == 1 ? "" : "s")} not on this way hold each other " +
                         "through record fields alone: once this way is fixed, a way back left among them is reported. " : "") +
                     "Make a field on the way nullable or a list, or hold a union with a case that ends it.");
@@ -377,7 +377,7 @@ internal sealed partial class ContractModelBuilder
     // assemblies are, are each followed by its assembly, as AssemblyLabels says, as in R, in Library. The field of a
     // step is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by
     // semicolons.
-    private static string Describe(List<(Part Part, Holding Holding)> path)
+    private static string Describe(List<(Part Part, Holding Holding)> path, IAssemblySymbol own)
     {
         const int Shown = 8;
         var last = path[path.Count - 1];
@@ -391,7 +391,7 @@ internal sealed partial class ContractModelBuilder
                 .Select(named => named.Key),
             StringComparer.Ordinal);
         string Name(INamedTypeSymbol record) => shared.Contains(record.Name) ? record.ToDisplayString() : record.Name;
-        var assemblies = new AssemblyLabels(records, Name);
+        var assemblies = new AssemblyLabels(records, Name, own);
 
         // A record's assembly is set off by commas, and the comma or full stop after a step closes it.
         string Closed(INamedTypeSymbol record) => assemblies.Has(record) ? "," : "";
