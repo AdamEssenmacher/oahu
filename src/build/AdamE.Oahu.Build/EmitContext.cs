@@ -112,7 +112,10 @@ internal sealed class EmitContext
     /// <param name="id">One of <see cref="EmitRules"/>, or one of the language's own range.</param>
     /// <param name="on">What it is about.</param>
     /// <param name="message">The emitter's words, which the message ends with.</param>
-    /// <exception cref="ArgumentException">An ID of neither range, or a reference to no contract of the set.</exception>
+    /// <exception cref="ArgumentException">
+    /// An ID of neither range, or a reference to no contract of the set: an emitter's bug, which <see cref="Run"/> gives
+    /// as <see cref="NativeRules.EmitterFailed"/>.
+    /// </exception>
     internal void Report(string id, ModelRef on, string message)
     {
         Live();
@@ -134,7 +137,7 @@ internal sealed class EmitContext
     /// <param name="text">Its text, with any line breaks: the core writes them as line feeds.</param>
     /// <exception cref="ArgumentException">
     /// A path with another extension than the language's, a reference to no contract of the set, or a text that is not
-    /// well-formed UTF-16.
+    /// well-formed UTF-16: an emitter's bug, which <see cref="Run"/> gives as <see cref="NativeRules.EmitterFailed"/>.
     /// </exception>
     internal void AddFile(OutputPath path, ModelRef origin, string text)
     {
@@ -160,36 +163,68 @@ internal sealed class EmitContext
     /// Runs the emitter over the set with the options: checks the options, and when none is refused, lets the emitter
     /// plan its files, then checks every planned path, as <see cref="INativeEmitter"/> says.
     /// </summary>
+    /// <remarks>
+    /// An emitter that throws, or that misuses the seam, which throws an <see cref="ArgumentException"/> or an
+    /// <see cref="InvalidOperationException"/> where it does (a file of another language's extension, an ID of no range
+    /// of its own, a reference to no contract of the set, a scope opened twice another way), has a bug, and the run gives
+    /// <see cref="NativeRules.EmitterFailed"/> rather than crash: the emitter's own diagnostics so far, then that one,
+    /// and no file. So does an emitter of no language, with two options of one name, or whose validator throws or
+    /// refuses with an ID of no range of its own. Only the <see cref="OperationCanceledException"/> of a cancelled run
+    /// leaves it; one of another token is a failure as any other exception is.
+    /// </remarks>
     /// <param name="emitter">The emitter.</param>
     /// <param name="contracts">The run's contracts.</param>
     /// <param name="options">The options the run gives, by name.</param>
     /// <param name="cancellationToken">Cancels the run, before the emitter and while it runs.</param>
-    /// <exception cref="ArgumentException">An emitter of no language, or with two options of one name.</exception>
     internal static Emitted Run(
         INativeEmitter emitter, ContractSet contracts, IReadOnlyDictionary<string, string> options, CancellationToken cancellationToken = default)
     {
-        var language = NativeLanguage.Named(emitter.Language);
-        var declared = emitter.Options;
-        if (declared.Select(option => option.Name).Distinct(StringComparer.Ordinal).Count() != declared.Length)
-            throw new ArgumentException($"The {language.Name} emitter has two options of one name.", nameof(emitter));
-
-        var context = new EmitContext(language, declared, contracts, options, cancellationToken);
-        context.CheckOptions(declared);
-        if (context._diagnostics.Count > 0)
-            return new Emitted(language.Name, [], context._diagnostics.ToImmutable());
-
-        cancellationToken.ThrowIfCancellationRequested();
+        EmitContext? context = null;
         try
         {
-            emitter.Emit(context);
-        }
-        finally
-        {
-            context._done = true;
-        }
+            var language = NativeLanguage.Named(emitter.Language);
+            var declared = emitter.Options;
+            if (declared.Select(option => option.Name).Distinct(StringComparer.Ordinal).Count() != declared.Length)
+                throw new ArgumentException($"The {language.Name} emitter has two options of one name.", nameof(emitter));
 
-        cancellationToken.ThrowIfCancellationRequested();
-        return context.Planned();
+            context = new EmitContext(language, declared, contracts, options, cancellationToken);
+            context.CheckOptions(declared);
+            if (context._diagnostics.Count > 0)
+                return new Emitted(language.Name, [], context._diagnostics.ToImmutable());
+
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                emitter.Emit(context);
+            }
+            finally
+            {
+                context._done = true;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return context.Planned();
+        }
+        catch (Exception exception) when (!(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+        {
+            var language = context?._language.Name ?? Bounded(emitter.Language);
+            var reported = context?._diagnostics.ToImmutable() ?? [];
+            return new Emitted(language, [], reported.Add(new NativeDiagnostic(
+                NativeRules.EmitterFailed,
+                NativeSeverity.Error,
+                $"[{language}] the emitter failed: {exception.GetType().FullName}: {Bounded(exception.Message)}",
+                null)));
+        }
+    }
+
+    // The most characters of an exception's message a diagnostic gives.
+    private const int MostMessage = 300;
+
+    // The first line of a text, cut to its first MostMessage characters, with an ellipsis when cut.
+    private static string Bounded(string? text)
+    {
+        var line = (text ?? "").Split('\n', 2)[0].TrimEnd('\r');
+        return line.Length <= MostMessage ? line : string.Concat(line.AsSpan(0, MostMessage), "\u2026");
     }
 
     // The options given that are none of the emitter's, a required option not given, and each value a validator

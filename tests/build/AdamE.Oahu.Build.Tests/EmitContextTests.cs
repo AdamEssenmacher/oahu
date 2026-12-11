@@ -154,20 +154,20 @@ public sealed class EmitContextTests
     {
         var emitter = new DelegateEmitter(_ => { }, "swift", new EmitterOption("module", true, _ => ("OAHU401", "no")));
 
-        Assert.Throws<ArgumentException>(() => EmitContext.Run(emitter, Set(), Module, TestContext.Current.CancellationToken));
+        Failed(EmitContext.Run(emitter, Set(), Module, TestContext.Current.CancellationToken), typeof(ArgumentException));
     }
 
     [Fact]
     public void An_emitter_with_two_options_of_one_name_or_of_no_language_is_refused()
     {
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(_ => { }, "swift", new EmitterOption("a", false), new EmitterOption("a", true)), Set()));
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(_ => { }, "java"), Set()));
+        Failed(Run(new DelegateEmitter(_ => { }, "swift", new EmitterOption("a", false), new EmitterOption("a", true)), Set()), typeof(ArgumentException));
+        Failed(Run(new DelegateEmitter(_ => { }, "java"), Set()), typeof(ArgumentException));
     }
 
     [Fact]
     public void An_option_the_emitter_did_not_declare_cannot_be_read()
     {
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Option("module")), Set()));
+        Failed(Run(new DelegateEmitter(context => context.Option("module")), Set()), typeof(ArgumentException));
     }
 
     [Theory]
@@ -215,7 +215,7 @@ public sealed class EmitContextTests
     [InlineData("oahu300")]
     public void A_swift_emitter_reports_only_the_common_range_and_its_own(string id)
     {
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(id, ModelRef.Run, "no")), Set()));
+        Failed(Run(new DelegateEmitter(context => context.Report(id, ModelRef.Run, "no")), Set()), typeof(ArgumentException));
     }
 
     [Fact]
@@ -223,9 +223,9 @@ public sealed class EmitContextTests
     {
         var other = Set(("App.IBoardViewModel", Board)).Contracts[0];
 
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(other), "no")), Set(("App.IBoardViewModel", Board))));
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(null, "Time"), "no")), Set()));
-        Assert.Throws<ArgumentException>(() => Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(context.Contracts.Contracts[0], "A", ImmutableArray.Create("b", "c", "d")), "no")), Set(("App.IBoardViewModel", Board))));
+        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(other), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
+        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(null, "Time"), "no")), Set()), typeof(ArgumentException));
+        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(context.Contracts.Contracts[0], "A", ImmutableArray.Create("b", "c", "d")), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
     }
 
     // A path planned twice is OAHU233, named by what it was planned for both times, and the file is planned once.
@@ -289,34 +289,85 @@ public sealed class EmitContextTests
         Assert.Equal(["Aux_.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
-    // Until the owner names an ID for it, a file with another language's extension is the emitter's bug, refused as
-    // it is planned.
+    // A file with another language's extension is the emitter's bug: AddFile refuses it, and the run gives OAHU211
+    // with the exception, and no file, rather than crash.
     [Fact]
-    public void A_file_with_another_language_s_extension_is_refused()
+    public void A_file_with_another_language_s_extension_fails_the_emitter()
     {
-        Assert.Throws<ArgumentException>(() => Run(
-            new DelegateEmitter(context => context.AddFile(new OutputPath([], "Board", ".kt"), ModelRef.Run, "")), Set()));
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                context.AddFile(Swift([], "Fine"), ModelRef.Run, "");
+                context.AddFile(new OutputPath([], "Board", ".kt"), ModelRef.Run, "");
+            }),
+            Set());
+
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.EmitterFailed, NativeSeverity.Error,
+                "[swift] the emitter failed: System.ArgumentException: A swift source file has the extension .swift, and not \".kt\". (Parameter 'path')",
+                null)],
+            emitted.Diagnostics);
+        Assert.Empty(emitted.Files);
     }
 
     [Fact]
-    public void A_text_that_is_not_well_formed_UTF16_is_refused()
-    {
-        Assert.Throws<ArgumentException>(() => Run(
-            new DelegateEmitter(context => context.AddFile(Swift([], "Board"), ModelRef.Run, "\uD800")), Set()));
-    }
+    public void A_text_that_is_not_well_formed_UTF16_fails_the_emitter() =>
+        Failed(Run(new DelegateEmitter(context => context.AddFile(Swift([], "Board"), ModelRef.Run, "\uD800")), Set()), typeof(ArgumentException));
 
-    // Until the owner settles what a throwing emitter gives, its exception leaves the run as it was thrown, with
-    // nothing planned, and the context it was given takes nothing more.
+    // An emitter that throws mid-run: what it reported before is kept, as it may explain the failure, then OAHU211;
+    // the files it planned are dropped, and the context it was given takes nothing more.
     [Fact]
-    public void An_emitter_that_throws_plans_nothing_and_its_context_ends()
+    public void An_emitter_that_throws_after_a_report_keeps_the_report_and_plans_nothing()
     {
-        var thrown = new InvalidOperationException("the fake emitter's bug");
-        var fake = new FakeEmitter { Throws = thrown };
+        var fake = new FakeEmitter { Refuses = "Board", Throws = new InvalidOperationException("the fake emitter's bug") };
 
-        var caught = Assert.Throws<InvalidOperationException>(() => Run(fake, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock))));
+        var emitted = Run(fake, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
 
-        Assert.Same(thrown, caught);
+        Assert.Equal(
+            [
+                new NativeDiagnostic("OAHU300", NativeSeverity.Error, "[swift] contract App.IBoardViewModel: the fake emitter refuses this contract", HandPath),
+                new NativeDiagnostic(NativeRules.EmitterFailed, NativeSeverity.Error, "[swift] the emitter failed: System.InvalidOperationException: the fake emitter's bug", null),
+            ],
+            emitted.Diagnostics);
+        Assert.Empty(emitted.Files);
         Assert.Throws<InvalidOperationException>(() => fake.Kept!.AddFile(Swift([], "Late"), ModelRef.Run, ""));
+    }
+
+    // The exception's message is bounded: its first line, and at most 300 characters of it.
+    [Fact]
+    public void A_failure_gives_the_first_line_of_the_message_cut_to_300_characters()
+    {
+        var emitted = Run(new DelegateEmitter(_ => throw new FormatException(new string('m', 400) + "\nsecond line")), Set());
+        var lines = Run(new DelegateEmitter(_ => throw new FormatException("first\r\nsecond")), Set());
+
+        Assert.Equal($"[swift] the emitter failed: System.FormatException: {new string('m', 300)}\u2026", Assert.Single(emitted.Diagnostics).Message);
+        Assert.Equal("[swift] the emitter failed: System.FormatException: first", Assert.Single(lines.Diagnostics).Message);
+    }
+
+    // A validator that throws fails the emitter too.
+    [Fact]
+    public void A_validator_that_throws_fails_the_emitter() =>
+        Failed(
+            EmitContext.Run(new DelegateEmitter(_ => { }, "swift", new EmitterOption("module", true, _ => throw new NotSupportedException("no"))), Set(), Module, TestContext.Current.CancellationToken),
+            typeof(NotSupportedException));
+
+    // Only the run's own cancellation leaves it; a cancellation of another token is a failure.
+    [Fact]
+    public void A_cancellation_of_another_token_fails_the_emitter()
+    {
+        using var other = new CancellationTokenSource();
+        other.Cancel();
+
+        Failed(Run(new DelegateEmitter(_ => other.Token.ThrowIfCancellationRequested()), Set()), typeof(OperationCanceledException));
+    }
+
+    [Fact]
+    public void A_run_cancelled_while_the_emitter_runs_is_cancelled()
+    {
+        using var source = new CancellationTokenSource();
+
+        Assert.Throws<OperationCanceledException>(() => EmitContext.Run(
+            new DelegateEmitter(context => { source.Cancel(); context.Cancellation.ThrowIfCancellationRequested(); }), Set(), new Dictionary<string, string>(), source.Token));
     }
 
     [Fact]
@@ -354,6 +405,14 @@ public sealed class EmitContextTests
         Assert.Equal(NativeLanguage.All.Count, NativeLanguage.All.Select(language => language.Extension).Distinct().Count());
     }
 
+    // The seam's own IDs, as the design numbers them. The test of the folder's IDs reads every constant of NativeRules
+    // and EmitRules, these with them, and keeps them in their ranges and apart.
+    [Fact]
+    public void The_seam_s_IDs_are_the_design_s() =>
+        Assert.Equal(
+            ["OAHU205", "OAHU211", "OAHU230", "OAHU231", "OAHU232", "OAHU233", "OAHU234"],
+            [NativeRules.OptionInvalid, NativeRules.EmitterFailed, EmitRules.ReservedName, EmitRules.NameClash, EmitRules.StemTooLong, EmitRules.PathCollision, EmitRules.UnusablePath]);
+
     // An emitter is pure: no source under the build project's Emitters folder uses the file system, the console, the
     // environment, the clock or randomness. The build copies the project's sources, less bin and obj, beside the tests.
     [Fact]
@@ -386,6 +445,16 @@ public sealed class EmitContextTests
     private static readonly Regex WorldUses = new(
         @"\bSystem\.IO\b|(?<![.\w])(?:File|Directory|Console|Environment|DateTime|DateTimeOffset|Stopwatch|TimeProvider|Random|Process)\b(?=\s*[.(])|\bnew\s+Random\b|\bGuid\.NewGuid\b",
         RegexOptions.CultureInvariant);
+
+    // The run failed: OAHU211, last, about no assembly, naming the exception's type; and no file.
+    internal static void Failed(Emitted emitted, Type exception)
+    {
+        var failure = emitted.Diagnostics[^1];
+        Assert.Equal(NativeRules.EmitterFailed, failure.Id);
+        Assert.Null(failure.Assembly);
+        Assert.StartsWith($"[{emitted.Language}] the emitter failed: {exception.FullName}: ", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(emitted.Files);
+    }
 
     // Runs the emitter with the module App when it takes a module, and with no option when it takes none.
     internal static Emitted Run(INativeEmitter emitter, ContractSet set) =>

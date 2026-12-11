@@ -50,6 +50,12 @@ internal static class NativeRules
     /// </summary>
     internal const string PathTaken = "OAHU209";
 
+    /// <summary>
+    /// An emitter failed: it threw, or misused the seam, which is a bug of the emitter and not of a contract. Its files
+    /// are dropped.
+    /// </summary>
+    internal const string EmitterFailed = "OAHU211";
+
     /// <summary>An owned folder holds files or links the generator did not write, which it leaves. A warning.</summary>
     internal const string UnexpectedEntries = "OAHU210";
 }

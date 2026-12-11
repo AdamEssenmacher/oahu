@@ -86,7 +86,9 @@ internal sealed record EmitterOption(string Name, bool Required, Func<string, (s
 /// the same files with the same text and report the same diagnostics in the same order. So it never depends on the order
 /// of a hash set or a dictionary it did not sort, nor on threads finishing in an order. It does not keep its context
 /// after <see cref="Emit"/> returns: the context then refuses every call. It reports what a contract makes impossible to
-/// generate with <see cref="EmitContext.Report"/>, and does not throw for it: a throw is an emitter's bug. It does not
+/// generate with <see cref="EmitContext.Report"/>, and does not throw for it: a throw is an emitter's bug, and so is a call the context refuses with an exception; the
+/// run gives either as <see cref="NativeRules.EmitterFailed"/>, after the diagnostics reported before it, and plans no
+/// file. It does not
 /// catch the <see cref="OperationCanceledException"/> of <see cref="EmitContext.Cancellation"/>, which it checks
 /// between contracts. It writes text with any line breaks and lets the core write them as line feeds, and does not
 /// add a byte order mark. It does not turn a name into a file's name for a device Windows reserves, nor check a path's
