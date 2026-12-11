@@ -671,6 +671,41 @@ public sealed class NotificationStateTests
     }
 
     [Fact]
+    public void A_read_on_another_thread_between_a_running_reads_two_reads_of_the_state_reads_afresh_for_itself()
+    {
+        var value = 1;
+        IOahuState<int>? state = null;
+        var otherRead = 0;
+        state = OahuState.FromNotification(() => value, _ => throw new InvalidOperationException("Not listened to."));
+
+        // Read between the running read's two reads of the state, once the first has returned.
+        var between = new Hook(() =>
+        {
+            value = 2;
+            OtherThread.Run(() => otherRead = OahuState.Derive(state!, current => current).Current);
+        });
+        var triple = OahuState.Derive(state, between, state, (first, _, second) => (first, second));
+
+        Assert.Equal((1, 1), triple.Current);
+        Assert.Equal(2, otherRead);
+    }
+
+    // A state that is not Oahu's own, whose read runs what the test gives it.
+    private sealed class Hook(Action onRead) : IOahuState<int>
+    {
+        public int Current
+        {
+            get
+            {
+                onRead();
+                return 0;
+            }
+        }
+
+        public IDisposable Subscribe(IObserver<int> observer) => throw new InvalidOperationException("Not subscribed.");
+    }
+
+    [Fact]
     public void Nothing_a_read_read_outlives_the_read()
     {
         var state = OahuState.FromNotification(() => new object(), _ => throw new InvalidOperationException());
