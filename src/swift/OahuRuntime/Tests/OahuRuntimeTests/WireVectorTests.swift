@@ -25,7 +25,7 @@ private indirect enum WireType: Equatable, Sendable {
         } else if let primitive = Primitive(rawValue: String(text)) {
             self = .primitive(primitive)
         } else {
-            try required(text.first?.isUppercase == true, "a known type, not \(text)")
+            // Any other name must be declared in `types`, which VectorCodec.undeclared checks for each vector.
             self = .declared(String(text))
         }
     }
@@ -81,7 +81,7 @@ private indirect enum Value: Equatable, Sendable {
 }
 
 /// A file that does not match the README's layout.
-private struct MalformedFile: Error {
+private struct MalformedFile: Error, CustomStringConvertible {
     let description: String
 }
 
@@ -174,6 +174,28 @@ private struct VectorCodec: Sendable {
             }
         }
         self.declarations = declarations
+    }
+
+    /// The first name that `type` reaches, through fields and cases, that `types` does not declare.
+    func undeclared(in type: WireType) -> String? {
+        var seen: Set<String> = []
+        func search(_ type: WireType) -> String? {
+            switch type {
+            case .primitive: return nil
+            case .nullable(let inner), .list(let inner): return search(inner)
+            case .batch(let name): return search(.declared(name))
+            case .declared(let name):
+                guard seen.insert(name).inserted else { return nil }
+                switch declarations[name] {
+                case nil: return name
+                case .enumeration: return nil
+                case .record(let fields): return fields.lazy.compactMap { search($0.type) }.first
+                case .union(let cases):
+                    return cases.lazy.flatMap(\.fields).compactMap { search($0.type) }.first
+                }
+            }
+        }
+        return search(type)
     }
 
     private func declaration(_ name: String) -> Declaration {
@@ -396,28 +418,45 @@ private struct Vector: Sendable, CustomTestStringConvertible {
     let value: Value?
     /// The value read from `hex` by an encode-only vector.
     let reads: Value?
+    /// Why the vector could not be parsed. Its test reports this, so one bad vector does not stop the run.
+    let problem: String?
 
     var testDescription: String { name }
 
-    init(_ json: [String: JSON], codec: VectorCodec) throws {
+    init(_ json: [String: JSON], codec: VectorCodec) {
         self.codec = codec
-        name = try required(json["name"].string)
-        type = try WireType(required(json["type"].string)[...])
-        kind = try required(json["kind"].string)
-        hex = try (json["hex"].string).map(bytes)
-        writes = try (json["writes"].string).map(bytes)
-        reason = json["reason"].string
-        if kind == "reject" {
-            value = nil
-        } else {
+        name = json["name"].string ?? "a vector with no name"
+        let parsed: (WireType, String, [UInt8]?, [UInt8]?, String?, Value?, Value?)
+        do {
+            parsed = try Self.parse(json, codec: codec)
+            problem = nil
+        } catch {
+            parsed = (.primitive(.unit), "", nil, nil, nil, nil, nil)
+            problem = "Could not parse the vector: \(error)"
+        }
+        (type, kind, hex, writes, reason, value, reads) = parsed
+    }
+
+    private static func parse(
+        _ json: [String: JSON], codec: VectorCodec
+    ) throws -> (WireType, String, [UInt8]?, [UInt8]?, String?, Value?, Value?) {
+        let type = try WireType(required(json["type"].string, "a type")[...])
+        if let missing = codec.undeclared(in: type) {
+            throw MalformedFile(description: "Type \(missing) is not declared in types")
+        }
+        let kind = try required(json["kind"].string, "a kind")
+        var value: Value?
+        if kind != "reject" {
             do {
-                value = try codec.value(required(json["value"]), as: type)
+                value = try codec.value(required(json["value"], "a value"), as: type)
             } catch is Unrepresentable {
                 value = nil
             }
         }
-        let type = type
-        reads = try json["reads"].map { try codec.value($0, as: type) }
+        return (
+            type, kind, try json["hex"].string.map(bytes), try json["writes"].string.map(bytes), json["reason"].string,
+            value, try json["reads"].map { try codec.value($0, as: type) }
+        )
     }
 
     func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Value {
@@ -475,7 +514,12 @@ private enum VectorFile {
     static func vectors() throws -> [Vector] {
         let file = try contents()
         let codec = try VectorCodec(required(file["types"].objects))
-        return try required(file["vectors"].objects).map { try Vector($0, codec: codec) }
+        return try required(file["vectors"].objects).map { Vector($0, codec: codec) }
+    }
+
+    /// The file's top-level fields. A new one is a new kind of content this harness does not run yet.
+    static func sections() throws -> Set<String> {
+        Set(try contents().keys)
     }
 
     /// Every vector's declared type name, read without the harness's own parsing.
@@ -534,6 +578,7 @@ private func onLargeStack<T: Sendable>(_ body: @escaping @Sendable () throws -> 
 extension Vector {
     /// Runs the vector as the README says and describes each way the runtime disagrees with it.
     func problems() throws -> [String] {
+        if let problem { return [problem] }
         var problems: [String] = []
         func written(_ value: Value) -> String {
             do throws(OahuWriteError) {
@@ -608,6 +653,7 @@ private func hexString(_ bytes: [UInt8]) -> String {
 
 struct WireVectorTests {
     @Test func everyVectorRuns() throws {
+        #expect(try VectorFile.sections() == ["about", "reasons", "refusals", "types", "vectors"])
         let vectors = try onLargeStack { try VectorFile.vectors() }
         #expect(vectors.count == (try VectorFile.declaredTypes().count))
         #expect(Set(vectors.compactMap(\.type.primitive)) == Set(Primitive.allCases))
