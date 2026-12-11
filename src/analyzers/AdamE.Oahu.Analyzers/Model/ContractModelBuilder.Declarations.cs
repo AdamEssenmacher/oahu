@@ -98,7 +98,9 @@ internal sealed partial class ContractModelBuilder
         foreach (var member in members)
             CheckName(member, "Enum member");
 
-        if (members.Length == 0)
+        // An enum with no member is reported first, and each member with a name before it in its place below.
+        var shape = ContractChecks.EnumMembers([.. members.Select(member => member.Name)]);
+        if (shape.Any(finding => finding.Problem == ContractChecks.ShapeProblem.EmptyEnum))
             Problem(ContractRules.Enums, type, $"Enum {type.Name} has no member. An enum has at least one.");
 
         if (type.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
@@ -111,10 +113,11 @@ internal sealed partial class ContractModelBuilder
         // Each member is compared with the first one before it of each number and of each name. A name declared twice
         // is reported beside the compiler's error. A name with no key is compared with none (ContractNames).
         var numbers = new Dictionary<object, IFieldSymbol>();
-        var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
-        foreach (var member in members)
+        var names = shape.Where(finding => finding.Problem == ContractChecks.ShapeProblem.SameName)
+            .ToDictionary(finding => finding.At, finding => members[finding.First]);
+        for (var index = 0; index < members.Length; index++)
         {
-            var key = ContractNames.Key(member.Name);
+            var member = members[index];
             if (numbers.TryGetValue(member.ConstantValue!, out var sameNumber))
             {
                 Problem(ContractRules.Enums, member,
@@ -122,7 +125,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (key is not null && names.TryGetValue(key, out var sameName))
+            if (names.TryGetValue(index, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -131,8 +134,6 @@ internal sealed partial class ContractModelBuilder
 
             if (!numbers.ContainsKey(member.ConstantValue!))
                 numbers.Add(member.ConstantValue!, member);
-            if (key is not null && !names.ContainsKey(key))
-                names.Add(key, member);
         }
     }
 
@@ -166,7 +167,7 @@ internal sealed partial class ContractModelBuilder
                 "union's case is a sealed record declared directly inside it.", of: union);
         }
 
-        if (!ContractValues.UnionCases(union).Any() && meant.Length == 0)
+        if (!ContractChecks.UnionCases(ContractValues.UnionCases(union).Count() + meant.Length).IsEmpty)
         {
             UnionProblem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
@@ -476,15 +477,12 @@ internal sealed partial class ContractModelBuilder
             CheckCaseParameters(union, unionPositional, record, positional);
 
         // A parameter of a name already declared is reported beside the compiler's error.
-        foreach (var group in ContractNames.Group(positional, parameter => parameter.Name))
+        foreach (var finding in ContractChecks.FieldNames([.. positional.Select(parameter => parameter.Name)]))
         {
-            var first = group.First();
-            foreach (var other in group.Skip(1))
-            {
-                Problem(ContractRules.FieldNames, other,
-                    $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
-                    "underscores. Native code could not tell them apart.");
-            }
+            var (first, other) = (positional[finding.First], positional[finding.At]);
+            Problem(ContractRules.FieldNames, other,
+                $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
+                "underscores. Native code could not tell them apart.");
         }
     }
 
@@ -813,9 +811,15 @@ internal sealed partial class ContractModelBuilder
     // for its row, and anything else may hold one.
     private void CheckRow(INamedTypeSymbol type)
     {
-        var key = _values.PositionalParameters(type, _cancellationToken).FirstOrDefault(parameter => parameter.Name == "Key");
+        // The row's own fields, and a union's cases' after them.
+        var owners = type.IsAbstract ? new[] { type }.Concat(ReadCases(type)).ToArray() : new[] { type };
+        var parts = owners.Select(owner => _values.PositionalParameters(owner, _cancellationToken)).ToArray();
+        var findings = ContractChecks.Row([.. parts.Select(part => (IReadOnlyList<ContractChecks.RowField>)[.. part.Select(field =>
+            new ContractChecks.RowField(field.Name,
+                field.Type.SpecialType == SpecialType.System_String && field.Type.NullableAnnotation != NullableAnnotation.Annotated))])]);
+        var keyFinding = findings.FirstOrDefault(finding => finding.Problem != ContractChecks.ShapeProblem.IdField);
         var accepted = false;
-        if (key is null)
+        if (keyFinding is { Problem: ContractChecks.ShapeProblem.NoKey })
         {
             Problem(ContractRules.Rows, type, type.IsAbstract
                 ? $"Row {type.Name} has no positional parameter Key. A union that is a row takes the key as a parameter " +
@@ -823,8 +827,9 @@ internal sealed partial class ContractModelBuilder
                 : $"Row {type.Name} has no positional parameter Key. A row's key is a parameter of its primary " +
                   "constructor, so that it is one of the row's fields.");
         }
-        else if (key.Type.SpecialType != SpecialType.System_String || key.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        else if (keyFinding is { Problem: ContractChecks.ShapeProblem.KeyNotString })
         {
+            var key = parts[0][keyFinding.At];
             Problem(ContractRules.Rows, key,
                 $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
         }
@@ -874,20 +879,12 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        var unionFields = type.IsAbstract
-            ? _values.PositionalParameters(type, _cancellationToken).Select(parameter => parameter.Name).ToArray()
-            : [];
-        var owners = type.IsAbstract ? new[] { type }.Concat(ReadCases(type)) : new[] { type };
-        foreach (var owner in owners)
+        foreach (var finding in findings.Where(finding => finding.Problem == ContractChecks.ShapeProblem.IdField))
         {
-            var own = SymbolEqualityComparer.Default.Equals(owner, type);
-            foreach (var field in _values.PositionalParameters(owner, _cancellationToken).Where(parameter =>
-                ContractNames.Key(parameter.Name) == "id" && (own || !unionFields.Contains(parameter.Name))))
-            {
-                Problem(ContractRules.Rows, field,
-                    $"Row {type.Name} has the field {owner.Name}.{field.Name}. A row has no field named Id, compared " +
-                    "ignoring letter case and underscores: native code can identify a row by its key under the name id.");
-            }
+            var (owner, field) = (owners[finding.Part], parts[finding.Part][finding.At]);
+            Problem(ContractRules.Rows, field,
+                $"Row {type.Name} has the field {owner.Name}.{field.Name}. A row has no field named Id, compared " +
+                "ignoring letter case and underscores: native code can identify a row by its key under the name id.");
         }
     }
 }

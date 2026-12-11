@@ -4492,6 +4492,31 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("OAHU051", Assert.Single(await Analyze(before.Output.AddSyntaxTrees(added), [], build: true)).Id);
     }
 
+    // A project that compiles the generator's output folder again compiles the previous run's inventory too, as a
+    // Compile item at the path of this run's, so with the same options. The inventory read is this run's, the one the
+    // compiler adds after the project's files: the previous one lists a contract the generator did not see now, which
+    // another generator's ordinary output declares since.
+    [Fact]
+    public async Task An_inventory_compiled_again_from_the_previous_run_is_not_read()
+    {
+        var before = await RunWithDiscovery([Contract("IOahuState<int> Value { get; }")], null, build: true);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.Contains("// App.IScreen", inventory.GetText(TestContext.Current.CancellationToken).ToString(), StringComparison.Ordinal);
+
+        var compilation = GeneratorCompilations.Create("namespace App;");
+        var stale = CSharpSyntaxTree.ParseText(inventory.GetText(TestContext.Current.CancellationToken),
+            (CSharpParseOptions)compilation.SyntaxTrees.First().Options, inventory.FilePath, TestContext.Current.CancellationToken);
+        compilation = compilation.AddSyntaxTrees(stale);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes(Contract("IOahuState<int> Value { get; }"), Output.Ordinary).AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, [], build: true),
+            parseOptions: (CSharpParseOptions)stale.Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, TestContext.Current.CancellationToken);
+        Assert.Equal(2, output.SyntaxTrees.Count(tree => tree.FilePath == inventory.FilePath));
+        var found = await Analyze(output, compilation.SyntaxTrees, build: true);
+        Assert.Equal("OAHU051", Assert.Single(found).Id);
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {

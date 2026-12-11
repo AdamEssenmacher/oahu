@@ -24,7 +24,7 @@ internal sealed partial class ContractModelBuilder
     // A nullable can send null and a list can send an empty list, even when its item is too deep.
     private readonly List<(INamedTypeSymbol Type, ISymbol Where)> _requiredValues = [];
 
-    private ValueTypeModel? MemberValue(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    internal ValueTypeModel? MemberValue(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
         var value = Value(type, where, unitAllowed);
         if (value is { Kind: ValueKind.Named, IsNullable: false } && Held(type) is { } held)

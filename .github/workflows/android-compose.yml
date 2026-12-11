@@ -37,6 +37,7 @@ jobs:
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
 
       - name: Lint, assemble and run the Robolectric presentation tests
+        id: gradle-build
         working-directory: src/android
         run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon -p oahu-compose :lintRelease :assembleRelease :testDebugUnitTest
 
@@ -57,3 +58,15 @@ jobs:
           grep -F 'void close();' handle.txt
           grep -E 'public static (final )?long register\(com\.adamessenmacher\.oahu\.abi\.OahuScreenHandle\);' mounts.txt
           grep -E 'public static (final )?void unregister\(long\);' mounts.txt
+
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle steps did not all succeed, say because Maven Central
+      # throttled one or an earlier failure skipped one, would keep a partial entry until the Gradle files change.
+      # So the home is saved only if every step of this job that runs Gradle succeeded; otherwise these directories
+      # go and the post step has nothing to save. A failure elsewhere after those steps keeps the complete home.
+      # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
+      # steps above that run after a failure still use the Gradle home.
+      - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && !(steps.gradle-build.outcome == 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
