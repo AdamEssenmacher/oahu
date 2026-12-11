@@ -681,7 +681,7 @@ public sealed class ValueGraphTests
         var cycle = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035");
         Assert.Equal(new Microsoft.CodeAnalysis.Text.LinePosition(2, 37), cycle.Location.GetLineSpan().StartLinePosition);
         Assert.Equal(
-            "Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in Other, " +
+            "Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in Other; " +
             "R.Back, in Other, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
             "or a list, or hold a union with a case that ends it.",
             cycle.GetMessage(CultureInfo.InvariantCulture));
@@ -705,8 +705,8 @@ public sealed class ValueGraphTests
 
         Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
         Assert.Equal(
-            "Record A.Node, in Contracts, holds itself through record fields alone: A.Node.Next, in Contracts, holds B.Node, " +
-            "B.Node.Next holds A.Node, in Other, A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
+            "Record A.Node, in Contracts, holds itself through record fields alone: A.Node.Next, in Contracts, holds B.Node; " +
+            "B.Node.Next holds A.Node, in Other; A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
             "ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
@@ -731,7 +731,7 @@ public sealed class ValueGraphTests
         Assert.Equal(["OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
         Assert.Equal(
             "Record Node, in Contracts, holds itself through record fields alone: Node.Next, in Contracts, holds Node, in " +
-            "Other, Node.Next, in Other, holds Node, in Contracts. No value of it could ever be built. Make a field on the " +
+            "Other; Node.Next, in Other, holds Node, in Contracts. No value of it could ever be built. Make a field on the " +
             "way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
     }
@@ -758,9 +758,9 @@ public sealed class ValueGraphTests
 
         Assert.Equal(
             "Record R, in Contracts, holds itself through record fields alone: R.Next, in Contracts, holds R, in Lib, " +
-            "Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54, R.Next, in Lib, Version=1.0.0.0, " +
-            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, holds Y, Y.Next holds R, in Lib, Version=2.0.0.0, " +
-            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
             "PublicKeyToken=65b97b136e6cba54, holds R, in Contracts. No value of it could ever be built. Make a field on the " +
             "way nullable or a list, or hold a union with a case that ends it.",
             Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
@@ -769,17 +769,18 @@ public sealed class ValueGraphTests
     // A way back that is shortened names with their assemblies only the records of the steps it shows. In a ring of 18
     // records of the project, Ring.T0 to Ring.T17, one is replaced by the Ring.T0 of an assembly referenced by an extern
     // alias: at 12 it is in no step that is shown, so no record is named with its assembly; at 8 the eighth step holds
-    // it; at 17 the last step is its own.
+    // it; at 17 the last step is its own. The steps are set apart by semicolons only when a record is named with its
+    // assembly.
     [Theory]
     [InlineData(12, "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
         "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 fields more, then " +
         "T17.Next holds T0")]
-    [InlineData(8, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1, " +
-        "T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next " +
-        "holds T0, in Other, then 9 fields more, then T17.Next holds T0, in Contracts")]
-    [InlineData(17, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1, " +
-        "T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next " +
-        "holds T8, then 9 fields more, then T0.Next, in Other, holds T0, in Contracts")]
+    [InlineData(8, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1; " +
+        "T1.Next holds T2; T2.Next holds T3; T3.Next holds T4; T4.Next holds T5; T5.Next holds T6; T6.Next holds T7; T7.Next " +
+        "holds T0, in Other; then 9 fields more; then T17.Next holds T0, in Contracts")]
+    [InlineData(17, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1; " +
+        "T1.Next holds T2; T2.Next holds T3; T3.Next holds T4; T4.Next holds T5; T5.Next holds T6; T6.Next holds T7; T7.Next " +
+        "holds T8; then 9 fields more; then T0.Next, in Other, holds T0, in Contracts")]
     public async Task A_shortened_way_back_names_with_their_assemblies_only_the_records_of_one_full_name_that_it_shows(int twin, string way)
     {
         const int Length = 18;

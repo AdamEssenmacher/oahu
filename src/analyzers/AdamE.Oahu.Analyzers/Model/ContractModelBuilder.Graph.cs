@@ -376,7 +376,7 @@ internal sealed partial class ContractModelBuilder
     // not named, and so changes no name. Two records that are still named alike, as records of one full name of two
     // assemblies are, are each followed by the name of its assembly, as in R, in Library; or by the assembly's whole
     // identity, with its version and key, when another of them is of an assembly of that name too. The field of a step
-    // is named before its record's assembly, as in R.Next, in Library.
+    // is named before its record's assembly, as in R.Next, in Library, and then the steps are set apart by semicolons.
     private static string Describe(List<(Part Part, Holding Holding)> path)
     {
         const int Shown = 8;
@@ -410,11 +410,13 @@ internal sealed partial class ContractModelBuilder
             $"{Name(step.Part.Owner)}.{step.Holding.Field.Name}{In(step.Part.Owner)}{Closed(step.Part.Owner)} holds " +
             $"{Name(step.Holding.Type!)}{In(step.Holding.Type!)}";
 
-        // The way's last step holds the record the way is from.
+        // The way's last step holds the record the way is from. Its steps are set apart by commas, or by semicolons
+        // when a record of it is named with its assembly, whose commas would otherwise read as the end of a step.
         var start = last.Holding.Type!;
-        var way = string.Join(", ", first.Select(Step));
+        var apart = assemblies.Count > 0 ? "; " : ", ";
+        var way = string.Join(apart, first.Select(Step));
         return $"Record {Name(start)}{In(start)}{Closed(start)} holds itself through record fields alone: " +
-            (whole ? way : $"{way}, then {path.Count - Shown - 1} fields more, then {Step(last)}");
+            (whole ? way : $"{way}{apart}then {path.Count - Shown - 1} fields more{apart}then {Step(last)}");
     }
 
     // A record's fields, or one case's.
