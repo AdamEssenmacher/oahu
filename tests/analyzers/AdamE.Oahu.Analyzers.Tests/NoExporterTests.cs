@@ -330,15 +330,19 @@ public sealed class NoExporterTests
     }
 
     // An unresolved base can be reported at the use or at the target of a using alias in the base list. A base that
-    // binds and is an error only for deriving from the type itself is reported at the type's name.
+    // binds and is an error only for deriving from the type itself is reported at the type's name, in its first
+    // declaration, which may be a part with no base list.
     private static IEnumerable<(SyntaxTree Tree, TextSpan Span)> BaseErrorSites(Compilation compilation, INamedTypeSymbol nested, CancellationToken cancellation)
     {
         foreach (var reference in nested.DeclaringSyntaxReferences)
         {
-            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases } declaration)
+            if (reference.GetSyntax(cancellation) is not TypeDeclarationSyntax declaration)
                 continue;
 
             yield return (declaration.SyntaxTree, declaration.Identifier.Span);
+            if (declaration.BaseList is not { } bases)
+                continue;
+
             yield return (bases.SyntaxTree, bases.Span);
             var model = compilation.GetSemanticModel(bases.SyntaxTree);
             foreach (var name in bases.DescendantNodes().OfType<IdentifierNameSyntax>())

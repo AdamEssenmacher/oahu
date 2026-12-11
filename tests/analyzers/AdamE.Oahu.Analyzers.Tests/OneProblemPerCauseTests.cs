@@ -971,16 +971,25 @@ public sealed partial class OneProblemPerCauseTests
         "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
         "public abstract record Shape { public record A : B; public record B : A; }";
 
-    // Nested types that derive from each other have bases the compiler binds, and its error is at each type's name, not
-    // in a base list. The union is left to it all the same. The source is one constant, so the sweeps read it.
-    [Fact]
-    public async Task Nested_types_that_derive_from_each_other_are_the_compiler_s_error_at_their_names()
+    private const string ContractWithAPartialCircularBase = Head +
+        "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+        "public abstract record Shape { public partial record End { public record Inner; } public partial record End : Shape.End.Inner; }";
+
+    // Nested types that derive from each other, or one that derives from its own nested type, have bases the compiler
+    // binds, and its error is at each type's name, not in a base list: for a partial type, at the name in its first
+    // part, which may have no base list. The union is left to it all the same. Each source is one constant, so the
+    // sweeps read it.
+    [Theory]
+    [InlineData(ContractWithACircularBase, "A,B")]
+    [InlineData(ContractWithAPartialCircularBase, "End")]
+    public async Task A_nested_type_that_derives_from_itself_is_the_compiler_s_error_at_its_name(string source, string names)
     {
-        var compilation = Compile(ContractWithACircularBase);
+        var compilation = Compile(source);
 
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
-        Assert.Equal(["CS0146", "CS0146"], errors.Select(error => error.Id));
-        Assert.Equal(["A", "B"], errors.Select(error => ContractWithACircularBase.Substring(error.Location.SourceSpan.Start, error.Location.SourceSpan.Length)));
+        Assert.All(errors, error => Assert.Equal("CS0146", error.Id));
+        Assert.Equal(names.Split(','), errors.Select(error => source.Substring(error.Location.SourceSpan.Start, error.Location.SourceSpan.Length)));
+        Assert.Equal(source.IndexOf(" record " + names.Split(',')[0], StringComparison.Ordinal) + " record ".Length, errors[0].Location.SourceSpan.Start);
         Assert.Empty(await Diagnostics(compilation));
         var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
