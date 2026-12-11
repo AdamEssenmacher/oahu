@@ -351,6 +351,14 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
 
+      # The runtime ships as a prebuilt framework built with library evolution. The script builds it that way and
+      # compiles a codec module from its interface alone, as an app's is: it fails on a public enum that is not
+      # @frozen, on an @inlinable body that uses what a codec's module cannot see, and on an interface that names a
+      # private module of the SDK.
+      - name: Check the Swift runtime's library-evolution interface
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
+
   format-and-pack:
     name: Format and pack
     runs-on: ubuntu-latest
