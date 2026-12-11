@@ -174,6 +174,48 @@ public sealed class GraphCheckTests
         Assert.All(findings, finding => Assert.Equal(ContractRules.ZeroByteConstruction, finding.Rule));
     }
 
+    // Records that the same visit queues at one depth are reported in node order: Zed, of 257 Leaves, and Ay, of 300,
+    // both wait for Leaf alone, and Zed is listed first.
+    [Fact]
+    public void Records_over_budget_at_one_depth_are_reported_in_node_order()
+    {
+        var findings = Check(Graph([Record([.. Enumerable.Repeat(2, 257)]), Record([.. Enumerable.Repeat(2, 300)]), Record()]));
+
+        Assert.Equal([0, 1], findings.Select(finding => finding.Node));
+        Assert.All(findings, finding => Assert.Equal(ContractRules.ZeroByteConstruction, finding.Rule));
+    }
+
+    // The same through the builder: the records over budget are reported in the order the contract reaches them.
+    [Fact]
+    public void The_builder_reports_records_over_budget_at_one_depth_in_the_order_they_are_reached()
+    {
+        string Fields(int count) => string.Join(", ", Enumerable.Range(0, count).Select(i => $"Leaf L{i}"));
+        var compilation = GeneratorCompilations.Compile($$"""
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IScreen { void Take(Holder value); }
+
+                public sealed record Holder(Zed? Z, Ay? A);
+
+                public sealed record Zed({{Fields(257)}});
+
+                public sealed record Ay({{Fields(300)}});
+
+                public sealed record Leaf;
+            }
+            """);
+        var contract = compilation.GetTypeByMetadataName("App.Screens.IScreen")!;
+
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal([$"{ContractRules.ZeroByteConstruction} Zed", $"{ContractRules.ZeroByteConstruction} Ay"],
+            problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+    }
+
     [Fact]
     public void A_list_of_a_record_that_is_no_bytes_is_reported_and_not_one_of_a_record_of_unknown_fields_or_a_union()
     {
@@ -226,8 +268,9 @@ public sealed class GraphCheckTests
         Assert.Throws<OperationCanceledException>(() => Components([0], _ => [], cancelled.Token));
     }
 
-    // A set's way back stays among its records, and there is always one. Where there is none, as when the way leaves the
-    // records it is told to stay within, there is no way, and CheckGraph reports nothing for the set.
+    // Where there is no way back within the nodes WayBack is told to stay in, it gives none. CheckGraph cannot reach this:
+    // it asks only for a way back among the records of a set that hold each other, which always has one. Were there
+    // none, it would report nothing for the set; that is read in its code, not asserted here.
     [Fact]
     public void Where_there_is_no_way_back_none_is_given()
     {
@@ -236,6 +279,16 @@ public sealed class GraphCheckTests
         Assert.True(WayBack(graph, 0, node => node == 0, TestContext.Current.CancellationToken).IsDefault);
         Assert.True(WayBack(Graph([Record(1), Record(No)]), 0, _ => true, TestContext.Current.CancellationToken).IsDefault);
         Assert.Equal(2, WayBack(graph, 0, _ => true, TestContext.Current.CancellationToken).Length);
+    }
+
+    // Of two ways back of one length, the one found first is given: by part, and then by field.
+    [Fact]
+    public void Of_two_ways_back_of_one_length_the_first_by_part_and_field_is_given()
+    {
+        Assert.Equal([new GraphStep(0, 0, 0, 1), new GraphStep(1, 0, 0, 0)],
+            WayBack(Graph([Record(1, 2), Record(0), Record(0)]), 0, _ => true, TestContext.Current.CancellationToken));
+        Assert.Equal([new GraphStep(0, 0, 0, 2), new GraphStep(2, 0, 0, 0)],
+            WayBack(Graph([Union([2], [1]), Record(0), Record(0)]), 0, _ => true, TestContext.Current.CancellationToken));
     }
 
     // Every node reached is in one component, a node alone included, in the order they close, each as its nodes leave
