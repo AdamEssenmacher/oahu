@@ -1,7 +1,5 @@
 import groovy.xml.MarkupBuilder
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.util.spi.ToolProvider
+import java.io.DataInputStream
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
@@ -187,26 +185,68 @@ abstract class JniKeepRulesCheck @Inject constructor(private val exec: ExecOpera
             }
         }
         if (result.exitValue != 0) {
-            throw GradleException("R8 failed for ${input.name}:\n" + log.readLines().take(20).joinToString("\n"))
+            // R8 reports the error after any warnings, then a Java stack trace. Show the end of the diagnostics.
+            val diagnostics = log.readLines().takeWhile { !it.startsWith("Exception in thread ") }
+            throw GradleException(
+                "R8 failed for ${input.name}. The last lines of its diagnostics follow; the full output is in $log:\n" +
+                    diagnostics.takeLast(30).joinToString("\n")
+            )
         }
         return output
     }
 
-    /** Public method names with JVM descriptors, or null when the class is absent under this name. */
-    private fun methods(jar: File, type: String): Set<String>? {
-        val javap = ToolProvider.findFirst("javap")
-            .orElseThrow { GradleException("Run Gradle on a JDK that provides javap.") }
-        val out = StringWriter()
-        val err = StringWriter()
-        val status = javap.run(PrintWriter(out), PrintWriter(err), "-public", "-s", "-classpath", jar.absolutePath, type)
-        if (status != 0) return null
-        val lines = out.toString().lines()
-        return lines.indices.mapNotNull { index ->
-            val descriptor = lines[index].trim().removePrefix("descriptor: ")
-            if (index == 0 || !descriptor.startsWith("(")) return@mapNotNull null
-            val name = lines[index - 1].substringBefore('(').trim().substringAfterLast(' ')
-            name + descriptor
-        }.toSet()
+    /**
+     * Public method names with JVM descriptors, or null when the JAR has no class file under this name. The class file
+     * is read from the JAR directly, so no tool has to split a class path that might contain a path separator.
+     */
+    private fun methods(jar: File, type: String): Set<String>? = ZipFile(jar).use { zip ->
+        val entry = type.replace('.', '/') + ".class"
+        val bytes = zip.getEntry(entry)?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
+            ?: return null
+        try {
+            publicMethods(DataInputStream(bytes.inputStream()))
+        } catch (failure: Exception) {
+            throw GradleException("Could not read $entry in $jar: $failure", failure)
+        }
+    }
+
+    // The class file layout is in chapter 4 of the Java Virtual Machine Specification.
+    private fun publicMethods(input: DataInputStream): Set<String> {
+        check(input.readInt() == 0xCAFEBABE.toInt()) { "not a class file" }
+        input.skipBytes(4) // minor_version, major_version
+        val count = input.readUnsignedShort()
+        val utf8 = arrayOfNulls<String>(count)
+        var index = 1
+        while (index < count) {
+            when (val tag = input.readUnsignedByte()) {
+                1 -> utf8[index] = input.readUTF()
+                7, 8, 16, 19, 20 -> input.skipBytes(2)
+                15 -> input.skipBytes(3)
+                3, 4, 9, 10, 11, 12, 17, 18 -> input.skipBytes(4)
+                5, 6 -> { input.skipBytes(8); index++ } // A long or double takes two entries.
+                else -> error("unknown constant pool tag $tag")
+            }
+            index++
+        }
+        input.skipBytes(6) // access_flags, this_class, super_class
+        input.skipBytes(2 * input.readUnsignedShort()) // interfaces
+        fun skipAttributes() = repeat(input.readUnsignedShort()) {
+            input.skipBytes(2)
+            input.skipBytes(input.readInt())
+        }
+        repeat(input.readUnsignedShort()) { // fields
+            input.skipBytes(6)
+            skipAttributes()
+        }
+        return buildSet {
+            repeat(input.readUnsignedShort()) {
+                val access = input.readUnsignedShort()
+                val name = utf8[input.readUnsignedShort()] ?: error("method name is not a UTF-8 constant")
+                val descriptor = utf8[input.readUnsignedShort()] ?: error("method descriptor is not a UTF-8 constant")
+                skipAttributes()
+                if (access and 0x0001 != 0) add(name + descriptor) // ACC_PUBLIC
+            }
+        }
     }
 }
 
