@@ -1315,19 +1315,22 @@ internal sealed partial class ContractModelBuilder
     // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
     // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Its declarations' base
     // lists may give more than one name the compiler cannot bind, as another part may list an interface: the base is
-    // the one of the base type's name, and where none is, as an alias has its own name, the first of them.
+    // the one of the base type's name, and where none is, as an alias has its own name, the first of them. A base that
+    // is an error only for deriving from itself is a name the compiler binds, so it is looked for among every name.
     private string WrittenBase(INamedTypeSymbol nested)
     {
-        var unbound = nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken))
+        var written = nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken))
             .OfType<TypeDeclarationSyntax>().SelectMany(declaration => declaration.BaseList?.Types ?? default)
-            .Select(written => written.Type).Where(written => _values.Unbound(written, _cancellationToken)).ToArray();
-        var named = unbound.FirstOrDefault(written => written switch
+            .Select(listed => listed.Type).ToArray();
+        var unbound = written.Where(listed => _values.Unbound(listed, _cancellationToken)).ToArray();
+        var among = unbound.Length > 0 ? unbound : written;
+        var named = among.FirstOrDefault(listed => listed switch
         {
             QualifiedNameSyntax qualified => qualified.Right,
             AliasQualifiedNameSyntax aliased => aliased.Name,
-            _ => written as SimpleNameSyntax,
+            _ => listed as SimpleNameSyntax,
         } is { } name && name.Identifier.ValueText == nested.BaseType!.Name);
-        return (named ?? unbound.FirstOrDefault())?.ToString() ?? nested.BaseType!.ToDisplayString();
+        return (named ?? among.FirstOrDefault())?.ToString() ?? nested.BaseType!.ToDisplayString();
     }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
