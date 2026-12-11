@@ -522,7 +522,7 @@ public sealed class ValueDeclarationTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal("OAHU038 Name", Described(diagnostic));
         Assert.Equal(
-"Field Item.Name accepts and may return null, but its wire type has no ?, so a stream that writes Item would " +
+            "Field Item.Name accepts and may return null, but its wire type has no ?, so a stream that writes Item would " +
             "fault when Name is null. Declare a nullable type to carry null, or remove [AllowNull] and [MaybeNull].",
             diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
@@ -879,8 +879,8 @@ public sealed class ValueDeclarationTests
 
     // Each contract asks whether it reaches the record in the direction of the conflict: [DisallowNull] where it decodes
     // the record, [AllowNull] and a property's [MaybeNull] where it writes it. One that reaches it only the other way keeps
-    // its exporter. The analyzer
-    // reports a problem of a declaration once however many contracts reach it, through whichever streams.
+    // its exporter. The analyzer reports a problem of a declaration once however many contracts reach it, through
+    // whichever streams.
     [Theory]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "IOahuState<Item> Value { get; }", new[] { "ViewExporter.g.cs" })]
     [InlineData("[DisallowNull] string? Name", "void Submit(Item value);", "void Save(Item value);", new string[0])]
@@ -1244,9 +1244,10 @@ public sealed class ValueDeclarationTests
         Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
-    // A referenced record shows [property: MaybeNull] on its property's getter, in each representation. The problem is
-    // placed at the first use that writes the record, in the order the members are declared, never at a method that only
-    // decodes it; a record the project declares that holds the referenced one is a use in source on that way.
+    // A referenced record shows [property: MaybeNull] on its property's getter and [property: AllowNull] on its init
+    // accessor's parameter, in each representation. The problem is placed at the first use that writes the record, in
+    // the order the members are declared, never at a method that only decodes it; a record the project declares that
+    // holds the referenced one is a use in source on that way.
     [Theory]
     [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item);", null)]
     [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item);", null)]
@@ -1258,33 +1259,46 @@ public sealed class ValueDeclarationTests
     [InlineData(Referenced.AsAssembly, "IOahuState<Referenced.Item> Second { get; } IOahuEvents<Referenced.Item> First { get; }", "Second")]
     [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Outer> Shown { get; }", "Inner")]
     [InlineData(Referenced.AsAssembly, "void Submit(Outer outer); IOahuEditable<Referenced.Item> Edited { get; }", "Edited")]
-    public async Task A_referenced_record_property_that_may_return_null_is_placed_at_a_use_that_writes_it(
-        Referenced how, string members, string? at)
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item);", null, "AllowNull")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item);", null, "AllowNull")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item);", null, "AllowNull")]
+    [InlineData(Referenced.AsProject, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "AllowNull")]
+    [InlineData(Referenced.AsAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "AllowNull")]
+    [InlineData(Referenced.AsReferenceAssembly, "void Submit(Referenced.Item item); IOahuState<Referenced.Item> Shown { get; }", "Shown", "AllowNull")]
+    public async Task A_referenced_record_property_that_accepts_or_may_return_null_is_placed_at_a_use_that_writes_it(
+        Referenced how, string members, string? at, string attribute = "MaybeNull")
     {
-        var values = Library("""
+        var values = Library($$"""
             using System.Diagnostics.CodeAnalysis;
             namespace Referenced;
-            public sealed record Item([property: MaybeNull] string Name);
+            public sealed record Item([property: {{attribute}}] string Name);
             """, how);
-
-        var diagnostics = await Diagnostics($$"""
+        var source = $$"""
             using AdamE.Oahu;
             [OahuContract]
             public interface IScreen { {{members}} }
             public sealed record Outer(Referenced.Item Inner);
-            """, values);
+            """;
+
+        var diagnostics = await Diagnostics(source, values);
 
         if (at is null)
         {
             Assert.Empty(diagnostics);
+            var run = Generated.Run(Compile(source, values));
+            Assert.Empty(run.Diagnostics);
+            Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
             return;
         }
 
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal($"OAHU038 {at}", Described(diagnostic));
         Assert.Equal(
-            "Referenced.Item.Name, in Values: Field Item.Name may return null, but its wire type has no ?, so a stream that " +
-            "writes Item would fault when Name returns null. Declare a nullable type to carry null, or remove [MaybeNull].",
+            "Referenced.Item.Name, in Values: Field Item.Name " + (attribute == "AllowNull"
+                ? "accepts null, but its wire type has no ?, so the app can set Name to null, and a stream that writes Item " +
+                    "would fault. Declare a nullable type to carry null, or remove [AllowNull]."
+                : "may return null, but its wire type has no ?, so a stream that writes Item would fault when Name returns " +
+                    "null. Declare a nullable type to carry null, or remove [MaybeNull]."),
             diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
