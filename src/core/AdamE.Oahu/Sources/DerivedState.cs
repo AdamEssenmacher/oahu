@@ -137,28 +137,32 @@ internal sealed class DerivedState<T>
         get
         {
             CheckReadThread(SourceLoop.ReadToken);
-            if (!_versionedOnlyWhileWatched)
-                return Read();
+            if (_versionedOnlyWhileWatched)
+                return ReadInEpoch();
+            if (_seen is not null)
+                return UpToDate(out _);
 
-            ReadEpoch.Enter();
-            try
-            {
-                return Read();
-            }
-            finally
-            {
-                ReadEpoch.Exit();
-            }
+            var evaluation = new DerivedEvaluation(_hasSharedInputs);
+            return Compute(ref evaluation);
         }
     }
 
-    private T Read()
+    // For a state with a notification state below it: the read is an epoch of its own, or part of the one running.
+    private T ReadInEpoch()
     {
-        if (_seen is not null)
-            return UpToDate(out _);
+        ReadEpoch.Enter();
+        try
+        {
+            if (_seen is not null)
+                return UpToDate(out _);
 
-        var evaluation = new DerivedEvaluation(_hasSharedInputs);
-        return Compute(ref evaluation);
+            var evaluation = new DerivedEvaluation(_hasSharedInputs);
+            return Compute(ref evaluation);
+        }
+        finally
+        {
+            ReadEpoch.Exit();
+        }
     }
 
     ReadOnlySpan<IDerivedStateNode> IDerivedStateNode.Inputs => _derivedInputs;
@@ -231,7 +235,8 @@ internal sealed class DerivedState<T>
                 }
 
                 _checked = changes;
-                _checkedEpoch = ReadEpoch.Current;
+                if (_versionedOnlyWhileWatched)
+                    _checkedEpoch = ReadEpoch.Current;
                 version = _version;
                 settled = true;
                 return _value;

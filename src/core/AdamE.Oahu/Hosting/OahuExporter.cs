@@ -751,20 +751,36 @@ public abstract class OahuExporter : IDisposable
         return SubscribeSource(list, observer, stream);
     }
 
-    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
-        BuiltInSource(source) is { } builtIn
-            ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
-            : source.Subscribe(observer);
-
-    // A forwarding state adapter is subscribed at the state it forwards to, as a derived state over it would be, so
-    // that a built-in state behind it has its loop checked. Resolving it throws what building a derived state over it
-    // would throw, which is a fault here.
-    private static IOahuExporterSource<T>? BuiltInSource<T>(IObservable<T> source) => source switch
+    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream)
     {
-        IOahuExporterSource<T> builtIn => builtIn,
-        IOahuStateAdapter<T> adapter => StateWatch.ResolveInput<T>(adapter) as IOahuExporterSource<T>,
-        _ => null,
-    };
+        if (source is IOahuExporterSource<T> builtIn)
+            return builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream));
+
+        // A forwarding state adapter is still subscribed through its own Subscribe, which may do work of its own, but
+        // the built-in state it forwards to, as a derived state over it would find it, has its loop checked first.
+        if (source is IOahuStateAdapter<T> adapter && ForwardedTo(adapter) is { } forwarded)
+        {
+            forwarded.CheckWatchThread(
+                new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), new ExporterStream(_loop, stream));
+        }
+
+        return source.Subscribe(observer);
+    }
+
+    // The built-in state at the end of an adapter's backing chain, or null. An adapter whose chain cannot be followed,
+    // one with a missing backing state, a cycle or a getter that throws, is subscribed to unchecked, as it always was:
+    // the check adds no fault of its own.
+    private static IOahuWatchedState? ForwardedTo<T>(IOahuStateAdapter<T> adapter)
+    {
+        try
+        {
+            return StateWatch.ResolveInput<T>(adapter) as IOahuWatchedState;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or

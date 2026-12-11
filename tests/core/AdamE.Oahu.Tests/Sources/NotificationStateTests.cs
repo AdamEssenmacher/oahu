@@ -699,6 +699,67 @@ public sealed class NotificationStateTests
         Assert.Empty(staleSink.Messages);
     }
 
+    [Fact]
+    public void A_screen_subscribes_to_an_adapter_through_its_own_subscribe_after_the_check()
+    {
+        using var host = new LoopHarness();
+        var adapter = new Connecting();
+        var exporter = new NotificationExporter(adapter);
+        var sink = new IntSink();
+        exporter.Connect(sink);
+
+        exporter.Subscribe(0);
+
+        Assert.Equal(1, adapter.Subscribes);
+        Assert.Equal([(0, 42)], sink.Messages);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_screen_subscribes_unchecked_to_an_adapter_whose_backing_state_is_missing()
+    {
+        using var host = new LoopHarness();
+        var exporter = new NotificationExporter(new NoBacking());
+        var sink = new IntSink();
+        exporter.Connect(sink);
+
+        exporter.Subscribe(0);
+
+        Assert.Equal([(0, 7)], sink.Messages);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // An adapter that connects to what it holds as it is subscribed to, as an adapter with work of its own does.
+    private sealed class Connecting : IOahuStateAdapter<int>
+    {
+        private readonly StateSource<int> _source = new(-1);
+
+        public int Subscribes { get; private set; }
+
+        public IOahuState<int> BackingState => _source;
+
+        public int Current => _source.Current;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            Subscribes++;
+            _source.Set(42);
+            return _source.Subscribe(observer);
+        }
+    }
+
+    // An adapter that breaks the adapter contract with a missing backing state, but subscribes.
+    private sealed class NoBacking : IOahuStateAdapter<int>
+    {
+        private readonly StateSource<int> _source = new(7);
+
+        public IOahuState<int> BackingState => null!;
+
+        public int Current => _source.Current;
+
+        public IDisposable Subscribe(IObserver<int> observer) => _source.Subscribe(observer);
+    }
+
     // A forwarding adapter, as the recommended adapter shape is.
     private sealed class Forwarding(IOahuState<int> backing) : IOahuStateAdapter<int>
     {
@@ -774,12 +835,13 @@ public sealed class NotificationStateTests
 
     private sealed class NotificationExporter(IOahuState<int> state) : OahuExporter("NotificationViewModel", 0x4E4F544946594E47UL)
     {
-        private readonly IOahuState<int> _doubled = OahuState.Derive(state, value => value * 2);
+        // Made when stream 1 opens, so that an adapter a derived state refuses can still be forwarded as stream 0.
+        private IOahuState<int>? _doubled;
 
         protected override IDisposable? OpenStream(int stream) => stream switch
         {
             0 => Forward(stream, state, static (writer, value) => writer.WriteInt(value)),
-            1 => Forward(stream, _doubled, static (writer, value) => writer.WriteInt(value)),
+            1 => Forward(stream, _doubled ??= OahuState.Derive(state, value => value * 2), static (writer, value) => writer.WriteInt(value)),
             _ => null,
         };
 
