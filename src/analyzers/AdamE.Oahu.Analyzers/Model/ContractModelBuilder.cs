@@ -1128,9 +1128,9 @@ internal sealed partial class ContractModelBuilder
     // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
     // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
     // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
-    // be reached, and the problem is on the stream or parameter through which the contract reaches it. Two types, or a
-    // type and the contract, that read alike, of one full name in two assemblies, are each named with its assembly, as
-    // AssemblyLabels says.
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The message names
+    // the contract and the types in full, through AssemblyLabels.Show, which names any two of them that read alike with
+    // their assemblies.
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
@@ -1141,18 +1141,10 @@ internal sealed partial class ContractModelBuilder
             var first = group.First();
             if (group.Key == nativeKey)
             {
-                // The contract is named by its name alone, or in full where that would read as the type does: where its
-                // name is the type's full name, or its full name is, as a type of a referenced assembly's can be. Where the
-                // full names are one, each is named with its assembly too.
                 reachedFrom ??= ReachedFrom();
-                var full = _contract.ToDisplayString();
-                var shown = first.ToDisplayString();
-                var own = new AssemblyLabels([_contract, first], type => type.ToDisplayString(), _contract.ContainingAssembly);
-                var contract = own.Has(_contract) ? $"{own.Named(full, _contract)},"
-                    : _contract.Name == shown || full == shown ? full
-                    : _contract.Name;
+                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first);
                 Problem(ContractRules.TypeNames, reachedFrom[first],
-                    $"Contract {contract} uses the type {own.Named(shown, first)}, whose name is the contract's native " +
+                    $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }
@@ -1160,11 +1152,9 @@ internal sealed partial class ContractModelBuilder
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();
-                // A type's assembly is set off by commas, as in Lib.R, in Contracts, and Lib.R, in Other.
-                var labels = new AssemblyLabels([first, other], type => type.ToDisplayString(), _contract.ContainingAssembly);
+                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first, other);
                 Problem(ContractRules.TypeNames, reachedFrom[other],
-                    $"Contract {_contract.Name} uses the types {labels.Named(first.ToDisplayString(), first)}" +
-                    $"{(labels.Has(first) ? "," : "")} and {labels.Named(other.ToDisplayString(), other)}, " +
+                    $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
             }

@@ -51,6 +51,20 @@ internal sealed class AssemblyLabels
         }
     }
 
+    /// <summary>
+    /// The names a message shows for the contracts and types it names, in the order given: each by its full display
+    /// name, and each of two or more that have one display name followed by its assembly, as this class says. Every
+    /// contract and type the message shows is given, the contract whose problem it is included, so that no two of them
+    /// read alike for want of one left out.
+    /// </summary>
+    /// <param name="own">The compilation's own assembly.</param>
+    /// <param name="symbols">Every contract and type the message shows.</param>
+    internal static ShownName[] Show(IAssemblySymbol own, params INamedTypeSymbol[] symbols)
+    {
+        var labels = new AssemblyLabels(symbols, symbol => symbol.ToDisplayString(), own);
+        return [.. symbols.Select(symbol => new ShownName(labels.Named(symbol.ToDisplayString(), symbol), labels.Has(symbol)))];
+    }
+
     /// <summary>Whether the message names any type with its assembly.</summary>
     internal bool Any => _labels.Count > 0;
 
@@ -118,4 +132,14 @@ internal sealed class AssemblyLabels
 
         return quoted.Append('"').ToString();
     }
+}
+
+/// <summary>A name a message shows, and whether it is followed by its assembly.</summary>
+internal readonly record struct ShownName(string Name, bool WithAssembly)
+{
+    /// <summary>
+    /// The name where the sentence goes on after it, as before a verb or "and": followed by a comma when it has its
+    /// assembly, so that the assembly is set off by commas, as in <c>Lib.R, in Contracts, and Lib.R, in Other</c>.
+    /// </summary>
+    internal string Closed => WithAssembly ? $"{Name}," : Name;
 }
