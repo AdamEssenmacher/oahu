@@ -211,6 +211,27 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A record with no parameter list whose constructors take only optional parameters is refused for having none
+    // without parameters, and the generated call that would build it is ambiguous between them (CS0121): the record's
+    // refusal alone is reported.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_record_whose_optional_constructors_make_the_call_ambiguous_has_its_own_problem(bool compiled, bool declared)
+    {
+        const string types = "public sealed record Holder { public Holder(int n = 0) { } public Holder(string n = \"\") { } }";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var compilation = declared ? Compile(Head + types + "\n" + contract)
+            : Compile(Head + contract, compiled ? Library("Values", types) : Project("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([declared ? "OAHU028 Holder" : "OAHU028 value"], await Diagnostics(compilation));
+        Assert.Equal((declared ? "" : "Holder, in Values: ") + "Holder has no parameter list and no accessible constructor " +
+            "without parameters. A record with no fields is built by the constructor without parameters.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A constructor above the one that takes the fields by [OverloadResolutionPriority] is refused, and the generated call
     // that would take it reads a type it takes that the contract's project does not reference: the refusal alone is
     // reported, and removing the attribute removes the read.
