@@ -67,14 +67,18 @@ jobs:
       # class calling the covariant ByteBuffer.flip() from Java 9. Only the check may fail, on that call. The copy
       # runs without the build cache, so it stores nothing in it. It is not offline: this step compiles Kotlin, and
       # an earlier step that took its classes from the build cache may not have downloaded the compiler.
+      # The copy's path contains a colon, which Ant must not read as a drive letter in its working directory. The
+      # copy's own wrapper script cannot start there, because it puts its jar on a colon-separated class path, so
+      # the checkout's wrapper builds it. A clean compile there works; an incremental one would not.
       - name: Verify the Android API check rejects a call missing from API 28
         id: gradle-violation
         working-directory: 'checkout;api28-$$'
         shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/violation"
-          git archive HEAD src/android | tar -x -C "$RUNNER_TEMP/violation"
-          cd "$RUNNER_TEMP/violation/src/android"
+          gradlew="$PWD/src/android/gradlew"
+          mkdir "$RUNNER_TEMP/violation:api28"
+          git archive HEAD src/android | tar -x -C "$RUNNER_TEMP/violation:api28"
+          cd "$RUNNER_TEMP/violation:api28/src/android"
           cat > oahu-runtime/src/main/kotlin/ApiViolation.kt <<'KT'
           package com.adamessenmacher.oahu.violation
 
@@ -83,7 +87,7 @@ jobs:
           internal fun flipBuffer(buffer: ByteBuffer): ByteBuffer = buffer.flip()
           KT
           log="$RUNNER_TEMP/violation-check.log"
-          if JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --console=plain :oahu-runtime:animalsnifferMain > "$log" 2>&1; then
+          if JAVA_HOME="$JAVA_HOME_17_X64" "$gradlew" -p . --no-daemon --console=plain :oahu-runtime:animalsnifferMain > "$log" 2>&1; then
             cat "$log"
             echo "::error::The Android API check accepted a call to ByteBuffer.flip(), which API 28 does not have"
             exit 1
