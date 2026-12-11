@@ -234,13 +234,14 @@ public struct OahuWriter {
         }
     }
 
-    // nextItem for writeList, which throws the first refusal when one ended the list: after an item that wrote
-    // nothing because its codec caught one, as checkItemWrote does for a batch row, and after a collection that
-    // disagreed with its count. Checking in the loop's condition, not after the
-    // loop, keeps writeList's frame small in an unoptimized build.
+    // nextItem for writeList, which throws the first refusal of the list's own call when one ended the list: after
+    // an item that wrote nothing because its codec caught one, as checkItemWrote does for a batch row, after a
+    // collection that disagreed with its count, and after an item's codec left another call's writer in place of
+    // this one. Checking in the loop's condition, not after the loop, keeps writeList's frame small in an
+    // unoptimized build.
     private mutating func nextListItem<Items>(_ list: inout ListCursor<Items>) throws(OahuWriteError) -> Items.Element? {
         let item = nextItem(&list)
-        if item == nil, list.remaining == endedOnRefusal, let failure { throw failure }
+        if item == nil, list.remaining == endedOnRefusal, let failure = list.owner.firstRefusal { throw failure }
         return item
     }
 
@@ -274,14 +275,20 @@ public struct OahuWriter {
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
     /// An item that wrote no bytes is a codec fault and stops the process, unless its codec caught a refusal: then
     /// the list ends there and `encode` throws that refusal. A copy of the writer restored inside the loop is the
-    /// same writer: if it holds no more bytes than when the item began, the item wrote none. A cursor from
-    /// another `encode` call's writer stops the process too.
+    /// same writer: if it holds no more bytes than when the item began, the item wrote none. A cursor used with
+    /// a writer of another `encode` call, as when a codec put that writer in place of its own, refuses the
+    /// cursor's own message with `.foreignWriter` and ends its list there.
     /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
     /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
         let call = call
-        precondition(list.owner === call, "A list cursor was used with a writer other than the one that made it.")
         guard list.remaining >= 0 else { return nil }
+        guard list.owner === call else {
+            // Refuse the cursor's own message, which already holds the list's count.
+            if list.owner.firstRefusal == nil { list.owner.firstRefusal = .foreignWriter }
+            list.remaining = endedOnRefusal
+            return nil
+        }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
             list.remaining = endedOnRefusal

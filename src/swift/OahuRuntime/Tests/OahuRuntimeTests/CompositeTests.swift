@@ -380,7 +380,7 @@ struct CompositeTests {
         }
     }
 
-    @Test func aCursorUsedWithAnotherReaderOrWriterStopsTheProcess() async {
+    @Test func aCursorUsedWithAnotherReaderStopsTheProcess() async {
         await #expect(processExitsWith: .failure) {
             var first = OahuReader([1, 0])
             var other = OahuReader([1, 0])
@@ -395,21 +395,23 @@ struct CompositeTests {
             var list = try first.readListCount()
             _ = other.nextItem(&list)
         }
-        await #expect(processExitsWith: .failure) {
-            _ = try? OahuWriter.encode { first throws(OahuWriteError) in
-                var list = try first.writeListCount([Int32]())
-                _ = try OahuWriter.encode { other throws(OahuWriteError) in
-                    _ = try other.writeListCount([Int32]())
-                    _ = other.nextItem(&list)
+    }
+
+    @Test func aCursorUsedWithAnotherCallsWriterRefusesItsOwnMessage() throws {
+        var otherBytes: [UInt8] = []
+        #expect(throws: OahuWriteError.foreignWriter) {
+            try OahuWriter.encode { first throws(OahuWriteError) in
+                var list = try first.writeListCount([Int32(1)])
+                otherBytes = try OahuWriter.encode { other throws(OahuWriteError) in
+                    #expect(other.nextItem(&list) == nil)
+                    other.writeBool(true)
                 }
+                // The list ended on the refusal.
+                #expect(first.nextItem(&list) == nil)
             }
         }
-        await #expect(processExitsWith: .failure) {
-            _ = try? OahuWriter.encode { first throws(OahuWriteError) in
-                var list = try first.writeListCount([Int32]())
-                _ = try OahuWriter.encode { other throws(OahuWriteError) in _ = other.nextItem(&list) }
-            }
-        }
+        // The other call's message is its own.
+        #expect(otherBytes == [1])
     }
 
     @Test func anItemOfTheCodecsOwnLoopThatWritesNothingStopsTheProcess() async {

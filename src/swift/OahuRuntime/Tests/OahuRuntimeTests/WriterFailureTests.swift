@@ -222,6 +222,41 @@ struct WriterFailureTests {
         }
     }
 
+    @Test func anItemThatLeavesAnotherCallsWriterInPlaceRefusesTheMessage() {
+        // The other writer holds two bytes, so the item seems to have written some.
+        var caught: OahuWriteError?
+        let encoded = Result { () throws(OahuWriteError) in
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                do throws(OahuWriteError) {
+                    try writer.writeList([Int32(1)]) { writer, item throws(OahuWriteError) in
+                        _ = try? OahuWriter.encode { inner throws(OahuWriteError) in
+                            inner.writeInt(item)
+                            inner.writeInt(item)
+                            swap(&writer, &inner)
+                        }
+                    }
+                } catch {
+                    caught = error
+                }
+            }
+        }
+        #expect(caught == .foreignWriter)
+        #expect(throws: OahuWriteError.foreignWriter) { try encoded.get() }
+        // A refusal of the message's own comes first.
+        #expect(throws: OahuWriteError.negativeCount) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try? writer.writeCount(-1)
+                try writer.writeList([Int32(1)]) { writer, item throws(OahuWriteError) in
+                    _ = try? OahuWriter.encode { inner throws(OahuWriteError) in
+                        inner.writeInt(item)
+                        inner.writeInt(item)
+                        swap(&writer, &inner)
+                    }
+                }
+            }
+        }
+    }
+
     @Test func restoringAShallowerCopyAtTheDepthLimitCannotGoDeeper() {
         let encoded = Result { () throws(OahuWriteError) in
             try OahuWriter.encode { writer throws(OahuWriteError) in
