@@ -61,12 +61,11 @@ internal sealed partial class ContractModelBuilder
         {
             var (contract, types) = given[finding.Contract];
             var native = NativeName(contract.Name);
-            var other = given[finding.OtherContract].Contract;
             switch (finding.Problem)
             {
                 case ContractChecks.AcrossProblem.SameNativeName:
                     var sameCount = finding.Count;
-                    messages.Add((contract, contract), [contract, other], shown =>
+                    messages.Add((contract, contract), [contract, given[finding.OtherContract].Contract], shown =>
                         $"Contract {shown[0].Closed} has the native name {native}, and so " +
                         (sameCount == 1
                             ? $"does {shown[1].Name}"
@@ -77,7 +76,7 @@ internal sealed partial class ContractModelBuilder
                 case ContractChecks.AcrossProblem.OthersNativeName:
                     var namedAsCount = finding.Count;
                     var (type, use) = types[finding.Use];
-                    messages.Add((contract, use), [contract, type, other], shown =>
+                    messages.Add((contract, use), [contract, type, given[finding.OtherContract].Contract], shown =>
                         $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the native name of " +
                         (namedAsCount == 1
                             ? $"contract {shown[2].Name}"
@@ -85,16 +84,18 @@ internal sealed partial class ContractModelBuilder
                         ", compared ignoring letter case and underscores. Every contract's native model and the types the " +
                         "contracts use are in one generated module: rename the type or the interface.");
                     break;
-                default:
+                case ContractChecks.AcrossProblem.OthersTypeName:
                     var othersCount = finding.Count;
                     (type, use) = types[finding.Use];
-                    messages.Add((contract, use), [contract, type, other, typeSymbols[finding.OtherType]], shown =>
+                    messages.Add((contract, use), [contract, type, given[finding.OtherContract].Contract, typeSymbols[finding.OtherType]], shown =>
                         $"Contract {shown[0].Closed} uses the type {shown[1].Name}, and contract {shown[2].Closed} uses the " +
                         $"type {shown[3].Name}" +
                         (othersCount == 1 ? "" : $", and contracts use {Count(othersCount - 1, "other type")} of that name") +
                         ", whose names are equal compared ignoring letter case and underscores. Native code names a type by " +
                         "its name alone, and every contract's types are in one generated module: rename one.");
                     break;
+                default:
+                    throw new InvalidOperationException($"No message is written for {finding.Problem}.");
             }
         }
 
@@ -173,9 +174,10 @@ internal sealed partial class ContractModelBuilder
                 ContractChecks.NameProblem.UnionsFieldName =>
                     $"Case {union.Name}.{@case.Name} has the name of a field of {union.Name}, compared ignoring letter case " +
                     "and underscores. Native code writes both in its own casing: rename the case.",
-                _ =>
+                ContractChecks.NameProblem.SameName =>
                     $"Case {union.Name}.{@case.Name} has the name of the case {cases[finding.First].Name}, compared ignoring letter case " +
                     "and underscores. Native code could not tell them apart: rename one.",
+                _ => throw new InvalidOperationException($"No message is written for {finding.Problem} of a case."),
             });
         }
     }

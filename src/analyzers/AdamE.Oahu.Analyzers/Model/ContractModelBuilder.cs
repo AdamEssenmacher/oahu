@@ -1212,12 +1212,16 @@ internal sealed partial class ContractModelBuilder
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
             }
-            else
+            else if (finding.Problem == ContractChecks.NameProblem.SameName)
             {
                 messages.Add(reachedFrom[at], [_contract, _order[finding.First], at], shown =>
                     $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
+            }
+            else
+            {
+                throw new InvalidOperationException($"No message is written for {finding.Problem} of a type.");
             }
         }
 
