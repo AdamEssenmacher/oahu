@@ -15,22 +15,33 @@
     </ItemGroup>
 
     <!--
-        AdamE.Oahu.Build's own sources, which a test reads from beside the test assembly, so that the built tests do not
-        depend on where the checkout was. The copy is replaced on each build, so a file removed from the project does
-        not stay in it.
+        AdamE.Oahu.Build's own sources, which a test reads from beside the test assembly, so that the built and the
+        published tests do not depend on where the checkout was. The build replaces its copy each time, so a file removed
+        from the project does not stay in it. Publish copies them as its own files, and its incremental clean deletes a
+        file it published before and no longer publishes.
     -->
     <PropertyGroup>
         <BuildProjectDirectory>$(MSBuildThisFileDirectory)../../../src/build/AdamE.Oahu.Build/</BuildProjectDirectory>
     </PropertyGroup>
 
+    <ItemGroup>
+        <BuildProjectSource Include="$(BuildProjectDirectory)**/*.cs" Exclude="$(BuildProjectDirectory)bin/**;$(BuildProjectDirectory)obj/**">
+            <RelativePath>BuildProject/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </BuildProjectSource>
+    </ItemGroup>
+
     <Target Name="CopyBuildProjectSources" AfterTargets="CopyFilesToOutputDirectory">
-        <ItemGroup>
-            <BuildProjectSource Include="$(BuildProjectDirectory)**/*.cs" Exclude="$(BuildProjectDirectory)bin/**;$(BuildProjectDirectory)obj/**" />
-        </ItemGroup>
         <RemoveDir Directories="$(OutDir)BuildProject" />
-        <Copy SourceFiles="@(BuildProjectSource)" DestinationFiles="@(BuildProjectSource->'$(OutDir)BuildProject/%(RecursiveDir)%(Filename)%(Extension)')" />
+        <Copy SourceFiles="@(BuildProjectSource)" DestinationFiles="@(BuildProjectSource->'$(OutDir)%(RelativePath)')" />
         <ItemGroup>
             <FileWrites Include="$(OutDir)BuildProject/**" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PublishBuildProjectSources" AfterTargets="ComputeResolvedFilesToPublishList">
+        <ItemGroup>
+            <ResolvedFileToPublish Include="@(BuildProjectSource)" />
         </ItemGroup>
     </Target>
 
