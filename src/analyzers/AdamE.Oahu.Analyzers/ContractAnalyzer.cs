@@ -360,7 +360,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var refused = clashing.Contains(contract);
             if (!refused && model is null && !problems.Any(problem => problem.Unbound.IsEmpty))
                 continue;
-            if (NotAsBuilt(contract, exporter, refused ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
+            if (NotAsBuilt(compilation, contract, exporter, refused ? null : model, problems, current, exporterSignature, cancellationToken) is { } unlike)
                 Add(contract, unlike);
         }
 
@@ -392,7 +392,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // clash: then a fresh run writes it again, and what changed the contract is output the generator does not see, or,
     // where a type name of the contract's is an exporter's, its own. Otherwise a source edit is pending, and the next
     // run writes another exporter, or none.
-    private static ModelProblem? NotAsBuilt(INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
+    private static ModelProblem? NotAsBuilt(Compilation build, INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel? model,
         ImmutableArray<ModelProblem> problems, System.Lazy<bool> current, ExporterSignature exporterSignature, CancellationToken cancellationToken)
     {
         (string Exporter, string Built)? difference = null;
@@ -415,9 +415,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var written = argument ? "that type argument" : "the type";
             return new ModelProblem(ContractRules.UnseenParts, contract,
                 $"Exporter {exporter.Name} was written for {contract.ToDisplayString()} when {place} {where} bound to " +
-                $"{former.ToDisplayString()}. In the build that name binds to {taken.OriginalDefinition.ToDisplayString()}{whose}, which no generator sees " +
-                $"when it reads a contract. Write {written} as " +
-                $"{ExporterMatch.Unambiguous(former, compilation, use.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken))}, which binds to it alone.", [contract]);
+                $"{ExporterMatch.Shown(former, compilation, taken)}. In the build that name binds to " +
+                $"{ExporterMatch.Shown(taken.OriginalDefinition, build, former)}{whose}, which no generator sees when it reads a contract. " +
+                $"Qualify {written} where the contract names it, so that the name no longer binds to the exporter, or rename one of the two.", [contract]);
         }
 
         var what = difference is { } first

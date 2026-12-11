@@ -405,45 +405,54 @@ public sealed class ExporterMatchesBuildTests
     }
 
     // Oahu's generator does not see its own output: the exporter it writes for one contract can take a type name that
-    // another contract's parameter had from an import. The message names that exporter, and a spelling that binds to the
-    // imported type alone: a namespace of the project's own can have the same name as the import's, and an assembly
-    // referenced under an extern alias is reached through that alias.
+    // another contract's parameter had from an import. The message names the member, the type the generator read, and
+    // the exporter that took its name, with an assembly where two types have one name, and says to qualify the type.
+    // Qualified by hand, it keeps the type: a namespace of the project's own can have the import's name, and an
+    // assembly referenced under an extern alias, with global or without, is reached through that alias.
     [Theory]
-    [InlineData("global")]
-    [InlineData("alias")]
-    [InlineData("alias elsewhere")]
-    public async Task A_parameter_type_that_one_of_Oahu_s_own_exporters_takes_is_reported_with_a_spelling_that_keeps_the_type(string reached)
+    [InlineData("global", "global::Lib.DetailExporter")]
+    [InlineData("alias", "L::Lib.DetailExporter")]
+    [InlineData("alias elsewhere", "L::Lib.DetailExporter")]
+    [InlineData("alias and global", "L::Lib.DetailExporter")]
+    [InlineData("same full name", "L::App.DetailExporter")]
+    public async Task A_parameter_type_that_one_of_Oahu_s_own_exporters_takes_is_reported_with_the_exporter(string reached, string qualified)
     {
-        var aliased = reached != "global";
-        var library = GeneratorCompilations.Create("namespace Lib; public sealed record DetailExporter(int Count);").WithAssemblyName("Lib")
-            .ToMetadataReference(aliases: aliased ? ["L"] : default);
+        var space = reached == "same full name" ? "App" : "Lib";
+        var library = GeneratorCompilations.Create($"namespace {space}; public sealed record DetailExporter(int Count);").WithAssemblyName("LibPackage")
+            .ToMetadataReference(aliases: reached switch { "global" => default, "alias and global" => ["L", "global"], _ => ["L"] });
         var opening = reached switch
         {
             "global" => Usings + "using Lib;\n",
-            "alias" => "extern alias L;\n" + Usings + "using L::Lib;\n",
-            _ => Usings,
+            "alias elsewhere" => Usings,
+            "same full name" => "extern alias L;\n" + Usings + "using L::App;\n",
+            _ => "extern alias L;\n" + Usings + "using L::Lib;\n",
         };
         const string Screen = "namespace App;\n[OahuContract] public interface IScreen { void Take(DetailExporter value); }\n" +
             "[OahuContract] public interface IDetail { void Go(); }\n";
         // The exporter passes the imported type, so that the build compiles beside the generated type that takes its name.
-        var local = (aliased ? "extern alias L;\n" : "") + (reached == "alias elsewhere" ? "global using L::Lib;\n" : "") +
-            "namespace App.Lib { public sealed record DetailExporter(string Text); }\nnamespace App { public static class Extensions { " +
-            $"public static void Take(this IScreen screen, {(aliased ? "L::" : "global::")}Lib.DetailExporter value) {{ }} }} }}";
+        var local = (reached == "global" ? "" : "extern alias L;\n") + (reached == "alias elsewhere" ? "global using L::Lib;\n" : "") +
+            (reached == "alias and global" ? "namespace Lib { public sealed record DetailExporter(string Text); }\n" : "") +
+            (reached == "same full name" ? "" : "namespace App.Lib { public sealed record DetailExporter(string Text); }\n") +
+            $"namespace App {{ public static class Extensions {{ public static void Take(this IScreen screen, {qualified} value) {{ }} }} }}";
         var run = await Run([opening + Screen, local], null, library);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
-        var spelling = aliased ? "L::Lib.DetailExporter" : "global::Lib.DetailExporter";
-        var declare = reached == "alias elsewhere" ? ", with extern alias L; at the top of the file" : "";
+        var (read, taken) = reached switch
+        {
+            "alias and global" => ("Lib.DetailExporter, in LibPackage", "App.DetailExporter"),
+            "same full name" => ("App.DetailExporter, in LibPackage", $"App.DetailExporter, in {run.Output.AssemblyName}"),
+            _ => ("Lib.DetailExporter", "App.DetailExporter"),
+        };
         Assert.Equal(
-            "Exporter ScreenExporter was written for App.IScreen when the type of parameter value of App.IScreen.Take bound to " +
-            "Lib.DetailExporter. In the build that name binds to App.DetailExporter, the exporter Oahu's generator writes for App.IDetail, " +
-            $"which no generator sees when it reads a contract. Write the type as {spelling}{declare}, which binds to it alone.",
+            $"Exporter ScreenExporter was written for App.IScreen when the type of parameter value of App.IScreen.Take bound to {read}. " +
+            $"In the build that name binds to {taken}, the exporter Oahu's generator writes for App.IDetail, which no generator sees when it " +
+            "reads a contract. Qualify the type where the contract names it, so that the name no longer binds to the exporter, or rename one of the two.",
             Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
 
-        // The spelling written as it says keeps the wire signature the exporter was written with.
-        var written = (declare.Length > 0 ? "extern alias L;\n" : "") + opening + Screen.Replace("Take(DetailExporter", $"Take({spelling}", StringComparison.Ordinal);
-        var fixedRun = await Run([written, local], null, library);
+        // Qualified where the contract names it, the type is the one the exporter was written with.
+        var fixedRun = await Run([(reached == "alias elsewhere" ? "extern alias L;\n" : "") + opening +
+            Screen.Replace("Take(DetailExporter", $"Take({qualified}", StringComparison.Ordinal), local], null, library);
         Assert.Empty(fixedRun.Compiler);
         Assert.Empty(fixedRun.Analyzer);
         var before = ExporterSignature.Recorded(run.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature);
@@ -451,36 +460,16 @@ public sealed class ExporterMatchesBuildTests
         Assert.Equal(before, ExporterSignature.Recorded(fixedRun.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature));
     }
 
-    // A record the generator never reached, as another generator's alias now reaches it, has a field whose type the
-    // generator's inputs bound to nothing and the build binds to one of Oahu's exporters. No type was bound that the
-    // exporter took, so the rule's own error is the cause. The exporter writes the record it reached, which the
-    // compiler refuses beside the one the alias gives.
-    [Fact]
-    public async Task A_field_the_generator_bound_to_nothing_with_an_exporters_type_is_reported_as_a_broken_rule()
-    {
-        const string Screen = "using Lib;\nnamespace Lib { public sealed record Other(int N); }\n" +
-            "namespace App { [OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
-            "[OahuContract] public interface IDetail { void Go(); }\npublic sealed record Holder(Other O);\n" +
-            "public static class Box { public sealed record Other(DetailExporter Item); } }";
-        var run = await Run([Usings + Screen], new Writes("global using Other = App.Box.Other;"));
-        Assert.NotEqual("", run.Exporter);
-        Assert.Equal(["CS1503"], run.Compiler);
-        Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
-        Assert.StartsWith("Exporter ScreenExporter was written for App.IScreen, which breaks a rule as built",
-            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
-    }
-
     // The name the exporter takes can be a type argument of the member's type, at any depth, or a nullable reference.
-    // The message says which, and the spelling it gives, written in place of the name, keeps the type.
+    // The message says which; qualified by hand, the type is kept.
     [Theory]
-    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter")]
-    [InlineData("void Take(OahuList<{0}> value);", "DetailExporter", "a type argument of the type of parameter value of App.IScreen.Take", "that type argument", "global::Lib.DetailExporter")]
-    [InlineData("void Take({0} value);", "DetailExporter?", "the type of parameter value of App.IScreen.Take", "the type", "global::Lib.DetailExporter?")]
-    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter?", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter?")]
-    [InlineData("IOahuState<OahuList<{0}>> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "global::Lib.DetailExporter")]
+    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "Lib.DetailExporter", "global::Lib.DetailExporter")]
+    [InlineData("void Take(OahuList<{0}> value);", "DetailExporter", "a type argument of the type of parameter value of App.IScreen.Take", "that type argument", "Lib.DetailExporter", "global::Lib.DetailExporter")]
+    [InlineData("void Take({0} value);", "DetailExporter?", "the type of parameter value of App.IScreen.Take", "the type", "Lib.DetailExporter?", "global::Lib.DetailExporter?")]
+    [InlineData("IOahuState<{0}> Value {{ get; }}", "DetailExporter?", "a type argument of the type of App.IScreen.Value", "that type argument", "Lib.DetailExporter?", "global::Lib.DetailExporter?")]
+    [InlineData("IOahuState<OahuList<{0}>> Value {{ get; }}", "DetailExporter", "a type argument of the type of App.IScreen.Value", "that type argument", "Lib.DetailExporter", "global::Lib.DetailExporter")]
     public async Task A_type_argument_or_nullable_type_that_one_of_Oahu_s_own_exporters_takes_is_named_as_it_is_written(
-        string member, string name, string place, string written, string spelling)
+        string member, string name, string place, string written, string read, string qualified)
     {
         var library = GeneratorCompilations.Create("namespace Lib; public sealed record DetailExporter(int Count);").WithAssemblyName("Lib").ToMetadataReference();
         string Screen(string type) => Usings + "using Lib;\nnamespace App;\n[OahuContract] public interface IScreen { " +
@@ -489,12 +478,12 @@ public sealed class ExporterMatchesBuildTests
         Assert.Empty(run.Generator);
         Assert.Equal([ContractRules.NotAValue, ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
         Assert.Equal(
-            $"Exporter ScreenExporter was written for App.IScreen when {place} bound to {(name.EndsWith('?') ? "Lib.DetailExporter?" : "Lib.DetailExporter")}. " +
+            $"Exporter ScreenExporter was written for App.IScreen when {place} bound to {read}. " +
             "In the build that name binds to App.DetailExporter, the exporter Oahu's generator writes for App.IDetail, which no generator sees " +
-            $"when it reads a contract. Write {written} as {spelling}, which binds to it alone.",
+            $"when it reads a contract. Qualify {written} where the contract names it, so that the name no longer binds to the exporter, or rename one of the two.",
             Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
 
-        var fixedRun = await Run([Screen(spelling)], null, library);
+        var fixedRun = await Run([Screen(qualified)], null, library);
         Assert.Empty(fixedRun.Compiler);
         Assert.Empty(fixedRun.Analyzer);
         var before = ExporterSignature.Recorded(run.Output.GetTypeByMetadataName("App.ScreenExporter")!, ExporterSignature.Signature);

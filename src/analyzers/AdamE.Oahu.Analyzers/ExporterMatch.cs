@@ -4,7 +4,6 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers;
 
@@ -46,8 +45,11 @@ internal static class ExporterMatch
             return null;
         if (IsExporter(named))
         {
+            // The inputs never have the exporter, so the type they bound is another unless it is a type of the same
+            // assembly and full name: a referenced type of the exporter's full name is another type.
             return before.TypeKind != TypeKind.Error &&
-                before.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) != named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                !(before.ContainingAssembly.Identity.Equals(named.ContainingAssembly.Identity) &&
+                  ExporterGenerator.MetadataName(before.OriginalDefinition) == ExporterGenerator.MetadataName(named.OriginalDefinition))
                 ? (named, before, argument) : null;
         }
         if (named.TypeArguments.Length != before.TypeArguments.Length)
@@ -61,31 +63,13 @@ internal static class ExporterMatch
     }
 
     /// <summary>
-    /// The spelling of a type that binds to it alone where the node is: its full name from the global namespace, or from
-    /// the extern alias of a reference that has it only under aliases, with the alias's declaration when the node's
-    /// file does not declare it there. A nullable reference keeps its annotation.
+    /// The type's name as C# shows it, with its assembly where the compilation has another type of its full name, or
+    /// where another type it is told apart from has the same name.
     /// </summary>
-    internal static string Unambiguous(INamedTypeSymbol type, Compilation compilation, SyntaxNode at)
-    {
-        var format = SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-        var aliases = type.ContainingAssembly is { } assembly && compilation.GetMetadataReference(assembly) is { } reference
-            ? reference.Properties.Aliases : [];
-        if (aliases.IsDefaultOrEmpty || aliases.Contains(MetadataReferenceProperties.GlobalAlias))
-            return type.ToDisplayString(format);
-
-        var declared = at.AncestorsAndSelf()
-            .SelectMany(node => node switch
-            {
-                CompilationUnitSyntax unit => unit.Externs,
-                BaseNamespaceDeclarationSyntax space => space.Externs,
-                _ => [],
-            })
-            .Select(directive => directive.Identifier.ValueText)
-            .ToList();
-        var alias = aliases.FirstOrDefault(declared.Contains) ?? aliases[0];
-        var spelling = alias + "::" + type.ToDisplayString(format.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
-        return declared.Contains(alias) ? spelling : $"{spelling}, with extern alias {alias}; at the top of the file";
-    }
+    internal static string Shown(INamedTypeSymbol type, Compilation compilation, INamedTypeSymbol other) =>
+        type.ToDisplayString() + (type.ToDisplayString() == other.OriginalDefinition.ToDisplayString() ||
+            compilation.GetTypesByMetadataName(ExporterGenerator.MetadataName(type.OriginalDefinition)).Length > 1
+                ? $", in {type.ContainingAssembly.Name}" : "");
 
     /// <summary>The contract an exporter Oahu's generator wrote is for, as its registration names it.</summary>
     internal static ITypeSymbol? ContractOf(INamedTypeSymbol exporter) =>
