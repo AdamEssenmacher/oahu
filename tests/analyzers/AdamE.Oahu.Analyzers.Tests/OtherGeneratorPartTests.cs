@@ -4546,18 +4546,14 @@ public sealed class OtherGeneratorPartTests
 
     private const string RootAlias = "global using RootAlias = App.Shape;";
 
-    // The case is in the union's wire signature as built and not in the exporter's: the wire comparison reports it on
-    // the stream that reaches the union.
+    // The case is in the union as built and not in the exporter: the error names it on the stream that reaches the union.
     [Theory]
-    [InlineData("int N", "", "public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>",
-        "type Shape = union {End {N: int}}", "type Shape = union {End {N: int}, Extra {N: int}}")]
-    [InlineData("int N", "", "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>",
-        "type Shape = union {Loop {N: int, Inner: Shape}, End {N: int}}", "type Shape = union {Loop {N: int, Inner: Shape}, End {N: int}, Extra {N: int}}")]
-    [InlineData("string Key", " : IOahuKeyed", "public sealed record A(string Key) : Shape(Key);", "End", "IOahuKeyedList<Shape>",
-        "type Shape = keyed union {A {Key: string}}", "type Shape = keyed union {A {Key: string}, End {Key: string}}")]
-    [InlineData("", "", "public sealed record A : Shape;", "Extra", "IOahuState<Shape>", "type Shape = union {A {}}", "type Shape = union {A {}, Extra {}}")]
+    [InlineData("int N", "", "public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("int N", "", "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("string Key", " : IOahuKeyed", "public sealed record A(string Key) : Shape(Key);", "End", "IOahuKeyedList<Shape>")]
+    [InlineData("", "", "public sealed record A : Shape;", "Extra", "IOahuState<Shape>")]
     public async Task A_case_that_binds_through_another_generators_alias_is_named(
-        string parameter, string interfaces, string visible, string missing, string stream, string exporter, string built)
+        string parameter, string interfaces, string visible, string missing, string stream)
     {
         var argument = parameter.Length == 0 ? "" : $"({parameter.Split(' ')[1]})";
         var parameters = parameter.Length == 0 ? "" : $"({parameter})";
@@ -4573,7 +4569,7 @@ public sealed class OtherGeneratorPartTests
         var error = Assert.Single(late.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal("Source0.cs", error.Location.SourceTree!.FilePath);
-        Assert.Equal(WireDifference(exporter, built), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(MissingCase(missing), error.GetMessage(CultureInfo.InvariantCulture));
         Assert.DoesNotContain($"case global::App.Shape.{missing} ", late.Exporter, StringComparison.Ordinal);
         Assert.Contains($"case global::App.Shape.{missing} ", early.Exporter, StringComparison.Ordinal);
         Assert.Empty(early.Compiler);
@@ -4652,7 +4648,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("case global::App.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(late.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal(WireDifference("type Shape = union {End {}}", "type Shape = union {End {}, Extra {}}"), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
         Assert.Empty(early.Compiler);
         Assert.Empty(early.Generator);
         Assert.Empty(early.Analyzer);
@@ -4673,7 +4669,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(stale.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
         var error = Assert.Single(await Analyze(stale, []));
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal(WireDifference("type Shape = union {End {}}", "type Shape = union {End {}, Extra {}}"), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
 
         Assert.Empty(regenerated.Compiler);
         Assert.Empty(regenerated.Generator);
@@ -4743,7 +4739,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal(WireDifference("type Shape = union {End {}}", "type Shape = union {End {}, Extra {}}"), error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
 
         var direct = await Run([contract, shape.Replace(baseName, "Shape", StringComparison.Ordinal), alias], other);
         Assert.Empty(direct.Compiler);
@@ -4799,7 +4795,7 @@ public sealed class OtherGeneratorPartTests
         var late = await Run([contract, Shape, Parent], new Writes(Import));
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
-        Assert.Equal(WireDifference("type Shape = union {End {}}", "type Shape = union {End {}, Extra {}}"),
+        Assert.Equal(MissingCase("Extra"),
             Assert.Single(late.Analyzer).GetMessage(CultureInfo.InvariantCulture));
         Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
 
@@ -4807,7 +4803,7 @@ public sealed class OtherGeneratorPartTests
         var edited = CSharpSyntaxTree.ParseText("using System; " + Shape, (CSharpParseOptions)source.Options, source.FilePath,
             cancellationToken: TestContext.Current.CancellationToken);
         var stale = late.Output.ReplaceSyntaxTree(source, edited);
-        Assert.Equal(WireDifference("type Shape = union {End {}}", "type Shape = union {End {}, Extra {}}"),
+        Assert.Equal(MissingCase("Extra"),
             Assert.Single(await Analyze(stale, late.ProjectSources)).GetMessage(CultureInfo.InvariantCulture));
 
         var early = await Run([contract, Shape, Parent, Import]);
@@ -4817,11 +4813,35 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("case global::App.Holder.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
     }
 
-    // The wire comparison's error for a member whose wire signature differs from the exporter's.
-    private static string WireDifference(string exporter, string built) =>
-        $"The exporter of Screen and the built contract have different wire signatures. The first difference is '{exporter}' in the " +
-        $"exporter and '{built}' in the built contract. Regenerate after a source edit. If another generator changes the contract, move " +
-        "its declaration to project source or post-initialization output.";
+    // One generator's output changes a case's field codec and gives the union a case it did not have, on one stream:
+    // each cause is reported.
+    [Fact]
+    public async Task A_missing_case_beside_a_field_codec_change_on_one_stream_is_reported_with_it()
+    {
+        const string Shape = "using System; namespace App; public abstract record Shape { public sealed record End(Double Count) : Shape; " +
+            "public sealed record Extra : RootAlias; }";
+        var run = await Run([Contract(), Shape], new Writes(CountAlias + "\n" + RootAlias));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                ("Value", MissingCase("Extra")),
+                ("Count", "The exporter uses double for App.Shape.End.Count, but the built contract uses int. Regenerate the exporter " +
+                    "after a source edit. If another generator supplies any of these global using aliases (Double, RootAlias), use " +
+                    "project source or post-initialization output so Oahu sees the same aliases."),
+            ],
+            run.Analyzer.Select(diagnostic => (diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+                diagnostic.GetMessage(CultureInfo.InvariantCulture))));
+        Assert.All(run.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+    }
+
+    // The error for a case of union Shape that the built contract has and the exporter does not write.
+    private static string MissingCase(string @case) =>
+        $"Exporter ScreenExporter does not write case Shape.{@case} of union Shape, which the built contract has: its base did not bind " +
+        "to the union when Oahu's generator wrote the exporter. Regenerate the exporter after a source edit. If the case is still " +
+        "missing, name the union directly in the case's base list, or supply the alias or qualifying type in source or in the other " +
+        "generator's post-initialization output so Oahu can include the case and its tag.";
 
     // A field writer's conversion warning, beside the error that the exporter is not the one Oahu's generator writes for
     // the contract as built: the warning names no cause of a different exporter.

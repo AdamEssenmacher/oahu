@@ -156,7 +156,6 @@ internal static class ExporterEmitter
             code.Line();
         }
 
-
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");

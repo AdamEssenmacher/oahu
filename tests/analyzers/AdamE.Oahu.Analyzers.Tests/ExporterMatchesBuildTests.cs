@@ -243,24 +243,33 @@ public sealed class ExporterMatchesBuildTests
     private const string GeneratedRootAlias = "namespace App; public record RootAlias;";
 
     // A type another generator writes in the union's namespace takes the alias's name from a nested record's base list,
-    // so the record the exporter writes as a case is not one in the build. The union's wire signature lost the case, so
-    // the comparison of each member's wire reports it, on the stream, and the general comparison adds nothing.
-    [Fact]
-    public async Task A_case_whose_base_a_generated_type_takes_from_an_alias_is_reported_beside_a_visible_case()
+    // so the record the exporter writes as a case is not one in the build. The error names the record and the type it now
+    // derives from, on the stream, and does not quote the union's wire signatures.
+    [Theory]
+    [InlineData(RootAlias, "Helper")]
+    [InlineData(RootAlias, "Helper(int N)")]
+    [InlineData("", "Helper")]
+    public async Task A_case_whose_base_a_generated_type_takes_from_an_alias_is_reported_beside_a_visible_case(string alias, string helper)
     {
-        var union = "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; public sealed record Helper : RootAlias; }";
-        var run = await Run([RootAlias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
+        var fileAlias = alias.Length == 0 ? "using RootAlias = App.Shape;\n" : "";
+        var union = fileAlias + "namespace App;\npublic abstract record Shape { public sealed record End(int N) : Shape; " +
+            $"public sealed record {helper} : RootAlias; }}";
+        var run = await Run([alias, Contract("IOahuState<Shape> Value { get; }"), union], new Writes(GeneratedRootAlias));
         Assert.Contains("CS8121", run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Contains("case global::App.Shape.Helper _:", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("case global::App.Shape.Helper ", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal("Value", Spanned(error));
-        Assert.StartsWith(
-            "The exporter of Screen and the built contract have different wire signatures. The first difference is " +
-            "'type Shape = union {End {N: int}, Helper {}}' in the exporter and 'type Shape = union {End {N: int}}' in the built contract.",
-            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(HelperNotACase, error.GetMessage(CultureInfo.InvariantCulture));
     }
+
+    // The error for Shape.Helper, which the exporter writes as a case and which derives from App.RootAlias as built.
+    private const string HelperNotACase =
+        "Exporter ScreenExporter writes case Shape.Helper of union Shape, which the built contract does not have: Shape.Helper now " +
+        "derives from App.RootAlias. Another source generator's ordinary output changed the case's base after Oahu's generator read " +
+        "it, and no generator sees that output. Name the union directly in the case's base list, or have that generator write what " +
+        "it adds in its post-initialization output, which every generator sees.";
 
     [Fact]
     public async Task A_union_whose_only_case_a_generated_type_takes_from_an_alias_is_reported_beside_its_rule()
