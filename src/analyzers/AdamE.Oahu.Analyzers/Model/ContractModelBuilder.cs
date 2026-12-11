@@ -66,20 +66,43 @@ internal sealed record ModelProblem(
     }
 
     /// <summary>
-    /// What the contract's compilation shows of the problem: where it is placed, as <see cref="Place"/> says, and its
-    /// message. A problem placed on a use of what breaks the rule says first what that is and where it is declared, as
-    /// in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are told apart, and each is found where it
-    /// is fixed. The assembly's name is quoted as <see cref="AssemblyLabels.Quoted"/> says.
+    /// What the contract's compilation shows of the problem alone, as <see cref="ShownAll"/> shows it among the problems
+    /// shown with it.
     /// </summary>
     /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
     /// <returns>What the problem is placed on, that symbol's first location in the compilation, and the message there.</returns>
-    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation)
+    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation) =>
+        ShownAll([this], contract, compilation, CancellationToken.None).First();
+
+    /// <summary>
+    /// What the contract's compilation shows of each of the contract's problems: where each is
+    /// placed, as <see cref="Place"/> says, and its message. A problem placed on a use of what breaks the rule says first
+    /// what that is and where it is declared, as in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are
+    /// told apart, and each is found where it is fixed. The assembly is labelled as <see cref="AssemblyLabels.Of"/> says,
+    /// from the compilation alone. Everything that shows problems shows them here, so that the analyzer's diagnostics and
+    /// the generator's error quote them alike.
+    /// </summary>
+    /// <param name="problems">The contract's problems, in their order.</param>
+    /// <param name="contract">The contract the problems were read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <param name="cancellation">Stops the work.</param>
+    /// <returns>
+    /// For each problem, in order, what it is placed on, that symbol's first location, and the message there, each placed
+    /// only when it is asked for.
+    /// </returns>
+    internal static IEnumerable<(ISymbol On, Location Location, string Message)> ShownAll(
+        IReadOnlyList<ModelProblem> problems, INamedTypeSymbol contract, Compilation compilation, CancellationToken cancellation)
     {
-        var (on, location) = Place(contract, compilation);
-        return SymbolEqualityComparer.Default.Equals(on, Symbol)
-            ? (on, location, Message)
-            : (on, location, $"{AssemblyLabels.In(Named(Symbol), AssemblyLabels.Quoted(Symbol.ContainingAssembly.Name))}: {Message}");
+        // Each problem's uses are walked only when it is shown, so that showing the first few of many walks those alone.
+        foreach (var problem in problems)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var (on, location) = problem.Place(contract, compilation);
+            yield return SymbolEqualityComparer.Default.Equals(on, problem.Symbol)
+                ? (on, location, problem.Message)
+                : (on, location, $"{AssemblyLabels.In(Named(problem.Symbol), AssemblyLabels.Of(problem.Symbol.ContainingAssembly, compilation))}: {problem.Message}");
+        }
 
         // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
         // and its own: a record's field as Widget.Ratio.
@@ -103,7 +126,8 @@ internal sealed partial class ContractModelBuilder
 
     private readonly ContractValues _values;
     private readonly CancellationToken _cancellationToken;
-    // Each referenced project's CS0246 words, and the projects whose builds give them, read once for the model (Saying).
+    // Each referenced project's words for a name it could not find (NameNotFound), and the projects whose builds give
+    // them, read once for the model (Saying).
     private Dictionary<string, List<IAssemblySymbol>>? _saying;
     private readonly List<ModelProblem> _problems = [];
 
@@ -1170,22 +1194,22 @@ internal sealed partial class ContractModelBuilder
     // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
     // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
     // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
-    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The message names
-    // the contract and the types in full, through AssemblyLabels.Show, which names any two of them that read alike with
-    // their assemblies.
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it. The messages name
+    // the contract and the types in full, through ShownMessages, which names any two that the contract's messages of
+    // the rule show alike with their assemblies.
     private void CheckTypeNames()
     {
         var native = NativeName(_contract.Name);
         var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
+        var messages = new ShownMessages<ISymbol>();
         foreach (var group in ContractNames.Group(_order, type => type.Name))
         {
             var first = group.First();
             if (group.Key == nativeKey)
             {
                 reachedFrom ??= ReachedFrom();
-                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first);
-                Problem(ContractRules.TypeNames, reachedFrom[first],
+                messages.Add(reachedFrom[first], [_contract, first], shown =>
                     $"Contract {shown[0].Closed} uses the type {shown[1].Name}, whose name is the contract's native " +
                     $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
                     "it uses are in one generated module: rename the type or the interface.");
@@ -1194,13 +1218,15 @@ internal sealed partial class ContractModelBuilder
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();
-                var shown = AssemblyLabels.Show(_contract.ContainingAssembly, _contract, first, other);
-                Problem(ContractRules.TypeNames, reachedFrom[other],
+                messages.Add(reachedFrom[other], [_contract, first, other], shown =>
                     $"Contract {shown[0].Closed} uses the types {shown[1].Closed} and {shown[2].Name}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
             }
         }
+
+        foreach (var (on, message) in messages.Written(_contract.ContainingAssembly))
+            Problem(ContractRules.TypeNames, on, message);
     }
 
     // The contract's own stream or parameter through which each type is reached. A type is listed after the type that

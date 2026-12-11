@@ -665,6 +665,282 @@ public sealed class ExporterMatchesBuildTests
         Assert.DoesNotContain(ContractRules.UnseenParts, found.Select(diagnostic => diagnostic.Id));
     }
 
+    // Another generator's ordinary output declares a class of the attribute's name in the contract's namespace, which
+    // takes the name from Oahu's: the interface Oahu's generator read as a contract, and wrote and registered an
+    // exporter for, is none in the build. The exporter is reported on the interface, with what the attribute binds to.
+    [Fact]
+    public async Task An_exporter_for_an_interface_whose_attribute_another_generator_takes_is_reported()
+    {
+        var run = await Run([Contract("IOahuState<int> Count { get; }")], new Writes(TakesTheAttribute));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(
+            "Exporter ScreenExporter was written for App.IScreen, which is not a contract in the build: Oahu's generator read its " +
+            "[OahuContract] as Oahu's contract attribute, and in the build it binds to App.OahuContractAttribute, declared in another " +
+            "generator's ordinary output, which Oahu's generator does not read. The build registers the exporter for an interface that " +
+            "no contract describes. If the interface is a contract, rename that type or alias. If it is not, have that generator write " +
+            "it in its post-initialization output, which every generator sees, so that Oahu's generator writes no exporter for it.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("IScreen", Spanned(error));
+        var registered = Assert.Single(run.Output.Assembly.GetAttributes(), attribute => attribute.AttributeClass?.Name == "RegistrationAttribute");
+        Assert.Equal("App.ScreenExporter", registered.AttributeClass!.ContainingType.ToDisplayString());
+    }
+
+    // The same class in another generator's post-initialization output is one Oahu's generator reads: the interface is
+    // no contract to it either, so there is no exporter, and nothing to report.
+    [Fact]
+    public async Task An_interface_whose_attribute_another_generator_takes_at_its_initialization_has_no_exporter()
+    {
+        var run = await Run([Contract("IOahuState<int> Count { get; }")], new Writes("", initialization: TakesTheAttribute));
+        Assert.Equal("", run.Exporter);
+        Assert.DoesNotContain(run.Output.Assembly.GetAttributes(), attribute => attribute.AttributeClass?.Name == "RegistrationAttribute");
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
+    // An edit the generator has not run on yet that removes the attribute leaves the exporter it wrote before: the next
+    // run writes none, so nothing is reported.
+    [Fact]
+    public async Task A_pending_edit_that_removes_the_contract_attribute_is_not_reported()
+    {
+        var run = await Run([Contract("IOahuState<int> Count { get; }")]);
+        Assert.Empty(run.Analyzer);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Usings + "namespace App;\npublic interface IScreen { IOahuState<int> Count { get; } }",
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Contains(stale.Assembly.GetAttributes(), attribute => attribute.AttributeClass?.Name == "RegistrationAttribute");
+        Assert.Empty(await Analyze(stale, [edited]));
+    }
+
+    // An edit the generator has not run on yet that changes the contract, where another generator takes its attribute:
+    // the exporter in the build is not the one the next run writes, so it is not reported until that run.
+    [Fact]
+    public async Task A_pending_edit_to_an_interface_whose_attribute_another_generator_takes_is_not_reported()
+    {
+        var run = await Run([Contract("IOahuState<int> Count { get; }")], new Writes(TakesTheAttribute));
+        Assert.Single(run.Analyzer);
+        var source = run.ProjectSources.Single();
+        var edited = CSharpSyntaxTree.ParseText(Contract("IOahuState<int> Count { get; } void Go();"),
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), [edited]));
+    }
+
+    // A global using alias of the attribute's name in another generator's ordinary output takes the name from the import
+    // of Oahu's namespace: the attribute binds to the alias's class, which the project declares, the same output
+    // declares, or a referenced assembly declares. The alias is named, and where each declaration is.
+    [Theory]
+    [InlineData("project")]
+    [InlineData("generated")]
+    [InlineData("referenced")]
+    public async Task An_exporter_for_an_interface_whose_attribute_a_generated_alias_takes_is_reported(string declared)
+    {
+        const string Mark = "namespace Marks { public sealed class MarkAttribute : System.Attribute { } }";
+        const string Alias = "global using OahuContractAttribute = Marks.MarkAttribute;";
+        var references = declared == "referenced"
+            ? new[] { GeneratorCompilations.Create(Mark).WithAssemblyName("Marks").ToMetadataReference() }
+            : [];
+        var run = await Run(declared == "project" ? [Contract("IOahuState<int> Count { get; }"), Mark] : [Contract("IOahuState<int> Count { get; }")],
+            new Writes(declared == "generated" ? Alias + "\n" + Mark : Alias), references);
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Compiler);
+        var bound = declared switch
+        {
+            "project" => "Marks.MarkAttribute, through the alias OahuContractAttribute declared in another generator's ordinary output, " +
+                "which Oahu's generator does not read",
+            "generated" => "Marks.MarkAttribute, through the alias OahuContractAttribute, both declared in another generator's ordinary " +
+                "output, which Oahu's generator does not read",
+            _ => "Marks.MarkAttribute of assembly Marks, through the alias OahuContractAttribute declared in another generator's ordinary " +
+                "output, which Oahu's generator does not read",
+        };
+        Assert.Equal(NoContract + bound + GeneratedAdvice,
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture));
+        Assert.Single(run.Analyzer);
+    }
+
+    // A namespace alias the generator read qualifies the attribute, dotted or alias-qualified; another generator's
+    // namespace inside the contract's takes the alias's target. The alias is named as the namespace alias it is.
+    [Theory]
+    [InlineData("Marker.OahuContract")]
+    [InlineData("Marker::OahuContract")]
+    public async Task An_exporter_for_an_interface_whose_namespace_alias_another_generator_takes_is_reported(string attribute)
+    {
+        var run = await Run(
+            [Usings + $"namespace App {{ using Marker = AdamE.Oahu; [{attribute}] public interface IScreen {{ IOahuState<int> Count {{ get; }} }} }}"],
+            new Writes("namespace App.AdamE.Oahu { public sealed class OahuContractAttribute : System.Attribute { } }"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(
+            $"Exporter ScreenExporter was written for App.IScreen, which is not a contract in the build: Oahu's generator read its [{attribute}] " +
+            "as Oahu's contract attribute, and in the build it binds to App.AdamE.Oahu.OahuContractAttribute, declared in another " +
+            "generator's ordinary output, which Oahu's generator does not read, through the namespace alias Marker" + GeneratedAdvice,
+            Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An alias the generator read, inside the contract's namespace, whose target another generator's class in that
+    // namespace takes: the class is the other generator's, the alias the project's.
+    [Fact]
+    public async Task An_exporter_for_an_interface_whose_alias_target_another_generator_takes_is_reported()
+    {
+        var run = await Run(
+            [
+                "global using OahuMark = AdamE.Oahu.OahuContractAttribute;",
+                Usings + "namespace App { using OahuContractAttribute = OahuMark; [OahuContract] public interface IScreen { IOahuState<int> Count { get; } } }",
+            ],
+            new Writes("namespace App { public sealed class OahuMark : System.Attribute { } }"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(NoContract + "App.OahuMark, declared in another generator's ordinary output, which Oahu's generator does not read, " +
+            "through the alias OahuContractAttribute" + GeneratedAdvice, Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Another generator's base for the class the contract is nested in brings a nested class of the attribute's name,
+    // which the project declares: nothing the other generator wrote is named, as no declaration is only in the build.
+    [Fact]
+    public async Task An_exporter_for_an_interface_whose_attribute_an_inherited_class_takes_is_reported()
+    {
+        var run = await Run(
+            [Usings + "namespace App;\npublic class Base { public sealed class OahuContractAttribute : System.Attribute { } }\n" +
+                "public partial class Outer { [OahuContract] public interface IScreen { IOahuState<int> Count { get; } } }"],
+            new Writes("namespace App { public partial class Outer : Base { } }"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(
+            "Exporter ScreenExporter was written for App.Outer.IScreen, which is not a contract in the build: Oahu's generator read its " +
+            "[OahuContract] as Oahu's contract attribute, and in the build it binds to App.Base.OahuContractAttribute. The build " +
+            "registers the exporter for an interface that no contract describes. If the interface is a contract, make its attribute " +
+            "bind to AdamE.Oahu.OahuContractAttribute.",
+            Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Another generator's import makes the attribute's name ambiguous: the compiler's error is at the cause, and the
+    // attribute binds to no class, so nothing is said beside it.
+    [Fact]
+    public async Task An_interface_whose_attribute_another_generator_makes_ambiguous_is_the_compilers_alone()
+    {
+        var run = await Run(
+            [Contract("IOahuState<int> Count { get; }"), "namespace Marks { public sealed class OahuContractAttribute : System.Attribute { } }"],
+            new Writes("global using Marks;"));
+        Assert.NotEqual("", run.Exporter);
+        Assert.Equal(["CS0104"], run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
+    private const string NoContract = "Exporter ScreenExporter was written for App.IScreen, which is not a contract in the build: Oahu's " +
+        "generator read its [OahuContract] as Oahu's contract attribute, and in the build it binds to ";
+
+    private const string GeneratedAdvice = ". The build registers the exporter for an interface that no contract describes. If the " +
+        "interface is a contract, rename that type or alias. If it is not, have that generator write it in its post-initialization " +
+        "output, which every generator sees, so that Oahu's generator writes no exporter for it.";
+
+    // A referenced assembly's exporter is registered on that assembly, not this one: the check starts from this
+    // assembly's registrations, so it is not read, though the consumer's interfaces lose the attribute.
+    [Fact]
+    public async Task A_referenced_assembly_s_exporter_is_not_reported()
+    {
+        var library = GeneratorCompilations.Create(Usings + "namespace Lib { [OahuContract] public interface IScreen { void Go(); } }");
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ExporterGenerator().AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)library.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(library, out var built, out _, TestContext.Current.CancellationToken);
+        Assert.Contains(built.Assembly.GetAttributes(), attribute => attribute.AttributeClass?.Name == "RegistrationAttribute");
+        var run = await Run([Usings + "namespace App { public sealed class Uses { public Lib.ScreenExporter? Exporter { get; set; } } }"],
+            new Writes(TakesTheAttribute), built.ToMetadataReference());
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
+    // A generated exporter copied into the project's source or written by another generator at its initialization is
+    // the class of the exporter's name that the generator reads: it writes none of its own, and says why. Its
+    // registration is in the build, but it is no exporter of this run, so it is not reported when another generator
+    // takes its interface's attribute. The documented limit: compiled again from where the generator wrote it without
+    // the package's props, the file has no OahuProjectSource marker and carries the record of the run that wrote it,
+    // so it is not told from the generator's own, and OAHU047 is reported beside the generator's OAHU900.
+    [Theory]
+    [InlineData("project source")]
+    [InlineData("initialization")]
+    [InlineData("recompiled without the props")]
+    public async Task A_copied_exporter_whose_interface_another_generator_unmarks_is_not_reported(string copied)
+    {
+        var contract = Contract("IOahuState<int> Count { get; }");
+        var copy = Generated.Run(contract).Files.Single().Text;
+        if (copied == "recompiled without the props")
+        {
+            var project = CSharpSyntaxTree.ParseText(contract, path: "Screen.cs", cancellationToken: TestContext.Current.CancellationToken);
+            var options = new ProjectSourceOptions([], []);
+            // The previous run's exporter, from the same project file, as the project then compiles it again.
+            GeneratorDriver previous = CSharpGeneratorDriver.Create([new ExporterGenerator().AsSourceGenerator()], optionsProvider: options,
+                parseOptions: (CSharpParseOptions)project.Options);
+            previous.RunGeneratorsAndUpdateCompilation(GeneratorCompilations.Create(Usings).RemoveAllSyntaxTrees().AddSyntaxTrees(project),
+                out var written, out _, TestContext.Current.CancellationToken);
+            copy = written.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal))
+                .GetText(TestContext.Current.CancellationToken).ToString();
+            var recompiled = CSharpSyntaxTree.ParseText(copy,
+                path: $"obj/generated/AdamE.Oahu.Analyzers/{typeof(ExporterGenerator).FullName}/ScreenExporter.g.cs",
+                cancellationToken: TestContext.Current.CancellationToken);
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(
+                [new ExporterGenerator().AsSourceGenerator(), new Writes(TakesTheAttribute).AsSourceGenerator()],
+                optionsProvider: options, parseOptions: (CSharpParseOptions)project.Options);
+            driver.RunGeneratorsAndUpdateCompilation(GeneratorCompilations.Create(Usings).RemoveAllSyntaxTrees().AddSyntaxTrees(project, recompiled),
+                out var output, out var generator, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(output.SyntaxTrees, tree => tree != recompiled && tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+            Assert.Equal(["OAHU900"], generator.Select(diagnostic => diagnostic.Id));
+            var found = await output.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
+                    new AnalyzerOptions([], options), onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false))
+                .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(NoContract + "App.OahuContractAttribute, declared in another generator's ordinary output, which Oahu's generator " +
+                "does not read" + GeneratedAdvice, Assert.Single(found).GetMessage(CultureInfo.InvariantCulture));
+            return;
+        }
+
+        var run = await Run(copied == "initialization" ? [contract] : [contract, copy],
+            new Writes(TakesTheAttribute, initialization: copied == "initialization" ? copy : null));
+        Assert.Equal("", run.Exporter);
+        Assert.Contains(run.Output.Assembly.GetAttributes(), attribute => attribute.AttributeClass?.Name == "RegistrationAttribute");
+        Assert.Equal(["OAHU900"], run.Generator);
+        Assert.Empty(run.Analyzer);
+    }
+
+    // Each exporter registered for an interface that is no contract in the build is reported on its own interface.
+    [Fact]
+    public async Task Two_exporters_for_interfaces_whose_attribute_another_generator_takes_are_each_reported()
+    {
+        var run = await Run(
+            [Usings + "namespace App;\n[OahuContract] public interface IScreen { void Go(); }\n[OahuContract] public interface IPanel { void Stop(); }"],
+            new Writes(TakesTheAttribute));
+        Assert.Empty(run.Compiler);
+        Assert.Equal(
+            [
+                "OAHU047 IPanel: Exporter PanelExporter was written for App.IPanel",
+                "OAHU047 IScreen: Exporter ScreenExporter was written for App.IScreen",
+            ],
+            run.Analyzer.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture) is var message
+                    ? $"{diagnostic.Id} {Spanned(diagnostic)}: {message[..message.IndexOf(", which", StringComparison.Ordinal)]}"
+                    : "")
+                .Order(StringComparer.Ordinal));
+    }
+
+    // A contract nested in a class is one: its exporter is reported the same, on the nested interface. A generic
+    // interface is no contract, and has no exporter to report.
+    [Fact]
+    public async Task An_exporter_for_a_nested_interface_whose_attribute_another_generator_takes_is_reported()
+    {
+        var run = await Run([Usings + "namespace App;\npublic static class Outer { [OahuContract] public interface IScreen { void Go(); } }"],
+            new Writes(TakesTheAttribute));
+        Assert.Empty(run.Compiler);
+        Assert.StartsWith(
+            "Exporter ScreenExporter was written for App.Outer.IScreen, which is not a contract in the build: Oahu's generator read its " +
+            "[OahuContract] as Oahu's contract attribute, and in the build it binds to App.OahuContractAttribute, declared in another",
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        Assert.Single(run.Analyzer);
+    }
+
+    private const string TakesTheAttribute = "namespace App { public sealed class OahuContractAttribute : System.Attribute { } }";
+
     // Only whitespace differs: the lines are shown as they are, so the quotes show the difference.
     [Fact]
     public void A_difference_in_whitespace_alone_is_shown_with_the_whitespace()
@@ -932,6 +1208,36 @@ public sealed class ExporterMatchesBuildTests
     {
         var item = shape.GetType().GetProperty("Item")!.GetValue(shape)!;
         return (int)item.GetType().GetProperty("Amount")!.GetValue(item)!;
+    }
+
+    // A record whose declaration names a type another generator's ordinary output supplies has a compiler error only in
+    // the compilation Oahu's generator reads. The generated call's own error, an interface of an argument's type in an
+    // assembly the project does not reference, does not depend on it: Oahu's generator writes no exporter, and the
+    // analyzer reports the call's error, so the two agree.
+    [Fact]
+    public async Task A_call_s_error_is_the_same_whether_or_not_another_generator_has_run()
+    {
+        var detail = Library("Detail", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail;", detail);
+        const string source = Usings + "namespace App;\n" +
+            "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } public static Thing? Make() => null; }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+
+        var run = await Run([source], new Writes("namespace App; public sealed class Thing { }"), values);
+
+        Assert.Empty(run.Compiler);
+        Assert.Equal("", run.Exporter);
+        Assert.Equal(["OAHU045"], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Contains("does not compile here: CS0012", run.Analyzer[0].GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    private static MetadataReference Library(string name, string source, params MetadataReference[] references)
+    {
+        var compilation = GeneratorCompilations.Create(source).WithAssemblyName(name).AddReferences(references)
+            .WithOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray());
     }
 
     private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>

@@ -4,7 +4,7 @@ using Java.Nio;
 
 namespace AdamE.Oahu.Android.Abi;
 
-public partial interface IOahuPort
+internal partial interface IOahuPort
 {
     /// <summary>Dispatch the member with the remaining bytes in the argument.</summary>
     [Register("run", "(ILjava/nio/ByteBuffer;)V", "GetRunHandler:AdamE.Oahu.Android.Abi.IOahuPortInvoker, AdamE.Oahu.Android")]
@@ -24,15 +24,34 @@ internal partial class IOahuPortInvoker
     private static unsafe void NativeRun(IntPtr env, IntPtr self, int member, IntPtr buffer) =>
         JniMarshal.SafeInvokeAction(env, self, member, buffer, &DispatchRun);
 
-    // The generated callback calls GetObject<ByteBuffer>, which reuses a caller's peer or registers a new one.
-    // The exporter needs the JVM reference only during this call. Other IOahuPort implementations receive the bound type.
+    // The generated callback would call GetObject<ByteBuffer>, which reuses a caller's peer or registers a new one.
+    // The port needs the JVM reference only during this call. No assembly outside this one and its named test
+    // assembly can see the interface, and this connector accepts only the exporter's port. The peer is looked up
+    // without a type the runtime would activate it as, so another implementation fails here, by name, rather than as
+    // a port with no exporter. The ABI lets nothing escape to the JVM, so the failure ends the process.
     private static void DispatchRun(IntPtr env, IntPtr self, int member, IntPtr buffer)
     {
-        var port = Java.Lang.Object.GetObject<IOahuPort>(env, self, JniHandleOwnership.DoNotTransfer)!;
+        var exporter = FindRunTarget(self, out var rejection);
+        if (exporter is null)
+            Environment.FailFast(rejection);
+        exporter.Run(member, new JniObjectReference(buffer));
+    }
+
+    /// <summary>The exporter's port behind a Java object that received run, or null and the reason to end.</summary>
+    /// <remarks>The smoke app checks the decision here, which needs no separate process as the failure does.</remarks>
+    internal static AndroidExporterPort? FindRunTarget(IntPtr self, out string rejection)
+    {
+        var port = Java.Lang.Object.GetObject<Java.Lang.Object>(self, JniHandleOwnership.DoNotTransfer);
         if (port is AndroidExporterPort exporter)
-            exporter.Run(member, new JniObjectReference(buffer));
-        else
-            port.Run(member, Java.Lang.Object.GetObject<ByteBuffer>(buffer, JniHandleOwnership.DoNotTransfer)!);
+        {
+            rejection = "";
+            return exporter;
+        }
+
+        var type = port?.GetType();
+        rejection = "OahuPort.run reached " + (type is null ? "no managed object" : type.FullName ?? type.Name) +
+            ". Only the exporter's port may receive run.";
+        return null;
     }
 
     public unsafe void Run(int member, ByteBuffer argument)
