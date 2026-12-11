@@ -64,15 +64,16 @@ public sealed class ContractSignatureTests
     }
 
     // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace,
-    // or, in any namespace, a type the linked files declare. Those are the types AdamE.Oahu.Build holds in the model's
-    // namespace, nested ones included, which only the linked files can declare once the first check holds. The build
-    // copies the project's sources, less bin and obj, beside the tests.
+    // or, in any namespace, a top-level type the linked files declare. Those are the top-level types AdamE.Oahu.Build holds
+    // in the model's namespace, which only the linked files can declare once the first check holds. A nested type, such as
+    // the parser's Reader, is left out: a copy still declares the type it is nested in, and its name is free elsewhere.
+    // The build copies the project's sources, less bin and obj, beside the tests.
     [Fact]
     public void No_source_of_the_build_project_is_a_copy_of_the_model()
     {
         var sources = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "BuildProject"), "*.cs", SearchOption.AllDirectories);
         var modelTypes = typeof(ContractModel).Assembly.GetTypes()
-            .Where(type => type.Namespace == typeof(ContractModel).Namespace && !type.IsDefined(typeof(CompilerGeneratedAttribute)))
+            .Where(type => type.Namespace == typeof(ContractModel).Namespace && !type.IsNested && !type.IsDefined(typeof(CompilerGeneratedAttribute)))
             .Select(type => type.Name.Split('`')[0])
             .ToHashSet(StringComparer.Ordinal);
 
