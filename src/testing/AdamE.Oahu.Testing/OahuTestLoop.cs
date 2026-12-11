@@ -42,6 +42,10 @@ public sealed class OahuTestLoop : IDisposable
         " The inner exception carries the loop's first fault, if recorded, and any untaken failures. " +
         "Multiple exceptions are aggregated with the fault first. The refusal leaves them available to the owning thread.";
 
+    // Given to every AggregateException built here. Its default message reads the thread's UI culture, which is the
+    // test's and can throw.
+    private const string AggregateMessage = "The test loop recorded multiple exceptions.";
+
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
     // this record is weak and the next successful constructor replaces it.
@@ -259,7 +263,7 @@ public sealed class OahuTestLoop : IDisposable
                 $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
                 "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
                 "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
-                failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                failures.Count == 1 ? failures[0] : new AggregateException(AggregateMessage, failures));
         }
 
         if (left)
@@ -489,7 +493,7 @@ public sealed class OahuTestLoop : IDisposable
             0 => new InvalidOperationException(AbandonedMessage),
             1 => new InvalidOperationException(AbandonedMessage + ObservedMessage, observed[0]),
             _ => new InvalidOperationException(AbandonedMessage + ObservedMessage,
-                new AggregateException("The test loop recorded multiple exceptions.", observed)),
+                new AggregateException(AggregateMessage, observed)),
         };
     }
 
