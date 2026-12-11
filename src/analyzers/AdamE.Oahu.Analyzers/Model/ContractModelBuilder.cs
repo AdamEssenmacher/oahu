@@ -212,8 +212,11 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
         var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
-        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
-            builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
+        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type)
+            return null;
+
+        builder.ReportNullabilityConflicts();
+        if (builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
             return null;
 
         var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
@@ -376,8 +379,7 @@ internal sealed partial class ContractModelBuilder
             _ => Enumerable.Empty<(ISymbol, ITypeSymbol)>(),
         }));
 
-        foreach (var (type, symbol, message) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
-            Problem(ContractRules.NullableReferenceTypes, symbol, message);
+        ReportNullabilityConflicts();
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
@@ -636,6 +638,14 @@ internal sealed partial class ContractModelBuilder
 
     private static bool RequiredReference(ITypeSymbol type) =>
         type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.NotAnnotated;
+
+    // Called once every value is read, by whatever then asks whether there is a problem.
+    private void ReportNullabilityConflicts()
+    {
+        foreach (var (type, symbol, message) in _nullabilityConflicts.Where(conflict => !_refusedValues.Contains(conflict.Type)))
+            Problem(ContractRules.NullableReferenceTypes, symbol, message);
+        _nullabilityConflicts.Clear();
+    }
 
     // Reported once every value is read, and not for a value whose type is refused, as _nullabilityConflicts says.
     private void ConflictingNullability(ISymbol symbol, ITypeSymbol type, string subject, string direction) =>

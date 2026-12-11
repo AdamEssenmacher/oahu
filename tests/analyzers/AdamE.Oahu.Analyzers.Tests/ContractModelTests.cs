@@ -364,6 +364,34 @@ public sealed partial class ContractModelTests
         Assert.Equal([ContractRules.NoParameterModifiers, ContractRules.NotAValue], problems.Select(problem => problem.Rule));
     }
 
+    // A value read alone, as the comparison of an exporter with its contract reads one, has no codec when the model
+    // refuses it, for a nullability attribute as for any other rule.
+    [Theory]
+    [InlineData("string Name", true)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Name", false)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name", false)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string? Name", true)]
+    public void A_value_read_alone_has_a_codec_only_without_a_conflicting_nullability_attribute(string field, bool read)
+    {
+        var compilation = Compile($$"""
+            #nullable enable
+            using AdamE.Oahu;
+
+            namespace Alone;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Item> State { get; } }
+
+            public sealed record Item({{field}});
+            """);
+        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
+
+        var codec = ContractModelBuilder.ValueCodec(
+            contract, contract.GetMembers("State").Single(), ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(read, codec is not null);
+    }
+
     // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
     // The message says to make the value nullable only where that gives a stream: not for a keyed list, not for
     // OahuUnit, which is never nullable, and not where the value is nullable already. A keyed list whose row is nullable

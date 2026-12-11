@@ -562,13 +562,13 @@ public sealed class ValueDeclarationTests
 
     // A value whose type is refused is unknown as a whole: its nullability attribute is not reported beside the type.
     [Theory]
-    [InlineData("[AllowNull] object Name", "string Text")]
-    [InlineData("[AllowNull] string[] Name", "string Text")]
-    [InlineData("[AllowNull] OahuList<object> Name", "string Text")]
-    [InlineData("string Name", "[AllowNull] object Text")]
-    [InlineData("string Name", "[property: MaybeNull] string[] Text")]
-    [InlineData("string Name", "[property: AllowNull, MaybeNull] OahuList<object> Text")]
-    public async Task A_nullability_attribute_on_a_value_of_a_refused_type_is_not_reported(string argument, string field)
+    [InlineData("[AllowNull] object Name", "string Text", "OAHU019 Name")]
+    [InlineData("[AllowNull] string[] Name", "string Text", "OAHU019 Name")]
+    [InlineData("[AllowNull] Box<string> Name", "string Text", "OAHU023 Box")]
+    [InlineData("string Name", "[AllowNull] object Text", "OAHU019 Text")]
+    [InlineData("string Name", "[property: MaybeNull] string[] Text", "OAHU019 Text")]
+    [InlineData("string Name", "[property: AllowNull, MaybeNull] Choice.One Text", "OAHU020 Text")]
+    public async Task A_nullability_attribute_on_a_value_of_a_refused_type_is_not_reported(string argument, string field, string expected)
     {
         var diagnostics = await Diagnostics($$"""
             #nullable enable
@@ -580,10 +580,11 @@ public sealed class ValueDeclarationTests
                 void Submit({{argument}});
             }
             public sealed record Item({{field}});
+            public sealed record Box<T>(T Value);
+            public abstract record Choice { public sealed record One() : Choice; }
             """);
 
-        Assert.Equal(argument.Contains("AllowNull", StringComparison.Ordinal) ? "OAHU019 Name" : "OAHU019 Text",
-            Described(Assert.Single(diagnostics)));
+        Assert.Equal(expected, Described(Assert.Single(diagnostics)));
     }
 
     [Theory]
