@@ -833,23 +833,24 @@ public sealed partial class OneProblemPerCauseTests
     // The analyzer sees the build with every generator's output, where the base is the compiler's error, and that is the
     // one cause: it reports nothing, in the contract's compilation or in the generator's output.
     [Theory]
-    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030", "Shape.Circle, which derives from System.Shap, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Ap.Shape, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030", "Shape.Circle, which derives from App.Shape<int>, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap<int>(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap<int>, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape { public sealed class Circle : Shap { } }", "CS0246", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base cannot be found here." + MadeACase)]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle<T>, which derives from Shap, is not read as a case: its base cannot be found here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030", "Shape.Circle, which derives from System.Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Ap.Shape, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030", "Shape.Circle, which derives from Shape<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap<int>(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Other.Hidden(N); }\npublic class Other { private record Hidden(int N); }", "CS0122", "OAHU030", "Shape.Circle, which derives from Other.Hidden, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed class Circle : Shap { } }", "CS0246", "OAHU030", "Shape.Circle, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030", "Shape.Circle<T>, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); public sealed record Circle<T>(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030",
-        "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: their bases cannot be found here." + MadeACase)]
+        "Shape.Circle, which derives from Shap, and Shape.Circle<T>, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed record Circle(int R) : Shap; public sealed record Square(int S) : Ap.Shape; }", "CS0246", "OAHU030",
-        "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: their bases cannot be found here." + MadeACase)]
+        "Shape.Circle, which derives from Shap, and Shape.Square, which derives from Ap.Shape, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
-        "Shape.Circle, which derives from App.Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases cannot be found here." + MadeACase)]
+        "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
-        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base cannot be found here." + MadeACase)]
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(Shape In) : Shap(0); }",
-        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base cannot be found here." + MadeACase)]
+        "CS0246,CS1729", "OAHU034", "Shape.Square, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
     public async Task A_union_with_no_case_that_ends_it_beside_a_nested_type_whose_base_cannot_be_found_is_the_compiler_s_error_and_the_generator_names_it(
         string types, string errors, string rule, string named)
     {
@@ -891,7 +892,7 @@ public sealed partial class OneProblemPerCauseTests
             Assert.Contains($": OAHU034 on record App.{union} at ", text, StringComparison.Ordinal);
             Assert.Matches($"Union {union} has no case that can be built: [^:]*?\\. No value of it could ever be sent\\. Add a case that ends it, " +
                 $"or make a field on the way nullable or a list\\. {named.Replace(".", "\\.", StringComparison.Ordinal)}, which derives from Shap, " +
-                "is not read as a case: its base cannot be found here\\.", text);
+                "is not read as a case: its base is a compiler error here\\.", text);
         }
     }
 
@@ -922,9 +923,9 @@ public sealed partial class OneProblemPerCauseTests
 
     // The alias target is where the compiler reports the error, whether the alias names the whole base or qualifies it.
     [Theory]
-    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias; }", "App.Shap")]
-    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias.Inner; }", "App.Shap.Inner")]
-    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias::Inner; }", "App.Shap.Inner")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias; }", "RootAlias")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias.Inner; }", "RootAlias.Inner")]
+    [InlineData(ContractWithUnboundAlias + "public abstract record Shape { public sealed record End : RootAlias::Inner; }", "RootAlias::Inner")]
     public async Task A_nested_type_whose_base_uses_an_unbound_alias_is_the_compiler_s_error_at_the_alias(string source, string baseName)
     {
         var compilation = Compile(source);
@@ -938,7 +939,7 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
-        Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: its base cannot be found here.", text, StringComparison.Ordinal);
+        Assert.Contains($" Shape.End, which derives from {baseName}, is not read as a case: its base is a compiler error here.", text, StringComparison.Ordinal);
     }
 
     // A union with no case beside a nested type whose base binds is reported as main reports it, with no type named:

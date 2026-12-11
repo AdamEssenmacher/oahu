@@ -1294,15 +1294,22 @@ internal sealed partial class ContractModelBuilder
             var one = unbound.Length == 1;
             var each = unbound.Select(nested =>
                 $"{nested.ContainingType.Name}.{nested.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, which derives from " +
-                nested.BaseType!.ToDisplayString()).ToArray();
+                WrittenBase(nested)).ToArray();
             var names = one ? each[0] : string.Join(", ", each.Take(each.Length - 1)) + ", and " + each[each.Length - 1];
-            message += $" {names}, {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: {(one ? "its base" : "their bases")} " +
-                "cannot be found here. A nested record is a case once its base names the union in source or in a generator's " +
-                "post-initialization output, which Oahu's generator sees.";
+            message += $" {names}, {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: " +
+                $"{(one ? "its base is a compiler error" : "their bases are compiler errors")} here. A nested record is a case once its " +
+                "base names the union in source or in a generator's post-initialization output, which Oahu's generator sees.";
         }
 
         _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });
     }
+
+    // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
+    // find, one it finds but cannot use, or an alias of either, each as the author wrote it.
+    private string WrittenBase(INamedTypeSymbol nested) =>
+        nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken)).OfType<TypeDeclarationSyntax>()
+            .Select(declaration => declaration.BaseList?.Types.FirstOrDefault()?.Type.ToString()).FirstOrDefault(written => written is not null)
+        ?? nested.BaseType!.ToDisplayString();
 
     // A union's nested types declared in this compilation's source whose base the compiler cannot bind: none is read as
     // a case, though one may be meant as one.

@@ -105,15 +105,15 @@ internal sealed partial class ContractModelBuilder
         // The unions each union that cannot be built rests on: each union with a nested type whose base the compiler
         // cannot bind, which it reaches through what cannot be built, as fixing that base may give it a case that
         // ends the way. Found back from each such union, which are few, over who holds what cannot be built. Only what
-        // cannot be built holds anything here, so a union that can be built, or a record, is found by nothing it does
-        // not already end, and is never asked for.
+        // cannot be built is held here, so the walk stops at whatever can be built, and what it finds that can be
+        // built, or is a record, is never asked for.
         var restsOn = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         var unboundUnions = parts.Keys.Where(type => type.IsAbstract && Unbound(type).Any())
             .OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).ToArray();
         if (unboundUnions.Length > 0)
         {
             var holders = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
-            foreach (var holder in parts.Keys.Where(type => !built.Contains(type)))
+            foreach (var holder in parts.Keys)
             {
                 foreach (var held in parts[holder].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
                     .Where(held => !built.Contains(held)))
