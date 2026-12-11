@@ -1,0 +1,539 @@
+using System.Runtime.CompilerServices;
+using Xunit;
+
+namespace AdamE.Oahu.Testing.Tests;
+
+/// <summary>
+/// The keyed-list check: it passes Oahu's own source through every kind of change, and fails at the first operation
+/// of a hand-written list that breaks a rule of a batch.
+/// </summary>
+public sealed class OahuKeyedListCheckTests
+{
+    private static readonly Row A = new("a");
+    private static readonly Row B = new("b");
+    private static readonly Row C = new("c");
+    private static readonly Row D = new("d");
+
+    // Passes over KeyedListSource<T>.
+
+    [Fact]
+    public void A_source_passes_through_inserts_removes_moves_replaces_reconcile_and_clear()
+    {
+        using var test = new OahuTestLoop();
+        var source = new KeyedListSource<Row>();
+        using var check = OahuKeyedListCheck<Row>.Attach(source);
+        Assert.Empty(check.Rows);
+
+        void Step(Action change)
+        {
+            test.Run(change);
+            check.VerifyMatchesItems();
+            Assert.Equal(source.Items, check.Rows);
+        }
+
+        Step(() => source.Apply([new ListOp<Row>.Insert(0, A), new ListOp<Row>.Insert(1, B), new ListOp<Row>.Insert(2, C)]));
+        Step(() => source.Apply([new ListOp<Row>.Insert(1, D), new ListOp<Row>.Remove(0)]));
+        Step(() => source.Apply([new ListOp<Row>.Move(0, 2), new ListOp<Row>.Move(2, 1)]));
+        Step(() => source.Apply([new ListOp<Row>.Replace(0, new Row("b", "new")), new ListOp<Row>.Remove(2)]));
+        Step(() => source.Apply([new ListOp<Row>.Remove(0), new ListOp<Row>.Insert(0, new Row("b", "back"))]));
+        Step(() => source.Reconcile([C, new Row("b", "reconciled"), A, new Row("e")]));
+        Step(() => source.Reconcile([new Row("e"), A]));
+        Step(() => source.Apply([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, D)]));
+        Step(() => source.Apply([new ListOp<Row>.Clear()]));
+
+        Assert.Empty(check.Rows);
+        Assert.Null(check.FirstFailure);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_late_attach_receives_the_rows_as_its_replay_and_follows_later_batches()
+    {
+        using var test = new OahuTestLoop();
+        var source = new KeyedListSource<Row>();
+        test.Run(() => source.Apply([new ListOp<Row>.Insert(0, A), new ListOp<Row>.Insert(1, B), new ListOp<Row>.Insert(2, C)]));
+
+        using var check = OahuKeyedListCheck<Row>.Attach(source);
+
+        Assert.Equal([A, B, C], check.Rows);
+        check.VerifyMatchesItems();
+        test.Run(() => source.Apply([new ListOp<Row>.Move(2, 0)]));
+        check.VerifyMatchesItems();
+        Assert.Equal([C, A, B], check.Rows);
+        Assert.Null(check.FirstFailure);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Two_checks_on_one_source_each_keep_their_own_copy()
+    {
+        using var test = new OahuTestLoop();
+        var source = new KeyedListSource<Row>();
+        using var first = OahuKeyedListCheck<Row>.Attach(source);
+        test.Run(() => source.Apply([new ListOp<Row>.Insert(0, A)]));
+        using var second = OahuKeyedListCheck<Row>.Attach(source);
+        test.Run(() => source.Apply([new ListOp<Row>.Insert(1, B)]));
+
+        first.VerifyMatchesItems();
+        second.VerifyMatchesItems();
+        Assert.Equal([A, B], second.Rows);
+        test.Finish();
+    }
+
+    // Fails at the first operation that breaks a rule.
+
+    [Fact]
+    public void A_valid_operation_then_an_invalid_one_reports_the_second_with_the_count_after_the_first()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(
+            () => list.Deliver(new ListOp<Row>.Insert(1, B), new ListOp<Row>.Insert(5, C)));
+
+        Assert.Equal(2, failure.BatchNumber);
+        Assert.Equal(1, failure.Position);
+        Assert.Equal(2, failure.RowCount);
+        Assert.Equal(
+            "Batch 2 of the keyed list is not valid at the operation at position 1, Insert(5, the row with the key " +
+            "\"c\"), where the copy has 2 rows: Index is 5, which is not from 0 to 2.",
+            failure.Message);
+        Assert.Same(failure, check.FirstFailure);
+        Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void An_insert_of_a_key_the_copy_has_fails()
+    {
+        var failure = FailsAt(
+            [A, B], [new ListOp<Row>.Remove(0), new ListOp<Row>.Insert(1, new Row("b", "again"))], position: 1, rowCount: 1);
+        Assert.EndsWith("the row at index 0 already has the key of the row it inserts.", failure.Message);
+    }
+
+    [Fact]
+    public void A_key_can_be_used_again_after_its_row_is_removed_in_the_same_batch()
+    {
+        var list = new ScriptedList(A, B);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        list.Deliver(new ListOp<Row>.Remove(0), new ListOp<Row>.Insert(1, new Row("a", "again")));
+
+        Assert.Equal([B, new Row("a", "again")], check.Rows);
+        Assert.Null(check.FirstFailure);
+    }
+
+    [Fact]
+    public void An_insert_of_a_null_row_fails()
+    {
+        var failure = FailsAt([A], [new ListOp<Row>.Insert(0, null!)], position: 0, rowCount: 1);
+        Assert.Contains("Insert(0, null)", failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith("its row is null.", failure.Message);
+    }
+
+    [Fact]
+    public void An_insert_of_a_row_whose_key_is_null_fails()
+    {
+        var failure = FailsAt([A], [new ListOp<Row>.Insert(1, new Row(null!))], position: 0, rowCount: 1);
+        Assert.Contains("Insert(1, a row with a null key)", failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith("the row's key is null.", failure.Message);
+    }
+
+    [Fact]
+    public void A_replace_with_a_null_row_or_a_row_whose_key_is_null_fails()
+    {
+        Assert.EndsWith(
+            "its row is null.", FailsAt([A], [new ListOp<Row>.Replace(0, null!)], position: 0, rowCount: 1).Message);
+        Assert.EndsWith(
+            "the row's key is null.",
+            FailsAt([A], [new ListOp<Row>.Replace(0, new Row(null!))], position: 0, rowCount: 1).Message);
+    }
+
+    [Fact]
+    public void A_key_with_U0000_or_a_lone_surrogate_fails()
+    {
+        Assert.EndsWith(
+            "the row's key \"x\\u0000\" has U+0000 at index 1.",
+            FailsAt([], [new ListOp<Row>.Insert(0, new Row("x\0"))], position: 0, rowCount: 0).Message);
+        Assert.EndsWith(
+            "the row's key \"\\uD800y\" has a lone surrogate, U+D800, at index 0.",
+            FailsAt([], [new ListOp<Row>.Insert(0, new Row("\uD800y"))], position: 0, rowCount: 0).Message);
+        Assert.EndsWith(
+            "the row's key \"\\uDC00\" has a lone surrogate, U+DC00, at index 0.",
+            FailsAt([A], [new ListOp<Row>.Replace(0, new Row("\uDC00"))], position: 0, rowCount: 1).Message);
+    }
+
+    [Fact]
+    public void A_surrogate_pair_U_FFFD_and_an_empty_key_pass()
+    {
+        var list = new ScriptedList();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        list.Deliver(
+            new ListOp<Row>.Insert(0, new Row("\uD83D\uDE00")),
+            new ListOp<Row>.Insert(1, new Row("\uFFFD")),
+            new ListOp<Row>.Insert(2, new Row("")));
+
+        Assert.Equal(3, check.Rows.Count);
+        Assert.Null(check.FirstFailure);
+    }
+
+    [Fact]
+    public void A_replace_that_changes_the_key_fails()
+    {
+        var failure = FailsAt([A, B], [new ListOp<Row>.Replace(1, C)], position: 0, rowCount: 2);
+        Assert.EndsWith("a replace keeps the key of the row it replaces, \"b\".", failure.Message);
+    }
+
+    [Fact]
+    public void An_index_out_of_range_fails_for_each_operation()
+    {
+        Assert.EndsWith(
+            "Index is -1, which is not from 0 to 2.",
+            FailsAt([A, B], [new ListOp<Row>.Insert(-1, C)], position: 0, rowCount: 2).Message);
+        Assert.EndsWith(
+            "Index is 0, and the list has no rows.",
+            FailsAt([A], [new ListOp<Row>.Clear(), new ListOp<Row>.Remove(0)], position: 1, rowCount: 0).Message);
+        Assert.EndsWith(
+            "From is 2, which is not from 0 to 1.",
+            FailsAt([A, B], [new ListOp<Row>.Move(2, 0)], position: 0, rowCount: 2).Message);
+        Assert.EndsWith(
+            "To is 2, which is not from 0 to 1.",
+            FailsAt([A, B], [new ListOp<Row>.Move(0, 2)], position: 0, rowCount: 2).Message);
+        Assert.EndsWith(
+            "Index is 2, which is not from 0 to 1.",
+            FailsAt([A, B], [new ListOp<Row>.Replace(2, C)], position: 0, rowCount: 2).Message);
+    }
+
+    [Fact]
+    public void A_null_operation_fails()
+    {
+        var failure = FailsAt([A], [new ListOp<Row>.Remove(0), null!], position: 1, rowCount: 0);
+        Assert.Contains("position 1, null,", failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith("the operation is null.", failure.Message);
+    }
+
+    [Fact]
+    public void An_empty_batch_fails()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.Deliver());
+
+        Assert.Equal(2, failure.BatchNumber);
+        Assert.Null(failure.Position);
+        Assert.Equal(1, failure.RowCount);
+        Assert.Equal(
+            "Batch 2 of the keyed list is not valid, where the copy has 1 rows: it is empty, and a delivered batch is " +
+            "never empty.",
+            failure.Message);
+    }
+
+    [Fact]
+    public void A_null_batch_fails()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.DeliverBatch(null!));
+
+        Assert.Null(failure.Position);
+        Assert.EndsWith("it is null.", failure.Message);
+    }
+
+    // The replay.
+
+    [Fact]
+    public void A_replay_that_does_not_begin_with_a_clear_fails()
+    {
+        var list = new ScriptedList(A) { Replay = [new ListOp<Row>.Insert(0, A)] };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+
+        Assert.Equal(1, failure.BatchNumber);
+        Assert.Equal(0, failure.Position);
+        Assert.Equal(0, failure.RowCount);
+        Assert.EndsWith("the replay begins with a Clear.", failure.Message);
+    }
+
+    [Fact]
+    public void A_replay_with_an_insert_out_of_order_or_another_operation_fails()
+    {
+        var list = new ScriptedList(A, B)
+        {
+            Replay = [new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, B), new ListOp<Row>.Insert(0, A)],
+        };
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+        Assert.Equal(2, failure.Position);
+        Assert.Equal(1, failure.RowCount);
+        Assert.EndsWith("an operation of the replay after its Clear is an Insert at the next index, 1.", failure.Message);
+
+        list = new ScriptedList(A)
+        {
+            Replay = [new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, A), new ListOp<Row>.Move(0, 0)],
+        };
+        failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+        Assert.Equal(2, failure.Position);
+    }
+
+    [Fact]
+    public void An_empty_replay_fails()
+    {
+        var list = new ScriptedList { Replay = [] };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+
+        Assert.Equal(1, failure.BatchNumber);
+        Assert.Null(failure.Position);
+        Assert.EndsWith("it is empty, and a delivered batch is never empty.", failure.Message);
+    }
+
+    [Fact]
+    public void A_list_that_delivers_no_replay_during_subscribe_fails_and_is_unsubscribed()
+    {
+        var list = new ScriptedList(A) { Replay = null };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+
+        Assert.Null(failure.BatchNumber);
+        Assert.StartsWith("The keyed list delivered no replay during Subscribe", failure.Message, StringComparison.Ordinal);
+        Assert.Null(list.Observer);
+    }
+
+    // The other rules of a stream.
+
+    [Fact]
+    public void A_list_that_completes_or_fails_fails_the_check()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var completed = Assert.Throws<OahuKeyedListCheckException>(() => list.Observer!.OnCompleted());
+        Assert.Equal("The keyed list completed. A keyed list never completes.", completed.Message);
+
+        list = new ScriptedList(A);
+        using var second = OahuKeyedListCheck<Row>.Attach(list);
+        var error = new InvalidOperationException("broken");
+        var failed = Assert.Throws<OahuKeyedListCheckException>(() => list.Observer!.OnError(error));
+        Assert.Same(error, failed.InnerException);
+        Assert.Same(failed, second.FirstFailure);
+    }
+
+    [Fact]
+    public void A_batch_on_another_thread_fails()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        Exception? thrown = null;
+
+        var thread = new Thread(() => thrown = Record.Exception(() => list.Deliver(new ListOp<Row>.Remove(0))));
+        thread.Start();
+        thread.Join();
+
+        var failure = Assert.IsType<OahuKeyedListCheckException>(thrown);
+        Assert.Contains("delivered on a thread other than the one that attached the check", failure.Message, StringComparison.Ordinal);
+        Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void A_batch_after_dispose_fails()
+    {
+        var list = new ScriptedList(A) { KeepsObserverOnDispose = true };
+        var check = OahuKeyedListCheck<Row>.Attach(list);
+        check.Dispose();
+        check.Dispose();
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.Deliver(new ListOp<Row>.Remove(0)));
+
+        Assert.Contains("after the check disposed its subscription", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void After_a_failure_the_check_applies_nothing_and_throws_nothing_more()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var first = Assert.Throws<OahuKeyedListCheckException>(() => list.Deliver(new ListOp<Row>.Remove(3)));
+
+        list.Deliver(new ListOp<Row>.Insert(1, B));
+        list.Deliver();
+
+        Assert.Same(first, check.FirstFailure);
+        Assert.Equal([A], check.Rows);
+        var again = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.Same(first, again);
+    }
+
+    // Items.
+
+    [Fact]
+    public void VerifyMatchesItems_catches_items_that_disagree_with_the_batches()
+    {
+        var list = new ScriptedList(A, B);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        check.VerifyMatchesItems();
+
+        list.Items = [A, B, C];
+        var count = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.Equal("The keyed list's Items differs from the check's copy after batch 1: Items has 3 rows, and the copy has 2.", count.Message);
+        Assert.Null(count.BatchNumber);
+        Assert.Equal(2, count.RowCount);
+
+        list.Items = [B, A];
+        var order = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.EndsWith("the row at index 0 of Items has the key \"b\", and the copy's has \"a\".", order.Message);
+
+        list.Items = [A, new Row("b", "changed")];
+        var value = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.EndsWith("the rows at index 1 both have the key \"b\", and are not equal.", value.Message);
+
+        Assert.Null(check.FirstFailure);
+    }
+
+    // Under the test loop.
+
+    [Fact]
+    public void A_failure_in_a_delivery_turn_reaches_the_test_loop_with_the_list_that_delivered_it_on_the_stack()
+    {
+        using var test = new OahuTestLoop();
+        var list = new InsertsTwiceList();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => list.Source.Apply([new ListOp<Row>.Insert(0, A)])));
+
+        var failure = Assert.IsType<OahuKeyedListCheckException>(fault.InnerException);
+        Assert.Same(failure, check.FirstFailure);
+        Assert.Equal(2, failure.BatchNumber);
+        Assert.Equal(1, failure.Position);
+        Assert.Equal(1, failure.RowCount);
+        Assert.EndsWith("the row at index 0 already has the key of the row it inserts.", failure.Message);
+        Assert.Contains(nameof(InsertsTwiceList.ForwardEachInsertTwice), failure.StackTrace, StringComparison.Ordinal);
+        Assert.Empty(check.Rows);
+    }
+
+    // Arguments and threads.
+
+    [Fact]
+    public void Attach_refuses_a_null_list()
+    {
+        var thrown = Assert.Throws<ArgumentNullException>(() => OahuKeyedListCheck<Row>.Attach(null!));
+        Assert.Equal("list", thrown.ParamName);
+    }
+
+    [Fact]
+    public void VerifyMatchesItems_and_Dispose_refuse_another_thread()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        Exception? verify = null;
+        Exception? dispose = null;
+
+        var thread = new Thread(() =>
+        {
+            verify = Record.Exception(check.VerifyMatchesItems);
+            dispose = Record.Exception(check.Dispose);
+        });
+        thread.Start();
+        thread.Join();
+
+        Assert.IsType<InvalidOperationException>(verify);
+        Assert.IsType<InvalidOperationException>(dispose);
+        Assert.NotNull(list.Observer);
+    }
+
+    // A list built from rows, which replays them in Subscribe and fails the check with the batch it is given.
+    private static OahuKeyedListCheckException FailsAt(Row[] rows, ListOp<Row>[] batch, int position, int rowCount)
+    {
+        var list = new ScriptedList(rows);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.DeliverBatch(batch));
+
+        Assert.Equal(2, failure.BatchNumber);
+        Assert.Equal(position, failure.Position);
+        Assert.Equal(rowCount, failure.RowCount);
+        Assert.Same(failure, check.FirstFailure);
+        Assert.Equal(rows, check.Rows);
+        return failure;
+    }
+
+    public sealed record Row(string Key, string Text = "") : IOahuKeyed;
+
+    /// <summary>
+    /// A keyed list that is not Oahu's own: it replays <see cref="Replay"/> in <see cref="Subscribe"/>, if not null,
+    /// and calls its observer itself with each batch a test delivers.
+    /// </summary>
+    private sealed class ScriptedList : IOahuKeyedList<Row>
+    {
+        public ScriptedList(params Row[] rows)
+        {
+            Items = rows;
+            Replay = [new ListOp<Row>.Clear(), .. rows.Select((row, index) => new ListOp<Row>.Insert(index, row))];
+        }
+
+        public IReadOnlyList<Row> Items { get; set; }
+
+        public IReadOnlyList<ListOp<Row>>? Replay { get; init; }
+
+        public bool KeepsObserverOnDispose { get; init; }
+
+        public IObserver<IReadOnlyList<ListOp<Row>>>? Observer { get; private set; }
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Row>>> observer)
+        {
+            Observer = observer;
+            if (Replay is not null)
+                observer.OnNext(Replay);
+            return new Unsubscribe(this);
+        }
+
+        public void Deliver(params ListOp<Row>[] batch) => DeliverBatch(batch);
+
+        public void DeliverBatch(IReadOnlyList<ListOp<Row>> batch) => Observer!.OnNext(batch);
+
+        private sealed class Unsubscribe(ScriptedList list) : IDisposable
+        {
+            public void Dispose()
+            {
+                if (!list.KeepsObserverOnDispose)
+                    list.Observer = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// An adapter that delegates to a <see cref="KeyedListSource{T}"/> and forwards its batches with each insert
+    /// repeated, so that a batch with an insert gives two rows one key.
+    /// </summary>
+    private sealed class InsertsTwiceList : IOahuKeyedList<Row>
+    {
+        public KeyedListSource<Row> Source { get; } = new();
+
+        public IReadOnlyList<Row> Items => Source.Items;
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Row>>> observer) =>
+            Source.Subscribe(new Forward(observer));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void ForwardEachInsertTwice(IObserver<IReadOnlyList<ListOp<Row>>> observer, IReadOnlyList<ListOp<Row>> batch)
+        {
+            var forwarded = new List<ListOp<Row>>();
+            foreach (var operation in batch)
+            {
+                forwarded.Add(operation);
+                if (operation is ListOp<Row>.Insert)
+                    forwarded.Add(operation);
+            }
+
+            observer.OnNext(forwarded);
+        }
+
+        private sealed class Forward(IObserver<IReadOnlyList<ListOp<Row>>> observer) : IObserver<IReadOnlyList<ListOp<Row>>>
+        {
+            public void OnNext(IReadOnlyList<ListOp<Row>> value) => ForwardEachInsertTwice(observer, value);
+
+            public void OnCompleted() => observer.OnCompleted();
+
+            public void OnError(Exception error) => observer.OnError(error);
+        }
+    }
+}
