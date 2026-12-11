@@ -981,6 +981,46 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.True(Check(Out, "swift", [Source("A.swift", "a\n")], []).IsCurrent);
     }
 
+    // The sequence of review raf:bf7f5b4b7d: a run stops once its first marker lists a pending file in a folder that is
+    // not there yet; someone then makes the folder. A pending entry alone is a file not yet written, so the folder is
+    // not the tool's: the next run, whose plan does not have the file, leaves it, and a check finds it current.
+    [Fact]
+    public void A_folder_made_for_a_file_not_yet_written_is_left()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Stopped([Source("A.swift", "a\n"), Source("Models/Draft.swift", "d\n")], after: ".oahu-generated");
+        Assert.Contains($"pending {Sha("d\n")} Models/Draft.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(Out, "Models")));
+        Directory.CreateDirectory(Path.Combine(Out, "Models"));
+
+        Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n")], []).Diagnostics);
+
+        Assert.True(Directory.Exists(Path.Combine(Out, "Models")));
+        var check = Check(Out, "swift", [Source("A.swift", "a\n")], []);
+        Assert.True(check.IsCurrent);
+        Assert.Empty(check.Changes);
+    }
+
+    // The mirror: a folder that holds a file the tool wrote, by a run that finished or by one that stopped once the file
+    // was written, is the tool's, and a plan without the file removes both.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_folder_that_held_a_file_the_tool_wrote_is_removed(bool stopped)
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        if (stopped)
+            Stopped([Source("A.swift", "a\n"), Source("Models/Draft.swift", "d\n")], after: "Models/Draft.swift");
+        else
+            Write(Out, "swift", [Source("A.swift", "a\n"), Source("Models/Draft.swift", "d\n")], []);
+        Assert.True(File.Exists(Path.Combine(Out, "Models", "Draft.swift")));
+
+        Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n")], []).Diagnostics);
+
+        Assert.False(Directory.Exists(Path.Combine(Out, "Models")));
+        Assert.True(Check(Out, "swift", [Source("A.swift", "a\n")], []).IsCurrent);
+    }
+
     // The marker on disk never has a file entry for a path that is not a regular file, at any step of a run that
     // deletes a file, puts a file where a folder of the tool's was, renames a folder by letter case, writes over a file
     // and writes new ones; and, when a stale file cannot be read, one that is left.

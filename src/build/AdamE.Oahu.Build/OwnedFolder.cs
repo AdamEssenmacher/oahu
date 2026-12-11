@@ -63,9 +63,13 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// or had deleted, is not. A regular file
 /// at the staged name of a <c>pending</c> path is the tool's, as only the tool makes one there while the entry stands:
 /// before it writes the entry, anything at that name is a path that is taken. A folder is the tool's to remove when no
-/// planned path is in it, the marker lists it as a <c>folder</c> or lists a path in it, and all it holds, if anything,
-/// is the tool's to delete or remove: so a folder a stopped run had emptied is removed by the next, as the first
-/// marker of that run listed it. Nothing else is the tool's: not a link, not a
+/// planned path is in it, the marker lists it as a <c>folder</c> or it holds, or held, a file the tool wrote, by a
+/// <c>file</c> or <c>stale</c> entry in it or a <c>pending</c> one whose bytes match, and all it holds, if anything, is
+/// the tool's to delete or remove: so a folder a stopped run had emptied is removed by the next, as the first marker of
+/// that run listed it. A <c>pending</c> entry alone is a file not yet written, and makes no folder the tool's: an empty
+/// folder carries no bytes to tell whose it is, so one the tool made for a file it never wrote is left, as is one
+/// someone else made. Leaving it is cheap: it holds nothing, a check finds no difference in it, Git does not track an
+/// empty folder, and the next run that plans a file in it uses it. Nothing else is the tool's: not a link, not a
 /// file or folder the marker does not cover so, and not what now stands at a listed path that is no regular file.
 /// .NET does not tell a Unix FIFO, socket or device from a regular file, so the tool takes one as a file, and never
 /// opens an entry whose length is 0, which keeps a FIFO from blocking a read; deleting one loses no stored data.
@@ -85,7 +89,11 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>regular file at a pending path's staged name; any; any</term><description>deleted, as the marker's pending entry says the tool made it / Stale</description></item>
 /// <item><term>folder; any; planned as a file</term><description>when the tool's to remove, removed and the file written; else refused, PathTaken / Missing, or the same error</description></item>
 /// <item><term>folder; any; planned folder of a file</term><description>kept, when its name is the planned one in its letter case; else, unless the tool's to remove, refused, PathTaken / the same error</description></item>
-/// <item><term>folder; any; not planned</term><description>removed when the tool's to remove; else left, and what is in it is named / nothing of its own</description></item>
+/// <item><term>folder; folder, or a file, stale or matching pending entry in it; not planned</term><description>removed when all it holds is the tool's to delete or remove; else left, and what is in it is named / nothing of its own</description></item>
+/// <item><term>folder; only pending entries in it whose bytes are not there; not planned</term><description>left, as an empty folder carries nothing to tell whose it is, the tool's staged files in it deleted / nothing, and current when empty</description></item>
+/// <item><term>folder; nothing in it; not planned</term><description>left, and what is in it is named / nothing of its own, and current when empty</description></item>
+/// <item><term>no folder; any; planned folder of a file</term><description>made, as the file is written / Missing, for the file</description></item>
+/// <item><term>no folder; any; not planned</term><description>nothing; a folder entry for it is dropped / nothing</description></item>
 /// <item><term>link; any; planned, or a planned folder</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>link; any; not planned</term><description>left, and named in a warning / Unexpected</description></item>
 /// <item><term>the marker, the Git attributes or their staged names</term><description>the tool's by name: the Git attributes only when their first line is the tool's, else refused, PathTaken</description></item>
@@ -786,11 +794,13 @@ internal static class OwnedFolder
             var stale = new HashSet<string>(Stale.Select(entry => entry.Path), StringComparer.Ordinal);
 
 
-            // The tool's to remove: a folder no planned path is in, that the marker lists or lists a path in, all it holds,
-            // if anything, the tool's to delete or remove; deepest first.
+            // The tool's to remove: a folder no planned path is in, that the marker lists as a folder or that holds, or held,
+            // a file the tool wrote, by a file or stale entry or a pending entry its bytes match, all it holds, if anything,
+            // the tool's to delete or remove; deepest first. A pending entry alone is a file not yet written, and makes no
+            // folder the tool's: an empty folder carries nothing to tell whose it is.
             var keptFolders = new HashSet<string>(planned.SelectMany(file => Folders(file.Path)), StringComparer.Ordinal);
             var listedFolders = new HashSet<string>(
-                listing.Files.Concat(listing.Pending.Keys).Concat(listing.Stale.Keys).SelectMany(Folders).Concat(listing.Folders), StringComparer.Ordinal);
+                listing.Files.Concat(listing.Stale.Keys).Concat(Ours).SelectMany(Folders).Concat(listing.Folders), StringComparer.Ordinal);
             var children = entries.ToLookup(entry => entry.Path.LastIndexOf('/') is var slash and >= 0 ? entry.Path[..slash] : "", StringComparer.Ordinal);
             var emptied = new HashSet<string>(StringComparer.Ordinal);
             foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
