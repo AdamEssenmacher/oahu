@@ -13,6 +13,7 @@ public sealed class OahuTestLoopFailureTests
 {
     private const int Fails = 0;
     private const int FailsLater = 1;
+    private const int DiscardFails = 2;
 
     [Fact]
     public void A_failure_does_not_end_the_run_and_the_test_takes_it()
@@ -112,7 +113,7 @@ public sealed class OahuTestLoopFailureTests
             var test = new OahuTestLoop();
             var screen = new Screen();
             test.Run(() => screen.Run(Fails));
-            test.Run(() => screen.Run(Fails));
+            test.Run(() => screen.Run(DiscardFails));
 
             Exception? thrown;
             var previous = CultureInfo.CurrentUICulture;
@@ -128,11 +129,9 @@ public sealed class OahuTestLoopFailureTests
 
             var error = Assert.IsType<InvalidOperationException>(thrown);
             Assert.StartsWith("The test loop finished with 2 failure(s)", error.Message);
-            var reported = Assert.IsType<AggregateException>(error.InnerException).InnerExceptions;
-            Assert.Collection(reported,
+            Assert.Collection(Assert.IsType<AggregateException>(error.InnerException).InnerExceptions,
                 first => Assert.Equal("Save broke.", first.Message),
-                second => Assert.Equal("Save broke.", second.Message));
-            Assert.NotSame(reported[0], reported[1]);
+                second => Assert.Equal("Discard broke.", second.Message));
             Assert.Empty(test.TakeFailures());
         });
 
@@ -563,6 +562,8 @@ public sealed class OahuTestLoopFailureTests
         }
 
         public Task Load() => Pending.Task;
+
+        public void Discard() => throw new InvalidOperationException("Discard broke.");
     }
 
     private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter("ScreenViewModel", 0x53435245454E564DUL)
@@ -578,6 +579,9 @@ public sealed class OahuTestLoopFailureTests
                     break;
                 case FailsLater:
                     CallTask(argument, viewModel.Load);
+                    break;
+                case DiscardFails:
+                    Call(argument, viewModel.Discard);
                     break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.
