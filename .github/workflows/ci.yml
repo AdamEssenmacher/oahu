@@ -271,8 +271,20 @@ jobs:
           for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
               with ZipFile(package) as archive:
                   (manifest,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
-                  package_id = ElementTree.fromstring(archive.read(manifest)).findtext("{*}metadata/{*}id")
+                  nuspec = ElementTree.fromstring(archive.read(manifest))
+                  package_id = nuspec.findtext("{*}metadata/{*}id")
                   missing_ids.discard(package_id)
+                  # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
+                  if package_id == "AdamE.Oahu.Testing":
+                      core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
+                      if not core:
+                          errors.append(f"No AdamE.Oahu dependency in {package.name}")
+                      for dependency in core:
+                          if "exclude" in dependency.attrib or dependency.get("include", "All").lower() != "all":
+                              errors.append(
+                                  f"The AdamE.Oahu dependency in {package.name} restricts its assets "
+                                  f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
+                                  "so a test project may lose the core's analyzer, generator and build props")
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
                   if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
@@ -318,6 +330,32 @@ jobs:
           fi
           cat invalid.log
           grep -E 'Row\.cs\([^)]*\): error OAHU037:' invalid.log
+
+      # A test project may reference only the testing package, which must bring the core's analyzer and generator.
+      - name: Check the testing package brings the packed analyzer
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/testing-consumer"
+          dotnet new classlib --no-restore -f net11.0 -o "$consumer"
+          cd "$consumer"
+          dotnet add package AdamE.Oahu.Testing --version '*-*' --no-restore
+          dotnet restore --source "$packages" --packages "$consumer/packages"
+          cat > Mount.cs <<'CS'
+          using AdamE.Oahu;
+          using AdamE.Oahu.Testing;
+          [OahuContract]
+          public interface IScreen { IOahuState<int> Count { get; } }
+          public sealed class Unregistered;
+          public static class Probe
+          {
+              public static System.Type Exporter => typeof(ScreenExporter);
+              public static OahuMount Inferred(OahuTestLoop test) => test.Mount(new Unregistered());
+          }
+          CS
+          dotnet build -c Release --no-restore > build.log 2>&1 || { cat build.log; exit 1; }
+          cat build.log
+          grep -E 'Mount\.cs\([^)]*\): warning OAHU100:' build.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

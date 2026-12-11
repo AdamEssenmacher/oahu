@@ -14,7 +14,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\..\core\AdamE.Oahu\AdamE.Oahu.csproj" />
+        <!-- A test project that references only this package gets the core's analyzer, generator and build props. -->
+        <ProjectReference Include="..\..\core\AdamE.Oahu\AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
     </ItemGroup>
 
     <ItemGroup>
