@@ -667,6 +667,7 @@ public sealed class ValueGraphTests
     // Two records of one full name hold each other: one the project declares, and one of an assembly it references by
     // an extern alias, built against the project's assembly. Two contracts reach the set from different ends, and each
     // reports it at the same record, so that it is one problem: the project's own, which comes first by its assembly.
+    // The full name does not tell the two apart, so each is named with its assembly.
     [Fact]
     public async Task Two_records_of_one_full_name_on_one_cycle_are_one_problem_whichever_end_a_contract_reaches()
     {
@@ -684,22 +685,381 @@ public sealed class ValueGraphTests
         var cycle = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035");
         Assert.Equal(new Microsoft.CodeAnalysis.Text.LinePosition(2, 37), cycle.Location.GetLineSpan().StartLinePosition);
         Assert.Equal(
-            "Record R holds itself through record fields alone: R.Other holds R, R.Back holds R. No value of it could ever " +
-            "be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
+            "Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in Other; " +
+            "R.Back, in Other, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
             cycle.GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(cycle.GetMessage(CultureInfo.InvariantCulture));
+    }
 
-        static MetadataReference Emitted(string name, string source, params MetadataReference[] more)
+    // Records of one simple name are named in full, and two of them that are still named alike, of one full name in two
+    // assemblies, are each named with its assembly as well. The project's A.Node holds B.Node, which holds the A.Node
+    // of an assembly referenced by an extern alias, which holds the project's A.Node.
+    [Fact]
+    public async Task Records_of_one_full_name_beside_one_of_another_are_named_with_their_assemblies()
+    {
+        var project = Emitted("Contracts", "namespace A;\npublic sealed record Node(int N);");
+        var other = Emitted("Other", "extern alias contracts;\nnamespace A;\npublic sealed record Node(contracts::A.Node Next);",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace A { public sealed record Node(B.Node Next); }\n" +
+            "namespace B { public sealed record Node(other::A.Node Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<A.Node> Value { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Record A.Node, in Contracts, holds itself through record fields alone: A.Node.Next, in Contracts, holds B.Node; " +
+            "B.Node.Next holds A.Node, in Other; A.Node.Next, in Other, holds A.Node, in Contracts. No value of it could " +
+            "ever be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A record nested in a type and a record of a namespace, in two assemblies, have one full name in C#, as the compiler
+    // displays it, though not in metadata: the project's A.Outer.Node, nested in the class A.Outer, holds the Node of the
+    // namespace A.Outer of an assembly referenced by an extern alias, which holds the project's. Each is named with its
+    // assembly.
+    [Fact]
+    public async Task A_nested_record_and_one_of_a_namespace_of_one_full_name_are_named_with_their_assemblies()
+    {
+        var project = Emitted("Contracts", "namespace A { public static class Outer { public sealed record Node(int N); } }");
+        var other = Emitted("Other", "extern alias contracts;\nnamespace A.Outer { public sealed record Node(contracts::A.Outer.Node Next); }",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\n" +
+            "namespace A { public static class Outer { public sealed record Node(other::A.Outer.Node Next); } }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<A.Outer.Node> Value { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(["OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "Record Node, in Contracts, holds itself through record fields alone: Node.Next, in Contracts, holds Node, in " +
+            "Other; Node.Next, in Other, holds Node, in Contracts. No value of it could ever be built. Make a field on the " +
+            "way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two versions of one signed assembly, each referenced by an extern alias, declare Lib.R, and so does the project.
+    // The project's R holds the first version's, which holds the project's Model.Y, which holds the second version's, which
+    // holds the project's R. The versions' Rs are of assemblies of one name, so each is named with its assembly's
+    // identity; the project's R with its assembly's name. Assemblies of one name that are not signed cannot both be
+    // referenced: the compiler reports CS1704.
+    [Fact]
+    public async Task Records_of_one_full_name_of_two_versions_of_one_assembly_are_named_with_its_identities()
+    {
+        var project = Emitted("Contracts", "namespace Lib { public sealed record R(int N); }\nnamespace Model { public sealed record Y(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(Model.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "extern alias contracts;\n[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\n" +
+            "namespace Lib { public sealed record R(contracts::Lib.R Next); }", SigningKey, project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "namespace Lib { public sealed record R(one::Lib.R Next); }\nnamespace Model { public sealed record Y(two::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Lib.R> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        Assert.Equal(
+            "Record R, in Contracts, holds itself through record fields alone: R.Next, in Contracts, holds R, in Lib, " +
+            "Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, " +
+            "Culture=neutral, PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds R, in Contracts. No value of it could ever be built. Make a field on the " +
+            "way nullable or a list, or hold a union with a case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An assembly's name can read as another's identity: a third assembly is named as the first version of Lib reads.
+    // Its name has commas, so it is named in quotes, and its R reads as no other.
+    [Fact]
+    public async Task An_assembly_named_as_another_s_identity_is_named_in_quotes()
+    {
+        var project = Emitted("Contracts", "namespace App { public sealed record X(int N); public sealed record Y(int N); " +
+            "public sealed record Z(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(App.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(App.Z Next); }",
+            SigningKey, project);
+        var three = Emitted("Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54",
+            "namespace Lib { public sealed record R(App.X Next); }", project);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nextern alias three;\nusing AdamE.Oahu;\n" +
+            "namespace App { public sealed record X(one::Lib.R Next); public sealed record Y(two::Lib.R Next); " +
+            "public sealed record Z(three::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<App.X> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]), three.WithAliases(["three"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            "Record X holds itself through record fields alone: X.Next holds R, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Z; Z.Next holds R, in \"Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54\"; R.Next, in \"Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54\", holds X. No value of it could ever be built. Make a field on the way nullable or a list, or " +
+            "hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
+    }
+
+    // Each record of a shortest way back owns one step, so no two steps the message shows name their owners alike. The
+    // steps are set apart by semicolons when a record is named with its assembly, and otherwise by commas; neither
+    // counts inside a quoted name.
+    private static void OwnersApart(string message)
+    {
+        // The way is after the first colon and before the first full stop that are not in a quoted name.
+        var way = message[(Unquoted(message).IndexOf(": ", StringComparison.Ordinal) + 2)..];
+        way = way[..Unquoted(way).IndexOf(". No value", StringComparison.Ordinal)];
+        var masked = Unquoted(way);
+        var separator = masked.Contains("; ", StringComparison.Ordinal) ? "; " : ", ";
+        var steps = new List<string>();
+        var start = 0;
+        for (var at = masked.IndexOf(separator, StringComparison.Ordinal); at >= 0; at = masked.IndexOf(separator, start, StringComparison.Ordinal))
         {
-            var compilation = CSharpCompilation.Create(
-                name,
-                [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
-                [.. ValueDeclarationTests.References, .. more],
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-            using var stream = new MemoryStream();
-            var result = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            return MetadataReference.CreateFromImage(stream.ToArray());
+            steps.Add(way[start..at]);
+            start = at + separator.Length;
         }
+
+        steps.Add(way[start..]);
+
+        // A step's owner is before the first " holds " that is not in a quoted name; the last step shown after a
+        // shortened way's elided fields starts with "then ".
+        var owners = steps.Select(step => step.StartsWith("then ", StringComparison.Ordinal) ? step[5..] : step)
+            .Where(step => Unquoted(step).Contains(" holds ", StringComparison.Ordinal))
+            .Select(step => step[..Unquoted(step).IndexOf(" holds ", StringComparison.Ordinal)])
+            .ToArray();
+        Assert.True(owners.Length > 1, message);
+        Assert.Equal(owners.Length, owners.Distinct(StringComparer.Ordinal).Count());
+
+        // The message with each character of a quoted name, its quotes and backslashes included, as an x.
+        static string Unquoted(string text)
+        {
+            var masked = text.ToCharArray();
+            for (var i = 0; i < masked.Length; i++)
+            {
+                if (masked[i] != '"')
+                    continue;
+
+                masked[i] = 'x';
+                for (i++; i < masked.Length && masked[i] != '"'; i++)
+                {
+                    if (masked[i] == '\\')
+                        masked[i++] = 'x';
+                    masked[i] = 'x';
+                }
+
+                masked[i] = 'x';
+            }
+
+            return new string(masked);
+        }
+    }
+
+    // The check of the owners fails on a message whose steps name two owners alike, set apart by commas or semicolons,
+    // and not on one whose only semicolon, colon, full stop or " holds " is quoted, or whose quoted name ends with a
+    // backslash.
+    [Fact]
+    public void The_check_of_the_owners_fails_on_owners_named_alike()
+    {
+        const string End = ". No value of it could ever be built.";
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => OwnersApart($"Record R holds itself through record fields alone: R.Next holds S, R.Next holds R{End}"));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in B; R.Next, in A, holds R, in A{End}"));
+        OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in A, holds R, in \"B; R.Next, in A\"; " +
+            $"R.Next, in \"B; R.Next, in A\", holds R, in A{End}");
+        OwnersApart($"Record R, in \"A: B. No value\", holds itself through record fields alone: R.Next, in \"A holds B\", holds R, " +
+            $"in \"A holds C\"; R.Next, in \"A holds C\", holds R, in \"A holds B\\\\\"{End}");
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            OwnersApart($"Record R, in A, holds itself through record fields alone: R.Next, in \"A holds B\", holds R, in \"A holds C\"; " +
+                $"R.Next, in \"A holds B\", holds R, in A{End}"));
+    }
+
+    // An assembly whose name has a mark other than a dot, underscore or hyphen, as a comma, a semicolon or a quote, is
+    // named in double quotes, with a backslash before each quote in it, so that its name reads as one name and not as
+    // more of the message. A line break, tab, other control character or format character, such as a right-to-left
+    // override or a tag space past U+FFFF, is escaped, so that the message stays one line and in its order. Every other
+    // character is written as it is, quoted when the name is: a no-break space, a combining grapheme joiner, a private
+    // use character or one past U+FFFF. A blank letter, as U+3164 HANGUL FILLER, is a letter, so a name with it is not
+    // even quoted: names that differ only in characters that show nothing print alike, a limit the docs state. A name
+    // cannot have a backslash, nor a lone surrogate: the compiler reports CS8203 for either.
+    [Theory]
+    [InlineData("Other; R.Missing holds R", "\"Other; R.Missing holds R\"")]
+    [InlineData("Other\"B", "\"Other\\\"B\"")]
+    [InlineData("Other,B", "\"Other,B\"")]
+    [InlineData("Other\nLine", "\"Other\\nLine\"")]
+    [InlineData("Other\r\t\u0001\u202EZ", "\"Other\\r\\t\\u0001\\u202EZ\"")]
+    [InlineData("Other Lib\U000E0020", "\"Other Lib\\U000E0020\"")]
+    [InlineData("Other\u00A0Lib", "\"Other\u00A0Lib\"")]
+    [InlineData("Other\u034F\uE000Lib", "\"Other\u034F\uE000Lib\"")]
+    [InlineData("Other \U0001F600", "\"Other \U0001F600\"")]
+    [InlineData("Lib\u3164", "Lib\u3164")]
+    public async Task An_assembly_whose_name_has_the_message_s_marks_is_named_in_quotes(string assembly, string named)
+    {
+        var project = Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
+        var other = Emitted(assembly, "extern alias contracts;\nnamespace Lib;\npublic sealed record R(contracts::Lib.R Back);",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(other::Lib.R Other); }\n" +
+            "[OahuContract] public interface IOne { IOahuState<global::Lib.R> Mine { get; } }",
+            other.WithAliases(["other"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"Record R, in Contracts, holds itself through record fields alone: R.Other, in Contracts, holds R, in {named}; " +
+            $"R.Back, in {named}, holds R, in Contracts. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
+    }
+
+
+    // An identity's culture is quoted as its name is: two signed versions of Lib, the second of the culture x"y\z, hold
+    // each other through records of the project, and the second's culture is quoted, with a backslash before its quote
+    // and its backslash.
+    [Fact]
+    public async Task A_culture_with_a_quote_and_a_backslash_is_quoted_in_an_assembly_s_identity()
+    {
+        var project = Emitted("Contracts", "namespace App { public sealed record X(int N); public sealed record Y(int N); }");
+        var one = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(App.Y Next); }",
+            SigningKey, project);
+        var two = Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\n" +
+            "[assembly: System.Reflection.AssemblyCulture(@\"x\"\"y\\z\")]\nnamespace Lib { public sealed record R(App.X Next); }",
+            SigningKey, project);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\n" +
+            "namespace App { public sealed record X(one::Lib.R Next); public sealed record Y(two::Lib.R Next); }\n" +
+            "[OahuContract] public interface IScreen { IOahuState<App.X> Value { get; } }",
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        var message = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture);
+        Assert.Equal(
+            "Record X holds itself through record fields alone: X.Next holds R, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=1.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=65b97b136e6cba54, holds Y; Y.Next holds R, in Lib, Version=2.0.0.0, Culture=\"x\\\"y\\\\z\", " +
+            "PublicKeyToken=65b97b136e6cba54; R.Next, in Lib, Version=2.0.0.0, Culture=\"x\\\"y\\\\z\", " +
+            "PublicKeyToken=65b97b136e6cba54, holds X. No value of it could ever be built. Make a field on the way nullable " +
+            "or a list, or hold a union with a case that ends it.",
+            message);
+        OwnersApart(message);
+    }
+
+    // A way back that is shortened names with their assemblies only the records of the steps it shows. In a ring of 18
+    // records of the project, Ring.T0 to Ring.T17, one is replaced by the Ring.T0 of an assembly referenced by an extern
+    // alias: at 12 it is in no step that is shown, so no record is named with its assembly; at 8 the eighth step holds
+    // it; at 17 the last step is its own. The steps are set apart by semicolons only when a record is named with its
+    // assembly.
+    [Theory]
+    [InlineData(12, "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
+        "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 9 fields more, then " +
+        "T17.Next holds T0")]
+    [InlineData(8, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1; " +
+        "T1.Next holds T2; T2.Next holds T3; T3.Next holds T4; T4.Next holds T5; T5.Next holds T6; T6.Next holds T7; T7.Next " +
+        "holds T0, in Other; then 9 fields more; then T17.Next holds T0, in Contracts")]
+    [InlineData(17, "Record T0, in Contracts, holds itself through record fields alone: T0.Next, in Contracts, holds T1; " +
+        "T1.Next holds T2; T2.Next holds T3; T3.Next holds T4; T4.Next holds T5; T5.Next holds T6; T6.Next holds T7; T7.Next " +
+        "holds T8; then 9 fields more; then T0.Next, in Other, holds T0, in Contracts")]
+    public async Task A_shortened_way_back_names_with_their_assemblies_only_the_records_of_one_full_name_that_it_shows(int twin, string way)
+    {
+        const int Length = 18;
+        var after = (twin + 1) % Length;
+        var project = Emitted("Contracts", $"namespace Ring;\npublic sealed record T{after}(int N);");
+        var other = Emitted("Other", $"extern alias contracts;\nnamespace Ring;\npublic sealed record T0(contracts::Ring.T{after} Next);",
+            project.WithAliases(["contracts"]));
+        var source = new System.Text.StringBuilder(
+            "extern alias other;\nusing AdamE.Oahu;\n[OahuContract]\npublic interface IRing { IOahuState<Ring.T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
+        {
+            var next = (i + 1) % Length;
+            if (i != twin)
+                source.Append(CultureInfo.InvariantCulture, $"namespace Ring {{ public sealed record T{i}({(next == twin ? "other::" : "")}Ring.T{(next == twin ? 0 : next)} Next); }}\n");
+        }
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(source.ToString(), other.WithAliases(["other"]));
+
+        Assert.Equal(
+            $"{way}. No value of it could ever be built. Make a field on the way nullable or a list, or hold a union with a " +
+            "case that ends it.",
+            Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+        OwnersApart(Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An identity's empty culture is written Culture=neutral, and no other culture reads so: the compiler takes the
+    // culture neutral, in any case, for the empty one, whether a source declares it or the metadata of a referenced
+    // assembly carries it, here written into an assembly built with the culture qqqqqqq of the same length.
+    [Theory]
+    [InlineData("neutral")]
+    [InlineData("Neutral")]
+    [InlineData("NEUTRAL")]
+    public void A_culture_named_neutral_is_the_empty_culture(string culture)
+    {
+        var declared = CSharpCompilation.Create("Lib",
+            [CSharpSyntaxTree.ParseText($"[assembly: System.Reflection.AssemblyCulture(\"{culture}\")]", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Equal("", declared.Assembly.Identity.CultureName);
+
+        var built = CSharpCompilation.Create("Lib",
+            [CSharpSyntaxTree.ParseText("[assembly: System.Reflection.AssemblyCulture(\"qqqqqqq\")]", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        Assert.True(built.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var image = stream.ToArray();
+        var at = image.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes("qqqqqqq\0"));
+        Assert.True(at >= 0);
+
+        // The bytes written are the culture the reader reads: another culture of that length is read as written.
+        Assert.Equal("abcdefg", Read("abcdefg"));
+        Assert.Equal("", Read(culture));
+
+        string Read(string written)
+        {
+            var patched = image.ToArray();
+            System.Text.Encoding.UTF8.GetBytes(written).CopyTo(patched, at);
+            var reference = MetadataReference.CreateFromImage(patched);
+            var reader = CSharpCompilation.Create("Reader", [], [.. ValueDeclarationTests.References, reference]);
+            return Assert.IsAssignableFrom<IAssemblySymbol>(reader.GetAssemblyOrModuleSymbol(reference)).Identity.CultureName;
+        }
+    }
+
+    // A strong-name public key, as a signed assembly carries it: the signature and hash algorithms, RSA's, and the RSA
+    // public key of 1024 bits, with the exponent 65537 and a fixed modulus, so that the key's token is the same each run.
+    // An assembly signed publicly with it carries the key and no signature, which the compiler needs nothing else for.
+    private static readonly ImmutableArray<byte> SigningKey =
+    [
+        0x00, 0x24, 0x00, 0x00, 0x04, 0x80, 0x00, 0x00, 0x94, 0x00, 0x00, 0x00,
+        0x06, 0x02, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, (byte)'R', (byte)'S', (byte)'A', (byte)'1',
+        0x00, 0x04, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        .. Enumerable.Range(0, 128).Select(i => (byte)(i == 127 ? 0xC1 : 0x35 + i)),
+    ];
+
+    private static MetadataReference Emitted(string name, string source, params MetadataReference[] more) =>
+        Emitted(name, source, default, more);
+
+    // An assembly of the source, compiled with nullable annotations enabled, and publicly signed with the key given.
+    private static MetadataReference Emitted(string name, string source, ImmutableArray<byte> key, params MetadataReference[] more)
+    {
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        if (!key.IsDefault)
+            options = options.WithPublicSign(true).WithCryptoPublicKey(key);
+        var compilation = CSharpCompilation.Create(
+            name,
+            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. ValueDeclarationTests.References, .. more],
+            options);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
     // A chain of many cycles is one problem for each, and reading it allocates about as much as reading the same
