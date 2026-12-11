@@ -376,7 +376,6 @@ internal sealed partial class ContractModelBuilder
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
         // would choose. A vararg constructor needs an __arglist argument beyond the fields.
-        bool Takes(IMethodSymbol constructor) => !constructor.IsVararg && MatchesFieldParameters(constructor, positional);
         var taken = Inputs(record, positional);
         // An input refused for its modifier, below, is unknown to the checks that read it: its nullability is not read,
         // nor that of its property.
@@ -429,26 +428,47 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        // No constructor of a record takes a variable argument list, whether or not anything calls it: a case can pass one
-        // to its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
-        // generated code would reach it by building the case. Of a record the compilation does not declare, the ones a
-        // compiled assembly shows.
-        foreach (var constructor in record.InstanceConstructors.Where(constructor =>
-            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))))
+        var checkConstructor = !record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract);
+        var matchingConstructors = checkConstructor
+            ? record.InstanceConstructors.Where(constructor =>
+                MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)).ToArray()
+            : [];
+        var unionOrCase = record.IsAbstract || union is not null;
+        var hasOrdinaryConstructor = matchingConstructors.Any(constructor => !constructor.IsVararg);
+
+        // A case can reach a vararg constructor through its own constructor or its union's. The exporter passes only
+        // the fields when it constructs a standalone record. Other overloads of that record are allowed if an ordinary
+        // constructor takes its fields. Source still identifies a vararg primary even if such an overload exists.
+        IEnumerable<IMethodSymbol> varargConstructors;
+        if (unionOrCase)
+        {
+            varargConstructors = record.InstanceConstructors.Where(constructor =>
+                constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor)));
+        }
+        else if (sourcePrimary is { IsVararg: true })
+        {
+            varargConstructors = [sourcePrimary];
+        }
+        else
+        {
+            varargConstructors = hasOrdinaryConstructor ? [] : matchingConstructors;
+        }
+
+        foreach (var constructor in varargConstructors)
         {
             Problem(ContractRules.OnePrimaryConstructor, constructor, SymbolEqualityComparer.Default.Equals(constructor, sourcePrimary)
                 ? $"{record.Name}'s primary constructor takes a variable argument list. It must take just its fields, without " +
                     "__arglist."
                 : $"{record.Name} has the constructor {constructor.ToDisplayString()}, which takes a variable argument list. " +
-                    "No constructor of a contract record takes __arglist: generated code builds the record through its " +
-                    "constructors, and not every .NET runtime can call one that does.");
+                    (unionOrCase
+                        ? "A case can reach such a constructor, and not every .NET runtime can call one."
+                        : "Generated code builds the record by passing only its fields, without __arglist."));
         }
 
         if (sourcePrimary is not { IsVararg: true })
         {
-            // An accessible constructor with matching fields that also needs __arglist is already refused above.
-            if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-                MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            // A matching constructor that needs __arglist is already refused above when no ordinary one takes the fields.
+            if (checkConstructor && matchingConstructors.Length == 0)
             {
                 Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                     ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -457,7 +477,11 @@ internal sealed partial class ContractModelBuilder
                         $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
             }
 
-            CheckPriorities(record, union, Takes);
+            // For a referenced standalone record the signatures may fit both a vararg primary and an ordinary
+            // overload. Keep the priority comparison against the first matching signature in that ambiguous case.
+            var includeVarargTaker = !unionOrCase && !_values.Declares(record) && hasOrdinaryConstructor;
+            CheckPriorities(record, union, constructor => MatchesFieldParameters(constructor, positional) &&
+                (!constructor.IsVararg || includeVarargTaker));
         }
 
         if (union is not null)
@@ -535,8 +559,6 @@ internal sealed partial class ContractModelBuilder
         var callable = (isUnion
                 ? _values.Members(record).OfType<IMethodSymbol>().Where(member => member.MethodKind == MethodKind.Constructor)
                 : record.InstanceConstructors.Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract)))
-            // One with a variable argument list is refused for that alone.
-            .Where(constructor => !constructor.IsVararg)
             .ToArray();
         var takers = callable.Where(takes).ToArray();
         if (takers.Length == 0)
@@ -544,7 +566,8 @@ internal sealed partial class ContractModelBuilder
 
         var intended = takers.OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None)).First();
         var top = ContractValues.Priority(intended);
-        foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
+        // A constructor that requires __arglist cannot take an ordinary call.
+        foreach (var other in callable.Where(constructor => !constructor.IsVararg && ContractValues.Priority(constructor) > top &&
             !SymbolEqualityComparer.Default.Equals(constructor, intended)))
         {
             var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other).ToString(CultureInfo.InvariantCulture)})]";

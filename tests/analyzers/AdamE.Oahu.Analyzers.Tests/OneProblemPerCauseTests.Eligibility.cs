@@ -121,6 +121,8 @@ public sealed partial class OneProblemPerCauseTests
     // independently which overload signatures Roslyn must resolve for the positional call.
     private static readonly (string What, string Contract, string Types, string Use)[] Called =
     [
+        ("varargs including the argument-list slot", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "value"),
         ("by reference", "void Save(Holder value);",
             "public sealed record Holder(int N) { public Holder(ref Detail item) : this(0) { } }", "value"),
         ("a signature deeper than a wire value", "void Save(Holder value);",
@@ -156,6 +158,8 @@ public sealed partial class OneProblemPerCauseTests
     // A constructor the call cannot bind, or a record the exporter only writes, is left as it was: the exporter compiles.
     private static readonly (string What, string Contract, string Types)[] NotCalled =
     [
+        ("varargs without the argument-list slot", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }"),
         ("send-only case sharing a decoded record's name", "IOahuState<Shape> Current { get; } void Save(Entry value);",
             "public sealed record Entry(int N); public abstract record Shape { public sealed record Entry(int N) : Shape " +
             "{ public Entry(Detail item) : this(0) { } } }"),
