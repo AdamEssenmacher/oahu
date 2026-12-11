@@ -951,23 +951,70 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.False(Directory.Exists(Out));
     }
 
-    // A file the marker lists that cannot be read, which its delete does not need: the run does not throw, the file
-    // keeps its file entry for want of a hash, and its delete is tried as any other (review raf:62a63e51fa).
+    // A file the marker lists, to delete, that cannot be read: the run does not throw (review raf:62a63e51fa), and as
+    // the marker cannot list a deleted file by its bytes, the tool cannot tell and leaves it, with its file entry, until
+    // it can be read; a file entry for a path that is gone would take a file put there later as the tool's
+    // (raf:7ff00aabfd).
     [Fact]
-    public void A_listed_file_that_cannot_be_read_is_deleted_without_a_hash()
+    public void A_listed_file_that_cannot_be_read_is_left_until_it_can_be()
     {
         Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n")], []);
-        if (!MakeUnreadable(Path.Combine(Out, "Old.swift")))
+        var old = Path.Combine(Out, "Old.swift");
+        if (!MakeUnreadable(old))
             return;
 
-        var check = Check(Out, "swift", [Source("A.swift", "a\n")], []);
-        Assert.Empty(check.Diagnostics);
-        Assert.Contains(new FolderChange(FolderChangeKind.Stale, "Old.swift"), check.Changes);
-        var result = Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        foreach (var result in new[] { Write(Out, "swift", [Source("A.swift", "a\n")], []), Check(Out, "swift", [Source("A.swift", "a\n")], []) })
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+            Assert.StartsWith($"The swift output Old.swift in {Out} cannot be read, so the tool cannot keep its bytes in the .oahu-generated before it deletes it: ",
+                diagnostic.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(result.Changes, change => change.Path == "Old.swift");
+        }
 
-        Assert.Empty(result.Diagnostics);
-        Assert.False(File.Exists(Path.Combine(Out, "Old.swift")));
+        Assert.True(File.Exists(old));
+        Assert.Contains("file Old.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+
+        MakeReadable(old);
+        Assert.Empty(Write(Out, "swift", [Source("A.swift", "a\n")], []).Diagnostics);
+        Assert.False(File.Exists(old));
         Assert.True(Check(Out, "swift", [Source("A.swift", "a\n")], []).IsCurrent);
+    }
+
+    // The marker on disk never has a file entry for a path that is not a regular file, at any step of a run that
+    // deletes a file, puts a file where a folder of the tool's was, renames a folder by letter case, writes over a file
+    // and writes new ones; and, when a stale file cannot be read, one that is left.
+    [Fact]
+    public void The_marker_never_lists_a_file_that_is_not_there()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("Old.swift", "o\n"), Source("Gone.swift", "g\n"),
+            Source("Row.swift/X.swift", "r\n"), Source("cases/X.swift", "x\n")], []);
+        var unreadable = !OperatingSystem.IsWindows() && MakeUnreadableIfPossible(Path.Combine(Out, "Gone.swift"));
+        OutputFile[] plan = [Source("A.swift", "a, new\n"), Source("Row.swift", "m\n"), Source("Cases/X.swift", "x\n"), Source("New.swift", "n\n")];
+        var steps = new List<string>();
+
+        OwnedFolder.Write(Out, "swift", plan, [], TestContext.Current.CancellationToken, path =>
+        {
+            steps.Add(path);
+            var marker = Path.Combine(Out, ".oahu-generated");
+            if (!File.Exists(marker))
+                return;
+            foreach (var line in File.ReadAllLines(marker).Where(line => line.StartsWith("file ", StringComparison.Ordinal)))
+            {
+                var listed = line["file ".Length..];
+                Assert.True(File.Exists(Path.Combine(Out, listed)) && !Directory.Exists(Path.Combine(Out, listed)),
+                    $"After {path}, the marker lists {listed}, which is not a regular file.");
+            }
+        });
+
+        Assert.Contains("Old.swift", steps);
+        Assert.Contains("Row.swift", steps);
+        Assert.Contains("cases", steps);
+        Assert.Equal(["Cases"], Directory.GetDirectories(Out).Select(Path.GetFileName).Where(name => name!.Equals("cases", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(!unreadable, steps.Contains("Gone.swift"));
+        Assert.Equal("x\n", File.ReadAllText(Path.Combine(Out, "Cases/X.swift")));
+        if (unreadable)
+            MakeReadable(Path.Combine(Out, "Gone.swift"));
     }
 
     // The sequence of review raf:dcd5983e99: a run stops once its first marker says a stale file is the tool's by its
@@ -1101,6 +1148,25 @@ public sealed class OwnedFolderTests : IDisposable
 
         MakeReadable(Path.Combine(Out, ".oahu-generated"));
         Assert.Equal(before, Snapshot(Out));
+    }
+
+    // Makes the file unreadable when this user cannot read it so; else leaves it readable.
+    private static bool MakeUnreadableIfPossible(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            _ = File.ReadAllBytes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        MakeReadable(path);
+        return false;
     }
 
     private static void MakeReadable(string path)
