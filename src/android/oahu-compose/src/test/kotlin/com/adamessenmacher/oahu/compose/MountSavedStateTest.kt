@@ -2,9 +2,12 @@ package com.adamessenmacher.oahu.compose
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -13,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -22,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import com.adamessenmacher.oahu.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,97 +113,102 @@ class MountSavedStateTest {
         ui.runOnIdle { replacement.close() }
     }
 
-    private fun checkMountUnder(
-        canBeSaved: (Any) -> Boolean,
-        destinationKey: Any?,
-        expectSavedContent: Boolean,
-    ) {
-        val screen = counter("screen")
-        val id = ui.runOnIdle { OahuMounts.register(screen) }
-        val registry = SaveableStateRegistry(null, canBeSaved)
+    private fun mountUnder(registry: SaveableStateRegistry, id: Long, destinationKey: Any?) {
         ui.setContent {
             CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
                 if (destinationKey == null) OahuMount(id) else OahuMount(id, destinationKey)
             }
         }
-        ui.onNodeWithText("screen 0").performClick()
-        ui.onNodeWithText("screen 1").assertExists()
-        ui.runOnIdle {
-            val savedValues = registry.performSave().values.flatten()
-            assertEquals(expectSavedContent, savedValues.any { it is Map<*, *> })
-        }
-        ui.onNodeWithText("screen 1").assertExists()
-        ui.runOnIdle { screen.close() }
     }
 
-    @Test
-    fun defaultKeyRendersUnderAParentThatRefusesUuids() {
-        checkMountUnder({ it !is UUID }, destinationKey = null, expectSavedContent = true)
-    }
-
-    @Test
-    fun unsupportedDestinationKeyRendersUnderAParentThatRefusesUuids() {
-        data class Entry(val id: Int)
-        checkMountUnder({ it !is UUID && it !is Entry }, destinationKey = Entry(1), expectSavedContent = true)
-    }
-
-    @Test
-    fun defaultKeyRendersUnderAParentThatSavesNothing() {
-        checkMountUnder({ false }, destinationKey = null, expectSavedContent = false)
-    }
-
-    @Test
-    fun unsupportedDestinationKeyRendersUnderAParentThatSavesNothing() {
-        data class Entry(val id: Int)
-        checkMountUnder({ false }, destinationKey = Entry(1), expectSavedContent = false)
-    }
-
-    @Test
-    fun defaultMountRendersUnderAParentThatOnlySavesStrings() {
-        checkMountUnder({ it is String }, destinationKey = null, expectSavedContent = false)
-    }
-
-    @Test
-    fun explicitStringMountRendersUnderAParentThatOnlySavesStrings() {
-        checkMountUnder({ it is String }, destinationKey = "detail", expectSavedContent = false)
-    }
-
-    @Test
-    fun mountKeepsEditsWhenTheParentRefusesThePopulatedStateMap() {
-        checkMountUnder({ it !is Map<*, *> || it.isEmpty() }, destinationKey = "detail", expectSavedContent = false)
-    }
-
-    @Test
-    fun populatedMountKeepsItsEditsWhenTheParentRegistryChanges() {
-        val first = SaveableStateRegistry(null) { true }
-        val rejectsPopulatedMaps = SaveableStateRegistry(null) { it !is Map<*, *> || it.isEmpty() }
-        val last = SaveableStateRegistry(null) { true }
-        var parent by mutableStateOf(first)
+    private fun checkGeneratedKeyIsSaved(canBeSaved: (Any) -> Boolean, destinationKey: Any?) {
         val screen = counter("screen")
-        val id = ui.runOnIdle { OahuMounts.register(screen) }
-        ui.setContent {
-            CompositionLocalProvider(LocalSaveableStateRegistry provides parent) { OahuMount(id, "detail") }
-        }
-
+        val registry = SaveableStateRegistry(null, canBeSaved)
+        mountUnder(registry, ui.runOnIdle { OahuMounts.register(screen) }, destinationKey)
         ui.onNodeWithText("screen 0").performClick()
         ui.onNodeWithText("screen 1").assertExists()
         ui.runOnIdle {
-            assertTrue(first.performSave().isNotEmpty())
-            parent = rejectsPopulatedMaps
-        }
-        ui.onNodeWithText("screen 1").performClick()
-        ui.onNodeWithText("screen 2").assertExists()
-        ui.runOnIdle {
-            assertTrue(first.performSave().isEmpty())
-            assertTrue(rejectsPopulatedMaps.performSave().isEmpty())
-            parent = last
-        }
-        ui.onNodeWithText("screen 2").assertExists()
-        ui.runOnIdle {
-            assertTrue(rejectsPopulatedMaps.performSave().isEmpty())
-            assertTrue(last.performSave().isNotEmpty())
+            assertTrue(registry.performSave().values.flatten().any { it is Map<*, *> })
             screen.close()
         }
+    }
+
+    @Test
+    fun defaultKeyIsSavedUnderAParentThatRefusesUuids() {
+        checkGeneratedKeyIsSaved({ it !is UUID }, destinationKey = null)
+    }
+
+    @Test
+    fun unsupportedDestinationKeyIsSavedUnderAParentThatRefusesUuids() {
+        data class Entry(val id: Int)
+        checkGeneratedKeyIsSaved({ it !is UUID && it !is Entry }, destinationKey = Entry(1))
+    }
+
+    // The mount asks of its parent what a state holder asks. These two fail the same way.
+    private val refusesStrings = SaveableStateRegistry(null) { it !is String }
+
+    @Test
+    fun aStateHolderFailsUnderAParentThatRefusesItsKey() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ui.setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides refusesStrings) {
+                    rememberSaveableStateHolder().SaveableStateProvider("detail") {}
+                }
+            }
+            ui.waitForIdle()
+        }
+    }
+
+    @Test
+    fun aMountFailsLikeAStateHolderUnderAParentThatRefusesItsKey() {
+        val screen = counter("screen")
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                mountUnder(refusesStrings, id, "detail")
+                ui.waitForIdle()
+            }
+        } finally {
+            ui.runOnIdle { screen.close() }
+        }
+    }
+
+    @Test
+    fun aValueTheParentCannotSaveFailsTheSaveAsItDoesOutsideAMount() {
+        class Unsaveable
+        val canBeSaved = { value: Any ->
+            value !is Unsaveable && !(value is MutableState<*> && value.value is Unsaveable)
+        }
+        val body: @Composable (String) -> Unit = { label ->
+            var held by rememberSaveable { mutableStateOf<Any?>(null) }
+            BasicText(
+                if (held == null) "$label empty" else "$label held",
+                Modifier.clickable { held = if (held == null) Unsaveable() else null },
+            )
+        }
+        val outside = SaveableStateRegistry(null, canBeSaved)
+        val mounted = SaveableStateRegistry(null, canBeSaved)
+        val screen = OahuComposeScreen(ui.activity, {}) { body("mounted") }
+        val id = ui.runOnIdle { OahuMounts.register(screen) }
+        ui.setContent {
+            Column {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides outside) { body("outside") }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides mounted) { OahuMount(id, "detail") }
+            }
+        }
+        ui.onNodeWithText("outside empty").performClick()
+        ui.onNodeWithText("mounted empty").performClick()
+        ui.onNodeWithText("outside held").assertExists()
+        ui.onNodeWithText("mounted held").assertExists()
+        ui.runOnIdle {
+            assertThrows(IllegalStateException::class.java) { outside.performSave() }
+            assertThrows(IllegalStateException::class.java) { mounted.performSave() }
+        }
+        // A state holder also saves when its content leaves. Release the values before teardown.
+        ui.onNodeWithText("outside held").performClick()
+        ui.onNodeWithText("mounted held").performClick()
+        ui.onNodeWithText("mounted empty").assertExists()
+        ui.runOnIdle { screen.close() }
     }
 
     @Test
