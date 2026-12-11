@@ -440,6 +440,49 @@ public sealed class ExporterGeneratorTests
         run.AssertCompilesClean();
     }
 
+    // The components of the contract's graph are found only for a reader that keeps fields aside, and once for all of
+    // them: an exporter that only sends its records reads none, and one that takes them finds the components once.
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void The_types_that_reach_themselves_are_found_once_and_only_for_a_reader(bool takes, int finds)
+    {
+        var source = $$"""
+            #nullable enable
+            namespace App.Screens
+            {
+                [global::AdamE.Oahu.OahuContract]
+                public interface IChain
+                {
+                    global::AdamE.Oahu.IOahuState<First> Head { get; }
+                    {{(takes ? "void Take(First first);" : "")}}
+                }
+
+                public readonly record struct Spot(int X, int Y);
+
+                public sealed record First(Spot At, Second? Next);
+
+                public sealed record Second(Spot At, First? Back);
+            }
+            """;
+        var compilation = GeneratorCompilations.Compile(source);
+        var contract = compilation.GetTypeByMetadataName("App.Screens.IChain")!;
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+
+        var found = 0;
+        var text = ExporterEmitter.Emit(model!, types =>
+        {
+            found++;
+            return CodecUsage.Components(types);
+        });
+
+        Assert.Equal(finds, found);
+        Assert.Equal(takes, text.Contains("Fields_First", StringComparison.Ordinal));
+        Assert.Equal(ExporterEmitter.Emit(model!), text);
+    }
+
     // The components of the contract's graph are found in one pass: one more record in a chain, or in a ring, costs
     // one more lookup of a declaration, however long the chain is.
     [Theory]

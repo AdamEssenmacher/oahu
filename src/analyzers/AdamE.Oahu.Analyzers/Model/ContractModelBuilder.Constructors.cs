@@ -27,8 +27,10 @@ internal sealed partial class ContractModelBuilder
             .First(name => !scope.GetMembers(name).Any());
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
-        // The readers decide where to keep fields from the whole contract's graph, as the exporter's do.
-        var components = CodecUsage.Components(model.Types);
+        // The readers decide where to keep fields from the whole contract's graph, as the exporter's do, found once
+        // when the first of them keeps fields aside.
+        var components = new Lazy<Dictionary<string, int>>(
+            () => CodecUsage.Components(model.Types), System.Threading.LazyThreadSafetyMode.None);
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
             value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
             symbol => _types[symbol]!, SymbolEqualityComparer.Default, AddReaders, _cancellationToken);
