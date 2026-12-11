@@ -483,7 +483,10 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
 
-<<<<<<< /private/tmp/claude-501/s/416723685343/scratchpad/m657/ci.yml.ours
+      - name: Test the SwiftUI library
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+
       # The runtime ships as a prebuilt framework built with library evolution. The script builds it that way and
       # compiles a codec module from its interface alone, as an app's is: it fails on a public enum that is not
       # @frozen, on an @inlinable body that uses what a codec's module cannot see, and on an interface that names a
@@ -491,10 +494,6 @@ jobs:
       - name: Check the Swift runtime's library-evolution interface
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
-=======
-      - name: Test the SwiftUI library
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 
   swiftui:
     name: Test the SwiftUI library on a simulator
@@ -540,7 +539,6 @@ jobs:
           xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests \
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
->>>>>>> /private/tmp/claude-501/s/416723685343/scratchpad/m657/ci.yml.theirs
 
   format-and-pack:
     name: Format and pack
