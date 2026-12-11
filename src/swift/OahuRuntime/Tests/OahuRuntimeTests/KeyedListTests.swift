@@ -451,6 +451,65 @@ struct KeyedListTests {
         #expect(log.faults.isEmpty)
     }
 
+    @Test func aBatchSentWhileTheHeldListIsAppliedIsAppliedAfterIt() {
+        // Storing the held [a, b] runs a member, and the port answers with a batch for the same list.
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.replayRows(rows("a"))
+        let opened = connection.openTasks(4)
+        port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
+        var writes: [[String]] = []
+        var model = opened.initial
+        opened.onChange { [connection] list in
+            if list.count == 2 { connection.run(5) { _ in } }
+            writes.append(list.map(\.key))
+            model = list
+        }
+        // The model never goes back to an older list.
+        #expect(writes == [["a", "b"], ["a"]])
+        #expect(Array(model) == rows("a"))
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func aChangeRegisteredDuringAnotherStreamsChangeAppliesItsHeldListAtOnce() {
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.replay = { [port] stream in
+            if stream == 4 { port.sendBatch(4, replayBatch(rows("a"))) } else { port.sendInt(stream, 0) }
+        }
+        let list = connection.openTasks(4)
+        let state = connection.openIntState(2)
+        port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
+        var writes: [String] = []
+        state.onChange { [connection] value in
+            writes.append("2: \(value)")
+            list.onChange { rows in
+                if rows.count == 2 { connection.run(5) { _ in } }
+                writes.append("4: \(rows.map(\.key).joined(separator: ","))")
+            }
+            // The held list went out inside the registration; the batch its member caused waits for this apply.
+            writes.append("registered")
+        }
+        port.sendInt(2, 8)
+        #expect(writes == ["2: 8", "4: a,b", "registered", "4: a"])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aHeldListWhoseApplyEndsItsStreamStopsTheChanges(_ closes: Bool) {
+        port.onRun = { [port] member, _, _ in if member == 5 { port.sendBatch(4, [.remove(index: 1)]) } }
+        port.replayRows(rows("a"))
+        let opened = connection.openTasks(4)
+        port.sendBatch(4, [.insert(index: 1, item: TaskRow("b"))])
+        var writes: [[String]] = []
+        opened.onChange { [connection] list in
+            writes.append(list.map(\.key))
+            connection.run(5) { _ in }
+            if closes { connection.close() } else { connection.unsubscribe(4) }
+        }
+        // The batch the member sent was waiting behind the held list, and is dropped with its stream.
+        #expect(writes == [["a", "b"]])
+        #expect(log.faults.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func unsubscribingOrClosingStopsTheChanges(_ closes: Bool) {
         port.replayRows(rows("a"))
