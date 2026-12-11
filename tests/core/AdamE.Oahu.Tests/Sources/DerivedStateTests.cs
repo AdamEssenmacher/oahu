@@ -2577,7 +2577,7 @@ public sealed class DerivedStateTests
             for (var level = 0; level < 256; level++)
                 last = OahuState.Derive(last, static value => value);
 
-            ReadsOrRunsOutOfStack(1.0);
+            ReadsOrRunsOutOfStack(last, 1.0);
 
             // Where the runtime's check already fails, the read is refused before it goes a level deeper, however
             // little stack a level takes, and so is a subscribe, which computes the value to replay. Each keeps
@@ -2593,7 +2593,7 @@ public sealed class DerivedStateTests
 
             // So a read with the thread's stack gives the new value or runs out again, and a subscribe that runs out
             // leaves nothing subscribed or watched either.
-            ReadsOrRunsOutOfStack(2.0);
+            ReadsOrRunsOutOfStack(last, 2.0);
             var observer = new RecordingObserver<Huge>();
             var failure = Record.Exception(() => last.Subscribe(observer).Dispose());
             if (failure is null)
@@ -2603,33 +2603,6 @@ public sealed class DerivedStateTests
             Assert.Equal(0, source.WatcherCount);
             Assert.Equal(0, written.Observers);
             Assert.Empty(host.Sink.Faults);
-
-            void ReadsOrRunsOutOfStack(double expected)
-            {
-                var value = default(Huge);
-                var failed = Record.Exception(() => value = last.Current);
-                if (failed is null)
-                    Assert.Equal(expected, value[0]);
-                else
-                    Assert.Contains(
-                        "ran out of stack",
-                        Assert.IsType<InsufficientExecutionStackException>(failed).Message,
-                        StringComparison.Ordinal);
-            }
-
-            // Runs the action from the first frame at which the runtime's check fails, and returns what it threw.
-            static Exception? WhereStackRunsLow(Action action)
-            {
-                Span<byte> padding = stackalloc byte[1024];
-                padding[0] = 1;
-                Exception? thrown = null;
-                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-                    thrown = WhereStackRunsLow(action);
-                else
-                    thrown = Record.Exception(action);
-                GC.KeepAlive(padding[0]);
-                return thrown;
-            }
         });
     }
 
@@ -2679,18 +2652,52 @@ public sealed class DerivedStateTests
         bool handWritten, int stackKb)
     {
         // The most a level can carry: four inputs and a result that are all structs of the largest size, with the
-        // deep input read last, so that the other three are on the stack as the read goes a level deeper.
+        // deep input read last, so that the other three are on the stack as the read goes a level deeper. As with one
+        // input, whether a read fits is not fixed, and what is promised is that it never overflows the stack.
         OnThread(stackKb, () =>
         {
             IOahuState<Huge> Leaf() =>
-                handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
+                handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
 
             var last = Leaf();
             for (var level = 0; level < StateWatch.MaxDepth; level++)
                 last = OahuState.Derive(Leaf(), Leaf(), Leaf(), last, static (a, b, c, deep) => deep);
 
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            // Before anything is kept: where the runtime's check already fails, the read is refused.
+            Assert.IsType<InsufficientExecutionStackException>(WhereStackRunsLow(() => _ = last.Current));
+            ReadsOrRunsOutOfStack(last, 1.0);
         });
+    }
+
+    // Reads with the stack the thread has. Whether a deep graph of large values fits depends on how much stack a
+    // level takes, which differs between platforms and with how the runtime compiled the code, and on the stack the
+    // thread was given, which can be more than it asked for: on Linux a thread can reuse a stack left by one that
+    // ended, up to four times the size asked for. So the read returns the value or runs out of stack.
+    private static void ReadsOrRunsOutOfStack(IOahuState<Huge> state, double expected)
+    {
+        var value = default(Huge);
+        var failed = Record.Exception(() => value = state.Current);
+        if (failed is null)
+            Assert.Equal(expected, value[0]);
+        else
+            Assert.Contains(
+                "ran out of stack",
+                Assert.IsType<InsufficientExecutionStackException>(failed).Message,
+                StringComparison.Ordinal);
+    }
+
+    // Runs the action from the first frame at which the runtime's check fails, and returns what it threw. A read or a
+    // subscribe started there is refused before it goes a level deeper, however little stack a level takes and
+    // whatever stack the thread was given.
+    private static Exception? WhereStackRunsLow(Action action)
+    {
+        Span<byte> padding = stackalloc byte[1024];
+        padding[0] = 1;
+        var thrown = System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? WhereStackRunsLow(action)
+            : Record.Exception(action);
+        GC.KeepAlive(padding[0]);
+        return thrown;
     }
 
     [Theory]
@@ -2881,8 +2888,9 @@ public sealed class DerivedStateTests
                     return;
                 }
 
-                if (depth < 400)
-                    UseFromDeeper(depth + 1);
+                // Until the stack runs low, however much the thread was given: a subscribe from a frame where the
+                // runtime's check fails is refused before it goes a level deeper.
+                UseFromDeeper(depth + 1);
                 GC.KeepAlive(padding[0]);
             }
         });
@@ -3103,16 +3111,17 @@ public sealed class DerivedStateTests
         });
     }
 
-    // A depth whose watch cannot fit a 512 KiB stack, whatever code the runtime compiles for it and wherever the
-    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: a derived
-    // state's WatchInputs calls the next level's through its WatchInput delegate, StateWatch.Attach and
-    // IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be inlined. A call that
-    // makes another takes at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000
-    // bytes, and the whole stack is 524,288.
+    // A depth whose watch cannot fit the stack of a thread that asked for 512 KiB, whatever code the runtime compiles
+    // for it and wherever the runtime stops calling the stack safe. Watching a level is at least one call that is
+    // really made: a derived state's WatchInputs calls the next level's through its WatchInput delegate,
+    // StateWatch.Attach and IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be
+    // inlined. A call that makes another takes at least 16 bytes of stack on a 64-bit platform. So 160,000 levels
+    // take at least 2,560,000 bytes. The thread can be given more stack than it asked for: on Linux it can reuse a
+    // stack left by a thread that ended, of up to four times the size asked for, which is 2,097,152 bytes.
     //
     // It is not a depth that was measured to be enough. 2,000 levels were, and fitted once the runtime had compiled
     // the watch a second time: a level took 496 bytes as first compiled and 193 after, where it was measured.
-    private const int TooDeepFor512Kb = 50_000;
+    private const int TooDeepFor512Kb = 160_000;
 
     // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
     // the depth count again, so that the chain can be deeper than the limit.
