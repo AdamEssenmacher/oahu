@@ -33,19 +33,17 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal sealed record CodecChange(ISymbol Use, ISymbol Declaration, string Message, string WireUse, string? Holder,
-        string? Definition = null, string Rule = ContractRules.UnseenParts);
+        string? Definition = null);
 
     internal IEnumerable<CodecChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         string inputs, bool sameSignature, CancellationToken cancellationToken)
     {
-        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
-        var conversions = WriterConversions.Find(compilation, codecs, types, cancellationToken);
-        if (sameSignature && conversions.Count == 0)
+        if (sameSignature)
             yield break;
 
         var (withoutAliases, alias, aliasValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
-        var bases = sameSignature ? null : GeneratedBases.Read(compilation, Recorded(exporter, ExporterEmitter.ClassesWithoutBase), this, InputFiles(inputs), cancellationToken);
+        var bases = GeneratedBases.Read(compilation, Recorded(exporter, ExporterEmitter.ClassesWithoutBase), this, InputFiles(inputs), cancellationToken);
         if (aliasValues is null && bases is not { IsEmpty: false })
             yield break;
 
@@ -84,7 +82,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                         yield return change;
                 }
             }
-            else if (!sameSignature)
+            else
             {
                 var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
                 foreach (var stream in model.Streams)
@@ -173,26 +171,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                     ContractModelBuilder.ContractValueType(former) is not { } formerType ||
                     SameBinding(formerType, currentType))
-                    return null;
-
-                if (!checkBases && rootType is not null && old == now && now?.Name is { } fieldType &&
-                    conversions.TryGetValue(fieldType, out var target) &&
-                    SymbolEqualityComparer.Default.Equals(uses[rootType].Type, WriterConversions.WriterTarget(codecs, rootType)) &&
-                    (sameSignature || Difference(old, before, now, built, cancellationToken) is null))
-                {
-                    if (!SameBinding(WriterConversions.Underlying(formerType), target))
-                    {
-                        var (generatorInputs, _) = InputsFor(inputs);
-                        if (Rebind(generatorInputs, current) is not IParameterSymbol input || !SameBinding(WriterConversions.Underlying(input.Type), target))
-                            return null;
-                    }
-
-                    return new CodecChange(current, current,
-                        $"The writer for {location} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
-                        $"The wire definitions match. The conversion can change the value or throw. If another generator supplies {alias}, " +
-                        "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, Rule: ContractRules.ConvertedField);
-                }
-                if (sameSignature)
                     return null;
 
                 // Removing a base isolates its effect. For an alias, a second generated declaration can

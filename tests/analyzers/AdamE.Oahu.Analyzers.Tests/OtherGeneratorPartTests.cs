@@ -252,7 +252,7 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData("new(0)", 0x00)]
     [InlineData("new(value.Amount)", 0x0E)]
-    public async Task An_unseen_alias_warns_on_the_conversion_even_when_it_preserves_the_field_value(string expression, byte convertedByte)
+    public async Task An_unseen_alias_that_converts_a_field_is_reported_even_when_it_preserves_the_field_value(string expression, byte convertedByte)
     {
         var source = ConvertingShape(expression);
         const string alias = "global using Detail = New.Detail;";
@@ -260,11 +260,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Generator);
         Assert.Empty(late.Compiler);
         Assert.Equal([convertedByte], WriteConvertedShape(late));
-        var warning = ConvertedBesideGeneral(late.Analyzer);
-        Assert.Equal(ContractRules.ConvertedField, warning.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
-        Assert.Equal("Item", warning.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(warning.Location.SourceSpan));
-        Assert.Contains("App.Shape.Item converts New.Detail to Old.Detail", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        NotAsBuilt(late.Analyzer);
 
         var inSource = await Run([Contract(), source, alias]);
         var atInitialization = await Run([Contract(), source], new Writes(alias, Output.Initialization));
@@ -288,7 +284,7 @@ public sealed class OtherGeneratorPartTests
         var late = await Run([Contract(), source], new Writes(generated));
         Assert.Empty(late.Generator);
         Assert.Empty(late.Compiler);
-        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(late.Analyzer).Id);
+        NotAsBuilt(late.Analyzer);
         var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => WriteConvertedShape(late));
         Assert.IsType<InvalidOperationException>(error.GetBaseException());
 
@@ -320,7 +316,7 @@ public sealed class OtherGeneratorPartTests
         });
 
     [Fact]
-    public async Task An_unseen_alias_warns_on_a_conversion_that_always_selects_one_fieldless_union_case()
+    public async Task An_unseen_alias_that_converts_to_one_fieldless_union_case_is_reported()
     {
         const string source = """
             using Old;
@@ -346,7 +342,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(run.Analyzer).Id);
+        NotAsBuilt(run.Analyzer);
     }
 
     [Fact]
@@ -369,9 +365,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([contract, source], new Writes("global using Detail = New.Detail;"));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        var warning = ConvertedBesideGeneral(run.Analyzer);
-        Assert.Equal(ContractRules.ConvertedField, warning.Id);
-        Assert.Contains("App.Sent.Other", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        NotAsBuilt(run.Analyzer);
     }
 
     [Fact]
@@ -404,9 +398,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
         Assert.Equal([0x00], Written(late));
-        var warning = ConvertedBesideGeneral(late.Analyzer);
-        Assert.Equal(ContractRules.ConvertedField, warning.Id);
-        Assert.Contains("App.Shape.Item converts New.Selected.Detail to Old.Parent.Detail", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        NotAsBuilt(late.Analyzer);
 
         var visible = await Run([Contract(), source, generated]);
         Assert.Empty(visible.Compiler);
@@ -453,15 +445,13 @@ public sealed class OtherGeneratorPartTests
             return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, parent)!;
         });
         Assert.Equal([0x0E], bytes);
-        var warning = ConvertedBesideGeneral(run.Analyzer);
-        Assert.Equal(ContractRules.ConvertedField, warning.Id);
-        Assert.Contains("App.Shape.Value converts Replacement.Parent to Old.Parent", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        NotAsBuilt(run.Analyzer);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_conversion_into_a_referenced_record_warns_for_both_project_and_metadata_references(bool asProject)
+    public async Task A_conversion_into_a_referenced_record_is_reported_for_both_project_and_metadata_references(bool asProject)
     {
         var library = Library("namespace Old; public readonly record struct Detail(int Amount);", asProject).WithAliases(["global"]);
         const string source = """
@@ -478,7 +468,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"), library);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Equal(ContractRules.ConvertedField, ConvertedBesideGeneral(run.Analyzer).Id);
+        NotAsBuilt(run.Analyzer);
     }
 
     private const string EquivalentRecords = """
@@ -5114,12 +5104,15 @@ public sealed class OtherGeneratorPartTests
         "missing, name the union directly in the case's base list, or supply the alias or qualifying type in source or in the other " +
         "generator's post-initialization output so Oahu can include the case and its tag.";
 
-    // A field writer's conversion warning, beside the error that the exporter is not the one Oahu's generator writes for
-    // the contract as built: the warning names no cause of a different exporter.
-    private static Diagnostic ConvertedBesideGeneral(IReadOnlyList<Diagnostic> analyzer)
+    // A field writer that converts the type of a field to one with the same wire definition: the wire signatures are
+    // the same, and the one error is that the exporter is not the one Oahu's generator writes for the contract as built.
+    private static Diagnostic NotAsBuilt(IReadOnlyList<Diagnostic> analyzer)
     {
-        Assert.Equal([ContractRules.UnseenParts, ContractRules.ConvertedField], analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
-        return Assert.Single(analyzer, diagnostic => diagnostic.Id == ContractRules.ConvertedField);
+        var error = Assert.Single(analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.StartsWith("Exporter ScreenExporter is not the one Oahu's generator writes for App.IScreen as built.",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        return error;
     }
 
     private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>

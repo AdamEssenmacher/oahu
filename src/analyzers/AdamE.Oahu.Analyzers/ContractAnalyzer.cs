@@ -165,9 +165,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor MinimumWireDepthRule = new(
         ContractRules.MinimumWireDepth, "A contract member has a value within the wire depth limit", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private static readonly DiagnosticDescriptor ConvertedFieldRule = new(
-        ContractRules.ConvertedField, "A generated field writer applies a user-defined conversion", "{0}", "Contracts", DiagnosticSeverity.Warning, isEnabledByDefault: true);
-
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -226,7 +223,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ZeroByteConstructionRule,
         MinimumWireDepthRule,
         UnseenContractRule,
-        ConvertedFieldRule,
         ExporterNameRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
@@ -331,10 +327,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 ExporterSignature.Recorded(exporter, ExporterSignature.Signature), GeneratorInputs.Read(exporter), cancellationToken));
             if (model is not null && exporter is not null)
             {
-                // A conversion's warning names no cause of a different exporter: the general error below still applies.
                 foreach (var problem in ExporterOmissions(contract, exporter, model, types, values, exporterSignature, options, current!, cancellationToken))
                 {
-                    explained |= problem.Rule != ContractRules.ConvertedField;
+                    explained = true;
                     Add(contract, problem);
                 }
             }
@@ -390,7 +385,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem, (ISymbol On, Location Location, string Message)? shown = null)
         {
-            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract or ContractRules.ConvertedField
+            var (on, location, message) = shown ?? (problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract
                 ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation));
             // A generated base is reported on the derived class, including when lookup reached a
@@ -650,7 +645,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,
             original, inputs, comparison, cancellationToken))
         {
-            explained |= problem.Rule != ContractRules.ConvertedField;
+            explained = true;
             yield return problem;
         }
 
@@ -800,11 +795,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     ? comparison.OwnersOf(holder) : [comparison.Members[change.WireUse]];
                 foreach (var member in owners)
                 {
-                    if (change.Rule == ContractRules.ConvertedField)
-                    {
-                        yield return new ModelProblem(change.Rule, change.Declaration, change.Message, [member.Location]);
-                        continue;
-                    }
                     if (change.Holder is null && SymbolEqualityComparer.Default.Equals(change.Declaration, change.Use))
                         member.Alias = change;
                     member.ReportedUses.Add(change.WireUse);

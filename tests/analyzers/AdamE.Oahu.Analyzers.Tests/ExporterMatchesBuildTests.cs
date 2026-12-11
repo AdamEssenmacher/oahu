@@ -117,22 +117,18 @@ public sealed class ExporterMatchesBuildTests
         }
         """;
 
-    // The writer's conversion has its own warning, which names no cause of the reader's: the general error stands
-    // beside it, and a #pragma on the warning leaves the error.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_conversion_warning_does_not_stand_for_the_general_error(bool suppressed)
+    // A writer and a reader that convert between types with the same wire definition: the general error is the one
+    // diagnostic.
+    [Fact]
+    public async Task A_conversion_both_ways_is_the_general_error()
     {
-        var source = (suppressed ? "#pragma warning disable OAHU052\n" : "") + Usings + ConvertsBothWays;
+        var source = Usings + ConvertsBothWays;
         var late = await Run([source], new Writes(Alias));
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
         Assert.Equal(0, Amount(Read(late.Output, "ReadHolder", [0x0E])));
-        AssertNotAsBuilt(Assert.Single(late.Analyzer, diagnostic => diagnostic.Id == ContractRules.UnseenParts));
-        Assert.Equal(suppressed ? [ContractRules.UnseenParts] : [ContractRules.UnseenParts, ContractRules.ConvertedField],
-            late.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(suppressed ? [ContractRules.ConvertedField] : [], late.Suppressed.Select(diagnostic => diagnostic.Id));
+        AssertNotAsBuilt(Assert.Single(late.Analyzer));
+        Assert.Empty(late.Suppressed);
     }
 
     private const string ShadowedImport = """
