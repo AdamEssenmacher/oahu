@@ -1045,6 +1045,83 @@ public sealed class NoExporterTests
         Assert.All(reported, diagnostic => Assert.Single(quoted, each => Quotes(each, diagnostic)));
     }
 
+    // A source record Shared holds the Lib.R of the first of two signed versions of Lib, whose float X is a problem
+    // placed on Shared.First. Two contracts use Shared, and one also the second version's Lib.R: that contract labels
+    // the first's X with its identity, and the other by its assembly's name. The problem is reported once at Shared.First,
+    // with the identity, whichever contract is read first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_problem_two_contracts_label_differently_is_reported_once_with_the_longer_label(bool onlySharedFirst)
+    {
+        var one = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
+            ValueGraphTests.SigningKey);
+        var two = ValueGraphTests.Emitted("Lib", "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace Lib { public sealed record R(float X); }",
+            ValueGraphTests.SigningKey);
+        const string Shared = "[OahuContract] public interface IShared { IOahuState<Holder> Value { get; } }\n";
+        const string Both = "[OahuContract] public interface IBoth { IOahuState<Holder> Value { get; } IOahuState<two::Lib.R> Other { get; } }\n";
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias one;\nextern alias two;\nusing AdamE.Oahu;\npublic sealed record Holder(one::Lib.R First);\n" +
+            (onlySharedFirst ? Shared + Both : Both + Shared),
+            one.WithAliases(["one"]), two.WithAliases(["two"]));
+
+        const string One = "Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
+        const string Two = "Lib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
+        const string Rest = ": float is not a type a contract value may have. A value is a bool, an int, a long, a double, a " +
+            "string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a " +
+            "nullable value of one of them.";
+        Assert.Equal(
+            [
+                $"OAHU019 Lib.R.X, in {One}{Rest}",
+                $"OAHU019 Lib.R.X, in {Two}{Rest}",
+                $"OAHU022 Contract IBoth uses the types Lib.R, in {One}, and Lib.R, in {Two}, whose names are equal compared " +
+                "ignoring letter case and underscores. Native code names a type by its name alone: rename one.",
+                $"OAHU043 Contract IShared uses the type Lib.R, in {One}, and contract IBoth uses the type Lib.R, in {Two}, " +
+                "whose names are equal compared ignoring letter case and underscores. Native code names a type by its name " +
+                "alone, and every contract's types are in one generated module: rename one.",
+            ],
+            diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}").Order(StringComparer.Ordinal));
+        // At Holder.First.
+        Assert.Equal(
+            new LinePosition(3, 39),
+            diagnostics.Single(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith($"Lib.R.X, in {One}", StringComparison.Ordinal))
+                .Location.GetLineSpan().StartLinePosition);
+    }
+
+    // The generator's error quotes the first problems of a refused contract, and places those alone: a contract that
+    // uses a chain of 300 referenced records, each with a float, has a problem in each, and the error walks the uses of
+    // the problems it quotes, not of all 300.
+    [Fact]
+    public void The_error_walks_the_uses_of_the_problems_it_quotes_alone()
+    {
+        const int Length = 300;
+        var chain = string.Concat(Enumerable.Range(0, Length).Select(i =>
+            $"public sealed record R{i}(float F{(i + 1 < Length ? $", R{i + 1} Next" : "")});\n"));
+        var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { IOahuState<L.R0> Value { get; } }")
+            .AddReferences(ValueGraphTests.Emitted("Chain", "namespace L;\n" + chain));
+        var values = ContractValues.Create(compilation)!;
+        var contract = values.Contracts(TestContext.Current.CancellationToken).Single();
+        var problems = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken).Problems;
+        Assert.True(problems.Length >= Length);
+        var walked = 0;
+        var counted = problems.Select(problem => problem with { Uses = Counted(problem.Uses) }).ToImmutableArray();
+
+        var refused = NoExporter.Read(contract, counted, unknown: false, [], compilation, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, refused.Problems.Count());
+        Assert.True(walked <= 3 * (Length + 2), $"The error walked {walked} uses.");
+
+        IEnumerable<ISymbol> Counted(IEnumerable<ISymbol> uses)
+        {
+            foreach (var use in uses)
+            {
+                walked++;
+                yield return use;
+            }
+        }
+    }
+
     // Whether the quoted problem is this diagnostic of the analyzer's: its rule first, and its place and message last.
     private static bool Quotes(string quoted, Diagnostic diagnostic)
     {

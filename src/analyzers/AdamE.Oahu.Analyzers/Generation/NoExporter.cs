@@ -60,12 +60,9 @@ internal static class NoExporter
         // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
         // They are shown together, as the analyzer shows them, so that two placed at one use read apart.
         var quoted = ImmutableArray.CreateBuilder<string>();
-        var shown = ModelProblem.ShownAll(problems, contract, compilation);
-        for (var i = 0; i < Math.Min(Quoted, problems.Length); i++)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            quoted.Add(Quote(problems[i], shown[i]));
-        }
+        // Only the problems quoted are placed.
+        foreach (var (problem, shown) in problems.Zip(ModelProblem.ShownAll(problems, contract, compilation, cancellation), (problem, shown) => (problem, shown)).Take(Quoted))
+            quoted.Add(Quote(problem, shown));
 
         // Where a type or a namespace takes the exporter's name, code that names the exporter names that instead.
         var taken = problems.Any(problem => problem.Rule == ContractRules.ExporterName) &&
