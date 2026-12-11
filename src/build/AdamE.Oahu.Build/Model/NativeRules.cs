@@ -25,6 +25,12 @@ internal static class NativeRules
     /// </summary>
     internal const string FolderRefused = "OAHU204";
 
+    /// <summary>
+    /// A run gives an emitter an option it does not take, does not give one it requires, or gives one a value it does
+    /// not take, when the emitter's own range has no ID for that.
+    /// </summary>
+    internal const string OptionInvalid = "OAHU205";
+
     /// <summary>The file system refuses to write, replace or delete a file or folder of an owned folder.</summary>
     internal const string FileSystemFailure = "OAHU206";
 

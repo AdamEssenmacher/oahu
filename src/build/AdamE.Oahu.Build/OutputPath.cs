@@ -14,8 +14,8 @@ namespace AdamE.Oahu.Build;
 /// <param name="Extension">One of <see cref="Extensions"/>, with its dot.</param>
 internal sealed record OutputPath(EquatableArray<string> Directories, string Stem, string Extension)
 {
-    /// <summary>The extensions a source file can have.</summary>
-    internal static readonly IReadOnlyList<string> Extensions = [".swift", ".kt"];
+    /// <summary>The extensions a source file can have: each language's.</summary>
+    internal static readonly IReadOnlyList<string> Extensions = [.. NativeLanguage.All.Select(language => language.Extension)];
 
     /// <summary>The stem as the file is named: with an underscore after a stem Windows reserves.</summary>
     internal string FileStem => NativeSourceWriter.ReservedFileStems.Contains(Stem) ? Stem + "_" : Stem;

@@ -1,0 +1,290 @@
+using System.Collections.Immutable;
+using System.Text;
+using AdamE.Oahu.Analyzers.Model;
+
+namespace AdamE.Oahu.Build;
+
+/// <summary>
+/// What a diagnostic or a planned file of an emitter is about: a contract of the run's set, and in it a type, and in
+/// that a short path of members; or, with no contract, the run itself, as a file every contract shares is.
+/// </summary>
+/// <param name="Contract">The contract, one of <see cref="EmitContext.Contracts"/>, or null for the run itself.</param>
+/// <param name="Type">The name of a record, union or enum of the contract, or null for the contract itself.</param>
+/// <param name="Members">
+/// At most two names below the type, such as a union's case and its field; or, with no type, below the contract, such
+/// as a method and its parameter. Empty for the type or the contract itself.
+/// </param>
+internal sealed record ModelRef(SetContract? Contract, string? Type = null, EquatableArray<string> Members = default)
+{
+    /// <summary>The run itself, of no contract: the origin of a diagnostic about no assembly.</summary>
+    internal static readonly ModelRef Run = new(Contract: null);
+
+    /// <summary>
+    /// The reference as a message starts with it: <c>contract App.IScreenViewModel</c>, then <c>, type Pet</c>, then the
+    /// members joined by dots, as in <c>, type Pet, Cat.Name</c> or <c>, Find.query</c>; empty for the run.
+    /// </summary>
+    public override string ToString()
+    {
+        if (Contract is null)
+            return "";
+
+        var text = new StringBuilder("contract ").Append(Contract.Stamp.FullName);
+        if (Type is not null)
+            text.Append(", type ").Append(Type);
+        if (!Members.IsEmpty)
+            text.Append(", ").AppendJoin('.', Members);
+        return text.ToString();
+    }
+}
+
+/// <summary>
+/// What one emitter plans for a run: its language; the files, in ordinal order of their relative paths, each path
+/// checked; and the diagnostics, in the order <see cref="INativeEmitter"/> gives.
+/// </summary>
+/// <param name="Language">The language's name.</param>
+/// <param name="Files">The files whose paths no diagnostic refuses, their text with line feeds alone.</param>
+/// <param name="Diagnostics">The options', the emitter's and the paths' diagnostics.</param>
+internal sealed record Emitted(string Language, EquatableArray<OutputFile> Files, EquatableArray<NativeDiagnostic> Diagnostics)
+{
+    /// <summary>Whether any diagnostic is an error, which fails the run.</summary>
+    internal bool HasErrors => Diagnostics.Any(diagnostic => diagnostic.Severity == NativeSeverity.Error);
+}
+
+/// <summary>
+/// What an emitter is given for one run: the contracts, the options, the names it declares, and what takes the files it
+/// plans and the diagnostics it reports. Only <see cref="Run"/> makes one, and once the emitter's
+/// <see cref="INativeEmitter.Emit"/> returns, or throws, the context refuses every call.
+/// </summary>
+/// <remarks>
+/// A diagnostic an emitter reports is an error of the run. Its message is the language in brackets, then what it is
+/// about, then the emitter's own words: <c>[swift] contract App.IScreenViewModel, type Pet: the name …</c>, and it is
+/// about the assembly of its contract, the first that registers it, or about none for the run itself.
+/// </remarks>
+internal sealed class EmitContext
+{
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private readonly NativeLanguage _language;
+    private readonly IReadOnlyDictionary<string, string> _options;
+    private readonly HashSet<string> _declared;
+    private readonly HashSet<SetContract> _contracts;
+    private readonly List<(OutputFile File, ModelRef Origin)> _files = [];
+    private readonly ImmutableArray<NativeDiagnostic>.Builder _diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
+    private bool _done;
+
+    private EmitContext(
+        NativeLanguage language, ImmutableArray<EmitterOption> declared, ContractSet contracts, IReadOnlyDictionary<string, string> options,
+        CancellationToken cancellation)
+    {
+        _language = language;
+        _declared = new HashSet<string>(declared.Select(option => option.Name), StringComparer.Ordinal);
+        _options = options;
+        _contracts = new HashSet<SetContract>(contracts.Contracts, ReferenceEqualityComparer.Instance);
+        Contracts = contracts;
+        Cancellation = cancellation;
+        Names = new NameTable(this);
+    }
+
+    /// <summary>The run's contracts, as <see cref="INativeEmitter"/> says an emitter may take them.</summary>
+    internal ContractSet Contracts { get; }
+
+    /// <summary>The names the emitter declares, by scopes it opens, which report the names that clash or are reserved.</summary>
+    internal NameTable Names { get; }
+
+    /// <summary>Cancels the run; the emitter checks it between contracts and lets its exception go.</summary>
+    internal CancellationToken Cancellation { get; }
+
+    /// <summary>The emitter's language.</summary>
+    internal NativeLanguage Language => _language;
+
+    /// <summary>The value the run gives the option, which its validator took, or null for an option it does not give.</summary>
+    /// <param name="name">The name of one of the emitter's options.</param>
+    /// <exception cref="ArgumentException">A name that is not one of the emitter's options.</exception>
+    internal string? Option(string name)
+    {
+        Live();
+        if (!_declared.Contains(name))
+            throw new ArgumentException($"\"{name}\" is not an option of the {_language.Name} emitter.", nameof(name));
+        return _options.TryGetValue(name, out var value) ? value : null;
+    }
+
+    /// <summary>Reports an error that keeps what it is about from being generated.</summary>
+    /// <param name="id">One of <see cref="EmitRules"/>, or one of the language's own range.</param>
+    /// <param name="on">What it is about.</param>
+    /// <param name="message">The emitter's words, which the message ends with.</param>
+    /// <exception cref="ArgumentException">An ID of neither range, or a reference to no contract of the set.</exception>
+    internal void Report(string id, ModelRef on, string message)
+    {
+        Live();
+        ArgumentNullException.ThrowIfNull(message);
+        if (!IsEmitRule(id) && !_language.Owns(id))
+        {
+            throw new ArgumentException(
+                $"{id} is not an ID an emitter reports: those are OAHU230 to OAHU259 and the {_language.Name} emitter's " +
+                $"OAHU{_language.FirstRule} to OAHU{_language.LastRule}.", nameof(id));
+        }
+
+        Check(on, nameof(on));
+        _diagnostics.Add(Diagnostic(id, on, message));
+    }
+
+    /// <summary>Plans a source file.</summary>
+    /// <param name="path">Where it goes, with the language's extension. The core checks the rest of it.</param>
+    /// <param name="origin">What it is generated from, which a diagnostic about its path names.</param>
+    /// <param name="text">Its text, with any line breaks: the core writes them as line feeds.</param>
+    /// <exception cref="ArgumentException">
+    /// A path with another extension than the language's, a reference to no contract of the set, or a text that is not
+    /// well-formed UTF-16.
+    /// </exception>
+    internal void AddFile(OutputPath path, ModelRef origin, string text)
+    {
+        Live();
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(text);
+        if (path.Extension != _language.Extension)
+            throw new ArgumentException($"A {_language.Name} source file has the extension {_language.Extension}, and not \"{path.Extension}\".", nameof(path));
+        Check(origin, nameof(origin));
+        try
+        {
+            Utf8.GetByteCount(text);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            throw new ArgumentException($"The text of {path.Relative} is not well-formed UTF-16.", nameof(text), exception);
+        }
+
+        _files.Add((new OutputFile(path, text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')), origin));
+    }
+
+    /// <summary>
+    /// Runs the emitter over the set with the options: checks the options, and when none is refused, lets the emitter
+    /// plan its files, then checks every planned path, as <see cref="INativeEmitter"/> says.
+    /// </summary>
+    /// <param name="emitter">The emitter.</param>
+    /// <param name="contracts">The run's contracts.</param>
+    /// <param name="options">The options the run gives, by name.</param>
+    /// <param name="cancellationToken">Cancels the run, before the emitter and while it runs.</param>
+    /// <exception cref="ArgumentException">An emitter of no language, or with two options of one name.</exception>
+    internal static Emitted Run(
+        INativeEmitter emitter, ContractSet contracts, IReadOnlyDictionary<string, string> options, CancellationToken cancellationToken = default)
+    {
+        var language = NativeLanguage.Named(emitter.Language);
+        var declared = emitter.Options;
+        if (declared.Select(option => option.Name).Distinct(StringComparer.Ordinal).Count() != declared.Length)
+            throw new ArgumentException($"The {language.Name} emitter has two options of one name.", nameof(emitter));
+
+        var context = new EmitContext(language, declared, contracts, options, cancellationToken);
+        context.CheckOptions(declared);
+        if (context._diagnostics.Count > 0)
+            return new Emitted(language.Name, [], context._diagnostics.ToImmutable());
+
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            emitter.Emit(context);
+        }
+        finally
+        {
+            context._done = true;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return context.Planned();
+    }
+
+    // The options given that are none of the emitter's, a required option not given, and each value a validator
+    // refuses, in ordinal order of the option's name.
+    private void CheckOptions(ImmutableArray<EmitterOption> declared)
+    {
+        var byName = declared.ToDictionary(option => option.Name, StringComparer.Ordinal);
+        foreach (var name in _options.Keys.Union(byName.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            if (!byName.TryGetValue(name, out var option))
+            {
+                OptionError(NativeRules.OptionInvalid, $"the option {name} is not one the {_language.Name} emitter takes" +
+                    (byName.Count == 0 ? ", which takes none" : $", which takes {string.Join(", ", byName.Keys.Order(StringComparer.Ordinal))}"));
+                continue;
+            }
+
+            if (!_options.TryGetValue(name, out var value))
+            {
+                if (option.Required)
+                    OptionError(NativeRules.OptionInvalid, $"the option {name} is required");
+                continue;
+            }
+
+            if (option.Validate?.Invoke(value) is { } refused)
+            {
+                if (refused.Id != NativeRules.OptionInvalid && !_language.Owns(refused.Id))
+                    throw new ArgumentException($"The {_language.Name} emitter's option {name} refuses a value with {refused.Id}, which is not an ID it reports.");
+                OptionError(refused.Id, $"the option {name} cannot be \"{value}\": {refused.Message}");
+            }
+        }
+    }
+
+    private void OptionError(string id, string message) =>
+        _diagnostics.Add(new NativeDiagnostic(id, NativeSeverity.Error, $"[{_language.Name}] {message}.", null));
+
+    // The planned files in ordinal order of their paths, a path planned twice in the order it was added; each path a
+    // file system does not take, and each that is one with a path before it, reported with what it was planned for.
+    private Emitted Planned()
+    {
+        var found = new List<(string Path, NativeDiagnostic Diagnostic)>();
+        var usable = new List<(OutputFile File, ModelRef Origin)>();
+        foreach (var (file, origin) in _files.OrderBy(each => each.File.Path.Relative, StringComparer.Ordinal))
+        {
+            var problems = file.Path.Problems().ToList();
+            foreach (var (rule, problem) in problems)
+                found.Add((file.Path.Relative, Diagnostic(rule, origin, problem + ".")));
+            if (problems.Count == 0)
+                usable.Add((file, origin));
+        }
+
+        var clashes = OutputPath.Clashes(usable.Select(each => each.File.Path.Relative).ToList()).ToDictionary(clash => clash.At);
+        foreach (var (at, other, problem) in clashes.Values)
+        {
+            var first = usable[other].Origin;
+            found.Add((usable[at].File.Path.Relative, Diagnostic(EmitRules.PathCollision, usable[at].Origin,
+                $"{problem}, and planned before for {(first.Contract is null ? "the run itself" : first.ToString())}.")));
+        }
+
+        _diagnostics.AddRange(found
+            .OrderBy(each => each.Path, StringComparer.Ordinal)
+            .ThenBy(each => each.Diagnostic.Message, StringComparer.Ordinal)
+            .Select(each => each.Diagnostic));
+        return new Emitted(
+            _language.Name,
+            usable.Where((_, at) => !clashes.ContainsKey(at)).Select(each => each.File).ToImmutableArray(),
+            _diagnostics.ToImmutable());
+    }
+
+    private NativeDiagnostic Diagnostic(string id, ModelRef on, string message) =>
+        new(id, NativeSeverity.Error, on.Contract is null ? $"[{_language.Name}] {message}" : $"[{_language.Name}] {on}: {message}", on.Contract?.Assembly);
+
+    /// <summary>Refuses a reference <see cref="Report"/> refuses, or any once the run has ended: for the name table.</summary>
+    internal void Accept(ModelRef reference, string parameter)
+    {
+        Live();
+        Check(reference, parameter);
+    }
+
+    // Refuses a reference to a contract that is not one of the set's own, or with more than two members, or to a type or
+    // members of no contract.
+    private void Check(ModelRef reference, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(reference, parameter);
+        if (reference.Contract is null ? reference.Type is not null || !reference.Members.IsEmpty : !_contracts.Contains(reference.Contract))
+            throw new ArgumentException("A reference is to a contract of the run's set, or to the run itself with no type or member.", parameter);
+        if (reference.Members.Length > 2)
+            throw new ArgumentException("A reference has at most two members.", parameter);
+    }
+
+    // Refuses every call once the emitter has returned or thrown.
+    private void Live()
+    {
+        if (_done)
+            throw new InvalidOperationException("The emitter's run has ended, and its context takes nothing more.");
+    }
+
+    private static bool IsEmitRule(string id) => NativeLanguage.Number(id) is >= 230 and <= 259;
+}
