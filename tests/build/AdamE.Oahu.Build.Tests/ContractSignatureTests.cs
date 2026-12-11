@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using Xunit;
@@ -61,17 +63,34 @@ public sealed class ContractSignatureTests
         Assert.Contains("CaseModel.QualifiedName", visited);
     }
 
-    // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace.
-    // The build copies the project's sources, less bin and obj, beside the tests.
+    // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace,
+    // or, in any namespace, a type the linked files declare. Those are the types AdamE.Oahu.Build holds in the model's
+    // namespace, nested ones included, which only the linked files can declare once the first check holds. The build
+    // copies the project's sources, less bin and obj, beside the tests.
     [Fact]
     public void No_source_of_the_build_project_is_a_copy_of_the_model()
     {
         var sources = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "BuildProject"), "*.cs", SearchOption.AllDirectories);
+        var modelTypes = typeof(ContractModel).Assembly.GetTypes()
+            .Where(type => type.Namespace == typeof(ContractModel).Namespace && !type.IsDefined(typeof(CompilerGeneratedAttribute)))
+            .Select(type => type.Name.Split('`')[0])
+            .ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains(sources, file => Path.GetFileName(file) == "NativeSourceWriter.cs");
+        Assert.Superset(new HashSet<string>(["ContractModel", "ContractSignature", "EquatableArray", "NamedTypeModel", "SignatureProblem"]), modelTypes);
         Assert.DoesNotContain(sources, file =>
             File.ReadAllText(file).Contains("namespace AdamE.Oahu.Analyzers.Model", StringComparison.Ordinal));
+        Assert.Empty(sources.SelectMany(file => Declaration.Matches(File.ReadAllText(file))
+            .Select(match => match.Groups["name"].Value)
+            .Where(modelTypes.Contains)
+            .Select(name => $"{Path.GetFileName(file)} declares {name}")));
     }
+
+    // A type's declaration at the start of a line, after any modifiers: a class, struct, enum, interface or record.
+    private static readonly Regex Declaration = new(
+        @"^[ \t]*(?:(?:public|internal|private|protected|file|static|sealed|abstract|readonly|partial|ref|unsafe|new)\s+)*" +
+        @"(?:class|struct|enum|interface|record(?:\s+(?:class|struct))?)\s+@?(?<name>\w+)",
+        RegexOptions.Multiline);
 
     [Fact]
     public void The_sample_signature_is_read() => Assert.Null(ContractSignature.Parse(SignatureTexts.Sample).Problem);
