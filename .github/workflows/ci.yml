@@ -286,7 +286,8 @@ jobs:
     needs: ios-changes
     if: needs.ios-changes.outputs.run == 'true'
     # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
-    runs-on: macos-26
+    # The image that has Xcode 27, which the .NET 11 iOS workload requires; macos-26 stops at Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       PROBE: tests/analyzers/RegistrationProbe
