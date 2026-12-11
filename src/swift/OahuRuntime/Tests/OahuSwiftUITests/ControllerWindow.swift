@@ -33,6 +33,17 @@ final class ControllerWindow {
         _ = await settle(for: seconds) { false }
     }
 
+    /// The first view controller of type `T` among the root and its children, breadth first.
+    func findController<T: UIViewController>(_ type: T.Type) -> T? {
+        var pending = window.rootViewController.map { [$0] } ?? []
+        while !pending.isEmpty {
+            let controller = pending.removeFirst()
+            if let found = controller as? T { return found }
+            pending.append(contentsOf: controller.children)
+        }
+        return nil
+    }
+
     /// Removes the root, so the window keeps no view controller.
     func tearDown() {
         window.isHidden = true

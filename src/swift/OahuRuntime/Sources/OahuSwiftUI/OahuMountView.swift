@@ -22,9 +22,9 @@ public struct OahuMountView: View {
 }
 
 /// One placement of an ID. It resolves in its initializer rather than on appear, so the screen is there for the
-/// first frame; state keeps the first resolution, so a later initializer at the same position changes nothing. SwiftUI
-/// skips the body of a placement whose ID has not changed, but that is not a documented promise; state is, so the
-/// resolution does not depend on how often SwiftUI evaluates the placement.
+/// first frame. The initializer runs each time SwiftUI evaluates the mount view's body, and state keeps only the first
+/// resolution, so a later evaluation at the same position changes nothing. SwiftUI skips that body while the mount
+/// view's ID is unchanged, but that is not a documented promise; state is.
 struct MountPlacement: View {
     @State private var content: AnyView?
 

@@ -33,7 +33,9 @@ struct StageView: View {
         if state.filler == 0 {
             VStack {
                 ForEach(state.ids, id: \.self) { id in
+                    // Reads the counter, so each redraw makes the mount view again, as an app's body may.
                     OahuMountView(id: id)
+                        .help("\(state.redraws)")
                 }
                 Text("\(state.redraws)")
             }
