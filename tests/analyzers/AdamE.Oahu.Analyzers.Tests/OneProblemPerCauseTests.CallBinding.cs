@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -619,6 +620,59 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_recursive_generic_constructor_parameter_does_not_prevent_reporting_a_missing_type(bool compiled)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string types = """
+            public interface ILink<T> { }
+            public sealed class Link<T> : ILink<Link<Link<T>>> { }
+            public sealed record Holder(int N)
+            {
+                public Holder(Detail value) : this(0) { }
+                public Holder(Link<int> value) : this(0) { }
+            }
+            """;
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+        var complete = Generated.Run(compilation.AddReferences(detail));
+
+        Assert.Empty(Errors(complete.Output));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["CS0012"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+
+        // Before the diagnostic can be reported, the walk must finish expanding Link's interface declaration.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(timeout.Token);
+        Assert.Equal("OAHU045", Assert.Single(diagnostics).Id);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Theory]
+    [InlineData("DetailRecord", "IDisposable", true)]
+    [InlineData("DetailRecord", "IDisposable", false)]
+    [InlineData("DetailRecord[]", "IDisposable[]", true)]
+    [InlineData("DetailRecord[]", "IDisposable[]", false)]
+    [InlineData("IOut<DetailRecord>", "IOut<IDisposable>", true)]
+    [InlineData("IOut<DetailRecord>", "IOut<IDisposable>", false)]
+    public async Task A_missing_variant_type_argument_is_the_cause_a_field_shares(string source, string target, bool compiled)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var types = "public interface IOut<out T> { } " +
+            $"public sealed record Entry(int N) : IOut<{source}>; public sealed record Holder(Entry E) " +
+            $"{{ public Holder(IOut<{target}> item) : this(E: new Entry(0)) {{ }} }} public sealed record Keeper(DetailRecord D);";
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
+        const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
+        await TheCallDecides(Compile(Head + alone, values), detail, reads: true, "first");
+
+        var both = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }", values);
+        Assert.Equal(["OAHU045 first"], await Diagnostics(both));
+        Assert.Empty(Generated.Run(both).Files);
     }
 
     // Only a constructor generated code may call is one the call converts its arguments for: a private one's parameter

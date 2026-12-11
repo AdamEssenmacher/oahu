@@ -135,17 +135,16 @@ internal sealed partial class ContractModelBuilder
         constructor.IsVararg ? arity == constructor.Parameters.Length + 1 :
         arity <= constructor.Parameters.Length && constructor.Parameters.Skip(arity).All(p => p.IsOptional);
 
-    // The missing bases and interfaces of each type a conversion the call checks could reach: the parameter types of each
-    // constructor generated code may call, the one that takes the fields included, with their type arguments of either
-    // variance, their array elements, bases and interfaces. The compiler's message, not a copy of its conversion rules,
-    // picks the one it needed: a candidate it does not name matches nothing. Each type is visited once, which ends the
-    // walk for a type that reaches itself.
+    // The compiler's message picks the missing type from the bases and interfaces reachable from constructor parameter
+    // types. Follow each constructed type's arguments, but expand inheritance from each original declaration once.
+    // Substituting arguments into inheritance can produce infinitely many types, as in Link<T> : ILink<Link<Link<T>>>.
     private IEnumerable<Unfound> InterfaceCauses(ConstructorSite site)
     {
         var pending = new Stack<ITypeSymbol>(site.Record.InstanceConstructors
             .Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract))
             .SelectMany(constructor => constructor.Parameters.Select(parameter => parameter.Type)));
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var expanded = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         while (pending.Count > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -162,16 +161,23 @@ internal sealed partial class ContractModelBuilder
                 continue;
             foreach (var argument in named.TypeArguments)
                 pending.Push(argument);
-            if (named.BaseType is IErrorTypeSymbol missingBase)
-                yield return new Unfound(missingBase, site.Record, named, Reader: site.Reader);
-            else if (named.BaseType is { } baseType)
-                pending.Push(baseType);
-            for (var i = 0; i < named.Interfaces.Length; i++)
+            var declaration = named.OriginalDefinition;
+            if (!expanded.Add(declaration))
+                continue;
+
+            if (declaration.BaseType is { } baseType)
             {
-                if (named.Interfaces[i] is IErrorTypeSymbol missing)
-                    yield return new Unfound(missing, site.Record, named, InterfaceIndex: i, Reader: site.Reader);
-                else
-                    pending.Push(named.Interfaces[i]);
+                foreach (var (missing, path) in UnfoundParts(baseType))
+                    yield return new Unfound(missing, site.Record, declaration, path, Reader: site.Reader);
+                pending.Push(baseType);
+            }
+
+            var interfaces = declaration.Interfaces;
+            for (var i = 0; i < interfaces.Length; i++)
+            {
+                foreach (var (missing, path) in UnfoundParts(interfaces[i]))
+                    yield return new Unfound(missing, site.Record, declaration, path, InterfaceIndex: i, Reader: site.Reader);
+                pending.Push(interfaces[i]);
             }
         }
     }
