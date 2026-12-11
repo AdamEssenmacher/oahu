@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -17,7 +18,7 @@ internal sealed partial class ContractModelBuilder
 
     private void MeetDecodedConstructors(ContractModel model)
     {
-        if (_referencedRecords.Count == 0)
+        if (_calledRecords.Count == 0)
             return;
 
         var compilation = _values.Compilation;
@@ -25,7 +26,7 @@ internal sealed partial class ContractModelBuilder
         var scope = compilation.GetCompilationNamespace(_contract.ContainingNamespace)!;
         var helper = Enumerable.Range(0, int.MaxValue).Select(i => "OahuCalls" + i.ToString(CultureInfo.InvariantCulture))
             .First(name => !scope.GetMembers(name).Any());
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
+        var records = _calledRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
             value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
@@ -33,17 +34,39 @@ internal sealed partial class ContractModelBuilder
         if (sites.Count == 0)
             return;
 
-        // Add every file in one fork of the consumer compilation. Each file-local helper has its own field codecs.
-        var bound = compilation.AddSyntaxTrees(sites.Select(site => site.Tree));
+        // Each file-local helper has its own field codecs. A referenced record's calls are bound with the project's
+        // references alone, which an edit to the project's source leaves as they are, so the bind costs the same however
+        // large the project is. A record the project declares is bound with the project's source, in one fork of the
+        // compilation, as is every call where the project's source could change how a referenced record's call binds.
+        var alone = sites.Where(site => !_values.Compiles(site.Record)).Select(site => site.Tree).ToArray();
+        var bound = new Dictionary<SyntaxTree, Compilation>();
+        if (alone.Length > 0 && ReferencesAlone(compilation, alone, _cancellationToken) is { } references)
+        {
+            foreach (var tree in alone)
+                bound[tree] = references;
+        }
+
+        var forked = sites.Select(site => site.Tree).Where(tree => !bound.ContainsKey(tree)).ToArray();
+        if (forked.Length > 0)
+        {
+            var fork = compilation.AddSyntaxTrees(forked);
+            foreach (var tree in forked)
+                bound[tree] = fork;
+        }
+
         foreach (var site in sites)
         {
-            var semantic = bound.GetSemanticModel(site.Tree);
+            var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
                     "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7068" or "CS7069" or "CS7079")
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
+                // In the order of the generated file, and at one place by the compiler's words: the first is the one a
+                // cause that several errors share is reported with, whatever order the compiler gives them in.
+                .OrderBy(error => error.Location.SourceSpan.Start)
+                .ThenBy(error => error.GetMessage(CultureInfo.InvariantCulture), StringComparer.Ordinal)
                 .ToArray();
             if (errors.Length == 0 && !_values.FromProject(site.Record))
                 continue;
@@ -56,7 +79,8 @@ internal sealed partial class ContractModelBuilder
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
-                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
+                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error,
+                    Declared: _values.Compiles(site.Record)));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)
@@ -87,6 +111,26 @@ internal sealed partial class ContractModelBuilder
                 sites.Add(new(record, parameters, binding, name, CSharpSyntaxTree.ParseText(source, options, cancellationToken: _cancellationToken)));
             }
         }
+    }
+
+    // The compilation of the project's references, options, language version and assembly name, with the files given
+    // and no source of the project's. A call that names only referenced types, each as global:: or an extern alias names
+    // it, binds there as in the project: the names the generated file uses bind to the same types with fewer candidates,
+    // and what a call reads without naming it, a parameter's type or an argument's interface, a referenced assembly names
+    // by its assembly. The project's source can still change that in two ways, and then there is none: a reference
+    // refers to an assembly of the project's own name, whose types the project's source declares; and the project's
+    // source can give its assembly a public key, by an attribute, which InternalsVisibleTo reads.
+    private static Compilation? ReferencesAlone(Compilation compilation, SyntaxTree[] trees, CancellationToken cancellationToken)
+    {
+        if (compilation is not CSharpCompilation { Options: var options } ||
+            compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
+                .SelectMany(assembly => assembly.Modules).SelectMany(module => module.ReferencedAssemblies)
+                .Any(identity => AssemblyIdentityComparer.SimpleNameComparer.Equals(identity.Name, compilation.AssemblyName)))
+            return null;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var references = CSharpCompilation.Create(compilation.AssemblyName, trees, compilation.References, options);
+        return references.Assembly.Identity.PublicKey.SequenceEqual(compilation.Assembly.Identity.PublicKey) ? references : null;
     }
 
     private NamedTypeModel[]? FieldTypes(EquatableArray<FieldModel> fields)

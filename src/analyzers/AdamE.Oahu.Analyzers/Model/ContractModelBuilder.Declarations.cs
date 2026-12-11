@@ -416,31 +416,27 @@ internal sealed partial class ContractModelBuilder
                 "generated code passes it as it is.");
         }
 
-        // A linked module can expose fields only as constructor parameters. Other referenced signatures
-        // matter only if the exporter constructs this record or this case of its union.
-        if (!record.IsAbstract && !_values.Compiles(record))
+        // A linked module can expose fields only as constructor parameters, and its signatures are read here. Any other
+        // record's call binds the constructors that could take it, and reading another can need a type the contract's
+        // project cannot read: an argument's interface, say, of a field type from a reference. That holds for a record
+        // the project declares as well as a referenced one. With no constructor but the one that takes the fields, and
+        // the parameterless one a struct has, the call reads only the fields, which the rules read.
+        if (!record.IsAbstract && _values.Declares(record) && !_values.Compiles(record))
         {
-            if (_values.Declares(record))
+            foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
             {
-                foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
+                foreach (var input in constructor.Parameters)
                 {
-                    foreach (var input in constructor.Parameters)
-                    {
-                        foreach (var unfound in UnfoundIn(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input));
-                    }
+                    foreach (var unfound in UnfoundIn(input.Type))
+                        _unfound.Add(new Unfound(unfound, input, input));
                 }
             }
-            // The call that builds a referenced record binds the constructors that could take it, and reading another
-            // can need a type the contract's project cannot read. With none but the one that takes the fields, and the
-            // parameterless one a struct has, the call reads only the fields, which the rules read.
-            else if (record.InstanceConstructors.Any(constructor =>
-                !MatchesFieldParameters(constructor, positional) &&
-                !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
-                _values.IsAccessibleToGeneratedCode(constructor, _contract)))
-            {
-                _referencedRecords.Add((union ?? record, record, positional));
-            }
+        }
+        else if (!record.IsAbstract && record.InstanceConstructors.Any(constructor => !MatchesFieldParameters(constructor, positional) &&
+            !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
+            _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+        {
+            _calledRecords.Add((union ?? record, record, positional));
         }
 
         // No constructor of a record, a union or a case takes a variable argument list, whether or not anything calls it.
