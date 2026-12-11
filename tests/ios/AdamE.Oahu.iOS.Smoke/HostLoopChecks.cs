@@ -38,14 +38,14 @@ internal static class HostLoopChecks
         return passed;
     }
 
-    private static Task<bool> Check(string name, Action check) =>
+    internal static Task<bool> Check(string name, Action check) =>
         Check(name, () =>
         {
             check();
             return Task.CompletedTask;
         });
 
-    private static async Task<bool> Check(string name, Func<Task> check)
+    internal static async Task<bool> Check(string name, Func<Task> check)
     {
         try
         {

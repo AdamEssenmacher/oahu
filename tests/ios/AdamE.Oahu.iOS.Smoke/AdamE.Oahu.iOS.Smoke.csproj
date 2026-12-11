@@ -7,6 +7,7 @@
         <ApplicationVersion>1</ApplicationVersion>
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <!-- Release links everything, as the registration probe does, so the run also checks what the linker keeps. -->
         <TrimMode Condition="'$(Configuration)' == 'Release' and '$(SmokeAot)' != 'true'">full</TrimMode>
         <PublishAot Condition="'$(SmokeAot)' == 'true'">true</PublishAot>
@@ -15,4 +16,22 @@
     <ItemGroup>
         <ProjectReference Include="../../../src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj" />
     </ItemGroup>
+
+    <!-- The Swift fixture the port checks drive: the Swift runtime's sources and the fixture in one framework, for the
+         simulator and for devices. It is built with swiftc, as the Android smoke app builds its Kotlin with Gradle,
+         whenever a runtime source, the fixture or its script changed. -->
+    <PropertyGroup>
+        <SmokeFixtureDir>$(BaseIntermediateOutputPath)fixture/</SmokeFixtureDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Sources/OahuRuntime/*.swift" />
+        <SmokeFixtureInput Include="Fixture/*.swift;Fixture/build-fixture.sh" />
+        <NativeReference Include="$(SmokeFixtureDir)OahuSmokeFixture.xcframework" Kind="Framework" />
+    </ItemGroup>
+
+    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput)" Outputs="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
+        <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeFixtureDir)&quot;" />
+        <Touch Files="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist" />
+    </Target>
 </Project>

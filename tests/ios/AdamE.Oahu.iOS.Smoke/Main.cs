@@ -5,12 +5,13 @@ namespace AdamE.Oahu.iOS.Smoke;
 
 /// <summary>
 /// Runs the host's checks once the app has launched, prints a line for each and a last line for the runner, and
-/// exits.
+/// exits. Launched with the argument <c>disposed-port</c>, it instead calls a port after its host disposed it, which
+/// must end the process.
 /// </summary>
 [Register("AppDelegate")]
 public sealed class AppDelegate : UIApplicationDelegate
 {
-    internal const string PassLine = "PASS iOS host loop";
+    internal const string PassLine = "PASS iOS host smoke";
 
     public static void Main(string[] args) => UIApplication.Main(args, null, typeof(AppDelegate));
 
@@ -30,15 +31,24 @@ public sealed class AppDelegate : UIApplicationDelegate
         var passed = false;
         try
         {
-            Console.WriteLine($"Running the host loop checks on iOS {UIDevice.CurrentDevice.SystemVersion}.");
-            passed = await HostLoopChecks.RunAsync();
+            if (NSProcessInfo.ProcessInfo.Arguments.Contains("disposed-port"))
+            {
+                PortChecks.CallDisposedPort();
+            }
+            else
+            {
+                Console.WriteLine($"Running the host checks on iOS {UIDevice.CurrentDevice.SystemVersion}.");
+                // The port checks create loops of their own on the main thread, so they run before the process's loop.
+                passed = await PortChecks.RunAsync();
+                passed &= await HostLoopChecks.RunAsync();
+            }
         }
         catch (Exception failure)
         {
             Console.WriteLine("FAIL the checks stopped: " + failure);
         }
 
-        Console.WriteLine(passed ? PassLine : "FAIL iOS host loop");
+        Console.WriteLine(passed ? PassLine : "FAIL iOS host smoke");
         Environment.Exit(passed ? 0 : 1);
     }
 }

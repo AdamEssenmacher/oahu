@@ -1,0 +1,319 @@
+using AdamE.Oahu.Hosting;
+using Foundation;
+
+namespace AdamE.Oahu.iOS.Smoke;
+
+/// <summary>
+/// Checks of the port and the sink between the managed exporter and the Swift connection, through the fixture.
+/// </summary>
+/// <remarks>
+/// No public API creates a port yet, so each check builds the pieces a host will: an
+/// <see cref="IosMainThreadHost"/> whose fault and end calls only record, an <see cref="OahuLoop"/> over it, a
+/// <see cref="ProbeExporter"/>, an <see cref="IosExporterPort"/> for it, and a fixture over the port. Each creates a
+/// loop of its own on the main thread, so they run before the process's loop exists.
+/// </remarks>
+internal static class PortChecks
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    internal static async Task<bool> RunAsync()
+    {
+        var passed = true;
+        passed &= await HostLoopChecks.Check("a replay arrives inside subscribe, and a member runs during it", VerifyReplayAndNestedRun);
+        passed &= await HostLoopChecks.Check("a string state replays, and an event arrives in a later turn", VerifyStringAndEventAsync);
+        passed &= await HostLoopChecks.Check("a member runs with bytes and with none", VerifyRuns);
+        passed &= await HostLoopChecks.Check("unsubscribe stops delivery", VerifyUnsubscribeAsync);
+        passed &= await HostLoopChecks.Check("an empty message arrives as null bytes and a length of 0", VerifyEmptyMessage);
+        passed &= await HostLoopChecks.Check("a negative length is a fault and runs nothing", () => VerifyBadLength(false, -1, "negative argument length, -1"));
+        passed &= await HostLoopChecks.Check("a length past int.MaxValue is a fault and runs nothing", () => VerifyBadLength(false, unchecked((nint)int.MaxValue + 1), "2147483648 bytes"));
+        passed &= await HostLoopChecks.Check("null bytes with a length are a fault and run nothing", () => VerifyBadLength(true, 3, "null argument and a length of 3"));
+        passed &= await HostLoopChecks.Check("a throwing member is the method's failure and does not reach Swift", VerifyThrowingMember);
+        passed &= await HostLoopChecks.Check("reportFault reaches OnFault with the managed stack on the main thread", () => VerifyReportFault(offMain: false));
+        passed &= await HostLoopChecks.Check("reportFault reaches OnFault with the managed stack off the main thread", () => VerifyReportFault(offMain: true));
+        passed &= await HostLoopChecks.Check("Swift's weak port is nil once the host disposes the port", VerifyWeakPortAsync);
+        passed &= await HostLoopChecks.Check("the port releases the sink when it disposes the exporter", VerifySinkReleaseAsync);
+        return passed;
+    }
+
+    /// <summary>
+    /// A separate launch: a fixture that wrongly kept the port strongly calls it after the host disposed it, and the
+    /// process must end with the port's fixed message. The runner requires that message, not a PASS.
+    /// </summary>
+    internal static void CallDisposedPort()
+    {
+        using var screen = new Screen();
+        screen.Fixture.KeepPortStrongly();
+        screen.Port.Dispose();
+        Console.WriteLine("Calling the port after its host disposed it.");
+        screen.Fixture.CallKeptPort();
+        Console.WriteLine("FAIL the disposed port's call returned");
+    }
+
+    private static void VerifyReplayAndNestedRun()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        // The apply of the replayed 1 runs member 0 with 5, whose delivery arrives before the subscribe returns.
+        screen.Fixture.OpenInt(0, member: 0, when: 1, run: 5);
+        var log = Fixture.TakeLog();
+        ExpectInOrder(log, "decode 0 = 1", "apply 0 = 1", "ran 0 with 5", "decode 0 = 5", "apply 0 = 5", "opened 0");
+        if (log[^1] != "opened 0" || screen.Exporter.Count.Current != 5)
+            throw new InvalidOperationException("The replay or the nested run did not finish inside subscribe: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+    }
+
+    private static async Task VerifyStringAndEventAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.OpenString(1);
+        screen.Fixture.OpenEvent(2);
+        var log = Fixture.TakeLog();
+        ExpectInOrder(log, "decode 1 = first", "opened 1", "opened 2");
+        if (log.Any(static line => line.StartsWith("decode 2", StringComparison.Ordinal)))
+            throw new InvalidOperationException("An event stream replayed: " + Join(log));
+
+        screen.Exporter.Events.Publish("hello");
+        await WaitForLog(log, "decode 2 = hello");
+        screen.ExpectNoFaultOrFailure();
+    }
+
+    private static void VerifyRuns()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.RunInt(0, 42);
+        if (screen.Exporter.Count.Current != 42)
+            throw new InvalidOperationException("A member's int argument did not arrive: " + screen.Exporter.Count.Current);
+        screen.Fixture.RunEmpty(1);
+        if (screen.Exporter.Count.Current != 43)
+            throw new InvalidOperationException("A member without an argument did not run: " + screen.Exporter.Count.Current);
+        screen.ExpectNoFaultOrFailure();
+        Fixture.TakeLog();
+    }
+
+    private static async Task VerifyUnsubscribeAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.OpenInt(0);
+        Fixture.TakeLog();
+
+        // Delivered in a later turn while subscribed, and not once unsubscribed.
+        screen.Exporter.Count.Set(8);
+        var log = new List<string>();
+        await WaitForLog(log, "decode 0 = 8");
+        screen.Fixture.Unsubscribe(0);
+        screen.Exporter.Count.Set(9);
+        await Task.Delay(200);
+        log.AddRange(Fixture.TakeLog());
+        if (!log.Contains("finish 0") || log.Contains("decode 0 = 9"))
+            throw new InvalidOperationException("A change arrived after unsubscribe: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+    }
+
+    private static void VerifyEmptyMessage()
+    {
+        using var screen = new Screen();
+        screen.Fixture.ConnectRecordingSink();
+        screen.Fixture.SubscribeRaw(3);
+        screen.Fixture.SubscribeRaw(0);
+        var log = Fixture.TakeLog();
+        // The int 1 is the one byte 2, its zigzag value.
+        ExpectInOrder(log, "raw 3 bytes null length 0", "raw 0 bytes set length 1 first 2");
+        screen.ExpectNoFaultOrFailure();
+    }
+
+    private static void VerifyBadLength(bool nullBytes, nint length, string expected)
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.RunRaw(0, nullBytes, length);
+        var fault = screen.Faults.Single().Fault;
+        if (!fault.Message.Contains(expected, StringComparison.Ordinal) || screen.Exporter.Count.Current != 1 ||
+            screen.Failures.Count != 0 || !Fixture.TakeLog().Contains("ran raw 0"))
+            throw new InvalidOperationException("A bad argument length was not reported as a fault: " + fault.Message, fault);
+    }
+
+    private static void VerifyThrowingMember()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.RunEmpty(ProbeExporter.Throws);
+        var log = Fixture.TakeLog();
+        if (!log.Contains("ran " + ProbeExporter.Throws) || screen.Faults.Count != 0 ||
+            screen.Failures.SingleOrDefault()?.Message != ProbeExporter.ThrowsMessage)
+            throw new InvalidOperationException("A throwing member did not stay the method's failure: " + Join(log));
+    }
+
+    private static void VerifyReportFault(bool offMain)
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        var message = offMain ? "A native fault off the main thread." : "A native fault on the main thread.";
+        if (offMain)
+            screen.Fixture.ReportFaultOffMain(message);
+        else
+            screen.Fixture.ReportFault(message);
+        var (fault, onMain) = screen.Faults.Single();
+        if (!fault.Message.Contains(message, StringComparison.Ordinal) || onMain == offMain ||
+            fault.StackTrace?.Contains("IosExporterPort.ReportFault", StringComparison.Ordinal) != true)
+            throw new InvalidOperationException($"The native fault lost its message, thread or stack (on main: {onMain}).", fault);
+    }
+
+    private static async Task VerifyWeakPortAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        if (!screen.Fixture.HasPort)
+            throw new InvalidOperationException("The fixture lost the port while the host held it.");
+        screen.Port.Dispose();
+        // Past the run loop's autorelease pool, which could hold the last reference.
+        await Task.Delay(50);
+        if (screen.Fixture.HasPort)
+            throw new InvalidOperationException("Swift's weak port outlived the host's Dispose.");
+        Fixture.TakeLog();
+    }
+
+    private static async Task VerifySinkReleaseAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.OpenInt(0);
+        // Only the port's sink keeps the connection now.
+        screen.Fixture.DropConnection();
+        await Task.Delay(50);
+        var log = Fixture.TakeLog();
+        if (log.Contains("connection released") || !screen.Port.HoldsSink)
+            throw new InvalidOperationException("The connection was released while the port held it: " + Join(log));
+
+        screen.Port.Dispose();
+        await Task.Delay(50);
+        log = Fixture.TakeLog();
+        if (!log.Contains("connection released") || screen.Port.HoldsSink)
+            throw new InvalidOperationException("Disposing the port did not release its sink: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+    }
+
+    private static void ExpectInOrder(List<string> log, params string[] expected)
+    {
+        var at = -1;
+        foreach (var line in expected)
+        {
+            var found = log.FindIndex(at + 1, candidate => candidate == line);
+            if (found < 0)
+                throw new InvalidOperationException($"'{line}' is missing or out of order in: " + Join(log));
+            at = found;
+        }
+    }
+
+    private static async Task WaitForLog(List<string> log, string line)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            log.AddRange(Fixture.TakeLog());
+            if (log.Contains(line))
+                return;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"'{line}' did not arrive: " + Join(log));
+    }
+
+    private static string Join(List<string> log) => string.Join(" | ", log);
+
+    /// <summary>One screen's pieces, as a host will put them together.</summary>
+    private sealed class Screen : IDisposable
+    {
+        internal Screen()
+        {
+            Host = new IosMainThreadHost(
+                new OahuHostOptions
+                {
+                    OnFailure = Failures.Add,
+                    OnFault = fault => { lock (Faults) Faults.Add((fault, NSThread.IsMain)); },
+                },
+                endProcess: static _ => { },
+                failFast: static message => throw new InvalidOperationException("Unexpected fail-fast: " + message));
+            Loop = new OahuLoop(Host, Host, Host);
+            Exporter = new ProbeExporter();
+            Port = new IosExporterPort(Exporter);
+            Fixture = Fixture.Create(Port);
+            // What an earlier check's objects logged as they went, such as a connection released with its fixture.
+            Fixture.TakeLog();
+        }
+
+        internal List<(Exception Fault, bool OnMain)> Faults { get; } = [];
+
+        internal List<Exception> Failures { get; } = [];
+
+        internal IosMainThreadHost Host { get; }
+
+        internal OahuLoop Loop { get; }
+
+        internal ProbeExporter Exporter { get; }
+
+        internal IosExporterPort Port { get; }
+
+        internal Fixture Fixture { get; }
+
+        internal void ExpectNoFaultOrFailure()
+        {
+            if (Faults.Count != 0)
+                throw new InvalidOperationException("Unexpected fault.", Faults[0].Fault);
+            if (Failures.Count != 0)
+                throw new InvalidOperationException("Unexpected failure.", Failures[0]);
+        }
+
+        public void Dispose()
+        {
+            Fixture.Dispose();
+            Port.Dispose();
+            Loop.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Streams 0, an int state; 1, a string state; 2, string events; 3, a state of no value, whose messages are empty.
+    /// Members 0, which sets the int; 1, which adds one to it; 2, which throws.
+    /// </summary>
+    private sealed class ProbeExporter() : OahuExporter("PortProbe", 3)
+    {
+        internal const int Throws = 2;
+        internal const string ThrowsMessage = "The member threw.";
+
+        internal StateSource<int> Count { get; } = new(1);
+
+        internal StateSource<string> Name { get; } = new("first");
+
+        internal EventSource<string> Events { get; } = new();
+
+        internal StateSource<OahuUnit> Unit { get; } = new(default);
+
+        protected override IDisposable? OpenStream(int stream) => stream switch
+        {
+            0 => Forward(stream, Count, static (writer, value) => writer.WriteInt(value)),
+            1 => Forward(stream, Name, static (writer, value) => writer.WriteString(value)),
+            2 => Forward(stream, Events, static (writer, value) => writer.WriteString(value)),
+            3 => Forward(stream, Unit, static (_, _) => { }),
+            _ => null,
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case 0:
+                    Call(argument, static (ref Wire.OahuReader reader) => reader.ReadInt(), Count.Set);
+                    break;
+                case 1:
+                    Call(argument, () => Count.Set(Count.Current + 1));
+                    break;
+                case Throws:
+                    Call(argument, static () => throw new InvalidOperationException(ThrowsMessage));
+                    break;
+            }
+        }
+    }
+}

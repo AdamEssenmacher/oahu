@@ -2,15 +2,23 @@
 set -euo pipefail
 
 # Runs an iOS simulator app that prints a result line to stdout and exits, on a simulator of its own.
-# The app prints a line starting with FAIL for a failure.
-usage='Usage: run-probe.sh APP BUNDLE_ID PASS_LINE'
+# The app prints a line starting with FAIL for a failure. Arguments after the pass line are passed to the app.
+# With --ends-the-process, the pass line is what the app prints as it ends the process on purpose, such as a
+# fail-fast message, so simctl's exit status is not read; the app must still end within the time limit.
+usage='Usage: run-probe.sh [--ends-the-process] APP BUNDLE_ID PASS_LINE [APP_ARGUMENT...]'
+ends_the_process=
+if [[ ${1-} == --ends-the-process ]]; then
+    ends_the_process=1
+    shift
+fi
 # An empty pass line, or one with a line break, which grep reads as several patterns, could match output in which
 # the app printed nothing.
-if (( $# != 3 )) || [[ -z $1 || -z $2 || -z $3 || $3 == *$'\n'* ]]; then
+if (( $# < 3 )) || [[ -z $1 || -z $2 || -z $3 || $3 == *$'\n'* ]]; then
     echo "$usage" >&2
     exit 2
 fi
 app=$1 bundle_id=$2 pass_line=$3
+shift 3
 if [[ ! -d $app ]]; then
     echo "No app bundle at $app." >&2
     exit 2
@@ -77,7 +85,7 @@ bounded 120 xcrun simctl install "$device" "$app"
 # exits. Output after the launch limit is not read.
 timeout=${PROBE_TIMEOUT_SECONDS:-120}
 status=0
-bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" > "$work/console.txt" 2>&1 || status=$?
+bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" "$@" > "$work/console.txt" 2>&1 || status=$?
 # The pseudo-terminal ends each line with a carriage return. .NET for iOS writes the console through NSLog,
 # which puts the time, the process name and its process and thread IDs before each line. The time may end in
 # a UTC offset, such as -0800.
@@ -97,7 +105,11 @@ if ! grep -qFx -e "$pass_line" <<< "$lines"; then
     fi
     exit 1
 fi
-if (( status != 0 )); then
+if (( status == 124 )); then
+    echo "$bundle_id printed $pass_line, but did not end within $timeout seconds." >&2
+    exit 1
+fi
+if (( status != 0 )) && [[ -z $ends_the_process ]]; then
     echo "$bundle_id printed $pass_line, but simctl exited with status $status." >&2
     exit 1
 fi

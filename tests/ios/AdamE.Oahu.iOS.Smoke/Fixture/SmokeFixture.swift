@@ -1,0 +1,188 @@
+import Foundation
+import ObjectiveC
+
+// A test-only fixture for the iOS host's smoke app. It is compiled into one module with the Swift runtime's sources,
+// so it can open streams through the connection's internal `open`, which no public opener wraps yet. The smoke finds
+// its classes by their Objective-C names and reads back what happened from its log.
+
+/// What the fixture saw, in order. Any thread.
+final class FixtureLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+
+    func take() -> [String] {
+        lock.withLock {
+            defer { lines = [] }
+            return lines
+        }
+    }
+}
+
+let fixtureLog = FixtureLog()
+
+/// Logs when the object it is attached to is released.
+private final class ReleaseWitness: NSObject {
+    private let name: String
+
+    init(_ name: String) { self.name = name }
+
+    deinit { fixtureLog.add("\(name) released") }
+}
+
+nonisolated(unsafe) private var witnessKey: UInt8 = 0
+
+/// A sink that logs what reaches it, raw: whether the bytes were null, and the length.
+@objc(OAHUSmokeRecordingSink)
+final class RecordingSink: NSObject, OahuSink {
+    nonisolated func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) {
+        let first = bytes.map { " first \($0.load(as: UInt8.self))" } ?? ""
+        fixtureLog.add("raw \(stream) bytes \(bytes == nil ? "null" : "set") length \(length)\(first)")
+    }
+}
+
+/// One screen's native side over a port the smoke hands it.
+@MainActor
+@objc(OAHUSmokeFixture)
+public final class SmokeFixture: NSObject {
+    private weak var weakPort: OahuPort?
+    // Set only to break the port's ownership rule on purpose.
+    private var keptPort: OahuPort?
+    private var connection: OahuConnection?
+    private static let oneByte: UnsafeMutableRawPointer = {
+        let pointer = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+        pointer.storeBytes(of: 0, as: UInt8.self)
+        return pointer
+    }()
+
+    /// Takes the port weakly, as the connection does.
+    @objc(initWithPort:)
+    public init(port: OahuPort) {
+        weakPort = port
+        super.init()
+    }
+
+    /// Everything logged since the last call, one entry per line.
+    @objc public static func takeLog() -> String { fixtureLog.take().joined(separator: "\n") }
+
+    /// Whether the weakly held port is still alive.
+    @objc public var hasPort: Bool { weakPort != nil }
+
+    /// Connects an `OahuConnection` to the port. A fault it detects is logged, not fatal.
+    @objc public func connect() {
+        guard let port = weakPort else { return fixtureLog.add("connect without a port") }
+        let created = OahuConnection(port: port, stop: { message in fixtureLog.add("stopped: \(message)") })
+        objc_setAssociatedObject(created, &witnessKey, ReleaseWitness("connection"), .OBJC_ASSOCIATION_RETAIN)
+        connection = created
+    }
+
+    /// Lets go of the connection, which only the port's sink then keeps.
+    @objc public func dropConnection() { connection = nil }
+
+    /// Opens an int state. Its replay must arrive during the subscribe.
+    @objc public func openInt(_ stream: Int32) { openInt(stream, member: -1, when: 0, run: 0) }
+
+    /// Opens an int state whose apply of `when` runs `member` with `run`.
+    @objc(openInt:member:when:run:)
+    public func openInt(_ stream: Int32, member: Int32, when: Int32, run: Int32) {
+        open(stream, requiresReplay: true) { (reader: inout OahuReader) throws(OahuFormatError) in
+            try reader.readInt()
+        } apply: { [weak self] value in
+            if member >= 0, value == when { self?.runInt(member, value: run) }
+        }
+    }
+
+    /// Opens a string state. Its replay must arrive during the subscribe.
+    @objc public func openString(_ stream: Int32) {
+        open(stream, requiresReplay: true) { (reader: inout OahuReader) throws(OahuFormatError) in
+            try reader.readString()
+        } apply: { _ in }
+    }
+
+    /// Opens an event stream of strings, which has nothing to replay.
+    @objc public func openEvent(_ stream: Int32) {
+        open(stream, requiresReplay: false) { (reader: inout OahuReader) throws(OahuFormatError) in
+            try reader.readString()
+        } apply: { _ in }
+    }
+
+    /// Opens a state with no value: its messages are empty.
+    @objc public func openUnit(_ stream: Int32) {
+        open(stream, requiresReplay: true) { (_: inout OahuReader) throws(OahuFormatError) in
+            "unit"
+        } apply: { _ in }
+    }
+
+    @objc(runInt:value:)
+    public func runInt(_ member: Int32, value: Int32) {
+        connection?.run(member) { writer in writer.writeInt(value) }
+        fixtureLog.add("ran \(member) with \(value)")
+    }
+
+    @objc public func runEmpty(_ member: Int32) {
+        connection?.run(member) { _ in }
+        fixtureLog.add("ran \(member)")
+    }
+
+    @objc public func unsubscribe(_ stream: Int32) { connection?.unsubscribe(stream) }
+
+    @objc public func close() { connection?.close() }
+
+    /// Calls the port directly with bytes that are null or one byte, and any length.
+    @objc(runRaw:nullBytes:length:)
+    public func runRaw(_ member: Int32, nullBytes: Bool, length: Int) {
+        weakPort?.run(member, bytes: nullBytes ? nil : UnsafeRawPointer(Self.oneByte), length: length)
+        fixtureLog.add("ran raw \(member)")
+    }
+
+    /// Connects a recording sink to the port in place of a connection, and lets the port keep it alone.
+    @objc public func connectRecordingSink() {
+        let sink = RecordingSink()
+        objc_setAssociatedObject(sink, &witnessKey, ReleaseWitness("recording sink"), .OBJC_ASSOCIATION_RETAIN)
+        weakPort?.connect(sink)
+    }
+
+    @objc public func subscribeRaw(_ stream: Int32) { weakPort?.subscribe(stream) }
+
+    @objc public func reportFault(_ message: String) { weakPort?.reportFault(message) }
+
+    /// Reports the fault from a thread of its own, and waits for it.
+    @objc public func reportFaultOffMain(_ message: String) {
+        guard let port = weakPort else { return }
+        nonisolated(unsafe) let unsafePort = port
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            unsafePort.reportFault(message)
+            done.signal()
+        }
+        thread.start()
+        done.wait()
+    }
+
+    /// Breaks the rule: keeps the port strongly, so that it outlives the host's Dispose.
+    @objc public func keepPortStrongly() { keptPort = weakPort }
+
+    /// Calls the port that was kept.
+    @objc public func callKeptPort() { keptPort?.subscribe(0) }
+
+    private func open<Value>(
+        _ stream: Int32, requiresReplay: Bool,
+        decode: @escaping @MainActor (inout OahuReader) throws(OahuFormatError) -> Value,
+        apply: @escaping @MainActor (Value) -> Void
+    ) {
+        guard let connection else { return fixtureLog.add("open without a connection") }
+        let handler = StreamHandler(
+            decode: { (reader: inout OahuReader) throws(StreamDecodeFailure) -> StreamApply in
+                let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try decode(&reader) }
+                fixtureLog.add("decode \(stream) = \(value)")
+                return {
+                    fixtureLog.add("apply \(stream) = \(value)")
+                    apply(value)
+                }
+            },
+            finish: { fixtureLog.add("finish \(stream)") })
+        connection.open(stream: stream, requiresReplay: requiresReplay, handler: handler)
+        fixtureLog.add("opened \(stream)")
+    }
+}
