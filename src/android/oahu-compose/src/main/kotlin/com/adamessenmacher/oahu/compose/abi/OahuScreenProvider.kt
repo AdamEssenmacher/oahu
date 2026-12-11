@@ -20,10 +20,13 @@ public interface OahuScreenProvider {
      * one the screen's view would be built with: the activity for a container, the application context for a mount.
      *
      * A stream that replays nothing at subscribe is a fault, reported through the port. If connecting the model
-     * throws for another reason, the connection has already closed the streams it opened, and the exception leaves
-     * this call. If building the handle throws after the model connected, the provider closes the model first and
-     * then rethrows. A fault while the model subscribes, such as bytes that do not decode, is the connection's: it
-     * reports it through [OahuPort.reportFault]. The provider keeps neither the port nor the context.
+     * throws for another reason, the connection has already attempted to close the streams it opened, and the
+     * exception leaves this call. A stream whose detach failed can stay attached, with the detach failure suppressed
+     * on that exception, so the caller, which still owns the exporter, disposes it, and that ends whatever stayed
+     * attached. If building the handle throws after the model connected, the provider closes the model and then
+     * rethrows that failure; if closing the model throws too, its exception is added to the failure as suppressed.
+     * A fault while the model subscribes, such as bytes that do not decode, is the connection's: it reports it
+     * through [OahuPort.reportFault]. The provider keeps neither the port nor the context.
      */
     public fun createScreen(context: Context, port: OahuPort): OahuScreenHandle
 }

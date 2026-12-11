@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.compose.abi.OahuScreenProvider
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuPreviewPort
@@ -85,12 +86,32 @@ class ScreenProviderTest {
     }
 
     @Test
+    fun aModelThatFailsToCloseAfterAFailedBuildTravelsWithTheBuildFailure() {
+        val preview = seeded("Hello")
+        val detach = IllegalArgumentException("Detach failed")
+        // Not a preview port to the connection, so closing the model detaches through it.
+        val port = object : OahuPort by preview {
+            override fun unsubscribe(stream: Int) = throw detach
+        }
+        val failure = IllegalStateException("No handle")
+        ui.runOnIdle {
+            val thrown = assertThrows(IllegalStateException::class.java) {
+                connectGreetingScreen(port) { throw failure }
+            }
+            assertSame(failure, thrown)
+            assertSame(detach, thrown.suppressed.single())
+        }
+    }
+
+    @Test
     fun createScreenOffTheUiThreadThrowsAndConnectsNothing() {
         val port = seeded("Hello")
+        val activity = ui.activity
         var failure: Throwable? = null
-        Thread { failure = runCatching { GreetingModelScreenProvider().createScreen(ui.activity, port) }.exceptionOrNull() }
+        Thread { failure = runCatching { GreetingModelScreenProvider().createScreen(activity, port) }.exceptionOrNull() }
             .apply { start(); join() }
         assertEquals(IllegalStateException::class.java, failure?.javaClass)
+        assertEquals("Create a screen on the Android UI thread.", failure?.message)
         assertEquals(0, port.liveSubscriptions)
     }
 
