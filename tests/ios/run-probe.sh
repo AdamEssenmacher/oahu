@@ -71,8 +71,12 @@ if ! bounded 300 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; t
     echo "The simulator did not boot." >&2
     exit 1
 fi
-# The first install on a simulator just created is slow on a hosted runner: more than two minutes there.
-bounded 600 xcrun simctl install "$device" "$app"
+# The first install on a simulator just booted did not finish in two minutes on a hosted runner, so it has
+# longer here and one more try: whether it was slow or stuck there is not known.
+if ! bounded 300 xcrun simctl install "$device" "$app"; then
+    echo "Installing again." >&2
+    bounded 300 xcrun simctl install "$device" "$app"
+fi
 
 # The console carries the app's own stdout and stderr for this launch only, and simctl returns when the app
 # exits. Output after the launch limit is not read.
