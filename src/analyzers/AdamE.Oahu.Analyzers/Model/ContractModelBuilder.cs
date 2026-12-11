@@ -25,10 +25,10 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
 {
     /// <summary>
     /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
-    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from one that another generator writes, such as
-    /// an alias of the union, so it reports the problem and names them. The analyzer sees the build with every
-    /// generator's output, where such a base is the compiler's error, the one cause: it does not report the problem.
-    /// Empty for every other problem.
+    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
+    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The
+    /// analyzer sees the build with every generator's output, where such a base is the compiler's error, the one cause:
+    /// it does not report the problem. Empty for every other problem.
     /// </summary>
     internal ImmutableArray<INamedTypeSymbol> Unbound { get; init; } = [];
 
@@ -1313,13 +1313,22 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A nested type's base as its declaration writes it, which the compiler reports its error at: a name it cannot
-    // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Of the names its
-    // declarations' base lists give, it is the first the compiler cannot bind: another part may list only interfaces.
-    private string WrittenBase(INamedTypeSymbol nested) =>
-        nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken)).OfType<TypeDeclarationSyntax>()
-            .SelectMany(declaration => declaration.BaseList?.Types ?? default)
-            .FirstOrDefault(written => _values.Unbound(written.Type, _cancellationToken))?.Type.ToString()
-        ?? nested.BaseType!.ToDisplayString();
+    // find, one it finds but cannot use, or an alias of either, each as the author wrote it. Its declarations' base
+    // lists may give more than one name the compiler cannot bind, as another part may list an interface: the base is
+    // the one of the base type's name, and where none is, as an alias has its own name, the first of them.
+    private string WrittenBase(INamedTypeSymbol nested)
+    {
+        var unbound = nested.DeclaringSyntaxReferences.Select(declaration => declaration.GetSyntax(_cancellationToken))
+            .OfType<TypeDeclarationSyntax>().SelectMany(declaration => declaration.BaseList?.Types ?? default)
+            .Select(written => written.Type).Where(written => _values.Unbound(written, _cancellationToken)).ToArray();
+        var named = unbound.FirstOrDefault(written => written switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right,
+            AliasQualifiedNameSyntax aliased => aliased.Name,
+            _ => written as SimpleNameSyntax,
+        } is { } name && name.Identifier.ValueText == nested.BaseType!.Name);
+        return (named ?? unbound.FirstOrDefault())?.ToString() ?? nested.BaseType!.ToDisplayString();
+    }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.

@@ -855,6 +855,10 @@ public sealed partial class OneProblemPerCauseTests
         "Shape.Circle, which derives from Shape<int>, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape { public sealed partial record End : System.IDisposable { public void Dispose() { } } public sealed partial record End : Missing; }", "CS0246", "OAHU030",
         "Shape.End, which derives from Missing, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record End : IMissing { } public sealed partial record End : Shap; }", "CS0246", "OAHU030",
+        "Shape.End, which derives from Shap, is not read as a case: its base is a compiler error here." + MadeACase)]
+    [InlineData("public abstract record Shape { public sealed partial record End : Shap; public sealed partial record End : IMissing { } }", "CS0246", "OAHU030",
+        "Shape.End, which derives from IMissing, is not read as a case: its base is a compiler error here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); public sealed record Square(int N) : Shap(N); }", "CS0246,CS0308,CS1729", "OAHU030",
         "Shape.Circle, which derives from Shape<int>, and Shape.Square, which derives from Shap, are not read as cases: their bases are compiler errors here." + MadeACase)]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
@@ -920,7 +924,7 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
         "public abstract record A { public sealed record Loop(A Inner) : A; public sealed record HoldsC(C Held) : A; }\n" +
         "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", "OAHU034 A")]
-    public async Task A_union_that_cannot_be_built_apart_from_a_nested_type_whose_base_cannot_be_found_is_still_reported(string source, string diagnostic)
+    public async Task A_union_is_still_reported_where_the_nested_type_whose_base_cannot_be_found_is_not_its_own(string source, string diagnostic)
     {
         var compilation = Compile(Head + "namespace App;\n" + source);
 
