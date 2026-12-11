@@ -202,15 +202,23 @@ public sealed class OahuTestLoopCultureTests
             test.Finish();
         });
 
+    // Loop disposed directly, then replaced by another test loop, by a bare loop, or by none.
     [Theory]
-    [InlineData("RunAsNativeCall")]
-    [InlineData("Mount")]
-    public void A_superseded_test_loop_refuses_in_a_message_that_reads_under_an_unreadable_UI_culture(string call) =>
+    [InlineData("RunAsNativeCall", "test loop")]
+    [InlineData("Mount", "test loop")]
+    [InlineData("RunAsNativeCall", "bare loop")]
+    [InlineData("Mount", "bare loop")]
+    [InlineData("RunAsNativeCall", "none")]
+    [InlineData("Mount", "none")]
+    public void A_test_loop_whose_loop_is_no_longer_the_threads_refuses_in_a_message_that_reads_under_an_unreadable_UI_culture(
+        string call, string replacement) =>
         OnItsOwnThread(() =>
         {
             using var first = new OahuTestLoop();
             first.Loop.Dispose();
-            using var second = new OahuTestLoop();
+            using var second = replacement == "test loop" ? new OahuTestLoop() : null;
+            var host = new BareHost();
+            using var bare = replacement == "bare loop" ? new AdamE.Oahu.Hosting.OahuLoop(host, host, host) : null;
 
             string? message = null;
             var thrown = Under(UICulture, () =>
@@ -231,11 +239,26 @@ public sealed class OahuTestLoopCultureTests
 
             Assert.IsType<ObjectDisposedException>(thrown);
             Assert.Equal(
-                "The test loop's loop was disposed directly, and the thread has another test loop now. Mount and " +
-                "RunAsNativeCall are refused here, as they would reach the other loop. Use the thread's current test loop.",
+                "The test loop's loop was disposed directly, so it is no longer the thread's loop. Mount and " +
+                "RunAsNativeCall are refused, as they would reach the thread's other loop, if it has one.",
                 message);
-            second.Finish();
+            second?.Finish();
         });
+
+    private sealed class BareHost : AdamE.Oahu.Hosting.IOahuDispatcher, AdamE.Oahu.Hosting.IOahuFaultSink,
+        AdamE.Oahu.Hosting.IOahuFailureSink
+    {
+        private readonly Thread _thread = Thread.CurrentThread;
+
+        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+
+        public bool TryPost(Action action) => throw new InvalidOperationException("Nothing is posted.");
+
+        public void HandleFatalFault(Exception cause) => throw new InvalidOperationException("No fault is raised.", cause);
+
+        public void ReportFailure(Exception exception) =>
+            throw new InvalidOperationException("No failure is reported.", exception);
+    }
 
     // The count of open mounts is written with no culture.
     [Theory]
