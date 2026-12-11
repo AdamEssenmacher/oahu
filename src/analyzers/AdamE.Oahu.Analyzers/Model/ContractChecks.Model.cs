@@ -287,8 +287,9 @@ internal static partial class ContractChecks
     /// finding's <see cref="AcrossFinding.Contract"/> and <see cref="AcrossFinding.OtherContract"/>.
     /// </param>
     /// <param name="Types">
-    /// Each type the contracts use, once: a type is its signature line, so two models' types of one line are one type,
-    /// and two of one name and two lines are two. Its index here is a finding's <see cref="AcrossFinding.OtherType"/>.
+    /// Each type the contracts use, once: a type is its identity (<see cref="Identities"/>), its signature line and the
+    /// lines of every type it reaches, so two models' types are one type only when both and all they reach read alike.
+    /// Its index here is a finding's <see cref="AcrossFinding.OtherType"/>.
     /// </param>
     /// <param name="Uses">For each contract, each of its types' index in <paramref name="Types"/>, in its model's order.</param>
     /// <param name="Findings">The rules broken, as <see cref="NativeNames"/> gives them.</param>
@@ -298,36 +299,92 @@ internal static partial class ContractChecks
 
     /// <summary>
     /// OAHU043 across the contracts of an app, each given with its assembly's name and its full name: the contracts are
-    /// ordered by assembly name and then full name, ordinal, and the types of one name by their signature lines, so the
+    /// ordered by assembly name and then full name, ordinal, and the types of one name by their identities, so the
     /// findings, read through the indexes they give, are the same in whatever order the contracts are given, as long as
     /// no two have one assembly and full name.
     /// </summary>
     /// <remarks>
-    /// The C# builder orders contracts by full name alone, as all are of one assembly, and the types of one name by their
-    /// full names, which a signature does not keep. So where three or more contracts or types clash, the one a finding
-    /// names first, and so the message, can differ from the analyzer's; which contracts and uses break the rule, and
-    /// the counts, are the same. The builder tells types apart by their identity, and a model by its line: two types
-    /// of one name and one line, as one record declared alike in two assemblies, are two types there, which clash, and
-    /// one here, which does not.
+    /// The C# builder tells types apart by their symbols, and this check by their identities. The two differ for one
+    /// type alone: two types of one name in two assemblies whose lines, and the lines of all they reach, read alike, as
+    /// one record declared alike in two assemblies. Those are two types to the builder, which clash, and one here, which
+    /// does not. Otherwise the same contracts and uses break the rule, with the same counts. The builder orders contracts
+    /// by full name alone, as all are of one assembly, and the types of one name by their full names, which a signature
+    /// does not keep, so where three or more contracts or types clash, the one a finding names first, and so the
+    /// message, can differ from the analyzer's.
     /// </remarks>
     internal static AcrossContracts CheckAcrossContracts(IReadOnlyList<(string Assembly, string FullName, ContractModel Model)> contracts)
     {
-        var lines = new Dictionary<string, int>(StringComparer.Ordinal);
+        var identities = new Dictionary<string, int>(StringComparer.Ordinal);
         var types = ImmutableArray.CreateBuilder<NamedTypeModel>();
-        var uses = contracts.Select(contract => contract.Model.Types.Select(type =>
+        var keys = new List<string>();
+        var uses = contracts.Select(contract =>
         {
-            var line = ContractSignature.Line(type);
-            if (!lines.TryGetValue(line, out var index))
+            var lines = Identities(contract.Model);
+            return contract.Model.Types.Select((type, at) =>
             {
-                lines.Add(line, index = types.Count);
-                types.Add(type);
-            }
+                if (!identities.TryGetValue(lines[at], out var index))
+                {
+                    identities.Add(lines[at], index = types.Count);
+                    types.Add(type);
+                    keys.Add(lines[at]);
+                }
 
-            return index;
-        }).ToImmutableArray()).ToImmutableArray();
+                return index;
+            }).ToImmutableArray();
+        }).ToImmutableArray();
         var findings = NativeNames(
             [.. contracts.Select((contract, index) => new AcrossContract(contract.Assembly + "\0" + contract.FullName, contract.Model.NativeName, uses[index]))],
-            [.. types.Select(type => new AcrossType(type.Name, ContractSignature.Line(type)))]);
+            [.. types.Select((type, index) => new AcrossType(type.Name, keys[index]))]);
         return new AcrossContracts([.. contracts], types.ToImmutable(), uses, findings);
+    }
+
+    /// <summary>
+    /// The identity of each of a model's types, in its order: the type's signature line, then the lines of every other
+    /// type it reaches through its fields and its cases' fields, at any depth, each once, in ordinal order, one per line.
+    /// A line names the types it holds by name alone, so two types of one line can hold two types of one name that
+    /// differ: their identities differ. A type that reaches itself is read once, so each identity is found in one walk
+    /// of the types the type reaches; a type named that the model does not have reaches nothing.
+    /// </summary>
+    internal static ImmutableArray<string> Identities(ContractModel model)
+    {
+        var byName = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var index = 0; index < model.Types.Length; index++)
+        {
+            if (!byName.ContainsKey(model.Types[index].Name))
+                byName.Add(model.Types[index].Name, index);
+        }
+
+        var lines = model.Types.Select(ContractSignature.Line).ToArray();
+        var held = model.Types.Select(type => type.Fields.Concat(type.Cases.SelectMany(@case => @case.Fields))
+            .Select(field => Named(field.Type)).OfType<string>()
+            .Select(name => byName.TryGetValue(name, out var index) ? index : Nothing).Where(index => index != Nothing)
+            .ToArray()).ToArray();
+
+        return [.. Enumerable.Range(0, model.Types.Length).Select(type =>
+        {
+            var reached = new HashSet<int> { type };
+            var next = new Stack<int>([type]);
+            while (next.Count > 0)
+            {
+                foreach (var other in held[next.Pop()])
+                {
+                    if (reached.Add(other))
+                        next.Push(other);
+                }
+            }
+
+            reached.Remove(type);
+            return string.Join("\n", [lines[type], .. reached.Select(other => lines[other]).OrderBy(line => line, StringComparer.Ordinal)]);
+        })];
+
+        // The named type a value holds, through any lists.
+        static string? Named(ValueTypeModel value)
+        {
+            for (; value is { Kind: ValueKind.List, Item: { } item }; value = item)
+            {
+            }
+
+            return value is { Kind: ValueKind.Named, Name: { } name } ? name : null;
+        }
     }
 }

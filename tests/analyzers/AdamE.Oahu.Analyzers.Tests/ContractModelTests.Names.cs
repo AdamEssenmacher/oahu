@@ -165,6 +165,65 @@ public sealed partial class ContractModelTests
             forward);
     }
 
+    // Two contracts use a Person of one line, {Mood: Mood}, but each holds its own Mood: the two Persons are two types,
+    // and clash, as the builder finds them, and so do the two Moods, given in either order.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Types_of_one_line_that_hold_types_that_differ_are_two_types(bool aFirst)
+    {
+        var a = ("App", "App.IA", Parsed("oahu 1 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}"));
+        var b = ("App", "App.IB", Parsed("oahu 1 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}"));
+
+        var across = ContractChecks.CheckAcrossContracts(aFirst ? [a, b] : [b, a]);
+
+        Assert.Equal(
+            [
+                "App.IA Person App.IB Person",
+                "App.IA Mood App.IB Mood",
+                "App.IB Person App.IA Person",
+                "App.IB Mood App.IA Mood",
+            ],
+            across.Findings.Select(finding =>
+            {
+                Assert.Equal((ContractChecks.AcrossProblem.OthersTypeName, 1), (finding.Problem, finding.Count));
+                return $"{across.Contracts[finding.Contract].FullName} {across.Types[across.Uses[finding.Contract][finding.Use]].Name} " +
+                    $"{across.Contracts[finding.OtherContract].FullName} {across.Types[finding.OtherType].Name}";
+            }));
+    }
+
+    // A type that holds itself, directly or through another, has an identity: two contracts that use one Node, which
+    // holds itself and a Leaf that holds it, share it; a third whose Leaf differs has another Node and another Leaf.
+    [Fact]
+    public void A_type_that_holds_itself_has_an_identity()
+    {
+        const string Text = "oahu 1 contract {0}\nstream 0 state Shown: Node\ntype Node = record {{Next: Node?, Leaf: Leaf?}}\n" +
+            "type Leaf = record {{Back: Node?, Mark: {1}}}";
+        var model = Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "A", "int"));
+
+        Assert.Equal(
+            [
+                "type Node = record {Next: Node?, Leaf: Leaf?}\ntype Leaf = record {Back: Node?, Mark: int}",
+                "type Leaf = record {Back: Node?, Mark: int}\ntype Node = record {Next: Node?, Leaf: Leaf?}",
+            ],
+            ContractChecks.Identities(model));
+
+        var across = ContractChecks.CheckAcrossContracts(
+        [
+            ("App", "App.IA", model),
+            ("App", "App.IB", Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "B", "int"))),
+            ("App", "App.IC", Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "C", "string"))),
+        ]);
+
+        Assert.Equal(4, across.Types.Length);
+        Assert.Equal(
+            [
+                "App.IA Node 1", "App.IA Leaf 1", "App.IB Node 1", "App.IB Leaf 1", "App.IC Node 1", "App.IC Leaf 1",
+            ],
+            across.Findings.Select(finding =>
+                $"{across.Contracts[finding.Contract].FullName} {across.Types[across.Uses[finding.Contract][finding.Use]].Name} {finding.Count}"));
+    }
+
     private static ContractModel Parsed(string text)
     {
         var (model, problem) = ContractSignature.Parse(text);
