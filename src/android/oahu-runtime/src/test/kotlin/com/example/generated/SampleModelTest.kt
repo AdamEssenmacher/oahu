@@ -2,6 +2,7 @@
 
 package com.example.generated
 
+import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.runtime.ListOp
 import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /** Drives a model from another package over the preview port, as a generated typed preview does. */
@@ -68,5 +71,25 @@ class SampleModelTest {
         val replay = batches.single()
         assertEquals(ListOp.Clear, replay[0])
         assertEquals("a", (replay[1] as ListOp.Insert<Task>).item.key)
+    }
+
+    @Test
+    fun aModelWhoseEventFailsToOpenLeavesNoStreamAttached() {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeInt(1) }
+        preview.setState(1) { it.writeString("Draft") }
+        val failure = IllegalStateException("Event subscribe failed")
+        // Both states replay, then the event's subscribe throws. The model adds no cleanup of its own.
+        val port = object : OahuPort by preview {
+            override fun subscribe(stream: Int) {
+                if (stream == 2) throw failure
+                preview.subscribe(stream)
+            }
+        }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { SampleModel(port) })
+
+        assertEquals(0, preview.liveSubscriptions)
+        assertNull(preview.reportedFault)
     }
 }

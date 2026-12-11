@@ -43,6 +43,14 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * is being applied, in arrival order, and only while this subscription is still current.
      * A stream with [requiresReplay] must receive a message during the port's subscribe, or the
      * connection faults.
+     *
+     * An open that fails once its handler is installed closes the connection before its exception leaves:
+     * the port throws from subscribe, for any kind of stream, or a required replay is missing (reported as a
+     * fault first), or the subscription ends or the screen closes during replay. Closing ends every
+     * subscription and attempts to detach every stream unless the connection faulted. Its failures are
+     * suppressed on the open's exception. [finish] runs once when the subscription ends. On close and on a
+     * failed open it runs after the connection stopped calling the port, so a call it makes is ignored.
+     * On unsubscribe it runs after the port's detach, while the connection stays open.
      */
     public fun <T, A> openSubscription(
         stream: Int,
@@ -65,12 +73,8 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         try {
             host.subscribe(stream)
         } catch (failure: Throwable) {
-            if (subscriptions[stream] === subscription) {
-                subscriptions.remove(stream)
-                failure.attempt { subscription.finish() }
-            }
-            if (requiresReplay && subscriptions[stream] == null) closeAfterFailedOpen(failure)
-            throw failure
+            // Whatever the port attached before it threw is detached with the other streams.
+            closeAfterFailedOpen(failure)
         }
 
         if (!requiresReplay) return
@@ -85,11 +89,10 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         if (reason != null) closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
 
         // The port broke the contract. A host ends the process inside the report; a test port can return.
+        // The fault stops every port call before any finish callback runs.
         val message = "Stream $stream received no current value during subscribe."
-        subscriptions.remove(stream)
-        val ended = collect(null) { subscription.finish() }
         fault(host, message)
-        throw IllegalStateException(message).also { failure -> ended?.let(failure::addSuppressed) }
+        closeAfterFailedOpen(IllegalStateException(message))
     }
 
     private fun closeAfterFailedOpen(failure: Throwable): Nothing {
@@ -290,10 +293,6 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             if (failure !== first) first.addSuppressed(failure)
         }
         return first
-    }
-
-    private inline fun Throwable.attempt(action: () -> Unit) {
-        collect(this, action)
     }
 
     private fun checkOwner() {
