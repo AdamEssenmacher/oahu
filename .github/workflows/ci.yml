@@ -242,6 +242,102 @@ jobs:
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
+  # The iOS simulator job runs on a pull request only when it changes what the job builds or runs, and always on
+  # main and when started by hand. The choice is a job of its own rather than a paths filter on the workflow: a job
+  # skipped by its condition reports a skipped check, which a required check accepts, while a workflow that a paths
+  # filter never starts leaves its checks pending.
+  ios-changes:
+    name: Decide whether the iOS simulator job runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Compare the changed paths with the iOS job's inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The iOS host and the Swift runtime with their tests, the probe and every project and vector it builds
+          # from, the core, the SDK and build settings, and this workflow.
+          inputs='^(src/ios/|src/swift/|tests/ios/|src/core/|src/analyzers/|src/testing/|tests/analyzers/RegistrationProbe/|tests/analyzers/AdamE\.Oahu\.Generated\.Vectors/|tests/conformance/contract-model/states-of-a-record-and-a-row/|\.github/workflows/ci\.yml$|global\.json$|NuGet\.config$|Directory\.(Build|Packages)\.props$)'
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if matched=$(grep -E "$inputs" <<< "$changed"); then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the iOS job inputs.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ios:
+    name: Run the registration probe on an iOS simulator
+    needs: ios-changes
+    if: needs.ios-changes.outputs.run == 'true'
+    # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      PROBE: tests/analyzers/RegistrationProbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the iOS workload
+        run: dotnet workload install ios
+
+      # The workload refuses to build an app with any Xcode whose major and minor version differ from the one it
+      # recommends (error E0191), and the image's default Xcode need not be that one. The job fails if the image has
+      # no such Xcode.
+      - name: Select the Xcode the iOS workload requires
+        id: xcode
+        run: |
+          version=$(dotnet msbuild "$PROBE" -p:ProbePlatform=-ios -getProperty:RecommendedXcodeVersion)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected recommended Xcode version '$version'"
+            exit 1
+          fi
+          # Releases only, such as Xcode_27.2.app or Xcode_27.2.1.app; the newest patch wins.
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | grep -E "/Xcode_${version//./\\.}(\.[0-9]+)?\.app$" | sort -V | tail -n 1 || true)
+          if [ -z "$xcode" ]; then
+            ls -d /Applications/Xcode*.app
+            echo "::error::The runner has no Xcode $version, which the iOS workload requires"
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -version | grep -E "^Xcode ${version//./\\.}(\.[0-9]+)?$"
+
+      # Full trimming, as the probe's Release configuration sets it.
+      - name: Build the registration probe for the iOS simulator
+        id: simulator-app
+        run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
+
+      - name: Run the registration probe on an iOS simulator
+        run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
+
+      # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
+      # runs whenever Xcode was selected, also after a failed simulator build or run, so that neither hides the other.
+      - name: Compile the registration probe for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
   build:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
