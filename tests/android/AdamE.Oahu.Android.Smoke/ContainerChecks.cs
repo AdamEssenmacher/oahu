@@ -325,9 +325,13 @@ internal static class ContainerChecks
 
         public IOahuState<string> Greeting { get; }
 
+        /// <summary>Runs inside Hold, so inside the native call that made it, if set. It must not throw.</summary>
+        internal Action? OnHold { get; set; }
+
         public Task Hold(CancellationToken cancellation)
         {
             _log.Add("hold");
+            OnHold?.Invoke();
             var held = new TaskCompletionSource();
             cancellation.Register(() =>
             {

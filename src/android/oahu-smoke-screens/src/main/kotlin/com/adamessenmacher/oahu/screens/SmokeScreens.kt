@@ -1,6 +1,7 @@
 // Screen providers for the .NET smoke app's test contracts. SmokeGreetingScreenProvider is written as the Kotlin
 // emitter writes a model and its provider, except that its content reports what it shows; the others break on
-// purpose. SmokeProbe lets the smoke app read what they did, and place a mount, by JNI name. Each hash is the first 8 bytes of the SHA-256 of the contract's signature, in the comment.
+// purpose. SmokeProbe lets the smoke app read what they did, and place a mount, by JNI name. Each hash is the first
+// 8 bytes of the SHA-256 of the contract's signature, in the comment.
 package com.adamessenmacher.oahu.screens
 
 import android.app.Activity
@@ -23,6 +24,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.compose.OahuComposeScreen
 import com.adamessenmacher.oahu.compose.OahuMount
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import com.adamessenmacher.oahu.compose.abi.OahuScreenHandle
 import com.adamessenmacher.oahu.compose.abi.OahuScreenProvider
 import com.adamessenmacher.oahu.runtime.OahuConnection
@@ -92,7 +94,23 @@ public object SmokeProbe {
         port = null
         closes = 0
         mismatchCreates = 0
+        unplace()
         shown = null
+        placementsComposed = 0
+    }
+
+    /**
+     * Whether the Compose library's registry resolves mount [id] now, without waiting for a placement to compose. The
+     * registry's lookup is internal to that library, so it is called by reflection; the smoke app's R8 rules keep it.
+     */
+    @JvmStatic
+    public fun resolves(id: Long): Boolean {
+        checkUiThread()
+        val resolve = OahuMounts::class.java.declaredMethods.single {
+            it.name == "resolve" || it.name.startsWith("resolve$")
+        }
+        resolve.isAccessible = true
+        return resolve.invoke(OahuMounts, id) != null
     }
 }
 
@@ -236,7 +254,8 @@ public class SmokeConstructorThrowsScreenProvider : OahuScreenProvider {
 
 // oahu 1 contract SmokeUnmountable
 // stream 0 state Count: int
-// A provider whose handle has no Compose content, so the registry refuses to mount it. It counts its close.
+// A provider whose handle has no Compose content, so the registry refuses to mount it, and no view, so a container
+// cannot show it. It counts its close.
 public class SmokeUnmountableScreenProvider : OahuScreenProvider {
     // 0x8cda30a4d5f61353
     override val contractHash: Long get() = -8297265878954273965L
@@ -244,7 +263,7 @@ public class SmokeUnmountableScreenProvider : OahuScreenProvider {
     override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
         checkUiThread()
         return object : OahuScreenHandle {
-            override val view: View get() = error("The host read the view of a screen it was mounting.")
+            override val view: View get() = error("This smoke screen has no view.")
 
             override fun close() {
                 SmokeProbe.closes++

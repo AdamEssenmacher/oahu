@@ -80,6 +80,15 @@ internal static unsafe class KotlinProbes
 
         internal static void Unplace() => CallStatic("unplace");
 
+        /// <summary>Whether the Compose library's registry resolves a mount ID now.</summary>
+        internal static unsafe bool Resolves(long id)
+        {
+            var method = Probe.GetStaticMethod("resolves", "(J)Z");
+            var args = stackalloc JniArgumentValue[1];
+            args[0] = new JniArgumentValue(id);
+            return JniEnvironment.StaticMethods.CallStaticBooleanMethod(Probe.PeerReference, method, args);
+        }
+
         internal static int MismatchCreates() => CallStaticInt("mismatchCreates");
 
         internal static void Reset() => CallStatic("reset");

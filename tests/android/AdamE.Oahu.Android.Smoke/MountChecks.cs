@@ -24,6 +24,9 @@ internal static class MountChecks
         var lastId = await VerifyDistinctMountsAsync(activity);
         VerifyFailuresLeaveNothingRegistered(lastId);
         VerifyThrowingOwnedIsReported(failures);
+        VerifyViewFailureClosesAtOnce(activity);
+        await VerifyFailuresInsideNativeCallDeferOwnedAsync(activity);
+        await VerifyChildDisposedInsideNativeCallAsync();
     }
 
     // A null argument or the wrong thread throws before anything is taken: owned stays the caller's, and no exporter
@@ -191,6 +194,110 @@ internal static class MountChecks
         if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw after a failed mount did not reach OnFailure once.");
         ExpectLog(log, "owned", "after owned threw for a mount");
+    }
+
+    // A failure after the screen exists is the core's to clean up: reading a container's view that throws closes the
+    // screen, and owned last, before the exception leaves when no native call is in progress.
+    private static void VerifyViewFailureClosesAtOnce(Activity activity)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeUnmountable>(activity, new Counter(log), new Owned(log)));
+        if (failure is not Java.Lang.IllegalStateException || failure.Message != "This smoke screen has no view.")
+            throw new InvalidOperationException("A view that failed did not reach the container's caller.", failure);
+        ExpectLog(log, "owned", "when the exception left a container whose view failed");
+        if (KotlinProbes.Screens.Closes() != 1)
+            throw new InvalidOperationException("A screen whose view failed did not close once: " + KotlinProbes.Screens.Closes());
+        KotlinProbes.Screens.Reset();
+    }
+
+    // Inside a call from the native side, here a parent screen's member call, the same failures, a mount the registry
+    // refuses and a container whose view fails, leave with owned still live and the screen open: the core defers the
+    // close to a later pass, after the outermost native call. Then the screen closes once and owned is disposed.
+    private static async Task VerifyFailuresInsideNativeCallDeferOwnedAsync(Activity activity)
+    {
+        KotlinProbes.Screens.Reset();
+        var parentModel = new GreetingModel([], "Parent");
+        var parent = OahuScreens.Mount<ISmokeGreeting>(parentModel);
+        try
+        {
+            (string What, Func<List<string>, object> Create, Type Expected)[] cases =
+            [
+                ("a mount the registry refuses",
+                    log => OahuScreens.Mount<ISmokeUnmountable>(new Counter(log), new Owned(log)),
+                    typeof(Java.Lang.IllegalArgumentException)),
+                ("a container whose view fails",
+                    log => OahuScreens.CreateContainer<ISmokeUnmountable>(activity, new Counter(log), new Owned(log)),
+                    typeof(Java.Lang.IllegalStateException)),
+            ];
+            foreach (var (what, create, expected) in cases)
+            {
+                var log = new List<string>();
+                var closes = KotlinProbes.Screens.Closes();
+                Exception? failure = null;
+                string? during = null;
+                // The parent's model is the last greeting model created, so Hold reaches the parent's view model.
+                parentModel.OnHold = () =>
+                {
+                    failure = Catch(() => create(log));
+                    during = $"{string.Join('|', log)};{KotlinProbes.Screens.Closes() - closes}";
+                };
+                KotlinProbes.Screens.Hold();
+                parentModel.OnHold = null;
+                if (failure?.GetType() != expected)
+                    throw new InvalidOperationException($"Inside a native call, {what} did not throw {expected.Name}.", failure);
+                if (during != ";0" || log.Count != 0)
+                    throw new InvalidOperationException($"Inside a native call, {what} closed before a later pass: {during}, {string.Join('|', log)}.");
+
+                await WaitForAsync(() => log.Count != 0, $"the deferred close after {what}");
+                ExpectLog(log, "owned", $"after the deferred close of {what}");
+                if (KotlinProbes.Screens.Closes() != closes + 1)
+                    throw new InvalidOperationException($"The deferred close after {what} did not close the screen once.");
+            }
+        }
+        finally
+        {
+            parent.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A child mount disposed inside a native call, here its parent's member call, is removed from the registry at once,
+    // by the host's unregister, while the rest of its close waits: the mount reads Closing, its ID no longer resolves,
+    // and its native screen has not closed. The close then runs on a later pass, once, and disposes owned last.
+    private static async Task VerifyChildDisposedInsideNativeCallAsync()
+    {
+        KotlinProbes.Screens.Reset();
+        var childLog = new List<string>();
+        var child = OahuScreens.Mount<ISmokeGreeting>(new GreetingModel(childLog, "Child"), new Owned(childLog));
+        var parentModel = new GreetingModel([], "Parent");
+        var parent = OahuScreens.Mount<ISmokeGreeting>(parentModel);
+        try
+        {
+            if (!KotlinProbes.Screens.Resolves(child.Id))
+                throw new InvalidOperationException("The registry does not resolve an open child mount.");
+            string? during = null;
+            parentModel.OnHold = () =>
+            {
+                child.Dispose();
+                during = $"{child.State};{KotlinProbes.Screens.Resolves(child.Id)};{KotlinProbes.Screens.Closes()};{string.Join('|', childLog)}";
+            };
+            KotlinProbes.Screens.Hold();
+            parentModel.OnHold = null;
+            if (during != "Closing;False;0;subscribe")
+                throw new InvalidOperationException("A child disposed inside a native call was not unregistered alone: " + during);
+
+            await WaitForAsync(() => child.State == OahuMountState.Closed, "the child's deferred close");
+            ExpectLog(childLog, "subscribe|unsubscribe|owned", "after the child's deferred close");
+            if (KotlinProbes.Screens.Closes() != 1)
+                throw new InvalidOperationException("The child's deferred close did not close its screen once.");
+        }
+        finally
+        {
+            parent.Dispose();
+            child.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
     }
 
     private static (Exception? Failure, List<string> Log) Fail<[OahuContractLookup] TContract>() where TContract : class

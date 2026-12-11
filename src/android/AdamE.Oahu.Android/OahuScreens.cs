@@ -106,16 +106,23 @@ public static class OahuScreens
     /// </para>
     /// <para>
     /// If an argument is null or the caller is not on the main thread, this throws and leaves
-    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's: if creating the screen
-    /// fails, the host disposes it before the exception reaches the caller. If disposing it throws then, the
-    /// creation's exception is still the one thrown, and what <paramref name="owned"/> threw is reported to
-    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed.
+    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes
+    /// it in one of two ways. If the screen is not created, because creating the loop, the exporter, the provider
+    /// lookup, the hash check or the provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/>
+    /// before the exception reaches the caller; if that throws, what it threw is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed. If the screen
+    /// was created and reading its view fails, the screen closes in teardown order and disposes <paramref name="owned"/> last.
+    /// That close runs before the exception reaches the caller, unless this is called inside a call from the native
+    /// side, such as a view model method that a screen called: then it runs on a later main-thread pass, after the
+    /// outermost such call has returned, so the caller can catch the exception while <paramref name="owned"/> is still
+    /// live. What the close's steps throw goes to <see cref="OahuHostOptions.OnFailure"/>. Either way the creation's
+    /// exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
     /// <param name="context">The context the screen's view is built with, such as the activity that shows it.</param>
     /// <param name="viewModel">The view model.</param>
-    /// <param name="owned">Disposed after the screen closes, or when creating it fails.</param>
+    /// <param name="owned">Disposed after the screen closes, or after creating it fails, as the remarks say when.</param>
     /// <returns>The container, whose <see cref="OahuContainer.View"/> the app places. Dispose it to close the screen.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="context"/>, <paramref name="viewModel"/> or <paramref name="owned"/> is null.
@@ -182,15 +189,22 @@ public static class OahuScreens
     /// </para>
     /// <para>
     /// If an argument is null or the caller is not on the main thread, this throws and leaves
-    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's: if creating or
-    /// registering the screen fails, the host disposes it before the exception reaches the caller. If disposing it
-    /// throws then, the creation's exception is still the one thrown, and what <paramref name="owned"/> threw is
-    /// reported to <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed.
+    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes
+    /// it in one of two ways. If the screen is not created, because creating the loop, the exporter, the provider
+    /// lookup, the hash check or the provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/>
+    /// before the exception reaches the caller; if that throws, what it threw is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed. If the screen
+    /// was created and the registry refuses it, or issues an ID that is not positive, fails, the screen closes in teardown order and disposes <paramref name="owned"/> last.
+    /// That close runs before the exception reaches the caller, unless this is called inside a call from the native
+    /// side, such as a view model method that a screen called: then it runs on a later main-thread pass, after the
+    /// outermost such call has returned, so the caller can catch the exception while <paramref name="owned"/> is still
+    /// live. What the close's steps throw goes to <see cref="OahuHostOptions.OnFailure"/>. Either way the creation's
+    /// exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
     /// <param name="viewModel">The view model.</param>
-    /// <param name="owned">Disposed after the screen closes, or when creating or registering it fails.</param>
+    /// <param name="owned">Disposed after the screen closes, or after creating or registering it fails, as the remarks say when.</param>
     /// <returns>The mount. Dispose it to close the screen.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> or <paramref name="owned"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
@@ -222,7 +236,8 @@ public static class OahuScreens
             throw;
         }
 
-        // The owner has owned now. If the view cannot be read, the core closes the screen, which disposes it.
+        // The owner has owned now. If the view cannot be read, the core closes the screen, which disposes it: at once,
+        // or on a later pass if this runs inside a native call.
         var view = screen.CreateContainer(static screen => screen.View, static _ => { });
         return new OahuContainer(screen, view);
     }
@@ -242,7 +257,7 @@ public static class OahuScreens
         }
 
         // The owner has owned now. If the registry throws or issues no valid ID, the core closes the screen, which
-        // disposes it.
+        // disposes it: at once, or on a later pass if this runs inside a native call.
         return screen.RegisterMount(static screen => screen.Register(), static id => AndroidScreen.Unregister(id));
     }
 
