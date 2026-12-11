@@ -385,7 +385,9 @@ internal sealed partial class ContractModelBuilder
             CheckFieldNullability(record, property);
         }
 
-        // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
+        // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct. An input
+        // that accepts null on a field whose wire type has no ?, where generated code writes the record: the app may build
+        // it with a null the writer then meets. Generated code builds it only from a value the wire always has.
         foreach (var input in taken.Where(input => input.RefKind == RefKind.None && HasAllowNull(input.GetAttributes())))
         {
             if (input.Name == "Key" && HoldsRowKey(record))
@@ -395,7 +397,7 @@ internal sealed partial class ContractModelBuilder
             }
             else if (RequiredReference(input.Type))
             {
-                ConflictingNullability(input, input.Type, $"Parameter {record.Name}.{input.Name}", "accepts");
+                ConflictingNullability(input, input.Type, $"Parameter {record.Name}.{input.Name}", "accepts", union ?? record);
             }
         }
 
