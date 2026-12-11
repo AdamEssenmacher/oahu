@@ -1833,6 +1833,150 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void An_observer_disposed_by_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        // The new subscriber's value is compared with the one before, and that comparison disposes the only other
+        // observer. The state is not left unused: the new subscriber is about to be added.
+        count.Set(2);
+        hook.Action = firstSubscription.Dispose;
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_watcher_released_by_a_new_subscribers_comparison_leaves_the_inputs_watched_for_it()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var above = OahuState.Derive(hooked, value => value.Number * 10);
+        var aboveObserver = new RecordingObserver<int>();
+        var observer = new RecordingObserver<Hooked>();
+        var aboveSubscription = above.Subscribe(aboveObserver);
+
+        // The comparison releases the only state over this one, which was all that used it.
+        count.Set(2);
+        hook.Action = aboveSubscription.Dispose;
+        using var subscription = hooked.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([10], aboveObserver.Values);
+        Assert.Equal([2, 3], Numbers(observer));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_change_made_by_a_new_subscribers_comparison_after_it_left_the_state_unused_reaches_the_subscriber()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var above = OahuState.Derive(hooked, value => value.Number * 10);
+        var aboveObserver = new RecordingObserver<int>();
+        var observer = new RecordingObserver<Hooked>();
+        var aboveSubscription = above.Subscribe(aboveObserver);
+
+        // This state has no observer of its own, so the change before the subscribe queued only the state over it.
+        // The change made in the comparison comes after the subscriber's value was computed, and is delivered later.
+        count.Set(2);
+        hook.Action = () =>
+        {
+            aboveSubscription.Dispose();
+            count.Set(3);
+        };
+        using var subscription = hooked.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(hook.Action);
+        Assert.Equal([10], aboveObserver.Values);
+        Assert.Equal([2, 3], Numbers(observer));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_subscribe_made_by_a_new_subscribers_comparison_after_it_disposed_the_other_observer_is_followed_too()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var third = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+        IDisposable? thirdSubscription = null;
+
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            thirdSubscription = hooked.Subscribe(third);
+        };
+        using var secondSubscription = hooked.Subscribe(second);
+        host.Dispatcher.RunPosted();
+        count.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1], Numbers(first));
+        Assert.Equal([2, 3], Numbers(second));
+        Assert.Equal([2, 3], Numbers(third));
+        Assert.Empty(host.Sink.Faults);
+
+        // Each subscriber keeps the inputs watched until it leaves.
+        thirdSubscription!.Dispose();
+        Assert.Equal(1, count.WatcherCount);
+        secondSubscription.Dispose();
+        Assert.Equal(0, count.WatcherCount);
+    }
+
+    [Fact]
+    public void A_new_subscribers_comparison_that_disposes_the_other_observer_and_throws_leaves_nothing_watched()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var hook = new OnceHook();
+        var hooked = OahuState.Derive(count, value => new Hooked(value, hook));
+        var first = new RecordingObserver<Hooked>();
+        var second = new RecordingObserver<Hooked>();
+        var firstSubscription = hooked.Subscribe(first);
+
+        count.Set(2);
+        hook.Action = () =>
+        {
+            firstSubscription.Dispose();
+            throw new InvalidOperationException("Equals threw.");
+        };
+        var thrown = Assert.Throws<InvalidOperationException>(() => hooked.Subscribe(second));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal("Equals threw.", thrown.Message);
+        Assert.Equal([1], Numbers(first));
+        Assert.Empty(second.Values);
+        Assert.Equal(0, count.WatcherCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_set_made_on_a_thread_with_no_loop_before_the_source_is_bound_is_seen_by_the_next_read()
     {
         var count = new StateSource<int>(1);
@@ -3221,6 +3365,34 @@ public sealed class DerivedStateTests
             Throws || other is { Throws: true }
                 ? throw new InvalidOperationException("Equals threw.")
                 : other is not null && Number == other.Number;
+
+        public override int GetHashCode() => Number;
+    }
+
+    private static int[] Numbers(RecordingObserver<Hooked> observer) =>
+        observer.Values.Select(static value => value.Number).ToArray();
+
+    /// <summary>An action that runs once, the next time a <see cref="Hooked"/> is compared.</summary>
+    private sealed class OnceHook
+    {
+        public Action? Action { get; set; }
+
+        public void Run()
+        {
+            var action = Action;
+            Action = null;
+            action?.Invoke();
+        }
+    }
+
+    /// <summary>A value whose <see cref="Equals(Hooked?)"/> first runs its hook's action, if it has one.</summary>
+    private sealed record Hooked(int Number, OnceHook Hook)
+    {
+        public bool Equals(Hooked? other)
+        {
+            Hook.Run();
+            return other is not null && Number == other.Number;
+        }
 
         public override int GetHashCode() => Number;
     }

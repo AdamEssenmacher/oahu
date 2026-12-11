@@ -76,6 +76,10 @@ internal sealed class DerivedState<T>
     private IDisposable?[]? _inputs;
     private bool _queued;
 
+    // The loop's thread only. Subscribes between watching the inputs and adding their observer. Each counts as an
+    // observer meanwhile: computing its value runs value code, which can dispose this state's last observer.
+    private int _subscribing;
+
     // True while this state starts or stops watching its inputs, which runs the code of an input that is not Oahu's
     // own. A subscribe from that code is refused: it would watch the inputs a second time, or stay subscribed to a
     // state whose watch is then rolled back.
@@ -262,6 +266,7 @@ internal sealed class DerivedState<T>
         // failure left, and releasing a deep graph there could overflow it.
         T value;
         ExceptionDispatchInfo? failed = null;
+        _subscribing++;
         try
         {
             value = Current;
@@ -270,6 +275,10 @@ internal sealed class DerivedState<T>
         {
             failed = ExceptionDispatchInfo.Capture(failure);
             value = default!;
+        }
+        finally
+        {
+            _subscribing--;
         }
 
         if (failed is not null)
@@ -353,7 +362,7 @@ internal sealed class DerivedState<T>
     // changed or published after it. Nothing is computed until the delivery runs.
     IOahuLoopEntry? IOahuStateWatcher.TakeDelivery()
     {
-        if (_queued || _observers.Live == 0)
+        if (_queued || _observers.Live + _subscribing == 0)
             return null;
 
         _queued = true;
@@ -495,10 +504,10 @@ internal sealed class DerivedState<T>
             StateWatch.Release(this, inputs);
     }
 
-    // The inputs to release, if no observer and no watcher is left, and null otherwise. Whoever is given them must
-    // have StateWatch.Release release them, or hand them to the loop there that asked.
+    // The inputs to release, if no observer, subscribe or watcher is left, and null otherwise. Whoever is given them
+    // must have StateWatch.Release release them, or hand them to the loop there that asked.
     private IDisposable?[]? TakeInputsIfUnused() =>
-        _observers.Live == 0 && _watchers is not { Count: > 0 } ? TakeInputs() : null;
+        _observers.Live + _subscribing == 0 && _watchers is not { Count: > 0 } ? TakeInputs() : null;
 
     private IDisposable?[]? TakeInputs()
     {
