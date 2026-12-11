@@ -255,10 +255,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         var positional = _values.PositionalParameters(record, _cancellationToken, out var sourcePrimary);
-        IMethodSymbol? unionPrimary = null;
         var unionPositional = union is null
             ? ImmutableArray<IParameterSymbol>.Empty
-            : _values.PositionalParameters(union, _cancellationToken, out unionPrimary);
+            : _values.PositionalParameters(union, _cancellationToken);
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
 
         // A case's fields that repeat its union's are named, and checked, on the union.
@@ -377,16 +376,8 @@ internal sealed partial class ContractModelBuilder
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
         // would choose. A vararg constructor needs an __arglist argument beyond the fields.
-        bool Takes(IMethodSymbol constructor) =>
-            !constructor.IsVararg && constructor.Parameters.Length == positional.Length &&
-            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
-                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
-                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
-        var taken = _values.Declares(record)
-            ? positional
-            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
-                .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
-                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        bool Takes(IMethodSymbol constructor) => TakesFields(constructor, positional);
+        var taken = Inputs(record, positional);
         // An input refused for its modifier, below, is unknown to the checks that read it: its nullability is not read,
         // nor that of its property.
         foreach (var property in generated.Where(property =>
@@ -438,13 +429,22 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (sourcePrimary is { IsVararg: true })
+        // No constructor of a record takes a variable argument list, whether or not anything calls it: a case can pass one
+        // to its union's from its parameter list, from a constructor of its own, or from one that constructor calls, and
+        // generated code would reach it by building the case. Of a record the compilation does not declare, the ones a
+        // compiled assembly shows.
+        foreach (var constructor in record.InstanceConstructors.Where(constructor =>
+            constructor.IsVararg && (_values.Declares(record) || _values.Shows(constructor))))
         {
-            Problem(ContractRules.OnePrimaryConstructor, sourcePrimary,
-                $"{record.Name}'s primary constructor takes a variable argument list. It must take just its fields, without " +
-                "__arglist.");
+            Problem(ContractRules.OnePrimaryConstructor, constructor, SymbolEqualityComparer.Default.Equals(constructor, sourcePrimary)
+                ? $"{record.Name}'s primary constructor takes a variable argument list. It must take just its fields, without " +
+                    "__arglist."
+                : $"{record.Name} has the constructor {constructor.ToDisplayString()}, which takes a variable argument list. " +
+                    "No constructor of a contract record takes __arglist: generated code builds the record through its " +
+                    "constructors, and not every .NET runtime can call one that does.");
         }
-        else
+
+        if (sourcePrimary is not { IsVararg: true })
         {
             if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
                 Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
@@ -460,7 +460,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (union is not null)
-            CheckCaseParameters(union, unionPositional, unionPrimary is { IsVararg: true }, record, positional);
+            CheckCaseParameters(union, unionPositional, record, positional);
 
         // A parameter of a name already declared is reported beside the compiler's error.
         foreach (var group in ContractNames.Group(positional, parameter => parameter.Name))
@@ -474,6 +474,20 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    private static bool TakesFields(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
+        !constructor.IsVararg && constructor.Parameters.Length == positional.Length &&
+        constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+            input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+            SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+
+    // The parameters that take a record's fields, each with the modifier and the attributes it is declared with.
+    private ImmutableArray<IParameterSymbol> Inputs(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional) =>
+        _values.Declares(record)
+            ? positional
+            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && TakesFields(constructor, positional))
+                .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
+                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
 
     private void CheckFieldNullability(INamedTypeSymbol record, IPropertySymbol property)
     {
@@ -519,6 +533,7 @@ internal sealed partial class ContractModelBuilder
         var callable = (isUnion
                 ? _values.Members(record).OfType<IMethodSymbol>().Where(member => member.MethodKind == MethodKind.Constructor)
                 : record.InstanceConstructors.Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            // One with a variable argument list is refused for that alone.
             .Where(constructor => !constructor.IsVararg)
             .ToArray();
         var takers = callable.Where(takes).ToArray();
@@ -631,7 +646,6 @@ internal sealed partial class ContractModelBuilder
     private void CheckCaseParameters(
         INamedTypeSymbol union,
         ImmutableArray<IParameterSymbol> unionPositional,
-        bool unionPrimaryIsVararg,
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
@@ -664,27 +678,8 @@ internal sealed partial class ContractModelBuilder
         // what it would pass is not known. A case that takes none has nothing to pass, however it calls its union.
         var names = unionPositional.Select(parameter => parameter.Name).ToArray();
         var taken = names.Where(name => name.Length > 0 && casePositional.Any(own => ContractNames.Same(own.Name, name))).ToArray();
-        if (!_values.Declares(@case))
+        if (taken.Length == 0 || !_values.Declares(@case))
             return;
-
-        if (taken.Length == 0)
-        {
-            // Yet it can call a constructor of its union that takes a variable argument list, which generated code would
-            // reach by building the case. With fields to pass, the __arglist is an extra argument, reported below. A
-            // union whose own primary constructor takes one is refused for that, and its cases' calls with it.
-            if (unionPositional.IsEmpty && !unionPrimaryIsVararg && @case.DeclaringSyntaxReferences.Any(reference =>
-                reference.GetSyntax(_cancellationToken) is RecordDeclarationSyntax declaration &&
-                declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault()?.ArgumentList.Arguments
-                    .Any(argument => argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
-                        literal.IsKind(SyntaxKind.ArgListExpression)) == true))
-            {
-                Problem(ContractRules.DerivedRecords, @case,
-                    $"Case {union.Name}.{@case.Name} passes a variable argument list to {union.Name}. A case calls its " +
-                    "union's constructor that takes just its fields, without __arglist.");
-            }
-
-            return;
-        }
 
         foreach (var reference in @case.DeclaringSyntaxReferences)
         {
@@ -708,7 +703,9 @@ internal sealed partial class ContractModelBuilder
             {
                 foreach (var (argument, to) in passed)
                 {
-                    if (to is "")
+                    // An __arglist goes to a constructor of the union that takes one, which is reported on the union.
+                    if (to is "" || argument.Expression is InvocationExpressionSyntax { Expression: LiteralExpressionSyntax literal } &&
+                        literal.IsKind(SyntaxKind.ArgListExpression))
                         continue;
                     if (to is null || !names.Contains(to))
                         extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";
@@ -830,8 +827,11 @@ internal sealed partial class ContractModelBuilder
                 : type;
         // A Key redeclared in a way the analyzer can tell is OAHU025 alone. One a compiled assembly cannot tell apart from
         // the generated property, such as an auto-property with attributes on its accessors, is read as that property.
+        // A Key parameter refused for its modifier is unknown to this check, as to any other that reads it.
+        var holderPositional = _values.PositionalParameters(holder, _cancellationToken);
         if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty &&
-            IsGenerated(keyProperty, _values.PositionalParameters(holder, _cancellationToken)))
+            IsGenerated(keyProperty, holderPositional) &&
+            !Inputs(holder, holderPositional).Any(input => input.Name == "Key" && input.RefKind != RefKind.None))
         {
             if (MayReturnNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
