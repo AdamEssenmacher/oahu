@@ -225,6 +225,19 @@ struct CompositeTests {
                 try writer.writeList(items) { writer, item in writer.writeInt(item) }
             }
         }
+        // writeList throws the refusal where it is called, before the rest of the codec runs.
+        var caught: OahuWriteError?
+        var after = false
+        _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+            do throws(OahuWriteError) {
+                try writer.writeList(items) { writer, item in writer.writeInt(item) }
+                after = true
+            } catch {
+                caught = error
+            }
+        }
+        #expect(caught == .listCountMismatch)
+        #expect(!after)
         // A count that agrees is written as before.
         let agreeing = MiscountedCollection(count: iterated, endIndex: iterated)
         #expect(try OahuWriter.encode { writer throws(OahuWriteError) in

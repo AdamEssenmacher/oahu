@@ -46,8 +46,8 @@ private final class EncodeCall {
     var stack = StackFloor()
 }
 
-// A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list because an item wrote
-// nothing after its codec caught a refusal.
+// A cursor's `remaining` once `nextItem` has reported the end, and once it ended the list on a refusal: an item
+// that wrote nothing after its codec caught one, or a collection that disagreed with its count.
 private let endedList: Int32 = -1
 private let endedOnRefusal: Int32 = -2
 
@@ -236,8 +236,9 @@ public struct OahuWriter {
         }
     }
 
-    // nextItem for writeList, which throws the refusal that ended the list when an item wrote nothing after its
-    // codec caught one, as checkItemWrote does for a batch row. Checking in the loop's condition, not after the
+    // nextItem for writeList, which throws the first refusal when one ended the list: after an item that wrote
+    // nothing because its codec caught one, as checkItemWrote does for a batch row, and after a collection that
+    // disagreed with its count. Checking in the loop's condition, not after the
     // loop, keeps writeList's frame small in an unoptimized build.
     private mutating func nextListItem<Items>(_ list: inout ListCursor<Items>) throws(OahuWriteError) -> Items.Element? {
         let item = nextItem(&list)
@@ -292,8 +293,10 @@ public struct OahuWriter {
         }
         let item = list.iterator.next()
         guard let item, list.remaining > 0 else {
-            if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
-            list.remaining = endedList
+            // A collection that disagrees with its count ends on that refusal, so writeList throws it.
+            let mismatch = item != nil || list.remaining != 0
+            if mismatch { _ = refuse(.listCountMismatch) }
+            list.remaining = mismatch ? endedOnRefusal : endedList
             call.openLists -= 1
             listsInBytes -= 1
             return nil
