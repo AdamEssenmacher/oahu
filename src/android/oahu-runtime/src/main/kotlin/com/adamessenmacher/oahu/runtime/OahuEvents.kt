@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.flow
 /** The screen subscribes once, even if the UI starts, stops and restarts collection. */
 internal fun <T> OahuConnection.subscribeEvents(stream: Int, read: (OahuReader) -> T): Flow<T> {
     val events = EventStream<T>()
-    openSubscription(stream, read, hasReplay = null, finish = events::finish) { value, _ -> events.publish(value) }
+    openSubscription(stream, read, { it }, requiresReplay = false, finish = events::finish) { value, _ ->
+        events.publish(value)
+    }
     return events.flow
 }
 

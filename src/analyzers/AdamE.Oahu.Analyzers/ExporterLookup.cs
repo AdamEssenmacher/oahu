@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -11,26 +12,52 @@ internal static class ExporterLookup
 {
     internal static readonly DiagnosticDescriptor Rule = new(
         "OAHU100", "Select the registered contract interface",
-        "OahuExporter.Create infers the class '{0}', which has no exporter registration. Specify the contract interface as the type argument.",
+        "{0} infers the class '{1}', which has no exporter registration. Specify the contract interface as the type argument.",
         "Hosting", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    internal static void Check(SyntaxNodeAnalysisContext context, INamedTypeSymbol exporter, INamedTypeSymbol registration)
+    // The methods that look up the exporter registered for their type argument, of those the compilation references:
+    // OahuExporter.Create, from the core, and the test loop's Mount, which calls it, from the referenced testing
+    // assembly, found as the core is, by its name. A type of the same name that the project declares is not the test loop.
+    internal static Lookups Methods(Compilation compilation, INamedTypeSymbol exporter)
     {
-        // An inferred Create is an identifier in both an invocation and a method-group conversion.
-        // An explicit Create<TContract> is a GenericName instead.
+        var methods = ImmutableArray.CreateBuilder<IMethodSymbol>();
+        methods.AddRange(exporter.GetMembers("Create").OfType<IMethodSymbol>()
+            .Where(method => method is { IsStatic: true, Parameters.Length: 1 } && TakesTheViewModel(method)));
+        if (compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == "AdamE.Oahu.Testing")
+                ?.GetTypeByMetadataName("AdamE.Oahu.Testing.OahuTestLoop") is { } testLoop)
+            methods.AddRange(testLoop.GetMembers("Mount").OfType<IMethodSymbol>().Where(TakesTheViewModel));
+        return new Lookups(methods.ToImmutable(), methods.Select(method => method.Name).Distinct().ToImmutableArray());
+    }
+
+    // A lookup takes the view model first, typed as its one type parameter, the contract it looks up.
+    private static bool TakesTheViewModel(IMethodSymbol method) =>
+        method is { Arity: 1, Parameters.Length: > 0 } &&
+        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[0]);
+
+    internal static void Check(SyntaxNodeAnalysisContext context, Lookups lookups, INamedTypeSymbol registration)
+    {
+        // An inferred call is an identifier in both an invocation and a method-group conversion. An explicit type
+        // argument, as in Create<TContract>, is a GenericName instead.
         var name = (IdentifierNameSyntax)context.Node;
-        if (name.Identifier.ValueText != "Create")
+        if (!lookups.Names.Contains(name.Identifier.ValueText))
             return;
 
-        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol
-            { IsStatic: true, Arity: 1, Parameters.Length: 1 } method &&
+        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol { Arity: 1 } method &&
+            lookups.Methods.Contains(method.OriginalDefinition, SymbolEqualityComparer.Default) &&
             method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } inferred &&
-            SymbolEqualityComparer.Default.Equals(method.ContainingType, exporter) &&
             !IsOpen(inferred) &&
             !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(), inferred.ToDisplayString()));
+            context.ReportDiagnostic(Diagnostic.Create(Rule, name.GetLocation(),
+                method.ContainingType.Name + "." + method.Name, inferred.ToDisplayString()));
         }
+    }
+
+    internal sealed class Lookups(ImmutableArray<IMethodSymbol> methods, ImmutableArray<string> names)
+    {
+        internal ImmutableArray<IMethodSymbol> Methods { get; } = methods;
+
+        internal ImmutableArray<string> Names { get; } = names;
     }
 
     private static bool HasRegistration(INamedTypeSymbol inferred, INamedTypeSymbol registration, Compilation compilation,

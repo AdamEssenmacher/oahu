@@ -11,4 +11,25 @@
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
 
+    <!--
+        The contract model, its canonical signature and hash, and the signature's reader: the analyzer's own files,
+        compiled here as internal code, so that the native code generator reads a signature with the one implementation
+        that writes it. None of them uses the compiler.
+    -->
+    <PropertyGroup>
+        <ModelDirectory>$(MSBuildThisFileDirectory)../../analyzers/AdamE.Oahu.Analyzers/Model/</ModelDirectory>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="$(ModelDirectory)ContractModel.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractSignature.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractSignature.Parse.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)CSharpOnlyAttribute.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)EquatableArray.cs" Link="Model/%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="AdamE.Oahu.Build.Tests" />
+    </ItemGroup>
+
 </Project>

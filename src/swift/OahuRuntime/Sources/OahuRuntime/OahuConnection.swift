@@ -238,9 +238,13 @@ public final class OahuConnection: NSObject, OahuSink {
         }
     }
 
+    /// Empties the queue. The dropped slots are released only after the queue is consistent again, so a
+    /// deinitializer they run that calls back in finds an empty queue, not one being changed.
     private func clearPending() {
-        pending.removeAll()
+        let dropped = pending
+        pending = []
         head = 0
+        withExtendedLifetime(dropped) {}
     }
 
     private func remove(_ registration: Registration) {
@@ -250,9 +254,10 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     private func fault(_ message: String) {
-        // Nothing is applied after a fault, and the queue holds no handler past it.
-        clearPending()
         faultLine.raise(message)
+        // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
+        // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
+        clearPending()
     }
 }
 

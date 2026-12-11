@@ -424,6 +424,22 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun aMissingReplayIsAFaultAndCallsThePortNoMore() {
+        connection.subscribe(0, { Unit }) {}
+        val failure = assertThrows(IllegalStateException::class.java) {
+            connection.subscribeKeyedList(4, Row::key, ::readRow)
+        }
+        val report = "Stream 4 received no current value during subscribe."
+        assertEquals(listOf(report), port.faults)
+        assertEquals(report, failure.message)
+        assertTrue(connection.isClosed)
+        send(ListOp.Clear)
+        connection.close()
+        assertTrue(port.ended.isEmpty())
+        assertEquals(listOf(report), port.faults)
+    }
+
+    @Test
     fun replayMustStartWithClearAndAppendEachRowInOrder() {
         port.replay = { send(ListOp.Insert(0, Row("a"))) }
         assertThrows(IllegalStateException::class.java) { connection.subscribeKeyedList(4, Row::key, ::readRow) }
