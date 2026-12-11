@@ -198,13 +198,15 @@ private enum Codec: CaseIterable, Sendable {
 
 // The codecs recurse on the call stack. The deepest point of the thread's stack reached, from its top, found by filling
 // the unused stack with a pattern: for chain(64), the closure codec reaches 377 KiB to write and 366 KiB to read
-// unoptimized, and 200 KiB and 123 KiB optimized; the inline codec 146 KiB and 142 KiB unoptimized, and 38 KiB and
-// 35 KiB optimized. For wrappedChain(64), the closure codec reaches 522 KiB and 512 KiB unoptimized, and 296 KiB and
-// 142 KiB optimized; the inline codec 260 KiB and 201 KiB unoptimized, and 38 KiB and 34 KiB optimized. 512 KiB,
+// unoptimized, and 68 KiB and 66 KiB optimized; the inline codec 146 KiB and 142 KiB unoptimized, and 31 KiB and
+// 30 KiB optimized. For wrappedChain(64), the closure codec reaches 522 KiB and 512 KiB unoptimized, and 45 KiB and
+// 37 KiB optimized; the inline codec 260 KiB and 201 KiB unoptimized, and 33 KiB and 28 KiB optimized. 512 KiB,
 // the default stack of a secondary thread on Apple platforms, holds each of them, with 135 KiB to spare at least,
 // except the unoptimized closure codec of Wrapped: its last records start within the reader's and writer's 64 KiB
 // reserve, so the floor refuses them. The tests of the deepest values run on a thread asked for that size and check
-// what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here.
+// what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here. The runtime
+// and these codecs are built together, both unoptimized or both optimized; an unoptimized codec against the optimized
+// runtime, as an app's debug build against the prebuilt one, takes less, and fits.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
