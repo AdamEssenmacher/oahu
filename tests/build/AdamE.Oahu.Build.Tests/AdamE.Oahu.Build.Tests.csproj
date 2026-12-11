@@ -14,4 +14,10 @@
         <ProjectReference Include="..\..\..\src\build\AdamE.Oahu.Build\AdamE.Oahu.Build.csproj" />
     </ItemGroup>
 
+    <!-- The analyzer's tests' signature texts and the contract model's vectors, which this project reads the same way. -->
+    <ItemGroup>
+        <Compile Include="../../analyzers/AdamE.Oahu.Analyzers.Tests/SignatureTexts.cs" Link="Shared/%(Filename)%(Extension)" />
+        <None Include="../../conformance/contract-model/**/*" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

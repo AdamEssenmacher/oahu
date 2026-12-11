@@ -196,7 +196,7 @@ internal enum NamedKind
 /// How many declarations the type has, when one of them is <c>partial</c>, and 0 when none is. Only a partial type can
 /// have a part another source generator writes, which Oahu's generator does not see. The exporter carries what the
 /// generator read of each partial type, and the analyzer compares that with the type as the project is built, as
-/// <see cref="PartsRead"/> says.
+/// the analyzer's <c>PartsRead</c> says. The native code generator compiles this file too, without that class.
 /// </param>
 /// <param name="Interfaces">
 /// The partial interfaces the record or union implements, those it implements through other interfaces included, each
