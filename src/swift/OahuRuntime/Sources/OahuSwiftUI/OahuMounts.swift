@@ -1,0 +1,62 @@
+import Foundation
+import SwiftUI
+
+/// The process's mount registry: issues each mounted screen a positive ID and resolves it for ``OahuMountView``.
+///
+/// The .NET host registers a screen's handle and passes the ID it returns to the app, which draws
+/// `OahuMountView(id:)`; when the screen's close is requested, the host unregisters the ID and then closes the handle.
+/// An ID is never issued again within the process. IDs start at a random point in each process, so an ID kept from an
+/// earlier process resolves to no screen: do not persist one. Unregistering stops a new placement from resolving the
+/// ID; a placement that already resolved it keeps what it resolved, so an outgoing destination can finish its exit.
+///
+/// Call it on the main thread. A call on another thread, and any other broken rule below, stops the process with
+/// `fatalError`: nothing can be thrown across to .NET.
+///
+/// The Objective-C names are fixed, because the .NET host binds them: class `OAHUMounts`, class methods
+/// `registerScreen:` and `unregisterMount:`.
+@objc(OAHUMounts)
+public final class OahuMounts: NSObject {
+    // Start each process at a random point, as on Android.
+    @MainActor private static var lastID = Int64.random(in: 0..<(1 << 62))
+    @MainActor private static var entries: [Int64: AnyView] = [:]
+
+    private override init() {}
+
+    /// Registers a screen and returns its new ID.
+    ///
+    /// The handle must be an ``OahuScreen`` that is not closed and has not been presented before.
+    @objc(registerScreen:)
+    public static func register(_ handle: OahuScreenHandle) -> Int64 {
+        // The closure runs only on the main thread, synchronously, where the caller already is.
+        nonisolated(unsafe) let handle = handle
+        return onMainThread("Register a mount on the main thread.") { registerOnMain(handle) }
+    }
+
+    /// Removes the ID, so that no new placement resolves it. An ID that is not registered is ignored.
+    ///
+    /// Unregistering does not close the screen: the host closes the handle next.
+    @objc(unregisterMount:)
+    public static func unregister(_ id: Int64) {
+        onMainThread("Unregister a mount on the main thread.") { remove(id) }
+    }
+
+    @MainActor private static func registerOnMain(_ handle: OahuScreenHandle) -> Int64 {
+        guard let screen = handle as? OahuScreen else {
+            fatalError("The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.")
+        }
+        guard lastID < Int64.max else { fatalError("No mount IDs remain.") }
+        lastID += 1
+        let id = lastID
+        entries[id] = screen.claimMount(id)
+        return id
+    }
+
+    @MainActor static func remove(_ id: Int64) {
+        entries[id] = nil
+    }
+
+    /// The content registered under `id`, or nil when the ID is not registered, never or no longer.
+    @MainActor static func resolve(_ id: Int64) -> AnyView? {
+        entries[id]
+    }
+}

@@ -88,7 +88,7 @@ struct CompositeTests {
         #expect(failure.error.offset == 0)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func anItemCodecThatReadsNothingStopsTheProcess() async {
         await #expect(processExitsWith: .failure) {
             var reader = OahuReader([1, 0])
