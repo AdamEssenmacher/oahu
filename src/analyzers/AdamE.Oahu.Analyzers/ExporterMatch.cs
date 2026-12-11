@@ -100,8 +100,7 @@ internal static class ExporterMatch
         ExporterSignature.Recorded(exporter, ExporterEmitter.ClassesWithoutBase),
         ExporterSignature.Recorded(exporter, GeneratorInputs.Constant),
         ExporterSignature.Recorded(exporter, ExporterSignature.Aliases),
-        ExporterSignature.Recorded(exporter, PartsRead.Constant),
-        ExporterSignature.Recorded(exporter, ExporterEmitter.CaseCandidates));
+        ExporterSignature.Recorded(exporter, PartsRead.Constant));
 
     /// <summary>
     /// The first line in which the exporter differs from the one written from the model as built, each without its

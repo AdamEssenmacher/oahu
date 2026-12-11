@@ -5,8 +5,12 @@ import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
 plugins {
-    kotlin("jvm") version "2.4.0"
+    alias(libs.plugins.kotlin.jvm)
 }
+
+// A .NET build names a directory that only its own Gradle command writes, so the classes, resources and JARs it takes
+// cannot be replaced by another Gradle run between their build and the .NET build moving the JARs out.
+providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it)) }
 
 repositories {
     mavenCentral()
@@ -34,15 +38,14 @@ val r8 = configurations.create("r8")
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
-    animalSniffer("org.apache.ant:ant:1.10.15")
-    animalSniffer("org.codehaus.mojo:animal-sniffer-ant-tasks:1.29")
-    androidSignature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
-    // The R8 release that the .NET Android SDK 37.2 workload runs for Release builds.
-    r8("com.android.tools:r8:9.5.26")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    animalSniffer(libs.ant)
+    animalSniffer(libs.animal.sniffer.ant.tasks)
+    androidSignature(variantOf(libs.android.signature.api28) { artifactType("signature") })
+    r8(libs.r8)
+    implementation(libs.kotlinx.coroutines.core)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("com.google.code.gson:gson:2.11.0")
+    testImplementation(libs.junit)
+    testImplementation(libs.gson)
 }
 
 // Run the upstream signature checker directly so its Gradle reporting adapter is not required.

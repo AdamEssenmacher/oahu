@@ -870,22 +870,116 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 first", "OAHU045 next"], await Diagnostics(shared));
     }
 
-    // A record obsolete as an error is the compiler's error in the contract's own source, as on main, where the exporter
-    // it writes has it too: CS0619 is one of the errors the call leaves to their cause (ReportedAtItsCause).
-    // An experimental record the contract's source allows is allowed in the generated file, which turns warnings off,
-    // and the exporter compiles.
+    // A record obsolete as an error that the contract reaches only as another record's field: the call that builds it
+    // gives CS0619, and so its cause is reported at the use, as any error of the call is, and no exporter is written.
+    // Where the outer record is the contract's own, the compiler also reports CS0619 at its field, and the message is
+    // redundant beside it; where it is referenced, the contract's source has no error, and the message is the only one.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task An_error_of_the_call_that_reads_every_type_is_not_the_call_s(bool compiled)
+    public async Task A_record_obsolete_as_an_error_reached_as_a_field_is_the_call_s_cause(bool outerInSource)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Outer value); }";
+        const string inner = "[System.Obsolete(\"Use another.\", true)] public sealed record Inner(int N);";
+        var compilation = outerInSource
+            ? Compile(Head + "public sealed record Outer(Inner I);\n" + contract, Library("Values", inner))
+            : Compile(Head + contract, Library("Values", inner + " [System.Obsolete(\"Old.\")] public sealed record Outer(Inner I);"));
+
+        Assert.Equal(outerInSource ? ["CS0619"] : [], Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Inner, in Values: The generated call that constructs Inner does not compile here: CS0619: 'Inner' is " +
+            "obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A union obsolete as an error that the contract reaches only as another record's field: the call that builds a case
+    // names the union as the case's qualifier, where the compiler puts CS0619, and that is the call's cause.
+    [Fact]
+    public async Task A_union_obsolete_as_an_error_reached_as_a_field_is_its_case_s_call_s_cause()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Outer value); }", Library("Values",
+            "[System.Obsolete(\"Use another.\", true)] public abstract record Shape { public sealed record Dot(int N) : Shape; } " +
+            "[System.Obsolete(\"Old.\")] public sealed record Outer(Shape S);"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Shape.Dot, in Values: The generated call that constructs Shape.Dot does not compile here: CS0619: 'Shape' " +
+            "is obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record whose constructor that takes its fields is obsolete as an error, its type's use legal: the contract's
+    // source has no error, and the call that builds the record gives CS0619 on the whole creation, which is its cause.
+    // The call is bound for a record with no other constructor too, as the attribute is one the rules do not read, a
+    // linked module's included. That one has no parameter list: the rules read a positional record's fields from the
+    // declaration's syntax when the compilation's assembly declares it, and a linked module's has none.
+    [Theory]
+    [InlineData("only that constructor, compiled")]
+    [InlineData("another constructor, a project")]
+    [InlineData("only that constructor, declared")]
+    [InlineData("only that constructor, a linked module")]
+    public async Task A_record_whose_field_constructor_is_obsolete_as_an_error_is_the_call_s_cause(string shape)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        const string positional = "[method: System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N);";
+        const string other = "[method: System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N) " +
+            "{ [System.Obsolete] public Holder(object o) : this(0) { } }";
+        const string empty = "public sealed record Holder { [System.Obsolete(\"Use another.\", true)] public Holder() { } }";
+        var linked = shape.EndsWith("a linked module", StringComparison.Ordinal);
+        var compilation = shape switch
+        {
+            "only that constructor, compiled" => Compile(Head + contract, Library("Values", positional)),
+            "another constructor, a project" => Compile(Head + contract, Project("Values", other)),
+            "only that constructor, a linked module" => Compile(Head + contract, Module("Values", empty)),
+            _ => Compile(Head + positional + "\n" + contract),
+        };
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        var prefix = shape.EndsWith("declared", StringComparison.Ordinal) ? "" : linked ? "Holder, in Contracts: " : "Holder, in Values: ";
+        Assert.Equal(prefix + "The generated call that constructs Holder does not compile here: CS0619: " +
+            (linked ? "'Holder.Holder()'" : "'Holder.Holder(int)'") + " is obsolete: 'Use another.'.", await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A linked module's record whose constructors' parameters name a type the contract's project cannot read has that
+    // lost type reported by the rules, once for each parameter. Its call, bound here for the [Obsolete] on the other
+    // constructor, meets the same type in the optional parameter overload resolution weighs, CS0012: that is the cause
+    // already reported, not another one.
+    [Fact]
+    public async Task A_linked_module_record_s_lost_parameter_type_is_not_reported_again_as_its_call_s_error()
+    {
+        const string holder = "public sealed record Holder { [System.Obsolete(\"Old.\")] public Holder() { } " +
+            "public Holder(Detail d = default) : this() { } }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            Module("Values", holder, Library("Detail", DetailTypes)));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal("Holder.d, in Contracts: Detail, which Values.netmodule uses here, cannot be read: the compiler looked for " +
+            "it in the assembly Detail. Reference that assembly from the contract's project, in a version that declares the type.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A record obsolete as an error that the contract names is the compiler's error in the contract's own source, and the
+    // call that builds it gives the same error: it is reported as any error of the call is, redundant beside the
+    // compiler's, and no exporter is written. An experimental record the contract's source allows is allowed in the
+    // generated file, which turns warnings off, and the exporter compiles.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_obsolete_as_an_error_is_the_call_s_cause_beside_the_compiler_s(bool compiled)
     {
         const string obsolete = "[System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N) { public Holder(object value) : this(0) { } }";
         var stale = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
             compiled ? Library("Values", obsolete) : Project("Values", obsolete));
 
         Assert.Equal(["CS0619"], Errors(stale));
-        Assert.Empty(await Diagnostics(stale));
-        Assert.Equal(["CS0619"], Errors(Generated.Run(stale).Output));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(stale));
+        Assert.Equal("Holder, in Values: The generated call that constructs Holder does not compile here: CS0619: 'Holder' is " +
+            "obsolete: 'Use another.'.", await Message(stale));
+        Assert.Empty(Generated.Run(stale).Files);
 
         const string experimental = "[System.Diagnostics.CodeAnalysis.Experimental(\"OAHUTEST1\")] public sealed record Holder(int N) " +
             "{ public Holder(object value) : this(0) { } }";
