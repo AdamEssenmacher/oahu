@@ -7,3 +7,12 @@ AdamE.Oahu.Android.Abi.IOahuPort.Subscribe(int stream) -> void
 AdamE.Oahu.Android.Abi.IOahuPort.Unsubscribe(int stream) -> void
 AdamE.Oahu.Android.Abi.IOahuSink
 AdamE.Oahu.Android.Abi.IOahuSink.Receive(int stream, Java.Nio.ByteBuffer? message) -> void
+AdamE.Oahu.OahuHostOptions
+AdamE.Oahu.OahuHostOptions.OahuHostOptions() -> void
+AdamE.Oahu.OahuHostOptions.OnFailure.get -> System.Action<System.Exception!>?
+AdamE.Oahu.OahuHostOptions.OnFailure.init -> void
+AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
+AdamE.Oahu.OahuHostOptions.OnFault.init -> void
+AdamE.Oahu.OahuScreens
+static AdamE.Oahu.OahuScreens.Initialize() -> void
+static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void

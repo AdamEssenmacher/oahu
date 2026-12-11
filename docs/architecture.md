@@ -127,6 +127,8 @@ The class is the native **mount registry**, which issues positive `long` mount I
 
 The host finds an app's screen provider by a class name derived from the contract, so an app's native library is never bound. Android has the same shapes over JNI, with a `ByteBuffer` in place of the pointer.
 
+The Android host runs the loop on the app's main thread. `OahuScreens.Initialize`, called once on that thread, as in `Application.OnCreate`, creates the process's loop. Its dispatcher posts to the main looper through a `Handler` and never runs work inside the call that posts it. The host installs no synchronization context of its own: the runtime's main-thread context stays. A failure reaches `OahuHostOptions.OnFailure` on the main thread. A fault runs `OnFault` on the thread where it was raised, and then the process ends. Both handlers write to logcat by default.
+
 ### The Swift fixed interface
 
 The [Swift package](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuPort.swift) declares the port and the sink as Objective-C protocols. Their Objective-C names are fixed, because the .NET host binds them by those names. Both refine the `NSObject` protocol (`NSObjectProtocol` in Swift). Stream and member numbers are `Int32`; a message's bytes are a pointer and an `Int` length, valid only during the call. The length is never negative, and the pointer may be null only when the length is zero; a null pointer with a nonzero length is a fault.
