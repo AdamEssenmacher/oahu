@@ -560,6 +560,49 @@ public sealed class ValueDeclarationTests
         }
     }
 
+    [Theory]
+    [InlineData(Referenced.AsProject, false)]
+    [InlineData(Referenced.AsProject, true)]
+    [InlineData(Referenced.AsAssembly, false)]
+    [InlineData(Referenced.AsAssembly, true)]
+    [InlineData(Referenced.AsReferenceAssembly, false)]
+    [InlineData(Referenced.AsReferenceAssembly, true)]
+    public async Task A_vararg_constructor_does_not_determine_a_referenced_records_input_nullability(
+        Referenced how, bool primaryAllowsNull)
+    {
+        // Emit the vararg overload first. Its fixed parameters match the primary constructor's, but an ordinary
+        // positional call cannot bind to the overload without an __arglist argument.
+        var values = Library($$"""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+
+            public sealed partial record Item
+            {
+                public Item({{(primaryAllowsNull ? "" : "[AllowNull] ")}}string Name, __arglist) : this(Name ?? "") { }
+            }
+
+            public sealed partial record Item({{(primaryAllowsNull ? "[AllowNull] " : "")}}string Name);
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Referenced.Item> Item { get; } }
+            """, values);
+
+        if (primaryAllowsNull)
+        {
+            var diagnostic = Assert.Single(diagnostics);
+            Assert.Equal("OAHU038 Item", Described(diagnostic));
+            Assert.Contains("Parameter Item.Name accepts null", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
     // A referenced row's key accepts only non-null strings, as a row in source does. A compiled assembly keeps [AllowNull]
     // of the positional Key on the constructor's parameter, not on the out parameter of Deconstruct, and keeps the
     // property's [MaybeNull] and [AllowNull] on the property.
@@ -716,6 +759,8 @@ public sealed class ValueDeclarationTests
     [InlineData("public Item(string Name, int N, int Extra = 0) : this(Name, N) { }")]
     [InlineData("public Item(string Name, params int[] N) : this(Name, N.Length) { }")]
     [InlineData("public Item(in string Name, in int N, bool Twice = false) : this(Name, N) { }")]
+    [InlineData("[System.Runtime.CompilerServices.OverloadResolutionPriority(1)] " +
+        "public Item(string Name, int N, __arglist) : this(Name, N) { }")]
     public async Task A_record_with_other_constructors_is_built_by_its_primary_one(string constructor)
     {
         var record = $$"""
@@ -754,6 +799,7 @@ public sealed class ValueDeclarationTests
             var tree = compilation.SyntaxTrees.Single();
             var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
             var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+            Assert.False(bound.IsVararg);
             Assert.Equal(["string Name", "int N"], bound.Parameters.Select(parameter => $"{parameter.Type} {parameter.Name}"));
             Assert.All(bound.Parameters, parameter => Assert.Equal(RefKind.None, parameter.RefKind));
         }

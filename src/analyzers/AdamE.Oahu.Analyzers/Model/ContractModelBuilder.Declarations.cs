@@ -374,9 +374,9 @@ internal sealed partial class ContractModelBuilder
         // the field whatever the modifier, so in and ref readonly give a record nothing, and generated code passes each
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
-        // would choose.
+        // would choose. A vararg constructor needs an __arglist argument beyond the fields.
         bool Takes(IMethodSymbol constructor) =>
-            constructor.Parameters.Length == positional.Length &&
+            !constructor.IsVararg && constructor.Parameters.Length == positional.Length &&
             constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
                 input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
                 SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
@@ -500,6 +500,7 @@ internal sealed partial class ContractModelBuilder
         var callable = (isUnion
                 ? _values.Members(record).OfType<IMethodSymbol>().Where(member => member.MethodKind == MethodKind.Constructor)
                 : record.InstanceConstructors.Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            .Where(constructor => !constructor.IsVararg)
             .ToArray();
         var takers = callable.Where(takes).ToArray();
         if (takers.Length == 0)
