@@ -63,6 +63,10 @@ internal sealed partial class ContractModelBuilder
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
+                // In the order of the generated file, and at one place by the compiler's words: the first is the one a
+                // cause that several errors share is reported with, whatever order the compiler gives them in.
+                .OrderBy(error => error.Location.SourceSpan.Start)
+                .ThenBy(error => error.GetMessage(CultureInfo.InvariantCulture), StringComparer.Ordinal)
                 .ToArray();
             if (errors.Length == 0 && !_values.FromProject(site.Record))
                 continue;
