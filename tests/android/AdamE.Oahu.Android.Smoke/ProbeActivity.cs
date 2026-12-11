@@ -40,6 +40,7 @@ public sealed class ProbeActivity : Activity
             VerifyNullFault(KotlinProbes.ConnectNull, "null sink");
             VerifyNullFault(KotlinProbes.RunNull, "null argument buffer");
             VerifyDisposedPortActivates();
+            VerifyRunAcceptsOnlyTheExporterPort();
             // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
             await HostLoopChecks.VerifyBeforeInitializeAsync();
             await HostLoopChecks.VerifyProcessLoopAsync();
@@ -163,6 +164,39 @@ public sealed class ProbeActivity : Activity
         {
             JniObjectReference.Dispose(ref java);
         }
+    }
+
+    // A Java call of run that reaches any other managed object ends the process, which this activity cannot observe.
+    // The decision before that end is checked here: the exporter's port is accepted, while another managed port and a
+    // Kotlin port's invoker are refused with a message naming their type.
+    private static void VerifyRunAcceptsOnlyTheExporterPort()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        if (!ReferenceEquals(Abi.IOahuPortInvoker.FindRunTarget(port.Handle, out _), port))
+            throw new InvalidOperationException("The run connector refused the exporter's port.");
+
+        using var other = new OtherPort();
+        using var kotlinPort = KotlinProbes.ForwardingPort(port);
+        (Java.Lang.Object Candidate, string Name)[] refused =
+            [(other, nameof(OtherPort)), ((Java.Lang.Object)kotlinPort, "IOahuPortInvoker")];
+        foreach (var (candidate, name) in refused)
+        {
+            if (Abi.IOahuPortInvoker.FindRunTarget(candidate.Handle, out var rejection) is not null ||
+                !rejection.Contains(name, StringComparison.Ordinal))
+                throw new InvalidOperationException($"The run connector did not refuse {name} by name.");
+        }
+    }
+
+    // A managed port other than the exporter's, which only this test assembly can write.
+    private sealed class OtherPort : Java.Lang.Object, Abi.IOahuPort
+    {
+        public void Connect(Abi.IOahuSink sink) { }
+        public void ReportFault(string message) { }
+        public void Run(int member, Java.Nio.ByteBuffer argument) { }
+        public void Subscribe(int stream) { }
+        public void Unsubscribe(int stream) { }
     }
 
     private static void VerifyRejectedBatch()

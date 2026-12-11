@@ -31,17 +31,27 @@ internal partial class IOahuPortInvoker
     // a port with no exporter. The ABI lets nothing escape to the JVM, so the failure ends the process.
     private static void DispatchRun(IntPtr env, IntPtr self, int member, IntPtr buffer)
     {
-        var port = Java.Lang.Object.GetObject<Java.Lang.Object>(env, self, JniHandleOwnership.DoNotTransfer);
+        var exporter = FindRunTarget(self, out var rejection);
+        if (exporter is null)
+            Environment.FailFast(rejection);
+        exporter.Run(member, new JniObjectReference(buffer));
+    }
+
+    /// <summary>The exporter's port behind a Java object that received run, or null and the reason to end.</summary>
+    /// <remarks>The smoke app checks the decision here, which needs no separate process as the failure does.</remarks>
+    internal static AndroidExporterPort? FindRunTarget(IntPtr self, out string rejection)
+    {
+        var port = Java.Lang.Object.GetObject<Java.Lang.Object>(self, JniHandleOwnership.DoNotTransfer);
         if (port is AndroidExporterPort exporter)
         {
-            exporter.Run(member, new JniObjectReference(buffer));
-            return;
+            rejection = "";
+            return exporter;
         }
 
         var type = port?.GetType();
-        Environment.FailFast(
-            "OahuPort.run reached " + (type is null ? "no managed object" : type.FullName ?? type.Name) +
-            ". Only the exporter's port may receive run.");
+        rejection = "OahuPort.run reached " + (type is null ? "no managed object" : type.FullName ?? type.Name) +
+            ". Only the exporter's port may receive run.";
+        return null;
     }
 
     public unsafe void Run(int member, ByteBuffer argument)
