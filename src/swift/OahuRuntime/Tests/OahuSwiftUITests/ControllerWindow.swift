@@ -1,0 +1,42 @@
+#if os(iOS)
+import UIKit
+
+/// A window whose root is a view controller the test supplies, such as a screen's container.
+@MainActor
+final class ControllerWindow {
+    private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+
+    init(_ root: UIViewController) {
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        render()
+    }
+
+    func render() {
+        window.rootViewController?.view.setNeedsLayout()
+        window.rootViewController?.view.layoutIfNeeded()
+    }
+
+    /// Lets UIKit and SwiftUI draw until `done` holds, for up to `seconds`. Returns whether it holds.
+    func settle(for seconds: Double = 2, until done: @MainActor () -> Bool) async -> Bool {
+        let end = Date(timeIntervalSinceNow: seconds)
+        while Date() < end {
+            render()
+            if done() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return done()
+    }
+
+    /// Lets UIKit and SwiftUI draw for `seconds`, for a check that nothing more happens or for an animation to end.
+    func settle(for seconds: Double) async {
+        _ = await settle(for: seconds) { false }
+    }
+
+    /// Removes the root, so the window keeps no view controller.
+    func tearDown() {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+#endif

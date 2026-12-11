@@ -114,4 +114,14 @@ struct RegistryTests {
         #expect(await released { model == nil && connection == nil })
         withExtendedLifetime(screen) {}
     }
+
+    @Test func theContainerCanBeChosenAgainUntilClose() {
+        var closes = 0
+        let screen = OahuScreen(onClose: { closes += 1 }) { EmptyView() }
+        _ = screen.presentContainer { _ in 0 }
+        _ = screen.presentContainer { _ in 0 }
+        screen.close()
+        screen.close()
+        #expect(closes == 1)
+    }
 }
