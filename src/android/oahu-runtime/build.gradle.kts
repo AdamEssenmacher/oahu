@@ -8,6 +8,10 @@ plugins {
     kotlin("jvm") version "2.4.0"
 }
 
+// A .NET build names a directory that only its own Gradle command writes, so the classes, resources and JARs it takes
+// cannot be replaced by another Gradle run between their build and the .NET build's copy.
+providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it)) }
+
 repositories {
     mavenCentral()
     google {
