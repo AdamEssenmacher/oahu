@@ -9,6 +9,7 @@ import OahuRuntime
 //         IOahuEditable<string> Title { get; }   // stream 0, edited by member 0
 //         IOahuState<int> Counter { get; }       // stream 1
 //         IOahuEditable<bool> Notify { get; }    // stream 2, edited by member 1
+//         IOahuEditable<string> Subtitle { get; } // stream 3, edited by member 2
 //     }
 //
 // It uses only the runtime's public API, as generated code does. The editable follows the approved design: the getter
@@ -23,6 +24,8 @@ final class Note {
     private(set) var counter: Int32
     private var settledNotify: Bool
     private(set) var notifyRevision = 0
+    private var settledSubtitle: String
+    private(set) var subtitleRevision = 0
     let connection: OahuConnection
 
     var notify: Bool {
@@ -30,6 +33,14 @@ final class Note {
         set {
             connection.run(1) { writer in writer.writeBool(newValue) }
             if settledNotify != newValue { notifyRevision += 1 }
+        }
+    }
+
+    var subtitle: String {
+        get { settledSubtitle }
+        set {
+            connection.run(2) { writer throws(OahuWriteError) in try writer.writeString(newValue) }
+            if settledSubtitle != newValue { subtitleRevision += 1 }
         }
     }
 
@@ -46,11 +57,14 @@ final class Note {
         let title = connection.openState(0) { reader throws(OahuFormatError) in try reader.readString() }
         let counter = connection.openState(1) { reader throws(OahuFormatError) in try reader.readInt() }
         let notify = connection.openState(2) { reader throws(OahuFormatError) in try reader.readBool() }
+        let subtitle = connection.openState(3) { reader throws(OahuFormatError) in try reader.readString() }
+        settledSubtitle = subtitle.initial
         settledTitle = title.initial
         self.counter = counter.initial
         settledNotify = notify.initial
         title.onChange { [weak self] in self?.settledTitle = $0 }
         notify.onChange { [weak self] in self?.settledNotify = $0 }
+        subtitle.onChange { [weak self] in self?.settledSubtitle = $0 }
         counter.onChange { [weak self] in self?.counter = $0 }
     }
 
@@ -89,14 +103,17 @@ enum Answer: String, CaseIterable {
     }
 }
 
-/// Plays the C# view model with no .NET behind it: a preview port whose edit handler settles each proposal as
-/// `answer` says, and which can change the title or the counter on its own, as a server would.
+/// Plays the C# view model with no .NET behind it: a preview port whose edit handlers settle each proposal of the
+/// title or the subtitle as `answer` says, and which can change the title, the subtitle or the counter on its own, as
+/// a server would.
 @MainActor
 final class Exporter {
     private let port = OahuPreviewPort()
     private var title = ""
+    private var subtitle = ""
     private var counter: Int32 = 0
     private(set) var proposals: [String] = []
+    private(set) var subtitleProposals: [String] = []
 
     init(answer: Answer, title: String) {
         setTitle(title)
@@ -110,6 +127,12 @@ final class Exporter {
             let settled = answer.settle(proposed, current: self.title)
             setTitle(settled)
         }
+        setSubtitle("")
+        port.on(2, read: { reader throws(OahuFormatError) in try reader.readString() }) { [weak self] _, proposed in
+            guard let self else { return }
+            subtitleProposals.append(proposed)
+            setSubtitle(answer.settle(proposed, current: subtitle))
+        }
     }
 
     func makeModel() -> Note {
@@ -120,6 +143,11 @@ final class Exporter {
     func setTitle(_ value: String) {
         title = value
         port.setState(0) { writer throws(OahuWriteError) in try writer.writeString(value) }
+    }
+
+    func setSubtitle(_ value: String) {
+        subtitle = value
+        port.setState(3) { writer throws(OahuWriteError) in try writer.writeString(value) }
     }
 
     func setCounter(_ value: Int32) {
