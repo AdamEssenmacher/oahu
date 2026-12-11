@@ -16,22 +16,26 @@
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
         <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
-        <InputJar Include="../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
-        <AndroidLibrary Include="../oahu-runtime/build/libs/oahu-runtime.jar" Bind="false" />
+        <InputJar Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-abi.jar" />
+        <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime.jar" Bind="false" />
     </ItemGroup>
 
     <!-- Every file that can change the runtime jars, and this project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinRuntimeInput Include="../oahu-runtime/src/main/**" />
         <KotlinRuntimeInput Include="../oahu-runtime/*.gradle.kts;../oahu-runtime/*.properties" />
-        <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradle/*.toml;../gradle/wrapper/*.properties" />
+        <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradlew;../gradlew.bat" />
+        <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/wrapper/*" />
         <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
-        <KotlinRuntimeOutput Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
+        <KotlinRuntimeGradleJar Include="../oahu-runtime/build/libs/oahu-runtime.jar;../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
+        <KotlinRuntimeJar Include="$(KotlinRuntimeJarDir)oahu-runtime.jar;$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
     </ItemGroup>
 
+    <!-- Each target's own state, shared by every configuration and runtime identifier. -->
     <PropertyGroup>
-        <!-- Shared by every configuration and runtime identifier, like the jars. -->
+        <KotlinRuntimeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(BaseIntermediateOutputPath)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
+        <KotlinRuntimeStamp>$(BaseIntermediateOutputPath)kotlin-runtime.stamp</KotlinRuntimeStamp>
     </PropertyGroup>
 
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
@@ -44,15 +48,19 @@
         <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeInputHash->'%(Identity)|%(FileHash)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeOutput)">
+    <!-- The build consumes copies in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
+         them look current. The stamp is deleted first and written last: a failed or interrupted run leaves no stamp,
+         and the next build reruns Gradle. The copies are touched because a copy can keep Gradle's older time. -->
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
+        <Delete Files="$(KotlinRuntimeStamp)" />
         <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
-        <!-- Gradle leaves a jar untouched when its content is unchanged, which would keep it older than the list. -->
-        <Touch Files="@(KotlinRuntimeOutput)" />
+        <Copy SourceFiles="@(KotlinRuntimeGradleJar)" DestinationFolder="$(KotlinRuntimeJarDir)" />
+        <Touch Files="@(KotlinRuntimeJar)" />
+        <Touch Files="$(KotlinRuntimeStamp)" AlwaysCreate="true" />
     </Target>
 
-    <!-- Without the list, the next build runs Gradle, which drops the classes of deleted sources itself. -->
-    <Target Name="CleanKotlinRuntimeInputList" AfterTargets="Clean">
-        <Delete Files="$(KotlinRuntimeInputList)" />
+    <Target Name="CleanKotlinRuntime" AfterTargets="Clean">
+        <Delete Files="$(KotlinRuntimeInputList);$(KotlinRuntimeStamp);@(KotlinRuntimeJar)" />
     </Target>
 </Project>
