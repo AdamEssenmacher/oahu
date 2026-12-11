@@ -22,7 +22,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
-import com.adamessenmacher.oahu.abi.OahuMounts
+import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import java.util.UUID
 
 private object UseRegistrationKey

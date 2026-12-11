@@ -1,4 +1,4 @@
-package com.adamessenmacher.oahu.abi
+package com.adamessenmacher.oahu.compose.abi
 
 import android.view.View
 
