@@ -50,7 +50,8 @@ internal sealed partial class ContractModelBuilder
             var (type, where, writer, _, _, reader, baseUse, call) = entry;
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
-            if (values.Compiles(writer))
+            // A call's error is in the generated file, never in the project's source, whoever declares the record.
+            if (call is null && values.Compiles(writer))
             {
                 writers.Add(writer);
                 if (!IsOmitted(type) && !names.Contains(shown))
@@ -70,15 +71,20 @@ internal sealed partial class ContractModelBuilder
                 var said = call.GetMessage(CultureInfo.InvariantCulture);
                 var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
                 // CS0246 comes only of a referenced project that does not compile, and the compiler's hint is about
-                // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in.
+                // the contract's project. CS7068 names no assembly: its "this assembly" is the one the type was built in,
+                // which for a record the project declares is that of an argument's type, not the record's.
+                var own = values.Compiles(where);
                 var advice = call.Id switch
                 {
                     "CS0246" => " A referenced project does not compile, and the call reads a type it could not find. Fix the errors that project's own build reports, each where it reports it.",
+                    "CS7068" when own => " What a referenced assembly was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of the referenced assembly that does not need it.",
                     "CS7068" => $" What {user} was built against declared the type, and what the contract's project has in its place does not. Use a version of that which declares the type, or a version of {user} that does not need it.",
                     "CS7069" => " Reference the assembly the compiler names from the contract's project, in a version that declares the type.",
                     _ => "",
                 };
-                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                // A record the project declares compiles as it is: the call is the contract's, so the problem is on
+                // the use that decodes the record, as a referenced record's is.
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, own ? reader!.Use : where,
                     $"The generated call that constructs {where.ToDisplayString()} does not compile here: {call.Id}: {said}{stop}{advice}", [reader!.Use]));
                 continue;
             }

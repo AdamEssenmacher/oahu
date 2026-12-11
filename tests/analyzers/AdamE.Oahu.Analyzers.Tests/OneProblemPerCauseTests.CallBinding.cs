@@ -774,6 +774,142 @@ public sealed partial class OneProblemPerCauseTests
         await TheCallDecides(Compile(Head + alone, values), detail, reads: true, "first");
     }
 
+    // A record the project declares is built by the same call, and its argument can come of a reference: the call reads
+    // the argument's interfaces as it does a referenced record's. The named argument in the project's own constructor
+    // initializer takes the primary constructor, so the project compiles; the generated call passes its argument by
+    // position. With no other constructor, the call reads only the field, and the exporter is as it is.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_record_the_project_declares_is_called_as_a_referenced_one_is(bool compiled, bool overload)
+    {
+        var detail = Library("Detail", DetailTypes);
+        const string entry = "public sealed record Entry(int N) : IDetail;";
+        var values = compiled ? Library("Values", entry, detail) : Project("Values", entry, detail);
+        var holder = overload
+            ? "public sealed record Holder(Entry E)\n{\n    public Holder(System.IDisposable x) : this(E: new Entry(0)) { }\n}\n"
+            : "public sealed record Holder(Entry E);\n";
+        var compilation = Compile(Head + holder + "[OahuContract]\npublic interface IScreen\n{\n    void Save(Holder value);\n}", values);
+
+        await TheCallDecides(compilation, detail, reads: overload, "value");
+        if (overload)
+        {
+            Assert.Equal("The generated call that constructs Holder does not compile here: CS0012: The type 'IDetail' is defined in an " +
+                "assembly that is not referenced. You must add a reference to assembly 'Detail, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null'.",
+                await Message(compilation));
+        }
+    }
+
+    // A record built against an assembly of the contract's assembly's name reads a type the project's source can declare.
+    // Where it does, the call binds to it, and the exporter compiles: the call is bound with the project's source then.
+    [Fact]
+    public async Task A_type_the_contract_s_own_assembly_declares_is_read_from_its_source()
+    {
+        var built = Library("Contracts", "public interface IDetail { }");
+        var values = Library("Values", "public sealed record Holder(int N) { public Holder(int n, IDetail? d = null) : this(n) { } }", built);
+        var compilation = Compile(Head + "public interface IDetail { }\n[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Single(run.Files);
+        Assert.Empty(Errors(run.Output));
+    }
+
+    // A constructor internal to a referenced assembly is one the call can take where the assembly lets the contract's
+    // assembly see it, by its public key too. The key is the project's whether its options or its source give it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_constructor_visible_to_the_contract_s_signed_assembly_is_read(bool keyInSource)
+    {
+        var key = typeof(Assert).Assembly.GetName().GetPublicKey()!;
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values",
+            $"[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts, PublicKey={Convert.ToHexString(key)}\")]\n" +
+            "public sealed record Entry(int N) : IDetail; " +
+            "public sealed record Holder(Entry N) { internal Holder(System.IDisposable value) : this(new Entry(0)) { } }", detail);
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)
+            .WithStrongNameProvider(new DesktopStrongNameProvider());
+        var source = Head;
+        if (keyInSource)
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"oahu-{Guid.NewGuid():N}.snk");
+            await File.WriteAllBytesAsync(file, key, TestContext.Current.CancellationToken);
+            source = Head + $"[assembly: System.Reflection.AssemblyKeyFile(@\"{file}\")]\n[assembly: System.Reflection.AssemblyDelaySign(true)]\n";
+        }
+        else
+        {
+            options = options.WithPublicSign(true).WithCryptoPublicKey([.. key]);
+        }
+
+        var compilation = CSharpCompilation.Create("Contracts",
+            [CSharpSyntaxTree.ParseText(source + "[OahuContract] public interface IScreen { void Save(Holder value); }", ValueDeclarationTests.Parse,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            [.. ValueDeclarationTests.References, values], options);
+
+        try
+        {
+            Assert.Equal(key, compilation.Assembly.Identity.PublicKey);
+            await TheCallDecides(compilation, detail, reads: true, "value");
+        }
+        finally
+        {
+            if (keyInSource)
+                File.Delete(source.Split('"')[1]);
+        }
+    }
+
+    // CS7068 for a record the project declares is of an argument's type: what that type's assembly was built against
+    // declared the type. The record's own assembly is the contract's, which was built against nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_project_without_an_argument_s_interface_is_named_for_a_record_the_project_declares(bool compiled)
+    {
+        const string contract = "public sealed record Holder(Entry E) { public Holder(System.IDisposable x) : this(E: new Entry(0)) { } }\n" +
+            "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = compiled ? Library("Values", "public sealed record Entry(int N) : IDetail;", built)
+            : Project("Values", "public sealed record Entry(int N) : IDetail;", built);
+        var compilation = Compile(Head + contract, values, Project("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Equal(["CS7068"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "The generated call that constructs Holder does not compile here: CS7068: Reference to type 'IDetail' claims it is " +
+            "defined in this assembly, but it is not defined in source or any added modules. What a referenced assembly was " +
+            "built against declared the type, and what the contract's project has in its place does not. Use a version of " +
+            "that which declares the type, or a version of the referenced assembly that does not need it.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A global using alias of an extern alias's name: the generated file declares the extern alias in the contract's
+    // namespace, where the global alias is not, and the call is bound as the file has it.
+    [Theory]
+    [InlineData("the issue's shape", true)]
+    [InlineData("an object parameter", false)]
+    public async Task A_global_alias_of_an_extern_alias_s_name_leaves_the_call_as_it_is(string what, bool reads)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", ThroughInterfaces.Single(row => row.What == what).Types, detail).WithAliases(["Models"]);
+        var compilation = CSharpCompilation.Create("Contracts",
+            [
+                CSharpSyntaxTree.ParseText("global using Models = System.Text;", ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken),
+                CSharpSyntaxTree.ParseText(Head + "namespace App { extern alias Models; [OahuContract] public interface IScreen { void Save(Models::Holder value); } }",
+                    ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken),
+            ],
+            [.. ValueDeclarationTests.References, values],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        await TheCallDecides(compilation, detail, reads, "value");
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

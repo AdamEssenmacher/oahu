@@ -130,9 +130,9 @@ internal sealed partial class ContractModelBuilder
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
 
-    // The referenced records the exporter may build whose call can read more than their fields, each with the union of
-    // a case, or itself, and the bound positional parameters the call passes.
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, ImmutableArray<IParameterSymbol> Fields)> _referencedRecords = [];
+    // The records the exporter may build whose call can read more than their fields, referenced or the project's own,
+    // each with the union of a case, or itself, and the bound positional parameters the call passes.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, ImmutableArray<IParameterSymbol> Fields)> _calledRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
