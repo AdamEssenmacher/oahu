@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.Android.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
         <PackageReference Include="Xamarin.Kotlin.StdLib" />

@@ -62,10 +62,12 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var site in sites)
         {
+            if (AlreadyReported(site.Record))
+                continue;
+
             var semantic = bound[site.Tree].GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
-                .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
-                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7068" or "CS7069" or "CS7079")
+                .Where(error => error.Severity == DiagnosticSeverity.Error && !ReportedAtItsCause(error.Id))
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
@@ -79,14 +81,13 @@ internal sealed partial class ContractModelBuilder
 
             // A project's compilation can lend the call its own symbols, and the call then shows no error for a
             // signature that failed to bind in the project. So the signature is read in the declaring project, in
-            // either representation, and is the project's cause, ahead of the call's errors: a CS0246 among them
-            // has the project's key, and is then not reported again. Any other error is the call's own cause, in the
-            // compiler's words: no rule here says which declaration the compiler needed.
+            // either representation, and is the project's cause, ahead of the call's errors: one among them that says a
+            // name could not be found has the project's key, and is then not reported again. Any other error is the
+            // call's own cause, in the compiler's words: no rule here says which declaration the compiler needed.
             if (_values.FromProject(site.Record))
                 _unfound.AddRange(SignatureCauses(site).Where(cause => OriginalType(cause) is IErrorTypeSymbol));
             foreach (var error in errors)
-                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error,
-                    Declared: _values.Compiles(site.Record)));
+                _unfound.Add(new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader, Call: error));
         }
 
         void AddReaders(INamedTypeSymbol owner, ValueTypeModel root)
@@ -118,6 +119,24 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    // A call's error is reported unless something already reports the record's cause, and then neither the call's
+    // errors nor a project's signature it reads, a lost type included, are: they are that cause seen again, and an error
+    // the call still gives once it is fixed is reported then. A rule of the builder reports it with a problem on the
+    // record or any of its members, constructors or parameters: every rule of the declaration has run when calls are
+    // bound, and every problem refuses the exporter (BuildWithTypes gives no model beside one). A compiler error in the
+    // record's own declaration is not taken as reporting the call's error: it need not be the call's cause, and an
+    // exporter written without the call's error would not compile.
+    private bool AlreadyReported(INamedTypeSymbol record) =>
+        _problems.Any(problem => Is(problem.Symbol as INamedTypeSymbol ?? problem.Symbol.ContainingType, record));
+
+    // An error on the type name of the generated call means the exporter written with it does not compile, so each is
+    // the call's cause, whatever its code, unless the user already has a diagnostic for it at its cause. That is the
+    // test for a code here, argued for each, and no other; a record a rule refuses needs none, as its problem is that
+    // diagnostic. CS0619: a record obsolete as an error is the compiler's error in the contract's own source, at the
+    // record's use. A nested record the contract's source does not name is tracked separately. The row that keeps the
+    // exporter beside CS0619 tests this set.
+    private static bool ReportedAtItsCause(string id) => id is "CS0619";
 
     // The compilation of the project's references, options, language version and assembly name, with the files given
     // and no source of the project's. A call that names only referenced types, each as global:: or an extern alias names
