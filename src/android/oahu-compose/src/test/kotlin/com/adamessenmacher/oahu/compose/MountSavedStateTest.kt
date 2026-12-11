@@ -494,4 +494,48 @@ class MountSavedStateTest {
         ui.onNodeWithText("mount INITIALIZED").assertExists()
         ui.runOnIdle { screen.close() }
     }
+
+    // Edit a counter, replace it in place with screens that keep no saveable state, recreate the
+    // activity, and mount a counter again under the same destination.
+    private fun checkEditSurvivesReplacementsThatDoNotConsumeIt(loadingScreens: Int) {
+        val edited = counter("edited")
+        val loading = List(loadingScreens) { OahuComposeScreen(ui.activity, {}) { BasicText("loading $it") } }
+        var id by mutableLongStateOf(ui.runOnIdle { OahuMounts.register(edited) })
+        // Compose the mount at the same position after recreation.
+        fun showCurrent() {
+            val root = ComposeView(ui.activity)
+            root.id = android.R.id.text1
+            root.setContent { OahuMount(id, "detail-1") }
+            ui.activity.setContentView(root)
+        }
+        ui.runOnIdle { showCurrent() }
+        ui.onNodeWithText("edited 0").performClick()
+        ui.onNodeWithText("edited 1").assertExists()
+        loading.forEachIndexed { index, screen ->
+            ui.runOnIdle { id = OahuMounts.register(screen) }
+            ui.onNodeWithText("loading $index").assertExists()
+        }
+
+        ui.activityRule.scenario.recreate()
+        val again = ui.runOnIdle {
+            edited.close()
+            loading.forEach { it.close() }
+            counter("again").also {
+                id = OahuMounts.register(it)
+                showCurrent()
+            }
+        }
+        ui.onNodeWithText("again 1").assertExists()
+        ui.runOnIdle { again.close() }
+    }
+
+    @Test
+    fun anEditSurvivesRecreationBehindAReplacementThatDoesNotConsumeIt() {
+        checkEditSurvivesReplacementsThatDoNotConsumeIt(loadingScreens = 1)
+    }
+
+    @Test
+    fun anEditSurvivesRecreationBehindTwoReplacementsThatDoNotConsumeIt() {
+        checkEditSurvivesReplacementsThatDoNotConsumeIt(loadingScreens = 2)
+    }
 }

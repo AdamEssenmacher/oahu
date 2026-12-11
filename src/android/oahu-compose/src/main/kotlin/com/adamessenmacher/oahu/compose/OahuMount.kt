@@ -80,17 +80,26 @@ private class RegistrationHandoff {
 private const val RegistrationSavedState = "oahu.savedstate"
 
 /**
- * One registration's saveable values and AndroidX saved state. While installed, it registers each
- * value with the destination's registry, so the parent sees the values a state holder's provider
- * would save, the saved-state bundle among them. It also keeps its own registry of the same values,
- * so a replacement can restore them while this registration is still composed.
+ * One registration's saveable values and AndroidX saved state, nested in the destination's provider.
+ *
+ * A state holder keeps, per destination, the values its screen provides and the restored values
+ * the screen has not consumed; a provider overrides an unconsumed value under its key. Here a
+ * registration starts from the values the destination restored, or from those an outgoing
+ * registration hands over. While installed, it registers with the destination's registry each
+ * provider and each handed-over value not consumed and not overridden, so the destination saves the
+ * same set, in the same shape, as the holder would. [performSave] gives a replacement that set.
+ * Values the destination restored and nobody consumed stay in the destination, where a
+ * replacement still finds them.
  */
 private class RegistrationState(
     private val destination: SaveableStateRegistry,
     handedOver: Map<String, List<Any?>>?,
 ) : SaveableStateRegistry, SavedStateRegistryOwner {
-    private val own = SaveableStateRegistry(handedOver, destination::canBeSaved)
+    private val unconsumed = handedOver.orEmpty().mapValuesTo(mutableMapOf()) { it.value.toMutableList() }
+    private val providers = SaveableStateRegistry(null, destination::canBeSaved)
+    private val providerCounts = mutableMapOf<String, Int>()
     private val forwarded = mutableListOf<Forwarded>()
+    private val forwardedUnconsumed = mutableMapOf<String, List<SaveableStateRegistry.Entry>>()
     private var installed = false
 
     override val lifecycle: Lifecycle = LifecycleRegistry.createUnsafe(this)
@@ -104,24 +113,36 @@ private class RegistrationState(
         }
     }
 
-    // A replacement takes the outgoing values first. A value neither registration consumed stays
-    // with the destination, as it does in a state holder's provider.
-    override fun consumeRestored(key: String): Any? = own.consumeRestored(key) ?: destination.consumeRestored(key)
+    override fun consumeRestored(key: String): Any? {
+        val values = unconsumed[key] ?: return destination.consumeRestored(key)
+        val value = values.removeAt(0)
+        if (values.isEmpty()) unconsumed -= key
+        forwardUnconsumed(key)
+        return value
+    }
 
     override fun canBeSaved(value: Any): Boolean = destination.canBeSaved(value)
 
-    override fun performSave(): Map<String, List<Any?>> = own.performSave()
+    // As a registry saves: the unconsumed values, then each key's providers in their place.
+    override fun performSave(): Map<String, List<Any?>> =
+        unconsumed.mapValuesTo(mutableMapOf<String, List<Any?>>()) { it.value.toList() }
+            .apply { putAll(providers.performSave()) }
 
     override fun registerProvider(key: String, valueProvider: () -> Any?): SaveableStateRegistry.Entry {
-        val ownEntry = own.registerProvider(key, valueProvider)
+        val providerEntry = providers.registerProvider(key, valueProvider)
+        providerCounts[key] = (providerCounts[key] ?: 0) + 1
+        forwardUnconsumed(key)
         val entry = Forwarded(key, valueProvider)
         forwarded += entry
         if (installed) entry.register()
         return object : SaveableStateRegistry.Entry {
             override fun unregister() {
-                ownEntry.unregister()
+                providerEntry.unregister()
                 forwarded -= entry
                 entry.unregister()
+                val count = providerCounts.getValue(key) - 1
+                if (count == 0) providerCounts -= key else providerCounts[key] = count
+                forwardUnconsumed(key)
             }
         }
     }
@@ -129,11 +150,22 @@ private class RegistrationState(
     fun install() {
         installed = true
         forwarded.forEach { it.register() }
+        unconsumed.keys.toList().forEach(::forwardUnconsumed)
     }
 
     fun uninstall() {
         installed = false
         forwarded.forEach { it.unregister() }
+        forwardedUnconsumed.keys.toList().forEach(::forwardUnconsumed)
+    }
+
+    // Register the key's unconsumed values while installed and no provider overrides them.
+    private fun forwardUnconsumed(key: String) {
+        forwardedUnconsumed.remove(key)?.forEach { it.unregister() }
+        val values = unconsumed[key]
+        if (installed && values != null && key !in providerCounts) {
+            forwardedUnconsumed[key] = values.map { value -> destination.registerProvider(key) { value } }
+        }
     }
 
     private inner class Forwarded(private val key: String, private val valueProvider: () -> Any?) {
