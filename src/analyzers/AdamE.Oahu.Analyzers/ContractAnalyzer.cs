@@ -667,19 +667,20 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // not quoted again. The union, its cases and the members that reach it are read from one model: the
             // generator's view as it is now, which is the exporter's when the exporter is current and what regeneration
             // writes when an edit awaits it. Its union must be the built one by qualified name: another union with the
-            // wire name is a replaced type, which its own diagnostic names.
+            // wire name is a replaced type, which its own diagnostic names. Every union of the view is compared, so one
+            // that an edit awaiting regeneration first makes the contract reach is compared too. Only a contract with a
+            // union asks for the view.
             var casesOnly = new HashSet<string>(System.StringComparer.Ordinal);
-            WireComparison? viewComparison = null;
+            var hasUnion = model.Types.Any(type => type.Kind == NamedKind.Union);
+            var isCurrent = hasUnion && current.Value;
+            var view = hasUnion ? exporterSignature.InputModel(contract, inputs, cancellationToken) : null;
+            var owners = view is null || isCurrent ? comparison : new WireComparison(contract, view, model, cancellationToken);
             var atFileScope = contract.ContainingNamespace.IsGlobalNamespace;
-            foreach (var before in original.Types)
+            foreach (var now in view?.Types ?? [])
             {
-                var name = before.Name;
-                if (before.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union ||
-                    CaseDifference(before, after) is { Lost.Length: 0, Gained.Length: 0 })
-                    continue;
-                var isCurrent = current.Value;
-                if (exporterSignature.InputModel(contract, inputs, cancellationToken) is not { } view ||
-                    view.Types.FirstOrDefault(type => type.Name == name) is not { Kind: NamedKind.Union } now || now.QualifiedName != after.QualifiedName)
+                var name = now.Name;
+                if (now.Kind != NamedKind.Union || !comparison.After.TryGetValue(name, out var after) || after.Kind != NamedKind.Union ||
+                    now.QualifiedName != after.QualifiedName)
                     continue;
                 var (lost, gained) = CaseDifference(now, after);
                 if (lost.Length == 0 && gained.Length == 0)
@@ -687,9 +688,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 if (isCurrent && ContractSignature.Line(now with { Cases = now.Cases.Except(lost).ToImmutableArray() }) ==
                     ContractSignature.Line(after with { Cases = after.Cases.Except(gained).ToImmutableArray() }))
                 {
-                    casesOnly.Add(ContractSignature.Line(before));
+                    casesOnly.Add(ContractSignature.Line(now));
                 }
-                var owners = isCurrent ? comparison : viewComparison ??= new WireComparison(contract, view, model, cancellationToken);
                 var union = types.Select(use => use.Type).FirstOrDefault(type => type.Name == name &&
                     values.QualifiedName(type, atFileScope, cancellationToken) == after.QualifiedName);
                 foreach (var member in owners.OwnersOf(name).DefaultIfEmpty())

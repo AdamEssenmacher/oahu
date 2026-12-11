@@ -4702,6 +4702,30 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    // The edit that makes the exporter stale is the first stream that reaches the union: the generator's view as it is now
+    // reaches it and lacks the case, so the editor reports it as regeneration does.
+    [Fact]
+    public async Task A_missing_case_is_reported_on_the_first_stream_that_reaches_the_union_while_the_exporter_awaits_regeneration()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; public sealed record Extra : RootAlias; }";
+        var late = await Run([Contract("IOahuState<int> Count { get; }"), Shape], new Writes(RootAlias));
+        Assert.Empty(late.Analyzer);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source0.cs");
+        const string Members = "IOahuState<int> Count { get; } IOahuState<Shape> Value { get; }";
+        var edited = CSharpSyntaxTree.ParseText(Contract(Members), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var pending = await Analyze(late.Output.ReplaceSyntaxTree(source, edited), late.ProjectSources);
+        var regenerated = await Run([Contract(Members), Shape], new Writes(RootAlias));
+        Assert.Empty(regenerated.Compiler);
+        foreach (var found in new[] { pending, regenerated.Analyzer })
+        {
+            var error = Assert.Single(found);
+            Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            Assert.Equal(MissingCase("Extra"), error.GetMessage(CultureInfo.InvariantCulture));
+        }
+    }
+
     // Another generator's union of the same name in the contract's namespace replaces the one in source, and their cases
     // differ. Each case still derives from its own union: the replacement is what the generated-type diagnostic names,
     // and no case is reported.
