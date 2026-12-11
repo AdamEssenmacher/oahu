@@ -353,8 +353,13 @@ internal sealed class ContractValues
     // read as a compiled assembly shows it, which does not mark that constructor, the parameters of the Deconstruct the
     // compiler wrote, which it marks as its own: a record with no fields has none. A record whose fields cannot be read
     // so has none here, and is refused, as Unreadable says.
-    internal ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
+    internal ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken) =>
+        PositionalParameters(record, cancellationToken, out _);
+
+    internal ImmutableArray<IParameterSymbol> PositionalParameters(
+        INamedTypeSymbol record, CancellationToken cancellationToken, out IMethodSymbol? sourcePrimary)
     {
+        sourcePrimary = null;
         if (Declares(record))
         {
             foreach (var constructor in record.InstanceConstructors)
@@ -362,6 +367,7 @@ internal sealed class ContractValues
                 if (constructor.DeclaringSyntaxReferences.Any(reference =>
                     reference.GetSyntax(cancellationToken) is RecordDeclarationSyntax { ParameterList: not null }))
                 {
+                    sourcePrimary = constructor;
                     return constructor.Parameters;
                 }
             }

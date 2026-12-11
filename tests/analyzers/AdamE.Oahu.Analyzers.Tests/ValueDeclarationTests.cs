@@ -749,6 +749,38 @@ public sealed class ValueDeclarationTests
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("public sealed partial record Item(string Name, __arglist); " +
+        "public sealed partial record Item { [OverloadResolutionPriority(1)] " +
+        "public Item(string Name) : this(\"different\", __arglist()) { } }")]
+    [InlineData("public sealed record Item(string Name, __arglist);")]
+    [InlineData("public sealed record Item(__arglist) { public Item() : this(__arglist()) { } }")]
+    [InlineData("public abstract record Item(__arglist) { protected Item() : this(__arglist()) { } " +
+        "public sealed record One() : Item(); }")]
+    public async Task A_vararg_primary_constructor_is_refused_in_source(string record)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { void Submit(Item Value); }
+
+            {{record}}
+            """;
+        Assert.Empty(Compile(source).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        var diagnostic = Assert.Single(await Diagnostics(source));
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.Contains("Item's primary constructor takes a variable argument list",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
     // Generated code builds a record by position, each argument of exactly its field's type, so a record may declare
     // other constructors beside its primary one: none of them takes the call. Each record here keeps the rules, and the
     // call that generated code writes binds to the primary constructor, in source and over a compiled assembly.

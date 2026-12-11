@@ -254,7 +254,7 @@ internal sealed partial class ContractModelBuilder
             return;
         }
 
-        var positional = _values.PositionalParameters(record, _cancellationToken);
+        var positional = _values.PositionalParameters(record, _cancellationToken, out var sourcePrimary);
         var unionPositional = union is null
             ? ImmutableArray<IParameterSymbol>.Empty
             : _values.PositionalParameters(union, _cancellationToken);
@@ -428,17 +428,26 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+        if (sourcePrimary is { IsVararg: true })
         {
-            Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
-                ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
-                    "no fields is built by the constructor without parameters."
-                : $"{record.Name} has no accessible constructor that takes its fields, " +
-                    $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
+            Problem(ContractRules.OnePrimaryConstructor, sourcePrimary,
+                $"{record.Name}'s primary constructor takes a variable argument list. It must take just its fields, without " +
+                "__arglist.");
         }
+        else
+        {
+            if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
+                Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            {
+                Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
+                    ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
+                        "no fields is built by the constructor without parameters."
+                    : $"{record.Name} has no accessible constructor that takes its fields, " +
+                        $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
+            }
 
-        CheckPriorities(record, union, Takes);
+            CheckPriorities(record, union, Takes);
+        }
 
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
