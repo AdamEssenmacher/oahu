@@ -536,14 +536,6 @@ public sealed class OahuTestLoopFailureTests
         return thrown;
     }
 
-    private sealed class UnreadableUICulture() : CultureInfo(string.Empty)
-    {
-        // The runtime reads Name while installing the culture. Only throw once it is in use.
-        public override string Name => ReferenceEquals(CurrentUICulture, this)
-            ? throw new FormatException("The UI culture's name was read.")
-            : base.Name;
-    }
-
     private sealed class Screen
     {
         public Screen()

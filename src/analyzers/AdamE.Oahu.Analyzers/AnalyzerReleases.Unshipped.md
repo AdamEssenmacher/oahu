@@ -54,5 +54,6 @@ OAHU049 | Contracts | Error | A union case resolved after generation is missing 
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
 OAHU052 | Contracts | Warning | An unseen global alias makes a field writer use a user-defined conversion between wire-equivalent types.
+OAHU053 | Contracts | Error | A type or a namespace other than the generated exporter has a contract's exporter's full name.
 OAHU100 | Hosting | Warning | Exporter lookup inferred an unregistered class instead of a contract interface.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
