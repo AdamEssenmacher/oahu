@@ -20,7 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.adamessenmacher.oahu.abi.OahuMounts
@@ -342,5 +345,59 @@ class MountSavedStateTest {
         ui.runOnIdle { destination = "detail-1" }
         ui.onNodeWithText("replacement 0").assertExists()
         ui.runOnIdle { replacement.close() }
+    }
+
+    @Test
+    fun anInPlaceReplacementDrawsEveryFrameAndKeepsTheDestinationsState() {
+        val original = counter("original")
+        val replacement = counter("replacement")
+        val originalId = ui.runOnIdle { OahuMounts.register(original) }
+        var id by mutableLongStateOf(originalId)
+        // Compose the mount at the same position after recreation.
+        fun showCurrent() {
+            val root = ComposeView(ui.activity)
+            root.id = android.R.id.text1
+            root.setContent { OahuMount(id, "detail-1") }
+            ui.activity.setContentView(root)
+        }
+        ui.runOnIdle { showCurrent() }
+        ui.onNodeWithText("original 0").performClick()
+        ui.onNodeWithText("original 1").assertExists()
+
+        // Step one frame at a time. Each frame draws the outgoing or the incoming screen.
+        fun swapTo(next: Long, from: String, to: String) {
+            ui.mainClock.autoAdvance = false
+            ui.runOnUiThread { id = next }
+            var arrived = false
+            repeat(4) {
+                ui.mainClock.advanceTimeByFrame()
+                val shown = listOf(from, to).filter { label ->
+                    ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals("frame ${it + 1} of $from to $to", 1, shown.size)
+                if (arrived) assertEquals(to, shown.single())
+                arrived = shown.single() == to
+            }
+            assertTrue(arrived)
+            ui.mainClock.autoAdvance = true
+        }
+        val replacementId = ui.runOnIdle { OahuMounts.register(replacement) }
+        swapTo(replacementId, "original 1", "replacement 1")
+        ui.onNodeWithText("replacement 1").performClick()
+        swapTo(originalId, "replacement 2", "original 2")
+        swapTo(replacementId, "original 2", "replacement 2")
+
+        ui.activityRule.scenario.recreate()
+        val restored = ui.runOnIdle {
+            original.close()
+            replacement.close()
+            counter("restored").also {
+                id = OahuMounts.register(it)
+                showCurrent()
+            }
+        }
+        ui.onNodeWithText("restored 2").assertExists()
+        ui.onAllNodes(hasText("original", substring = true)).assertCountEquals(0)
+        ui.runOnIdle { restored.close() }
     }
 }

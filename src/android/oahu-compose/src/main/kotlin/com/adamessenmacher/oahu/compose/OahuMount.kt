@@ -1,17 +1,21 @@
 package com.adamessenmacher.oahu.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import com.adamessenmacher.oahu.abi.OahuMounts
 import java.util.UUID
 
@@ -45,14 +49,52 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
         holder.removeState(previousKey)
         previousKey = stateKey
     }
-    // The holder saves a provider's values when it leaves composition. Let the old
-    // registration leave before the replacement consumes the same destination's values.
-    var activeId by remember(stateKey) { mutableLongStateOf(id) }
-    if (activeId == id) {
-        holder.SaveableStateProvider(stateKey) { entry.content() }
-    } else {
-        SideEffect { activeId = id }
+    // The destination's provider stays while its registration changes, so the replacement draws in
+    // the same frame as the outgoing screen's last one and takes over the values that screen holds.
+    val handoff = remember(stateKey) { RegistrationHandoff() }
+    holder.SaveableStateProvider(stateKey) {
+        key(RegistrationGroup(id)) { RegistrationContent(handoff, entry.content) }
     }
+}
+
+private const val RegistrationValues = "oahu.registration"
+
+// A registration starts its own remembered values and effects. Saveable values are keyed by a hash
+// of the enclosing group keys, so every registration's group has the same hash.
+private class RegistrationGroup(private val id: Long) {
+    override fun equals(other: Any?): Boolean = other is RegistrationGroup && other.id == id
+
+    override fun hashCode(): Int = 0
+}
+
+// The registration installed in the destination's provider, if any.
+private class RegistrationHandoff {
+    var current: SaveableStateRegistry? = null
+}
+
+/**
+ * Give one registration its own registry inside the destination's provider. A replacement starts
+ * from the values the outgoing registration holds while that registration is still composed; its
+ * effects end before the replacement's start.
+ */
+@Composable
+private fun RegistrationContent(handoff: RegistrationHandoff, content: @Composable () -> Unit) {
+    val destination = checkNotNull(LocalSaveableStateRegistry.current)
+    val registry = remember {
+        @Suppress("UNCHECKED_CAST")
+        val restored = Snapshot.withoutReadObservation { handoff.current?.performSave() }
+            ?: destination.consumeRestored(RegistrationValues) as Map<String, List<Any?>>?
+        SaveableStateRegistry(restored, destination::canBeSaved)
+    }
+    DisposableEffect(registry) {
+        handoff.current = registry
+        val saved = destination.registerProvider(RegistrationValues) { registry.performSave() }
+        onDispose {
+            saved.unregister()
+            if (handoff.current === registry) handoff.current = null
+        }
+    }
+    CompositionLocalProvider(LocalSaveableStateRegistry provides registry, content = content)
 }
 
 // Save the key itself. A state holder does not ask its parent to save a MutableState. Compose also
