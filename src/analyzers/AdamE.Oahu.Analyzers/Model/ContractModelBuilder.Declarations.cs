@@ -286,6 +286,7 @@ internal sealed partial class ContractModelBuilder
                 "changes once it is built: declare it a readonly record struct.");
         }
 
+        var generated = new List<IPropertySymbol>();
         foreach (var member in _values.Members(record))
         {
             if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
@@ -335,6 +336,10 @@ internal sealed partial class ContractModelBuilder
                                 $"{record.Name} redeclares its positional property {property.Name}. Its property is the one " +
                                 "the compiler generates from the parameter.");
                         }
+                        else if (RequiredReference(property.Type))
+                        {
+                            generated.Add(property);
+                        }
                     }
                     else if (HasStorage(property))
                     {
@@ -371,21 +376,28 @@ internal sealed partial class ContractModelBuilder
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
         // would choose.
-        bool Takes(IMethodSymbol constructor) =>
-            constructor.Parameters.Length == positional.Length &&
-            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
-                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
-                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
-        var taken = _values.Declares(record)
-            ? positional
-            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
-                .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
-                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        var taken = Inputs(record, positional);
+        // An input refused for its modifier, below, is unknown to the checks that read it: its nullability is not read,
+        // nor that of its property.
+        foreach (var property in generated.Where(property =>
+            !taken.Any(input => input.Name == property.Name && input.RefKind != RefKind.None)))
+        {
+            CheckFieldNullability(record, property);
+        }
+
         // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
-        if (taken.FirstOrDefault(input => input.Name == "Key") is { } rowKey &&
-            rowKey.Type.SpecialType == SpecialType.System_String && rowKey.Type.NullableAnnotation != NullableAnnotation.Annotated &&
-            HasAllowNull(rowKey.GetAttributes()) && IsKeyed(record))
-            Problem(ContractRules.Rows, rowKey, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+        foreach (var input in taken.Where(input => input.RefKind == RefKind.None && HasAllowNull(input.GetAttributes())))
+        {
+            if (input.Name == "Key" && HoldsRowKey(record))
+            {
+                if (input.Type.SpecialType == SpecialType.System_String && input.Type.NullableAnnotation != NullableAnnotation.Annotated)
+                    Problem(ContractRules.Rows, input, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+            }
+            else if (RequiredReference(input.Type))
+            {
+                ConflictingNullability(input, input.Type, $"Parameter {record.Name}.{input.Name}", "accepts");
+            }
+        }
 
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
@@ -411,7 +423,7 @@ internal sealed partial class ContractModelBuilder
                 }
             }
         }
-        else if (!record.IsAbstract && record.InstanceConstructors.Any(constructor => !Takes(constructor) &&
+        else if (!record.IsAbstract && record.InstanceConstructors.Any(constructor => !MatchesFieldParameters(constructor, positional) &&
             !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
             _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
@@ -419,7 +431,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            MatchesFieldParameters(constructor, positional) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -428,7 +440,7 @@ internal sealed partial class ContractModelBuilder
                     $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
         }
 
-        CheckPriorities(record, union, Takes);
+        CheckPriorities(record, union, constructor => MatchesFieldParameters(constructor, positional));
 
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
@@ -445,6 +457,45 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    private static bool MatchesFieldParameters(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
+        constructor.Parameters.Length == positional.Length &&
+        constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+            input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+            SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+
+    // The parameters that take a record's fields, each with the modifier and the attributes it is declared with. A plain
+    // call binds to no constructor that also takes __arglist, so one that does gives them only where no other takes the
+    // fields.
+    private ImmutableArray<IParameterSymbol> Inputs(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional) =>
+        _values.Declares(record)
+            ? positional
+            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && MatchesFieldParameters(constructor, positional))
+                .OrderBy(constructor => constructor.IsVararg)
+                .ThenBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
+                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+
+    private void CheckFieldNullability(INamedTypeSymbol record, IPropertySymbol property)
+    {
+        var accepts = AcceptsNull(property);
+        var returns = MayReturnNull(property);
+        if (!accepts && !returns)
+            return;
+
+        // CheckRow reports an invalid key once, including a shared property that a keyed case inherits.
+        if (property.Name == "Key" && HoldsRowKey(record))
+            return;
+
+        ConflictingNullability(property, property.Type, $"Field {record.Name}.{property.Name}",
+            accepts && returns ? "accepts and may return" : accepts ? "accepts" : "may return");
+    }
+
+    // Whether the record's positional Key is a row's key: the record is a row, or it is a union with a keyed case that
+    // passes its own positional Key to the union's. A null its Key accepts or returns is then a row's, OAHU037.
+    private bool HoldsRowKey(INamedTypeSymbol record) =>
+        IsKeyed(record) ||
+        (record.IsAbstract && ReadCases(record).Any(@case => IsKeyed(@case) &&
+            _values.PositionalParameters(@case, _cancellationToken).Any(parameter => parameter.Name == "Key")));
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
         Problem(ContractRules.RecordState, field,
@@ -758,13 +809,15 @@ internal sealed partial class ContractModelBuilder
                 : type;
         // A Key redeclared in a way the analyzer can tell is OAHU025 alone. One a compiled assembly cannot tell apart from
         // the generated property, such as an auto-property with attributes on its accessors, is read as that property.
+        // A Key parameter refused for its modifier is unknown to this check, as to any other that reads it.
+        var holderPositional = _values.PositionalParameters(holder, _cancellationToken);
         if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty &&
-            IsGenerated(keyProperty, _values.PositionalParameters(holder, _cancellationToken)))
+            IsGenerated(keyProperty, holderPositional) &&
+            !Inputs(holder, holderPositional).Any(input => input.Name == "Key" && input.RefKind != RefKind.None))
         {
             if (MayReturnNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
-            if (HasAllowNull(keyProperty.GetAttributes()) ||
-                (keyProperty.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes())))
+            if (AcceptsNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key accepts null. A row's key is a string, never null.");
         }
 
