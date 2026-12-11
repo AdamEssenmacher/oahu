@@ -51,6 +51,9 @@ internal sealed class ContractDiscovery(HashSet<string> names, string inputSnaps
         return null;
     }
 
+    /// <summary>The files the generator read in the run that wrote the inventory, as an exporter records them.</summary>
+    internal string InputSnapshot => inputSnapshot;
+
     internal bool Missed(INamedTypeSymbol contract, ExporterSignature exporterSignature)
     {
         var name = ExporterGenerator.MetadataName(contract);
