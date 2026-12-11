@@ -397,7 +397,7 @@ internal sealed partial class ContractModelBuilder
             }
             else if (RequiredReference(input.Type))
             {
-                ConflictingNullability(input, input.Type, $"Parameter {record.Name}.{input.Name}", "accepts", union ?? record);
+                AcceptedNull(input, record, union ?? record);
             }
         }
 
