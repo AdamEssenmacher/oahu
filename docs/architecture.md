@@ -200,6 +200,18 @@ Both libraries are dynamic, and the SwiftUI library links the runtime library ra
 - The `AdamE.Oahu.iOS` package, which [milestone 11](roadmap.md#ios) packs with the Swift runtime, will ship the Swift sources as `swift/OahuRuntime` and `swift/OahuSwiftUI`, side by side, so the path will still hold. Nothing packs them yet. An app's package that refers to both by path will resolve one runtime package, because SwiftPM names a path package by its folder; it must refer to the shipped folder, as a second folder named `OahuRuntime` is a conflicting package.
 - The XCFrameworks that [milestone 8](roadmap.md#ios) lists, which are not built yet, will build from the same packages: the SwiftUI framework will record a load command for the runtime framework, by `@rpath`, and the app will embed both.
 
+#### Text fields in SwiftUI
+
+A SwiftUI text field bound straight to an editable does not show a settled value that differs from what was typed while the field has focus, and before iOS 18 not after editing ends either, so the field and the model stay apart. It also pushes a change from the view model into a composition, which ends it. The SwiftUI library's [`OahuSettled`](../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/OahuSettled.swift) wraps the control and gives it a binding that keeps these promises, measured by the [text-editing harness](../tests/swift/TextEditing) on iOS 17.5, 18.6 and 27.2:
+
+1. An edit the view model settles as typed leaves the field, the caret and any marked text as they are, also under fast typing.
+2. An edit the view model changes or refuses shows the settled value while the user edits, 50 ms after the last keystroke, with the caret at the end of the text.
+3. A change from the view model shows at once, except within the 50 ms after an edit that settled differently, where it shows when they end, and during a composition.
+4. Neither a settled value nor a change from the view model is pushed into a composition: while the field has marked text it keeps its own text, and it shows the model's value when the composition ends, the field loses focus or the view leaves.
+5. The view model receives one edit for each distinct text: SwiftUI's repeated set of the same text is dropped, but the same text proposed again after the value changed in between is an edit.
+
+A key typed during the 50 ms after a refused edit is typed into the refused text, so the view model refuses it too, and it is lost. The wrapper finds the field that composes by its position in the wrapped content; a `.searchable` field, outside the content in the navigation bar, is found by its text instead, which is wrong only when two such fields hold the same text. The type's comment lists the rest.
+
 ### The Kotlin connection
 
 The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.
