@@ -342,9 +342,12 @@ public sealed class ScreenOwnershipTests
         var provider = new Provider();
         Assert.Throws<ArgumentNullException>(() => exporter.CreateOwnedScreen(provider, null!, resource));
         Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(new Provider(2), _ => log.Add("stale"), resource));
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(provider, _ => log.Add("refused"), resource));
         Assert.Empty(log);
 
-        exporter.CreateOwnedScreen(provider, _ => log.Add("current"), resource).Dispose();
+        // The refused exporter cannot be used for a screen again. The resource can go with a new one.
+        using var fresh = new Exporter();
+        fresh.CreateOwnedScreen(provider, _ => log.Add("current"), resource).Dispose();
         Assert.Equal(["current", "owned"], log);
     }
 
@@ -924,7 +927,9 @@ public sealed class ScreenOwnershipTests
     {
         using var host = new LoopHarness();
         var exporter = new Exporter();
-        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(new Provider(2), _ => Assert.Fail()));
+        // A refused contract check ends the exporter's use for a screen, so the transfer that fails here is refused
+        // before the check.
+        Assert.Throws<ArgumentNullException>(() => exporter.CreateOwnedScreen(new Provider(), null!));
         exporter.CreateScreen(new Provider());
         exporter.Run(1, []);
         exporter.Action = () =>

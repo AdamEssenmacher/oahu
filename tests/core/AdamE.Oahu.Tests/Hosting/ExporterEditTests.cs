@@ -127,12 +127,12 @@ public sealed class ExporterEditTests
         Assert.Empty(premature.Messages);
         Assert.Equal("", screen.ViewModel.Title.Current);
         if (matches)
-            Assert.Equal(ScreenCreationTests.SpoiledMessage, error.Message);
+            Assert.Equal(ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
         else
             Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000. " +
-                ScreenCreationTests.SpoiledMessage, error.Message);
+                ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
 
-        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
+        AssertRefusedAndANewExporterCreatesTheScreen(screen);
         Assert.Empty(premature.Messages);
         AssertNothingWentWrong(host);
     }
@@ -151,8 +151,8 @@ public sealed class ExporterEditTests
 
         var error = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(provider));
 
-        Assert.Equal(ScreenCreationTests.SpoiledMessage, error.Message);
-        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
+        Assert.Equal(ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
+        AssertRefusedAndANewExporterCreatesTheScreen(screen);
         AssertNothingWentWrong(host);
     }
 
@@ -182,7 +182,8 @@ public sealed class ExporterEditTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal(
-            "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.",
+            "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31." +
+            ScreenCreationTests.AnotherProvider,
             Assert.IsType<InvalidOperationException>(error).Message);
         Assert.True(host.Loop.IsFaulted);
         Assert.Equal([false], observer.Values);
@@ -250,18 +251,18 @@ public sealed class ExporterEditTests
         if (getterThrows)
             Assert.Same(unreadable, error);
         else
-            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.", Assert.IsType<InvalidOperationException>(error).Message);
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31." +
+                ScreenCreationTests.AnotherProvider, Assert.IsType<InvalidOperationException>(error).Message);
         Assert.Equal([false, true], observer.Values);
         Assert.Empty(stale.Messages);
 
-        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
+        AssertRefusedAndANewExporterCreatesTheScreen(screen);
         Assert.Empty(stale.Messages);
         AssertNothingWentWrong(host);
     }
 
-    // The exporter that a dropped call reached refuses every later provider. A new exporter over the same view model
-    // creates the screen.
-    private static void AssertSpoiledAndANewExporterCreatesTheScreen(Screen screen)
+    // The refused exporter refuses every later provider. A new exporter over the same view model creates the screen.
+    private static void AssertRefusedAndANewExporterCreatesTheScreen(Screen screen)
     {
         TestScreenProvider Current(OahuExporter target) => new(() => target.ContractHash, exporter =>
         {
@@ -271,7 +272,7 @@ public sealed class ExporterEditTests
         });
 
         var refused = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(Current(screen.Exporter)));
-        Assert.Equal(ScreenCreationTests.SpoiledMessage, refused.Message);
+        Assert.Equal(ScreenCreationTests.RefusedMessage, refused.Message);
         Assert.Empty(screen.Sink.Messages);
 
         using var fresh = new EditsExporter(screen.ViewModel);
