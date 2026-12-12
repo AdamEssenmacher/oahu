@@ -39,25 +39,29 @@ run_adb 10 shell am force-stop "$package"
 # the entries: on API 28 one issued within about three seconds of an earlier run did. So a clear counts only once a read
 # after it finds none of what an earlier run of this app leaves: an entry under its tag, a process start for its
 # package, or, with --ends-the-process, the pass line under any tag. An uncleared main log could hold an old PASS, and
-# an uncleared event log an old process's start, so the run stops if every attempt fails.
-stale_entries() {
-    # Each line is "P/tag: message", the tag padded with spaces.
-    awk -v tag="$tag" -v line="$pass_line" -v any_tag="$ends_the_process" -v name="$package" '
+# an uncleared event log an old process's start, so the run stops if every attempt fails, a scan that fails included.
+# The values reach awk through the environment, as awk -v would rewrite backslash escapes in them.
+log_is_clear() {
+    # Each line is "P/tag: message", the tag padded with spaces. Status 0 only for a scan that read every line and
+    # found nothing stale: 1 for a stale entry, and awk's own status for an error.
+    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk '
         {
             at = index($0, ": ")
             if (at == 0) next
             entry_tag = substr($0, 3, at - 3)
             sub(/ +$/, "", entry_tag)
             message = substr($0, at + 2)
-            if (entry_tag == tag || (any_tag && message == line)) found = 1
-            if (entry_tag == "am_proc_bound" && split(message, f, /[][,]/) == 5 && f[4] == name) found = 1
+            if (entry_tag == ENVIRON["SMOKE_TAG"]) stale = 1
+            if (ENVIRON["SMOKE_ANY_TAG"] != "" && message == ENVIRON["SMOKE_PASS_LINE"]) stale = 1
+            if (entry_tag == "am_proc_bound" && split(message, f, /[][,]/) == 5 &&
+                f[4] == ENVIRON["SMOKE_PACKAGE"]) stale = 1
         }
-        END { exit !found }'
+        END { exit stale ? 1 : 0 }'
 }
 cleared=
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     if run_adb 10 logcat -b main -b events -c && entries=$(run_adb 10 logcat -b main -b events -d -v tag) &&
-        ! stale_entries <<< "$entries"; then
+        log_is_clear <<< "$entries"; then
         cleared=1
         break
     fi
@@ -144,7 +148,7 @@ saw_process=
 while (( SECONDS < deadline )); do
     # Only an entry whose process name is exactly the package counts, not another process such as "$package:remote".
     if bound=$(poll_optional logcat -b events -d -v raw -s am_proc_bound:I); then
-        for pid in $(awk -F '[][,]' -v name="$package" 'NF == 5 && $4 == name && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
+        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
             [[ " ${pids[*]-} " == *" $pid "* ]] || pids+=("$pid")
         done
     fi
