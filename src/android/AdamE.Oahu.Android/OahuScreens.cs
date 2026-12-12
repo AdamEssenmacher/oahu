@@ -155,8 +155,8 @@ public static class OahuScreens
     /// with the application context, since a mounted screen draws in its parent's composition and builds no view of its
     /// own. The Compose library's registry then issues the screen's ID, which the returned mount gives as
     /// <see cref="OahuMount.Id"/>. The ID is positive and is not issued again in this process. Do not keep it past the
-    /// process: a later process issues its own IDs, so an old one names no screen or another screen. Register the screen
-    /// again and use the new ID.
+    /// process: a later process issues its own IDs, so an old one names no screen or another screen. Register the
+    /// screen again and use the new ID.
     /// </para>
     /// <para>
     /// Disposing the mount removes the ID from the registry, so that no new placement finds the screen, then closes
