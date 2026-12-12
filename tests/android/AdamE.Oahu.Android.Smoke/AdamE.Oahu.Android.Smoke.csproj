@@ -12,7 +12,15 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" />
+        <!-- AdamE.Oahu.Android brings the Compose library and everything it runs on. For the SDK's Java dependency check
+             of the screen providers' POM, the reference names the Compose library, and the packages of the other
+             libraries that POM names are referenced here directly: the check sees only this project's own
+             PackageReferences, not the ones that arrive through the binding. -->
+        <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" JavaArtifact="com.adamessenmacher.oahu:oahu-compose:$(Version)" />
+        <PackageReference Include="Xamarin.Kotlin.StdLib" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.UI" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.Runtime" />
+        <PackageReference Include="Xamarin.AndroidX.SavedState.SavedState.Compose" />
         <!-- The generator writes the exporters of the test contracts in ContainerChecks.cs. -->
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -22,7 +30,7 @@
     </ItemGroup>
 
     <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, or the
-         screen providers' libraries, and this project file, which holds the Gradle command. -->
+         screen providers' library and POM, and this project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/main/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/test/**" />
@@ -40,6 +48,8 @@
          runtime identifier reuses the first one's without starting Gradle, as CI checks. The SDK sets
          IntermediateOutputPath only after the project body, so the folder is built here from what is set before it,
          and matches the start of that path, obj/<configuration>/. -->
+    <Import Project="../../../src/android/CentralPackageVersions.targets" />
+
     <PropertyGroup>
         <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
@@ -161,13 +171,13 @@
         <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
-    <!-- The screen providers for the test contracts, the Compose library and the libraries they run on, packaged
-         without bindings: the host finds a provider by its class name. Listed after Gradle has written them, since
-         their names are only known then, and before the Android build sorts its libraries, which it does after
-         AndroidPrepareForBuild and before PrepareForBuild. -->
+    <!-- The screen providers for the test contracts, packaged without bindings: the host finds a provider by its
+         class name. Their POM feeds the SDK's Java dependency check, so a library they need that neither the binding
+         nor a package here brings fails the build. Listed after Gradle has written them, and before the Android build
+         sorts its libraries, which it does after AndroidPrepareForBuild and before PrepareForBuild. -->
     <Target Name="IncludeKotlinScreenLibraries" AfterTargets="AndroidPrepareForBuild" DependsOnTargets="BuildKotlinProbe" Condition="'$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
-            <AndroidLibrary Include="$(KotlinScreenLibraryDir)*.aar;$(KotlinScreenLibraryDir)*.jar" Bind="false" />
+            <AndroidLibrary Include="$(KotlinScreenLibraryDir)oahu-smoke-screens-release.aar" Bind="false" JavaArtifact="com.adamessenmacher.oahu:oahu-smoke-screens:$(Version)" Manifest="$(KotlinScreenLibraryDir)oahu-smoke-screens.pom" />
         </ItemGroup>
     </Target>
 

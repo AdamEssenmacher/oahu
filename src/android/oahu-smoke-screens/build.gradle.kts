@@ -1,8 +1,9 @@
 // Hand-written screen providers for the .NET smoke app's test contracts, in the package and with the names the Android
-// host looks up. Not shipped: the smoke app packages this module's AAR with the libraries it runs on.
+// host looks up. Not shipped: the smoke app packages this module's AAR, and gets what it runs on from AdamE.Oahu.Android.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    `maven-publish`
 }
 
 // A .NET build names a directory that only its own Gradle command writes. This project builds in a folder of it named
@@ -17,6 +18,7 @@ android {
         minSdk = 28
     }
     buildFeatures { compose = true }
+    publishing { singleVariant("release") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -39,24 +41,23 @@ dependencies {
     implementation(libs.savedstate.compose)
 }
 
-// What the smoke app has already, from AdamE.Oahu.Android: the Kotlin runtime JAR, and these modules, from the NuGet
-// packages it references. Packaging a second copy would define their classes twice.
-val providedByDotNet = setOf(
-    "org.jetbrains:annotations",
-    "org.jetbrains.kotlin:kotlin-stdlib",
-    "org.jetbrains.kotlinx:kotlinx-coroutines-core",
-    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm",
-)
-
-// The smoke app's Android libraries: this module's AAR, the Compose library's, and every other library they run on.
-tasks.register<Sync>("dotnetSmokeLibraries") {
-    val external = configurations.named("releaseRuntimeClasspath").map { classpath ->
-        classpath.incoming.artifactView {
-            componentFilter { id -> id is ModuleComponentIdentifier && "${id.group}:${id.module}" !in providedByDotNet }
-        }.files
+// The module's POM, for the .NET build's Java dependency check: every library it names must come from a NuGet package
+// the smoke app references, or from AdamE.Oahu.Android. Generated only, never published.
+group = "com.adamessenmacher.oahu"
+publishing {
+    publications {
+        create<MavenPublication>("smoke") {
+            afterEvaluate { from(components["release"]) }
+            artifactId = "oahu-smoke-screens"
+            version = providers.gradleProperty("oahuVersion").getOrElse("0.0.0-local")
+        }
     }
+}
+
+// The smoke app's own Android library and its POM. Everything it runs on, the Compose library included, comes from
+// AdamE.Oahu.Android and the NuGet packages, as in an app.
+tasks.register<Sync>("dotnetSmokeLibraries") {
     from(tasks.named("bundleReleaseAar"))
-    from(project(":oahu-compose").tasks.named("bundleReleaseAar"))
-    from(external)
+    from(tasks.named("generatePomFileForSmokePublication")) { rename { "oahu-smoke-screens.pom" } }
     into(layout.buildDirectory.dir("dotnet-smoke-libraries"))
 }

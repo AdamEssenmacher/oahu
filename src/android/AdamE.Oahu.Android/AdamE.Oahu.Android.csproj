@@ -13,7 +13,7 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>AdamE.Oahu.Android</PackageId>
-        <Description>Oahu for .NET (One App, Host-native UIs): the Android host, with the Kotlin runtime it calls and, in the package's maven folder, the runtime and the Compose library as a Maven repository for an app's Gradle module.</Description>
+        <Description>Oahu for .NET (One App, Host-native UIs): the Android host, with the Kotlin runtime it calls and the Compose library, and, in the package's maven folder, both as a Maven repository for an app's Gradle module.</Description>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackKotlinMavenRepository</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -22,13 +22,25 @@
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.Android.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+        <!-- What the Kotlin runtime and the Compose library run on, at the versions they are built against, as
+             tests/android/package/check_versions.py checks. -->
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
         <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Runtime" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Runtime.Saveable" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.UI" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.Runtime" />
+        <PackageReference Include="Xamarin.AndroidX.SavedState.SavedState.Compose" />
         <InputJar Include="$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
-        <!-- The app gets the jar the package's maven folder holds, so a Gradle module built against that repository
-             compiles against the same bytes. -->
-        <AndroidLibrary Include="$(KotlinRuntimeMavenJar)" Bind="false" />
+        <!-- The app gets the jar and the AAR the package's maven folder holds, so a Gradle module built against that
+             repository compiles against the same bytes. JavaArtifact names each module for the SDK's Java dependency
+             check, which reads the Compose library's POM: each library it names must be one of these two or come
+             from a PackageReference above. -->
+        <AndroidLibrary Include="$(KotlinRuntimeMavenJar)" Bind="false" JavaArtifact="com.adamessenmacher.oahu:oahu-runtime:$(Version)" />
+        <AndroidLibrary Include="$(KotlinComposeMavenAar)" Bind="false" JavaArtifact="com.adamessenmacher.oahu:oahu-compose:$(Version)" Manifest="$(KotlinComposeMavenDir)oahu-compose-$(Version).pom" />
     </ItemGroup>
+
+    <Import Project="../CentralPackageVersions.targets" />
 
     <!-- Every file that can change the runtime jars and the published modules, and this project file, which holds the
          Gradle command. The package version, which the modules carry, is part of the list too. -->
@@ -40,7 +52,7 @@
         <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradlew;../gradlew.bat" />
         <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/verification-metadata.xml;../gradle/wrapper/*" />
         <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
-        <KotlinRuntimeJar Include="$(KotlinRuntimeMavenJar);$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
+        <KotlinRuntimeJar Include="$(KotlinRuntimeMavenJar);$(KotlinComposeMavenAar);$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
     </ItemGroup>
 
     <!-- Each target's own state, one per configuration, so that a clean of one configuration leaves another's jars
@@ -58,6 +70,8 @@
         <!-- The Maven repository Gradle published, replaced whole by BuildKotlinRuntime and packed as maven/. -->
         <KotlinRuntimeMavenDir>$(KotlinRuntimeJarDir)maven/</KotlinRuntimeMavenDir>
         <KotlinRuntimeMavenJar>$(KotlinRuntimeMavenDir)com/adamessenmacher/oahu/oahu-runtime/$(Version)/oahu-runtime-$(Version).jar</KotlinRuntimeMavenJar>
+        <KotlinComposeMavenDir>$(KotlinRuntimeMavenDir)com/adamessenmacher/oahu/oahu-compose/$(Version)/</KotlinComposeMavenDir>
+        <KotlinComposeMavenAar>$(KotlinComposeMavenDir)oahu-compose-$(Version).aar</KotlinComposeMavenAar>
         <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
              nothing can delete a directory a running build of any configuration or runtime identifier uses. -->
         <KotlinRuntimeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinRuntimeGradleRoot>
@@ -148,7 +162,7 @@
             <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" StampName="oahu-runtime-abi.jar" />
             <_KotlinRuntimeGradleJar Include="@(_KotlinRuntimeGradleMavenFile)" StampName="maven/%(_KotlinRuntimeGradleMavenFile.RecursiveDir)%(_KotlinRuntimeGradleMavenFile.Filename)%(_KotlinRuntimeGradleMavenFile.Extension)" />
         </ItemGroup>
-        <Error Condition="!Exists('$(_KotlinRuntimeGradleDir)/maven/com/adamessenmacher/oahu/oahu-runtime/$(Version)/oahu-runtime-$(Version).jar')" Text="Gradle published no oahu-runtime $(Version) in '$(_KotlinRuntimeGradleDir)/maven'." />
+        <Error Condition="!Exists('$(_KotlinRuntimeGradleDir)/maven/com/adamessenmacher/oahu/oahu-runtime/$(Version)/oahu-runtime-$(Version).jar') or !Exists('$(_KotlinRuntimeGradleDir)/maven/com/adamessenmacher/oahu/oahu-compose/$(Version)/oahu-compose-$(Version).aar')" Text="Gradle did not publish oahu-runtime and oahu-compose $(Version) in '$(_KotlinRuntimeGradleDir)/maven'." />
         <GetFileHash Files="@(_KotlinRuntimeGradleJar)">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeProducedJarHash" />
         </GetFileHash>

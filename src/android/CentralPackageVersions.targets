@@ -1,0 +1,16 @@
+<Project>
+    <!-- The SDK's Java dependency check (_VerifyJavaDependencies) reads each PackageReference's version from its
+         Version metadata, which central package management leaves empty, and fails with XAJDV7004 in SDK 37.2
+         (dotnet/android#10353, fixed after 37.2 by reading project.assets.json). This sets the metadata from the
+         package's PackageVersion for that check, after restore has run. One batch per reference. -->
+    <Target Name="SetCentralPackageReferenceVersions" BeforeTargets="_VerifyJavaDependencies"
+            Outputs="%(PackageReference.Identity)">
+        <PropertyGroup>
+            <_CentralPackageId>%(PackageReference.Identity)</_CentralPackageId>
+            <_CentralPackageVersion>@(PackageVersion->WithMetadataValue('Identity', '$(_CentralPackageId)')->'%(Version)')</_CentralPackageVersion>
+        </PropertyGroup>
+        <ItemGroup>
+            <PackageReference Version="$(_CentralPackageVersion)" Condition="'$(_CentralPackageVersion)' != ''" />
+        </ItemGroup>
+    </Target>
+</Project>
