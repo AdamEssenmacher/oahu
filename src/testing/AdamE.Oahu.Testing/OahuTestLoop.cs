@@ -199,6 +199,15 @@ public sealed class OahuTestLoop : IDisposable
     /// <c>async () => await model.SaveAsync()</c>. A lambda that only calls it is taken by <see cref="Run(Action)"/>, which
     /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
     /// the task itself running.
+    /// <para>
+    /// A task canceled without an exception of its own has one made for it by the runtime, with a message that reads
+    /// the UI culture. If reading the culture throws, the run throws a <see cref="TaskCanceledException"/> with what
+    /// the culture threw inside. That exception's <see cref="TaskCanceledException.Task"/> is null and its token is
+    /// <see cref="CancellationToken.None"/>, where the runtime's own carries the task and the token it was canceled
+    /// with, which is also <see cref="CancellationToken.None"/> for a task canceled without a token. A culture that
+    /// itself throws an <see cref="OperationCanceledException"/> cannot be told from the task's own cancellation: the
+    /// run throws that exception as it is, and makes none of its own.
+    /// </para>
     /// </remarks>
     /// <exception cref="OahuFaultException">
     /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
