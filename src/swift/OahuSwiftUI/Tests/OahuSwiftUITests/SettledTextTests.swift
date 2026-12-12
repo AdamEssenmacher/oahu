@@ -4,6 +4,19 @@ import Testing
 /// Drives `SettledText`, the state behind `OahuSettled`, with a clock and a composing field the test controls.
 @MainActor
 struct SettledTextTests {
+    /// A text input the test moves focus, text and marked text of.
+    final class FakeInput: SettledInput {
+        var isFocused = false
+        var text = ""
+        var composing = false
+
+        init(isFocused: Bool = false, text: String = "", composing: Bool = false) {
+            self.isFocused = isFocused
+            self.text = text
+            self.composing = composing
+        }
+    }
+
     /// A model whose edit settles as `answer` says, a clock that runs only when told, and a field that composes when
     /// `composing` is set.
     @available(macOS 14, *)
@@ -13,10 +26,14 @@ struct SettledTextTests {
         var value = ""
         var answer: (String) -> String = { $0 }
         var proposals: [String] = []
-        /// The focused field's text while it composes.
-        var composing: String?
-        /// The focused field's text when it does not compose; nil when the field does not have focus.
-        var fieldText: String?
+        /// The field typed into: focused while `composing` or `fieldText` is set.
+        let input = FakeInput()
+        /// Another input, which has focus instead of `input` while set.
+        var other: FakeInput?
+        /// The field's text while it composes.
+        var composing: String? { didSet { sync() } }
+        /// The field's text when it does not compose; nil, with `composing` nil, when it does not have focus.
+        var fieldText: String? { didSet { sync() } }
         private var due: [(Int, @MainActor () -> Void)] = []
         private var now = 0
 
@@ -24,11 +41,13 @@ struct SettledTextTests {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
-            settled.capture = { _ in }
-            settled.field = { [unowned self] in
-                if let composing { return (composing, true) }
-                return fieldText.map { ($0, false) }
-            }
+            settled.focusedInput = { [unowned self] in other ?? (input.isFocused ? input : nil) }
+        }
+
+        private func sync() {
+            input.isFocused = composing != nil || fieldText != nil
+            input.text = composing ?? fieldText ?? ""
+            input.composing = composing != nil
         }
 
         /// SwiftUI sets the field's text.
@@ -298,6 +317,89 @@ struct SettledTextTests {
         harness.value = "a"
         harness.type("a")
         #expect(harness.proposals == ["a", "a"])
+    }
+
+    // raf:b0a87410df: the view is reset while its field composes, and the field lives on (a list keeps it for
+    // another row). The first read after the reset, before any set, gives the model's value, not that text.
+    @available(macOS 14, *)
+    @Test func resetForgetsTheField() {
+        let harness = Harness()
+        harness.value = "mine"
+        harness.composing = "rowにほん"
+        harness.type("rowにほん")
+        #expect(harness.shown == "rowにほん")
+        harness.settled.reset()
+        harness.value = "mine"
+        #expect(harness.shown == "mine")
+    }
+
+    // A field that loses focus is forgotten: focused again, it is not the view's until it sets the binding.
+    @available(macOS 14, *)
+    @Test func aFieldThatLostFocusIsForgottenUntilItSetsAgain() {
+        let harness = Harness()
+        harness.composing = "aにほん"
+        harness.type("aにほん")
+        harness.composing = nil
+        #expect(harness.shown == "aにほん")
+        harness.value = "b"
+        harness.composing = "bにほん"
+        #expect(harness.shown == "b")
+        harness.type("bにほん")
+        #expect(harness.shown == "bにほん")
+    }
+
+    // Another input has focus and composes, holding the very text of this view's binding: it is not this view's
+    // field, as it never set this view's binding.
+    @available(macOS 14, *)
+    @Test func anotherInputIsNeverTheViewsField() {
+        let harness = Harness()
+        harness.type("x")
+        harness.other = FakeInput(isFocused: true, text: "x", composing: true)
+        harness.value = "Server"
+        #expect(harness.shown == "Server")
+    }
+
+    // A set whose text the focused input does not hold (a set from code) takes no field.
+    @available(macOS 14, *)
+    @Test func aSetThatTheFocusedInputDoesNotHoldTakesNoField() {
+        let harness = Harness()
+        harness.other = FakeInput(isFocused: true, text: "typed", composing: true)
+        harness.type("from code")
+        harness.value = "Server"
+        #expect(harness.shown == "Server")
+    }
+
+    // Typing faster than the hold with an uppercasing view model: each key is typed into the held text and
+    // proposed, and the field ends showing the answer to the last.
+    @available(macOS 14, *)
+    @Test func keysTypedFasterThanTheHoldEndWithTheLastAnswer() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.keystroke("a")
+        harness.advance(milliseconds: 20)
+        harness.keystroke("ab")
+        harness.advance(milliseconds: 20)
+        harness.keystroke("abc")
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ABC")
+        #expect(harness.proposals == ["a", "ab", "abc"])
+    }
+
+    // The same with a release between keys, as on a slow machine: each key is typed into the answer shown.
+    @available(macOS 14, *)
+    @Test func keysTypedAcrossReleasesEndWithTheLastAnswer() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.keystroke("a")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "A")
+        harness.keystroke("Ab")
+        harness.advance(milliseconds: 50)
+        harness.keystroke("ABc")
+        harness.advance(milliseconds: 100)
+        #expect(harness.shown == "ABC")
+        #expect(harness.proposals == ["a", "Ab", "ABc"])
     }
 
     @available(macOS 14, *)

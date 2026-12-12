@@ -52,12 +52,11 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// Called at each set with the text set: on iOS it takes the first responder as the view's field if its text is
-    /// that text. Does nothing on macOS.
-    @ObservationIgnored var capture: @MainActor (_ typed: String) -> Void
-    /// The view's field while it is the first responder: its whole text, and whether it has marked text. Nil when
-    /// the view has no field or it does not have focus, and always on macOS.
-    @ObservationIgnored var field: @MainActor () -> (text: String, composing: Bool)?
+    /// The text input that has focus now, if any: on iOS, UIKit's first responder; nil on macOS.
+    @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
+    /// The view's field: the focused input at the last set whose text was the text set. It is forgotten when it
+    /// loses focus or is freed, and at reset; the next set from it takes it again.
+    @ObservationIgnored private var captured: (any SettledInput)?
     /// Runs `body` on the main actor after `delay`.
     @ObservationIgnored var schedule: @MainActor (_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Void =
         { delay, body in
@@ -68,13 +67,21 @@ final class SettledText {
 
     init() {
         #if canImport(UIKit)
-        let field = CapturedField()
-        capture = { field.capture($0) }
-        self.field = { field.state() }
+        focusedInput = { FirstResponder.input() }
         #else
-        capture = { _ in }
-        field = { nil }
+        focusedInput = { nil }
         #endif
+    }
+
+    /// The view's field while it has focus: its whole text, and whether it has marked text. A field that lost focus
+    /// or was freed is forgotten here.
+    private func field() -> (text: String, composing: Bool)? {
+        guard let captured else { return nil }
+        guard captured.isFocused else {
+            self.captured = nil
+            return nil
+        }
+        return (captured.text, captured.composing)
     }
 
     /// What the field is given: while it composes, its own text, so that nothing is pushed into a composition; while
@@ -114,7 +121,7 @@ final class SettledText {
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
-        capture(typed)
+        if let input = focusedInput(), input.text == typed { captured = input }
         released = 0
         if typed != proposal {
             propose(typed)
@@ -139,6 +146,7 @@ final class SettledText {
         held = nil
         proposal = nil
         model = nil
+        captured = nil
     }
 
     /// Holds for `hold` from now, in place of any check still due.
@@ -184,31 +192,37 @@ final class SettledText {
     }
 }
 
-#if canImport(UIKit)
-/// The text field a wrapped view was typed into: the first responder at a set of the view's binding whose text was
-/// the text set, held weakly.
+/// A text input as the wrapper sees it.
 @MainActor
-private final class CapturedField {
-    private weak var field: (UIResponder & UITextInput)?
+protocol SettledInput: AnyObject {
+    /// Whether it still exists and is the first responder.
+    var isFocused: Bool { get }
+    /// Its whole text, marked text included.
+    var text: String { get }
+    /// Whether it has marked text.
+    var composing: Bool { get }
+}
 
-    /// Takes the first responder as the field when its whole text is `typed`.
-    func capture(_ typed: String) {
-        guard let responder = FirstResponder.find() as? UIResponder & UITextInput,
-            Self.text(of: responder) == typed
-        else { return }
-        field = responder
+#if canImport(UIKit)
+/// A UIKit text input, held weakly.
+@MainActor
+private final class UIKitInput: SettledInput {
+    private weak var input: (UIResponder & UITextInput)?
+
+    init(_ input: UIResponder & UITextInput) {
+        self.input = input
     }
 
-    /// The field's text and whether it has marked text, while it is the first responder.
-    func state() -> (text: String, composing: Bool)? {
-        guard let field, field.isFirstResponder else { return nil }
-        return (Self.text(of: field), field.markedTextRange != nil)
-    }
+    var isFocused: Bool { input?.isFirstResponder ?? false }
 
-    private static func text(of input: UITextInput) -> String {
-        guard let range = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument) else { return "" }
+    var text: String {
+        guard let input, let range = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument) else {
+            return ""
+        }
         return input.text(in: range) ?? ""
     }
+
+    var composing: Bool { input?.markedTextRange != nil }
 }
 
 /// Finds the first responder without taking the focus from it.
@@ -216,10 +230,11 @@ private final class CapturedField {
 private enum FirstResponder {
     static weak var found: UIResponder?
 
-    static func find() -> UIResponder? {
+    /// The first responder, when it is a text input.
+    static func input() -> (any SettledInput)? {
         found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.oahuSettledReportFocus), to: nil, from: nil, for: nil)
-        return found
+        return (found as? UIResponder & UITextInput).map(UIKitInput.init)
     }
 }
 

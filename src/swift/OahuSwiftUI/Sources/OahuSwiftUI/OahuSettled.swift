@@ -73,12 +73,14 @@ import SwiftUI
 /// - A set with no matching first responder (a set made by code, such as from `onSubmit`, or text put in a way that
 ///   makes the first responder's text differ from the text set): the view keeps no field, and holds by its timer
 ///   alone, as on macOS. The set after it from a matching field takes that field again.
-/// - The field loses focus or is freed: the view has no field until the next set from one. A field that is focused
-///   again counts as the view's again.
-/// - SwiftUI reuses a field for another wrapped view, as a list does with its cells: the next set from it makes it
-///   that view's field. Until that set, the earlier view may still count it as its own while it is focused: it then
-///   waits for a composition there, or gives it its own text for 50 ms at a release, at most three times; nothing
-///   is lost, and each view ends showing its model's value.
+/// - The field loses focus or is freed: the view forgets it at its next look, and has no field until the next set
+///   from one. Focused again, the field is the view's again only once it sets the binding.
+/// - The view leaves the hierarchy: it forgets its field with the rest of its state.
+/// - SwiftUI reuses a field for another wrapped view, as a list does with its cells: a field that lost focus on the
+///   way is forgotten already, and the next set from it makes it the new view's field. Only a field reused while it
+///   keeps focus, and before the view looked at it, is still counted by the earlier view: it then waits for a
+///   composition there, or gives it its own text for 50 ms at a release, at most three times; nothing is lost, and
+///   each view ends showing its model's value.
 /// - A view whose field has never set its binding has no field and holds nothing back: a change from the view model
 ///   shows at once.
 /// On macOS, where there is no UIKit, the view has no field: nothing composes, and a hold ends by its timer.
