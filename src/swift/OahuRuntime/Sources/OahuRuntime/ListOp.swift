@@ -1,4 +1,7 @@
 /// One operation of a keyed list's batch. Its indexes and row keys are checked against the list when the batch is applied.
+/// Frozen, so a codec's `switch` over it needs no `@unknown default`; a new operation is a change of the runtime's
+/// interface.
+@frozen
 public enum ListOp<Row> {
     /// Inserts the row at the index. Tag 0.
     case insert(index: Int, item: Row)
@@ -18,5 +21,6 @@ extension ListOp: Sendable where Row: Sendable {}
 
 extension String {
     // A Swift string cannot hold a lone surrogate, so only U+0000 can merge two keys on a runtime without it.
+    @inlinable
     var isValidRowKey: Bool { !utf8.contains(0) }
 }
