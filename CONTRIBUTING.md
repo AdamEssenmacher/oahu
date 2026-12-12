@@ -85,6 +85,14 @@ The Compose presentation library needs JDK 21 and Android SDK platform 37, found
 ./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest
 ```
 
+The Gradle build asks Google's copy of Maven Central before Maven Central, which rate-limits the shared addresses of CI runners, and checks the SHA-256 of every plugin, library, POM and Gradle module file it uses, from any repository, against `src/android/gradle/verification-metadata.xml`. An artifact with another hash fails the build with `Dependency verification failed`; one the file does not list fails it the same way, with `If the artifacts are trustworthy, you will need to update the gradle/verification-metadata.xml file`. After adding or updating a plugin or library, run the following command from the repository root, which needs no Android SDK, and commit the file with the change. Review the new entries: they are the hashes of what was downloaded, so check any change to an existing hash before you commit it.
+
+```sh
+./src/android/gradlew -p src/android --refresh-dependencies --write-verification-metadata sha256 help
+```
+
+`help` resolves every configuration of the build. `--refresh-dependencies` makes Gradle read every POM and module file again: from a filled cache it skips some parent POMs and BOMs, which a build with an empty cache, such as CI's after a change to a Gradle file, still downloads and checks. The command also resolves AAPT2's jars for Linux, macOS and Windows through the `aapt2AllSystems` configuration of the Compose library, so the file covers all three systems whichever one writes it. A plugin that resolves dependencies only while a task runs needs that task added to the command. Entries for versions no longer used stay in the file until you remove them. The file trusts source and Javadoc jars without a hash, which IDEs download and the build never uses. The CI Gradle cache key does not include the file, which does not matter: a change of hashes alone downloads nothing, and a change of versions also changes the catalog or a build file.
+
 The `Run the Android JNI smoke APK` job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the Debug build of the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the smoke app's Release build, published with the SDK's Release defaults so that the binding is trimmed, and requires a fresh `PASS` again. Last it runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
 ## Pull requests

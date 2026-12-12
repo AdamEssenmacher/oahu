@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
@@ -46,6 +48,23 @@ android {
                 CommandLineArgumentProvider { listOf("-Drobolectric.dependency.dir=${directory.get()}") }
             )
         }
+    }
+}
+
+// The Android Gradle plugin downloads AAPT2 as one jar per operating system, only the one it runs on. Nothing in a build
+// resolves this configuration: writing gradle/verification-metadata.xml does, so the file holds all three jars' hashes
+// whichever system writes it. The version is the plugin's own followed by the AAPT2 build its jar names.
+val aapt2AllSystems = configurations.create("aapt2AllSystems") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies {
+    val aapt2Build = android.javaClass.classLoader
+        .getResourceAsStream("com/android/build/gradle/internal/res/aapt2_version.properties")
+        ?.use { Properties().apply { load(it) }.getProperty("aapt2Version") }
+        ?: throw GradleException("The Android Gradle plugin no longer names its AAPT2 build where this script reads it.")
+    for (system in listOf("linux", "osx", "windows")) {
+        aapt2AllSystems("com.android.tools.build:aapt2:${libs.versions.agp.get()}-$aapt2Build:$system")
     }
 }
 
