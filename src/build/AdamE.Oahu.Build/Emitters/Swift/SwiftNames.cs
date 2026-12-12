@@ -113,14 +113,21 @@ internal static class SwiftNames
     /// <param name="type">The contract type's name.</param>
     internal static string Alias(string type) => "_OahuOuter_" + type;
 
-    /// <summary>The ID and the message for a type's name Swift refuses, or null for one it takes.</summary>
+    /// <summary>
+    /// The ID and the message for a type's name Swift refuses, or null for one it takes. The message names a value type
+    /// and asks to rename it, or names a contract's model and its contract and asks to rename the interface, the source
+    /// of the model's name; the reason between is the same.
+    /// </summary>
     /// <param name="type">The type's name.</param>
-    internal static (string Id, string Message)? TypeRefusal(string type)
+    /// <param name="contract">The contract's full name when the type is the contract's model, or null for a value type.</param>
+    internal static (string Id, string Message)? TypeRefusal(string type, string? contract = null)
     {
+        var subject = contract is null ? $"The type '{type}'" : $"The model '{type}' of contract {contract}";
+        var fix = contract is null ? "Rename the type." : "Rename the interface.";
         if (Modules.Contains(type))
         {
             return (SwiftRules.TypeHidesModule,
-                $"The type '{type}' cannot be generated for Swift: generated code names the module '{type}', and a type of that name hides it. Rename the type.");
+                $"{subject} cannot be generated for Swift: generated code names the module '{type}', and a type of that name hides it. {fix}");
         }
 
         var why = type switch
@@ -129,7 +136,7 @@ internal static class SwiftNames
             "View" => "is the SwiftUI protocol every screen names",
             _ => null,
         };
-        return why is null ? null : (SwiftRules.TypeNameRefused, $"The type '{type}' cannot be generated for Swift: '{type}' {why}. Rename the type.");
+        return why is null ? null : (SwiftRules.TypeNameRefused, $"{subject} cannot be generated for Swift: '{type}' {why}. {fix}");
     }
 
     /// <summary>The message for a member whose Swift name is <c>self</c>.</summary>

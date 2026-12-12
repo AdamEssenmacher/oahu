@@ -99,7 +99,8 @@ public sealed class SwiftModelTests
         Assert.Equal(["Holder.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
-    // A model named like a module, or Self, Any or View, is refused as a type of that name is.
+    // A model named like a module, or Self, Any or View, is refused for the reason a type of that name is, in words about
+    // the model and its contract, whose interface is what the user renames.
     [Theory]
     [InlineData("Observation", SwiftRules.TypeHidesModule, "generated code names the module 'Observation', and a type of that name hides it")]
     [InlineData("View", SwiftRules.TypeNameRefused, "'View' is the SwiftUI protocol every screen names")]
@@ -108,7 +109,7 @@ public sealed class SwiftModelTests
         var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(($"App.I{name}", $"oahu 1 contract {name}\nstream 0 state Value: Holder\ntype Holder = record {{Name: string}}")));
 
         Assert.Equal(
-            [SwiftEmitterTests.Error(id, $"contract App.I{name}: The type '{name}' cannot be generated for Swift: {why}. Rename the type.")],
+            [SwiftEmitterTests.Error(id, $"contract App.I{name}: The model '{name}' of contract App.I{name} cannot be generated for Swift: {why}. Rename the interface.")],
             emitted.Diagnostics);
         Assert.Equal(["Holder.swift"], emitted.Files.Select(file => file.Path.Relative));
     }

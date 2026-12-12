@@ -82,7 +82,7 @@ internal sealed class SwiftEmitter : INativeEmitter
             context.Cancellation.ThrowIfCancellationRequested();
             var model = contract.Stamp.Model;
             var origin = new ModelRef(contract);
-            if (SwiftNames.TypeRefusal(model.NativeName) is { } refused)
+            if (SwiftNames.TypeRefusal(model.NativeName, contract.Stamp.FullName) is { } refused)
             {
                 context.Report(refused.Id, origin, refused.Message);
                 continue;
