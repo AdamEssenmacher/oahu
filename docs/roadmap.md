@@ -87,7 +87,7 @@ These are expected to follow, with no commitment and no place in the order yet. 
 
 - Adapters for Rx and DynamicData view models, as packages of their own over the adapter seam
 - Services, by which C# calls native code that the app writes
-- Navigation paths that keep a native stack of mounts in step with a view model
+- [Navigation helpers](navigation.md) for presenting a path of mounts and reporting native changes
 - Recording and playing back sessions
 - Localization and culture
 - Previews generated from C# fixtures
