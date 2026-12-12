@@ -6,10 +6,12 @@ set -euo pipefail
 #   changed-on-main.sh EVENT REPOSITORY JOB INPUT...
 # EVENT is the workflow's event name, REPOSITORY the owner and name, and JOB the start of the job's name, which for
 # a job with several legs is what their names share. The job runs when a path under one of the inputs changed since
-# the last commit on main at which the job passed, every leg of it. So a job that failed, was cancelled or has not
-# finished runs again on the next push, whatever that push changes, until it passes. It also runs whenever that
-# cannot be told: another event, such as a run started by hand, no such commit among the latest runs, or a failed
-# call. Only a comparison that found nothing says no. It reads runs with gh, which needs GH_TOKEN.
+# the last commit on main at which the job passed, every leg of it. It also runs when, in a run on main newer than
+# that one, a leg failed, was cancelled or has not finished, whatever this push changes: so a job that failed runs
+# on every push until it passes, also one that failed in a run started by hand with nothing changed. And it runs
+# whenever this cannot be told: another event, such as a run started by hand, no such commit among the latest
+# runs, or a failed call. Only a comparison that found nothing says no. It reads runs with gh, which needs
+# GH_TOKEN, and leaves out the run it is part of, GITHUB_RUN_ID, whose legs have not started.
 if (( $# < 4 )) || [[ -z $2 || -z $3 ]]; then
     echo 'Usage: changed-on-main.sh EVENT REPOSITORY JOB INPUT...' >&2
     exit 2
@@ -32,19 +34,23 @@ listed=$(gh api "repos/$repository/actions/workflows/ci.yml/runs?branch=main&per
     --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || runs 'Could not list the runs on main'
 passed=
 while read -r id commit; do
-    [[ -n $id ]] || continue
+    [[ -n $id && $id != "${GITHUB_RUN_ID-}" ]] || continue
     jobs=$(gh api --paginate "repos/$repository/actions/runs/$id/jobs?per_page=100" \
         --jq '.jobs[] | "\(.conclusion) \(.name)"') || runs "Could not list the jobs of run $id"
-    legs=0 failed=0
+    # A skipped leg says nothing: the job was not asked for in that run.
+    legs=0 passed_legs=0
     while read -r conclusion name; do
-        if [[ $name == "$job"* ]]; then
+        if [[ $name == "$job"* && $conclusion != skipped ]]; then
             legs=$((legs + 1))
-            if [[ $conclusion != success ]]; then
-                failed=$((failed + 1))
+            if [[ $conclusion == success ]]; then
+                passed_legs=$((passed_legs + 1))
             fi
         fi
     done <<< "$jobs"
-    if (( legs > 0 && failed == 0 )); then
+    if (( legs > passed_legs )); then
+        runs "'$job' did not pass in run $id, the latest on main that ran it"
+    fi
+    if (( legs > 0 )); then
         passed=$commit
         echo "'$job' last passed on main in run $id, at $commit." >&2
         break
