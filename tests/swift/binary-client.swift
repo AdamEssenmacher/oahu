@@ -197,9 +197,48 @@ func run() throws {
     print("PASS")
 }
 
-do {
-    try run()
-} catch {
-    print("FAIL: \(error)")
+// Faults in a codec that the runtime stops the process on. The script compiles this file with -Ounchecked, which drops
+// a `precondition` in the client's own code, so each must still stop here: the check is in the runtime.
+let faults: [String: () throws -> Void] = [
+    "read-index-of-no-values": {
+        var reader = OahuReader([0])
+        _ = try reader.readIndex(count: 0)
+    },
+    "read-cursor-item-of-no-bytes": {
+        var reader = OahuReader([1, 0])
+        var list = try reader.readListCount()
+        while reader.nextItem(&list) {}
+    },
+    "write-index-out-of-range": {
+        _ = try OahuWriter.encode { writer throws(OahuWriteError) in writer.writeIndex(2, count: 2) }
+    },
+    "write-cursor-item-of-no-bytes": {
+        _ = try OahuWriter.encode { writer throws(OahuWriteError) in
+            var list = try writer.writeListCount([1])
+            while writer.nextItem(&list) != nil {}
+        }
+    },
+    "write-list-item-of-no-bytes": {
+        _ = try OahuWriter.encode { writer throws(OahuWriteError) in try writer.writeList([1]) { _, _ in } }
+    },
+]
+
+let arguments = CommandLine.arguments.dropFirst()
+if arguments.first == "faults" {
+    print(faults.keys.sorted().joined(separator: "\n"))
+} else if let name = arguments.first {
+    guard let fault = faults[name] else {
+        print("FAIL: no fault named \(name)")
+        exit(1)
+    }
+    try? fault()
+    print("FAIL: \(name) did not stop the process")
     exit(1)
+} else {
+    do {
+        try run()
+    } catch {
+        print("FAIL: \(error)")
+        exit(1)
+    }
 }
