@@ -31,14 +31,10 @@ public sealed class ContractSignatureTests
         Assert.Equal(hash, ContractSignature.HashText(ContractSignature.Hash(signature)));
     }
 
-    // Marked facts that no model read from a signature holds: a parsed type's Interfaces is always empty, so nothing
-    // reaches an InterfaceParts to visit its facts. That the list is empty is checked where NamedTypeModel.Interfaces is.
-    private static readonly string[] Unreachable = ["InterfaceParts.Name", "InterfaceParts.Parts"];
-
     // A model read from a signature has none of what only the C# generator reads: each fact marked [CSharpOnly], in the
     // contract and in every stream, member, type, field and case it holds, is empty or false. The vectors together reach
-    // every marked fact of the model's records, found by reflection, but those no parsed model can hold, so the walk
-    // is known to descend into each record that holds one.
+    // every marked fact of the model's records, found by reflection, so the walk is known to descend into each record
+    // that holds one.
     [Fact]
     public void The_vectors_signatures_are_read_with_nothing_only_the_CSharp_generator_reads()
     {
@@ -56,8 +52,7 @@ public sealed class ContractSignatureTests
             .Select(property => $"{property.DeclaringType!.Name}.{property.Name}")
             .ToHashSet(StringComparer.Ordinal);
 
-        Assert.Subset(marked, Unreachable.ToHashSet(StringComparer.Ordinal));
-        Assert.Equal(marked.Except(Unreachable).Order(StringComparer.Ordinal), visited);
+        Assert.Equal(marked.Order(StringComparer.Ordinal), visited);
         Assert.Contains("NamedTypeModel.QualifiedName", visited);
         Assert.Contains("MemberModel.ReturnsTask", visited);
         Assert.Contains("CaseModel.QualifiedName", visited);

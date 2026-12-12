@@ -41,12 +41,6 @@ internal static class ExporterEmitter
         return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is Tool;
     }
 
-    /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
-    internal const string ReferencedTypes = "OahuReferencedTypes";
-
-    /// <summary>The exporter constant listing partial classes that could acquire a base after generation.</summary>
-    internal const string ClassesWithoutBase = "OahuClassesWithoutBase";
-
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -123,38 +117,12 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
-        if (provenance.ReferencedTypes.Length > 0)
-        {
-            code.Line($"private const string {ReferencedTypes} = \"{provenance.ReferencedTypes}\";");
-            code.Line();
-        }
-
-        if (provenance.ClassesWithoutBase.Length > 0)
-        {
-            code.Line($"private const string {ClassesWithoutBase} = \"{provenance.ClassesWithoutBase}\";");
-            code.Line();
-        }
-
         // Internal, so that the registration attribute on the assembly can name it: the build reads the signature there.
         var signature = model.Signature;
         code.Line($"internal const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
-        // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
-        var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
-        if (tokenOnly.Length > 0)
-            code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
         if (provenance.InputFiles.Length > 0)
             code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(provenance.InputFiles, quote: true)};");
-        if (provenance.GlobalAliases.Length > 0)
-            code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(provenance.GlobalAliases, quote: true)};");
         code.Line();
-
-        if (provenance.PartsRead.Length > 0)
-        {
-            code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
-            code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
-            code.Line($"private const string {PartsRead.Constant} = \"{provenance.PartsRead.Replace("\n", "\\n")}\";");
-            code.Line();
-        }
 
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
@@ -759,21 +727,13 @@ internal static class ExporterEmitter
 }
 
 /// <summary>
-/// What an exporter records of the generator's own view of the compilation, as its constants: the types it read from
-/// references, the classes that had no base, the inputs and global aliases it saw, what it read of each partial type
-/// and the nested records that could become cases. The analyzer compares each with the project as built. None of them
-/// changes what the exporter does, so an exporter written from the model of the contract as built, with these as the
-/// exporter in the build recorded them, is that exporter when the contract was not changed after the generator read
-/// it. Each is empty when the exporter has no such constant.
+/// What an exporter records of the generator's own view of the compilation, as its constant: the inputs it read. The
+/// analyzer compares it with the project as built. It does not change what the exporter does, so an exporter written
+/// from the model of the contract as built, with this as the exporter in the build recorded it, is that exporter when
+/// the contract was not changed after the generator read it. It is empty when the exporter has no such constant.
 /// </summary>
-internal sealed record Provenance(
-    string ReferencedTypes, string ClassesWithoutBase, string InputFiles, string GlobalAliases, string PartsRead)
+internal sealed record Provenance(string InputFiles)
 {
     /// <summary>What the generator records of the model it read.</summary>
-    internal static Provenance Of(ContractModel model) => new(
-        string.Join(",", model.ReferencedTypes),
-        string.Join(",", model.ClassesWithoutBase),
-        model.InputFiles,
-        model.GlobalAliases,
-        Model.PartsRead.Of(model) ?? "");
+    internal static Provenance Of(ContractModel model) => new(model.InputFiles);
 }

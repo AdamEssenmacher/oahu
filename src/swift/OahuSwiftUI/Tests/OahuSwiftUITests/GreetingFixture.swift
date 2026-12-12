@@ -76,17 +76,28 @@ struct GreetingScreen: View {
         let title = model.title
         let _ = log.record(title)
         Text(title)
+            .onDisappear { log.recordLeaving() }
     }
 }
 
-/// The titles a screen's body drew, in order. Not observed: the body writes it while SwiftUI draws.
+/// What a screen did, in order: each title its body drew, and `DrawLog.left` when it left the hierarchy. Not
+/// observed: the body writes it while SwiftUI draws.
 @MainActor
 final class DrawLog {
-    private(set) var titles: [String] = []
+    static let left = "<left>"
+
+    private(set) var events: [String] = []
+
+    /// The titles the body drew, in order.
+    var titles: [String] { events.filter { $0 != Self.left } }
 
     var last: String? { titles.last }
 
     func record(_ title: String) {
-        titles.append(title)
+        events.append(title)
+    }
+
+    func recordLeaving() {
+        events.append(Self.left)
     }
 }
