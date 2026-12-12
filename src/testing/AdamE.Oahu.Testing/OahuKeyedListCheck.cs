@@ -18,7 +18,7 @@ namespace AdamE.Oahu.Testing;
 /// copy as the operations before it leave it, and changes <see cref="Rows"/> only when the whole batch is valid.
 /// </para>
 /// <para>
-/// A batch fails the check when it is <see langword="null"/> or empty, when it is delivered on a thread other than
+/// A batch fails the check when it is <see langword="null"/> or empty or has a negative count, when it is delivered on a thread other than
 /// the one that attached the check or after <see cref="Dispose"/>, or when an operation in it is
 /// <see langword="null"/>, has an index out of range, inserts a row whose key the copy has, replaces a row with one of
 /// another key, or has a <see langword="null"/> row or a row whose key is <see langword="null"/> or holds U+0000 or a
@@ -97,7 +97,8 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     /// <exception cref="OahuKeyedListCheckException">
     /// The list delivered no batch during its subscribe, or returned no subscription; or the list called the check
     /// itself with a replay that broke a rule, and let the check's exception go. Nothing stays subscribed in the first
-    /// case.
+    /// case. When the check recorded a fault during the subscribe, as a list that swallowed it, that fault is the one
+    /// thrown.
     /// </exception>
     public static OahuKeyedListCheck<T> Attach(IOahuKeyedList<T> list)
     {
@@ -109,19 +110,21 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
         var subscription = list.Subscribe(new Observer(check));
         if (subscription is null)
         {
-            throw check.Record(new(
+            check.Fail(new(
                 "The keyed list's Subscribe returned no subscription.", batchNumber: null, position: null, rowCount: 0));
+            ExceptionDispatchInfo.Throw(check.FirstFault!);
         }
 
         check._subscription = subscription;
         if (Volatile.Read(ref check._batches) == 0)
         {
             subscription.Dispose();
-            throw check.Record(new(
+            check.Fail(new(
                 "The keyed list delivered no replay during Subscribe: a new observer receives the current rows during " +
                 "Subscribe, before it returns, as one batch of a Clear and an Insert of each row. Oahu's own source skips " +
                 "it only when its loop has faulted, or reached a delivery limit, during the running turn.",
                 batchNumber: null, position: null, rowCount: 0));
+            ExceptionDispatchInfo.Throw(check.FirstFault!);
         }
 
         return check;
@@ -162,13 +165,15 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             if (equality.Equals(item, copy[index]))
                 continue;
 
+            // Items comes from the list under test, so a key read from it may be null.
             var key = copy[index].Key;
+            var itemKey = item?.Key;
             var why = item is null
-                ? Invariant($"the row at index {index} of Items is null, and the copy's has the key {Printable(key)}")
-                : string.Equals(item.Key, key, StringComparison.Ordinal)
-                    ? Invariant($"the rows at index {index} both have the key {Printable(key)}, and are not equal")
-                    : Invariant(
-                        $"the row at index {index} of Items has the key {Printable(item.Key)}, and the copy's has {Printable(key)}");
+                ? Invariant($"the row at index {index} of Items is null, and the copy's has ") + KeyWords(key)
+                : string.Equals(itemKey, key, StringComparison.Ordinal)
+                    ? Invariant($"the rows at index {index} both have ") + KeyWords(key) + ", and are not equal"
+                    : Invariant($"the row at index {index} of Items has ") + KeyWords(itemKey) + ", and the copy's has " +
+                        (key is null ? "a null key" : Printable(key));
             throw ItemsDiffer(copy.Count, why);
         }
     }
@@ -196,11 +201,13 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             Invariant($"The keyed list's Items differs from the check's copy after batch {_batches}: {why}."),
             batchNumber: null, position: null, rowCount);
 
-    // Records the first fault, and returns it to be thrown.
-    private OahuKeyedListCheckException Record(OahuKeyedListCheckException fault)
+    // Records the fault and throws it when it is the first. A fault that loses the race to another, as when two
+    // deliveries on two threads both find a broken rule, is neither recorded nor thrown: after the first fault the
+    // check throws nothing more.
+    private void Fail(OahuKeyedListCheckException fault)
     {
-        Interlocked.CompareExchange(ref _fault, fault, null);
-        return fault;
+        if (Interlocked.CompareExchange(ref _fault, fault, null) is null)
+            throw fault;
     }
 
     private void Receive(IReadOnlyList<ListOp<T>>? batch)
@@ -211,23 +218,32 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
 
         if (Environment.CurrentManagedThreadId != _thread)
         {
-            throw BatchNotValid(
+            Fail(BatchNotValid(
                 number, "it was delivered on a thread other than the one that attached the check: a keyed list " +
-                "delivers its batches on the UI thread");
+                "delivers its batches on the UI thread"));
+            return;
         }
 
         if (_disposed)
         {
-            throw BatchNotValid(
-                number, "it was delivered after the check disposed its subscription, which stops all delivery to it at once");
+            Fail(BatchNotValid(
+                number, "it was delivered after the check disposed its subscription, which stops all delivery to it at once"));
+            return;
         }
 
         if (batch is null)
-            throw BatchNotValid(number, "it is null");
+        {
+            Fail(BatchNotValid(number, "it is null"));
+            return;
+        }
 
         var length = batch.Count;
-        if (length == 0)
-            throw BatchNotValid(number, "it is empty, and a delivered batch is never empty");
+        if (length <= 0)
+        {
+            Fail(BatchNotValid(
+                number, length == 0 ? "it is empty, and a delivered batch is never empty" : Invariant($"its Count is {length}")));
+            return;
+        }
 
         var rows = _rows.ToBuilder();
         var keys = _keys.ToBuilder();
@@ -238,11 +254,12 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             why ??= KeyedListBatchRules.Apply(operation, rows, keys);
             if (why is not null)
             {
-                throw Record(new(
+                Fail(new(
                     Invariant(
                         $"Batch {number} of the keyed list is not valid at the operation at position {position}, ") +
                     Describe(operation) + Invariant($", where the copy has {rows.Count} rows: {why}."),
                     number, position, rows.Count));
+                return;
             }
         }
 
@@ -251,19 +268,21 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     }
 
     private OahuKeyedListCheckException BatchNotValid(int number, string why) =>
-        Record(new(
+        new(
             Invariant($"Batch {number} of the keyed list is not valid, where the copy has {_rows.Count} rows: {why}."),
-            number, position: null, _rows.Count));
+            number, position: null, _rows.Count);
 
-    private void Complete(Exception? error)
+    private void Complete(bool failed, Exception? error)
     {
         if (FirstFault is not null)
             return;
 
-        var why = error is null
+        var why = !failed
             ? "The keyed list completed. A keyed list never completes."
-            : "The keyed list failed with the inner exception. A keyed list never fails.";
-        throw Record(new(why, batchNumber: null, position: null, _rows.Count, error));
+            : error is null
+                ? "The keyed list failed with no exception. A keyed list never fails."
+                : "The keyed list failed with the inner exception. A keyed list never fails.";
+        Fail(new(why, batchNumber: null, position: null, _rows.Count, error));
     }
 
     // The shape of the replay, before its operations are checked as any other: a Clear, then an Insert at each next
@@ -304,6 +323,8 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     private static string Printable(string key, int index = 0) =>
         "\"" + KeyedListBatchRules.PrintableKey(key, index) + "\"";
 
+    private static string KeyWords(string? key) => key is null ? "a null key" : "the key " + Printable(key);
+
     private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 
     // The check's observer, kept out of its public surface.
@@ -311,8 +332,8 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     {
         public void OnNext(IReadOnlyList<ListOp<T>> value) => check.Receive(value);
 
-        public void OnCompleted() => check.Complete(null);
+        public void OnCompleted() => check.Complete(failed: false, null);
 
-        public void OnError(Exception error) => check.Complete(error);
+        public void OnError(Exception error) => check.Complete(failed: true, error);
     }
 }

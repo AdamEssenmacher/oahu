@@ -370,6 +370,28 @@ public sealed class OahuKeyedListCheckTests
         Assert.IsNotType<OahuKeyedListCheckException>(fault.InnerException);
     }
 
+    [Fact]
+    public void A_Subscribe_that_returns_no_subscription_fails_Attach()
+    {
+        var list = new ScriptedList(A) { ReturnsNoSubscription = true };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+
+        Assert.Equal("The keyed list's Subscribe returned no subscription.", failure.Message);
+        Assert.Null(failure.BatchNumber);
+    }
+
+    [Fact]
+    public void Attach_throws_the_fault_it_recorded_during_Subscribe_when_the_list_swallowed_it()
+    {
+        var list = new ScriptedList(A) { ReturnsNoSubscription = true, SwallowsReplayFault = true, Replay = [new ListOp<Row>.Remove(0)] };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => OahuKeyedListCheck<Row>.Attach(list));
+
+        Assert.EndsWith("the replay begins with a Clear.", failure.Message);
+        Assert.Equal(1, failure.BatchNumber);
+    }
+
     // The other rules of a stream.
 
     [Fact]
@@ -386,6 +408,41 @@ public sealed class OahuKeyedListCheckTests
         var failed = Assert.Throws<OahuKeyedListCheckException>(() => list.Observer!.OnError(error));
         Assert.Same(error, failed.InnerException);
         Assert.Same(failed, second.FirstFault);
+
+        list = new ScriptedList(A);
+        using var third = OahuKeyedListCheck<Row>.Attach(list);
+        var nothing = Assert.Throws<OahuKeyedListCheckException>(() => list.Observer!.OnError(null!));
+        Assert.Equal("The keyed list failed with no exception. A keyed list never fails.", nothing.Message);
+    }
+
+    [Fact]
+    public void A_batch_with_a_negative_count_fails()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.DeliverBatch(new CountedBatch(-1)));
+
+        Assert.EndsWith("where the copy has 1 rows: its Count is -1.", failure.Message);
+        Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void A_fault_that_loses_to_a_fault_found_during_it_throws_nothing()
+    {
+        // The outer batch passes the check for an earlier fault, then, while the check reads its operation, the list
+        // delivers a null batch, which fails first, and swallows that fault. The outer batch's own broken rule, its
+        // null operation, then loses: the check throws nothing more.
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var outer = new CountedBatch(1) { Reading = list.DeliverSwallowingNull };
+
+        list.DeliverBatch(outer);
+
+        var first = Assert.IsType<OahuKeyedListCheckException>(check.FirstFault);
+        Assert.Equal(3, first.BatchNumber);
+        Assert.EndsWith("it is null.", first.Message);
+        Assert.Equal([A], check.Rows);
     }
 
     [Fact]
@@ -455,6 +512,28 @@ public sealed class OahuKeyedListCheckTests
         list.Items = [A, new Row("b", "changed")];
         var value = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
         Assert.EndsWith("the rows at index 1 both have the key \"b\", and are not equal.", value.Message);
+
+        Assert.Null(check.FirstFault);
+    }
+
+    [Fact]
+    public void VerifyMatchesItems_names_a_null_Items_a_null_row_and_a_null_key()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        list.Items = null!;
+        var items = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.Equal("The keyed list's Items differs from the check's copy after batch 1: Items is null.", items.Message);
+
+        list.Items = [null!];
+        var row = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.EndsWith("the row at index 0 of Items is null, and the copy's has the key \"a\".", row.Message);
+
+        list.Items = [new Row(null!)];
+        var key = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+        Assert.EndsWith("the row at index 0 of Items has a null key, and the copy's has \"a\".", key.Message);
+        Assert.Equal(1, key.RowCount);
 
         Assert.Null(check.FirstFault);
     }
@@ -559,14 +638,25 @@ public sealed class OahuKeyedListCheckTests
 
         public bool KeepsObserverOnDispose { get; init; }
 
+        public bool ReturnsNoSubscription { get; init; }
+
+        public bool SwallowsReplayFault { get; init; }
+
         public IObserver<IReadOnlyList<ListOp<Row>>>? Observer { get; private set; }
 
         public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Row>>> observer)
         {
             Observer = observer;
-            if (Replay is not null)
-                observer.OnNext(Replay);
-            return new Unsubscribe(this);
+            try
+            {
+                if (Replay is not null)
+                    observer.OnNext(Replay);
+            }
+            catch (OahuKeyedListCheckException) when (SwallowsReplayFault)
+            {
+            }
+
+            return ReturnsNoSubscription ? null! : new Unsubscribe(this);
         }
 
         public void Deliver(params ListOp<Row>[] batch) => DeliverBatch(batch);
@@ -585,6 +675,18 @@ public sealed class OahuKeyedListCheckTests
             }
         }
 
+        // Delivers a null batch and swallows what the observer throws.
+        public void DeliverSwallowingNull()
+        {
+            try
+            {
+                Observer!.OnNext(null!);
+            }
+            catch (OahuKeyedListCheckException)
+            {
+            }
+        }
+
         private sealed class Unsubscribe(ScriptedList list) : IDisposable
         {
             public void Dispose()
@@ -593,6 +695,30 @@ public sealed class OahuKeyedListCheckTests
                     list.Observer = null;
             }
         }
+    }
+
+    /// <summary>
+    /// A batch that reports <paramref name="count"/> and, as each operation is read, runs <see cref="Reading"/>
+    /// and gives a null operation.
+    /// </summary>
+    private sealed class CountedBatch(int count) : IReadOnlyList<ListOp<Row>>
+    {
+        public Action? Reading { get; init; }
+
+        public int Count => count;
+
+        public ListOp<Row> this[int index]
+        {
+            get
+            {
+                Reading?.Invoke();
+                return null!;
+            }
+        }
+
+        public IEnumerator<ListOp<Row>> GetEnumerator() => throw new NotSupportedException();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>
