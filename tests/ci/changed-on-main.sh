@@ -6,12 +6,14 @@ set -euo pipefail
 #   changed-on-main.sh EVENT REPOSITORY JOB INPUT...
 # EVENT is the workflow's event name, REPOSITORY the owner and name, and JOB the start of the job's name, which for
 # a job with several legs is what their names share. The job runs when a path under one of the inputs changed since
-# the last commit on main at which the job passed, every leg of it. It also runs when, in a run on main newer than
-# that one, a leg failed, was cancelled or has not finished, whatever this push changes: so a job that failed runs
-# on every push until it passes, also one that failed in a run started by hand with nothing changed. And it runs
-# whenever this cannot be told: another event, such as a run started by hand, no such commit among the latest
-# runs, or a failed call. Only a comparison that found nothing says no. It reads runs with gh, which needs
-# GH_TOKEN, and leaves out the run it is part of, GITHUB_RUN_ID, whose legs have not started.
+# the commit of the latest run on main that ran the job, when every leg of it there passed or has not finished: an
+# unfinished run answers for its own commit, so pushes that follow one another closely do not each start the job.
+# When a leg of that run failed or was cancelled, the job runs whatever this push changes: so a job that failed
+# runs on every push until it passes, also one that failed in a run started by hand with nothing changed, and one
+# that fails after a later push was compared with it. And it runs whenever this cannot be told: another event,
+# such as a run started by hand, no such run among the latest, or a failed call. Only a comparison that found
+# nothing says no. It reads runs with gh, which needs GH_TOKEN, and leaves out the run it is part of,
+# GITHUB_RUN_ID, whose legs have not started.
 if (( $# < 4 )) || [[ -z $2 || -z $3 ]]; then
     echo 'Usage: changed-on-main.sh EVENT REPOSITORY JOB INPUT...' >&2
     exit 2
@@ -38,26 +40,33 @@ while read -r id commit; do
     jobs=$(gh api --paginate "repos/$repository/actions/runs/$id/jobs?per_page=100" \
         --jq '.jobs[] | "\(.conclusion) \(.name)"') || runs "Could not list the jobs of run $id"
     # A skipped leg says nothing: the job was not asked for in that run.
-    legs=0 passed_legs=0
+    # A skipped leg says nothing: the job was not asked for in that run. A leg with no conclusion has not finished.
+    legs=0 stopped=0 unfinished=0
     while read -r conclusion name; do
         if [[ $name == "$job"* && $conclusion != skipped ]]; then
             legs=$((legs + 1))
-            if [[ $conclusion == success ]]; then
-                passed_legs=$((passed_legs + 1))
+            if [[ $conclusion == null || -z $conclusion ]]; then
+                unfinished=$((unfinished + 1))
+            elif [[ $conclusion != success ]]; then
+                stopped=$((stopped + 1))
             fi
         fi
     done <<< "$jobs"
-    if (( legs > passed_legs )); then
+    if (( stopped > 0 )); then
         runs "'$job' did not pass in run $id, the latest on main that ran it"
     fi
     if (( legs > 0 )); then
         passed=$commit
-        echo "'$job' last passed on main in run $id, at $commit." >&2
+        if (( unfinished > 0 )); then
+            echo "'$job' is running or waiting on main in run $id, at $commit, which answers for that commit." >&2
+        else
+            echo "'$job' last passed on main in run $id, at $commit." >&2
+        fi
         break
     fi
 done <<< "$listed"
 if [[ ! $passed =~ ^[0-9a-f]{40}$ ]]; then
-    runs "'$job' passed in none of the latest runs on main"
+    runs "None of the latest runs on main ran '$job'"
 fi
 
 # The checkout has the pushed commit alone.
