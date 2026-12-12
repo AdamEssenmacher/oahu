@@ -195,6 +195,24 @@ public sealed class ContractSetAcrossTests
     }
 
     // About 64 MB are allocated, most of it for the 10,000 errors' words; the comparison of the models takes 21 MB.
+    // The check across contracts takes the set's token: cancelled, it throws as it starts, before it compares a model.
+    [Fact]
+    public void A_cancelled_token_stops_the_check_across_contracts()
+    {
+        var contracts = new[] { ("App", "App.IScreen"), ("Lib", "Lib.IScreen") }
+            .Select(contract => new SetContract(
+                new StampedContract(contract.Item2, contract.Item1, SignatureTexts.Sample, Parsed(SignatureTexts.Sample)),
+                ImmutableArray.Create(Path.GetFullPath($"{contract.Item1}.dll"))))
+            .ToArray();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
+
+        Assert.Throws<OperationCanceledException>(() => ContractSet.AcrossContracts(contracts, diagnostics, cancelled.Token));
+        Assert.Empty(diagnostics);
+        Assert.NotEmpty(ContractSet.AcrossContracts(contracts, diagnostics, TestContext.Current.CancellationToken));
+    }
+
     private const long Bound = 96_000_000;
 
     private const string OneModule = "Every contract's native model is in one generated module: rename all but one of the interfaces.";

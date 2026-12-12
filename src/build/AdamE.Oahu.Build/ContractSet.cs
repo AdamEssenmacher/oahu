@@ -82,7 +82,7 @@ internal sealed record ContractSet(
     /// <param name="paths">The paths of the assemblies to read.</param>
     /// <param name="cancellationToken">
     /// Cancels the set: it is checked before each path is read and before each contract is checked, and the graph's
-    /// check takes it. A read of one assembly runs to its end.
+    /// check and the check across contracts take it. A read of one assembly runs to its end.
     /// </param>
     internal static ContractSet Read(IEnumerable<string> paths, CancellationToken cancellationToken = default) =>
         Read(paths, StampReader.Read, cancellationToken);
@@ -221,12 +221,13 @@ internal sealed record ContractSet(
     // break no rule of their own, in the set's order: each finding is an error about its contract, contract by contract
     // in that order, each contract's in the kernel's order, and every contract with one is left out of the set, as the
     // analyzer refuses each party to a clash. Returns those contracts.
-    private static HashSet<SetContract> AcrossContracts(
+    // The kernel takes the token, and checks it as it goes from contract to contract and from pair to pair of models,
+    // as it can take time of the square of the contracts. Internal for a test that cancels it here.
+    internal static HashSet<SetContract> AcrossContracts(
         IReadOnlyList<SetContract> contracts, ImmutableArray<NativeDiagnostic>.Builder diagnostics, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var across = ContractChecks.CheckAcrossContracts(
-            [.. contracts.Select(contract => (contract.Stamp.Assembly, contract.Stamp.FullName, contract.Stamp.Model))]);
+            [.. contracts.Select(contract => (contract.Stamp.Assembly, contract.Stamp.FullName, contract.Stamp.Model))], cancellationToken);
         var clashing = new HashSet<SetContract>(ReferenceEqualityComparer.Instance);
         foreach (var finding in across.Findings.OrderBy(finding => finding.Contract))
         {
