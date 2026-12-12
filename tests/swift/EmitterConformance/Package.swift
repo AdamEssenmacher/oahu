@@ -1,0 +1,32 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// The Swift emitter's output, compiled and run. Each target's Generated folder is checked in and owned by the build
+// tool: the C# test SwiftConformanceSourcesTests fails when it is not what the emitter writes now, and writes it with
+// OAHU_WRITE_SWIFT_VECTORS=1. The tools version gives Swift 6 language mode and complete concurrency checking, as the
+// runtime's package has. Warnings are errors in CI's release build, through `-Xswiftc -warnings-as-errors`.
+let package = Package(
+    name: "EmitterConformance",
+    platforms: [.macOS(.v13)],
+    dependencies: [
+        .package(path: "../../../src/swift/OahuRuntime")
+    ],
+    targets: [
+        // The vector file's types and the hostile names, in one module, as one contract set generates them.
+        .target(
+            name: "EmitterVectors",
+            dependencies: [.product(name: "OahuRuntime", package: "OahuRuntime")],
+            exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
+        // The name-lookup set, in a module named as one of its types.
+        .target(
+            name: "Results",
+            dependencies: [.product(name: "OahuRuntime", package: "OahuRuntime")],
+            exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
+        .testTarget(
+            name: "EmitterVectorsTests",
+            dependencies: ["EmitterVectors", .product(name: "OahuRuntime", package: "OahuRuntime")]),
+        .testTarget(
+            name: "ResultsTests",
+            dependencies: ["Results", .product(name: "OahuRuntime", package: "OahuRuntime")]),
+    ]
+)
