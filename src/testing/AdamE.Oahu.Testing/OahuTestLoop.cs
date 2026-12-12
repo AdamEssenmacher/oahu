@@ -203,7 +203,8 @@ public sealed class OahuTestLoop : IDisposable
     /// A task canceled without an exception of its own has one made for it by the runtime, with a message that reads
     /// the UI culture. If reading the culture throws, the run throws a <see cref="TaskCanceledException"/> with what
     /// the culture threw inside. That exception's <see cref="TaskCanceledException.Task"/> is null and its token is
-    /// <see cref="CancellationToken.None"/>, where the runtime's own carries both.
+    /// <see cref="CancellationToken.None"/>, where the runtime's own carries the task and the token it was canceled
+    /// with, which is also <see cref="CancellationToken.None"/> for a task canceled without a token.
     /// </para>
     /// </remarks>
     /// <exception cref="OahuFaultException">
