@@ -965,38 +965,93 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.True(Check(Out, "swift", plan, []).IsCurrent);
     }
 
-    // A folder a stopped run made for a file it never wrote, at a path now planned as a file: it is clear, so the
-    // staged file in it is deleted and it is removed for the planned file, and no error.
+    // A folder a stopped run made for a file it never wrote, at a path now planned as a file, holds nothing but what
+    // the tool may delete; but the tool cannot tell it from one someone made, and removing it would lose its
+    // permissions: it is taken, with a message to remove it, and nothing is touched (review raf:20365a45a0).
     [Fact]
-    public void A_clear_folder_at_a_path_planned_as_a_file_is_removed_for_it()
+    public void A_clear_folder_at_a_path_planned_as_a_file_is_taken_until_it_is_removed()
     {
         Write(Out, "swift", [Source("A.swift", "a\n")], []);
         Stopped([Source("A.swift", "a\n"), Source("Row.swift/X.swift", "x\n")], after: ".oahu-generated");
         Directory.CreateDirectory(Path.Combine(Out, "Row.swift"));
         File.WriteAllText(Path.Combine(Out, "Row.swift", "X.swift.oahu-tmp"), "x");
         OutputFile[] plan = [Source("A.swift", "a\n"), Source("Row.swift", "r\n")];
+        var before = Snapshot(Out);
 
-        Assert.Empty(Check(Out, "swift", plan, []).Diagnostics);
+        foreach (var result in new[] { Write(Out, "swift", plan, []), Check(Out, "swift", plan, []) })
+        {
+            Assert.Equal(
+                [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                    $"The swift output Row.swift in {Out} cannot be written: Row.swift is a folder with nothing in it but what the tool may delete, " +
+                    "which the tool cannot tell it made, and removing it would lose its permissions. Remove the folder.", null)],
+                result.Diagnostics);
+        }
+
+        Assert.Equal(before, Snapshot(Out));
+        Directory.Delete(Path.Combine(Out, "Row.swift"), recursive: true);
         Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
-
         Assert.Equal("r\n", File.ReadAllText(Path.Combine(Out, "Row.swift")));
-        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
     }
 
-    // A folder someone made, empty, whose name a planned folder has in other letter case holds no bytes of anyone's:
-    // it is re-spelled, and no error.
+    // A folder someone made, empty, whose name a planned folder has in other letter case is re-spelled by a rename, so
+    // the folder keeps its permissions, and what is in it, a folder of nothing, goes with it; no error
+    // (review raf:20365a45a0).
     [Fact]
-    public void An_empty_folder_someone_made_in_other_letter_case_is_respelled()
+    public void An_empty_folder_someone_made_in_other_letter_case_is_renamed_with_its_permissions()
     {
         Write(Out, "swift", [Source("A.swift", "a\n")], []);
         Directory.CreateDirectory(Path.Combine(Out, "models", "deep"));
+        if (!SetPrivate(Path.Combine(Out, "models")))
+            return;
         OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/X.swift", "x\n")];
 
         Assert.Empty(Check(Out, "swift", plan, []).Diagnostics);
         Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
 
         Assert.Equal(["Models"], Directory.GetDirectories(Out).Select(Path.GetFileName));
+        Assert.Equal(["X.swift", "deep"], Directory.GetFileSystemEntries(Path.Combine(Out, "Models")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.True(IsPrivate(Path.Combine(Out, "Models")));
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
+    // The tool's own folder in other letter case is re-spelled the same way: its files the plan does not have are
+    // deleted, it is renamed, keeping its permissions, and the planned file is written in it.
+    [Fact]
+    public void The_tools_folder_in_other_letter_case_is_renamed_with_its_permissions()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n"), Source("models/Row.swift", "r\n")], []);
+        if (!SetPrivate(Path.Combine(Out, "models")))
+            return;
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/Row.swift", "r\n")];
+
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.Equal(["Models"], Directory.GetDirectories(Out).Select(Path.GetFileName));
+        Assert.Equal(["Row.swift"], Directory.GetFileSystemEntries(Path.Combine(Out, "Models")).Select(Path.GetFileName));
+        Assert.True(IsPrivate(Path.Combine(Out, "Models")));
+        Assert.DoesNotContain("models/", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
+    // A run that stops between the two renames leaves the folder at the planned folder's staged name; the next run
+    // renames it on, never deletes it, and the folder keeps its permissions.
+    [Fact]
+    public void A_run_that_stops_between_the_renames_is_finished_by_the_next()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, "models"));
+        if (!SetPrivate(Path.Combine(Out, "models")))
+            return;
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/X.swift", "x\n")];
+
+        Stopped(plan, after: "Models.oahu-tmp");
+        Assert.Equal(["Models.oahu-tmp"], Directory.GetDirectories(Out).Select(Path.GetFileName));
+        Assert.Empty(Check(Out, "swift", plan, []).Diagnostics);
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.Equal(["Models"], Directory.GetDirectories(Out).Select(Path.GetFileName));
         Assert.Equal(["X.swift"], Directory.GetFileSystemEntries(Path.Combine(Out, "Models")).Select(Path.GetFileName));
+        Assert.True(IsPrivate(Path.Combine(Out, "Models")));
         Assert.True(Check(Out, "swift", plan, []).IsCurrent);
     }
 
@@ -1116,8 +1171,8 @@ public sealed class OwnedFolderTests : IDisposable
 
         Assert.Contains("Old.swift", steps);
         Assert.Contains("Row.swift", steps);
-        Assert.Contains("cases", steps);
-        Assert.Contains("kit", steps);
+        Assert.Contains("Cases.oahu-tmp", steps);
+        Assert.Contains("Kit", steps);
         Assert.Equal("k\n", File.ReadAllText(Path.Combine(Out, "Kit/K.swift")));
         Assert.Equal(["Cases"], Directory.GetDirectories(Out).Select(Path.GetFileName).Where(name => name!.Equals("cases", StringComparison.OrdinalIgnoreCase)));
         Assert.Equal(!unreadable, steps.Contains("Gone.swift"));
@@ -1277,6 +1332,22 @@ public sealed class OwnedFolderTests : IDisposable
         MakeReadable(path);
         return false;
     }
+
+    // Makes the folder's mode 0700; false, and the test skipped, on Windows.
+    private static bool SetPrivate(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("A folder's permissions are checked by its Unix mode.");
+            return false;
+        }
+
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return true;
+    }
+
+    private static bool IsPrivate(string path) =>
+        !OperatingSystem.IsWindows() && File.GetUnixFileMode(path) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
     private static void MakeReadable(string path)
     {
