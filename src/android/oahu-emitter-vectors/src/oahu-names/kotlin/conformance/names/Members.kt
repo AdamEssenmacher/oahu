@@ -73,10 +73,18 @@ public class Members(port: AbiOahuPort) {
      */
     public var isOpen: Boolean by _Editable<Boolean>(_connection, 2, 2, { _reader -> _reader.readBool() }) { _writer, _value -> _writer.writeBool(_value) }
 
-    /** The events Object: each collector gets the newest 64 it has not taken. */
+    /**
+     * The events Object. The first collector receives the newest 64 occurrences since the model subscribed, in order;
+     * each later collector starts with the next occurrence; and occurrences while no collector is collecting, once the
+     * first has started, are dropped.
+     */
     public val `object`: FlowFlow<MutableState> = _connection.subscribeEvents(3) { _reader -> MutableStateCodec.read(_reader) }
 
-    /** The events Pinged: each collector gets the newest 64 it has not taken. */
+    /**
+     * The events Pinged. The first collector receives the newest 64 occurrences since the model subscribed, in order;
+     * each later collector starts with the next occurrence; and occurrences while no collector is collecting, once the
+     * first has started, are dropped.
+     */
     public val pinged: FlowFlow<KotlinUnit> = _connection.subscribeEvents(4) { }
 
     /** The keyed list In: its rows, which a batch replaces as one change. */

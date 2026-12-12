@@ -34,7 +34,6 @@ import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader
-import com.adamessenmacher.oahu.runtime.OahuWriter
 import kotlin.Any
 import kotlin.Int
 import kotlin.OptIn

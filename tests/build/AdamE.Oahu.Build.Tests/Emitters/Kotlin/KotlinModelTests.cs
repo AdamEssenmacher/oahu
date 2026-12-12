@@ -196,6 +196,48 @@ public sealed class KotlinModelTests
         Assert.Equal(EmitRules.ReservedName, Assert.Single(emitted.Diagnostics).Id);
     }
 
+    // The contracts' rules refuse two streams or methods whose names differ in letter case alone (OAHU018), and the
+    // emitter does not rely on them: the second member's own name clashes, and it declares nothing more, neither its
+    // getter, setter or JVM method nor its parameter, so one clash is one diagnostic.
+    [Theory]
+    [InlineData("stream 0 editable Title: string\nstream 1 editable title: string\nmember 0 edit Title: stream 0\nmember 1 edit title: stream 1", "title", "Title")]
+    [InlineData("member 0 method Save(a: int)\nmember 1 method save(a: int)", "save", "Save")]
+    public void Two_members_of_one_Kotlin_name_are_one_clash(string lines, string second, string first)
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 1 contract Screen\n{lines}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            $"[kotlin] contract App.IScreenViewModel, {second}: the generated name {second.ToLowerInvariant()} is, in model com.example.app.Screen, the name {first.ToLowerInvariant()} too, generated for contract App.IScreenViewModel, {first}",
+            clash.Message);
+    }
+
+    // Two contracts' types of one name and other lines are a clash, and the second is not generated: neither is a
+    // model of that contract, which would read its stream with the first type's codec.
+    [Fact]
+    public void A_model_whose_type_lost_a_clash_is_not_generated()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(
+            ("App.IOneViewModel", "oahu 1 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
+            ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
+
+        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(EmitRules.NameClash, Assert.Single(emitted.Diagnostics).Id);
+    }
+
+    // A model of events and methods alone writes no holder and no duration helper, and imports nothing it does not use.
+    [Fact]
+    public void A_model_of_events_and_methods_alone_imports_only_what_it_uses()
+    {
+        var text = Model(Run("oahu 1 contract Feed\nstream 0 events Said: string\nmember 0 method Say(text: string)\nmember 1 method Stop()"), "Feed");
+
+        Assert.Empty(KotlinConformanceSourcesTests.UnusedImports(text));
+        Assert.DoesNotContain("import com.adamessenmacher.oahu.runtime.OahuReader", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("KProperty", text, StringComparison.Ordinal);
+    }
+
     private static string Model(Emitted emitted, string name)
     {
         Assert.Empty(emitted.Diagnostics);

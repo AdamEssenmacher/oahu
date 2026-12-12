@@ -122,7 +122,13 @@ internal static class KotlinModel
                     .Append(read).Append(") { _writer, _value -> ").Append(codec.Write(stream.Type, "_value", 1)).Append(" }\n");
                 break;
             case StreamKind.Events:
-                body.Append(Indent).Append("/** The events ").Append(stream.Name).Append(": each collector gets the newest 64 it has not taken. */\n")
+                Doc(
+                    body,
+                    Indent,
+                    $"The events {stream.Name}. The first collector receives the newest 64 occurrences since the model subscribed, " +
+                    "in order; each later collector starts with the next occurrence; and occurrences while no collector is " +
+                    "collecting, once the first has started, are dropped.");
+                body
                     .Append(Indent).Append("public val ").Append(property).Append(": ").Append(imports.External(KotlinSymbol.Flow)).Append('<').Append(type).Append('>')
                     .Append(" = _connection.").Append(imports.External(KotlinSymbol.SubscribeEvents)).Append('(').Append(number).Append(") ").Append(read).Append('\n');
                 break;
@@ -161,12 +167,13 @@ internal static class KotlinModel
     {
         var kinds = model.Streams.Select(stream => stream.Kind).ToHashSet();
         var connection = imports.External(KotlinSymbol.OahuConnection);
-        var reader = imports.External(KotlinSymbol.OahuReader);
-        var any = imports.External(KotlinSymbol.Any);
-        var property = imports.External(KotlinSymbol.KProperty);
+        // Each symbol is imported where it is written, so a model with no holder imports none of theirs.
+        string Reader() => imports.External(KotlinSymbol.OahuReader);
+        string Any() => imports.External(KotlinSymbol.Any);
+        string Property() => imports.External(KotlinSymbol.KProperty);
         string State() => imports.External(KotlinSymbol.MutableState);
         string StateOf() => imports.External(KotlinSymbol.MutableStateOf);
-        var getValue = $"operator fun getValue(owner: {any}?, property: {property}<*>)";
+        string GetValue() => $"operator fun getValue(owner: {Any()}?, property: {Property()}<*>)";
 
         if (kinds.Contains(StreamKind.State) || kinds.Contains(StreamKind.Editable))
         {
@@ -174,13 +181,13 @@ internal static class KotlinModel
                 .Append(Indent).Append("// A state's settled value, in snapshot state from its replay on, which is required. The state is made when the\n")
                 .Append(Indent).Append("// replay is accepted, so it holds the value even when the replay is applied after a message being applied now.\n")
                 .Append(Indent).Append("private class _Value<T>(connection: ").Append(connection).Append(", stream: ").Append(imports.External(KotlinSymbol.Int))
-                .Append(", read: (").Append(reader).Append(") -> T) {\n")
+                .Append(", read: (").Append(Reader()).Append(") -> T) {\n")
                 .Append(Indent + Indent).Append("lateinit var state: ").Append(State()).Append("<T>\n\n")
                 .Append(Indent + Indent).Append("init {\n")
                 .Append(Indent + Indent + Indent).Append("val accept = { _value: T -> if (!::state.isInitialized) state = ").Append(StateOf()).Append("(_value); _value }\n")
                 .Append(Indent + Indent + Indent).Append("connection.openSubscription(stream, read, accept, requiresReplay = true) { _value, _ -> state.value = _value }\n")
                 .Append(Indent + Indent).Append("}\n\n")
-                .Append(Indent + Indent).Append(getValue).Append(": T = state.value\n")
+                .Append(Indent + Indent).Append(GetValue()).Append(": T = state.value\n")
                 .Append(Indent).Append("}\n");
         }
 
@@ -192,13 +199,13 @@ internal static class KotlinModel
                 .Append(Indent + Indent).Append("connection: ").Append(connection).Append(",\n")
                 .Append(Indent + Indent).Append("stream: ").Append(imports.External(KotlinSymbol.Int)).Append(",\n")
                 .Append(Indent + Indent).Append("member: ").Append(imports.External(KotlinSymbol.Int)).Append(",\n")
-                .Append(Indent + Indent).Append("read: (").Append(reader).Append(") -> T,\n")
+                .Append(Indent + Indent).Append("read: (").Append(Reader()).Append(") -> T,\n")
                 .Append(Indent + Indent).Append("write: (").Append(imports.External(KotlinSymbol.OahuWriter)).Append(", T) -> ").Append(imports.External(KotlinSymbol.Unit)).Append(",\n")
                 .Append(Indent).Append(") {\n")
                 .Append(Indent + Indent).Append("private val settled = _Value(connection, stream, read)\n")
                 .Append(Indent + Indent).Append("private val propose = connection.bindEdit(stream, member, write)\n\n")
-                .Append(Indent + Indent).Append(getValue).Append(": T = settled.state.value\n\n")
-                .Append(Indent + Indent).Append("operator fun setValue(owner: ").Append(any).Append("?, property: ").Append(property).Append("<*>, value: T) {\n")
+                .Append(Indent + Indent).Append(GetValue()).Append(": T = settled.state.value\n\n")
+                .Append(Indent + Indent).Append("operator fun setValue(owner: ").Append(Any()).Append("?, property: ").Append(Property()).Append("<*>, value: T) {\n")
                 .Append(Indent + Indent + Indent).Append("propose(value)\n")
                 .Append(Indent + Indent).Append("}\n")
                 .Append(Indent).Append("}\n");
@@ -209,11 +216,11 @@ internal static class KotlinModel
             var list = imports.External(KotlinSymbol.List);
             body.Append('\n')
                 .Append(Indent).Append("// A keyed list's rows, in snapshot state from its replay on: each accepted batch replaces them once.\n")
-                .Append(Indent).Append("private class _Rows<T : ").Append(any).Append(">(\n")
+                .Append(Indent).Append("private class _Rows<T : ").Append(Any()).Append(">(\n")
                 .Append(Indent + Indent).Append("connection: ").Append(connection).Append(",\n")
                 .Append(Indent + Indent).Append("stream: ").Append(imports.External(KotlinSymbol.Int)).Append(",\n")
                 .Append(Indent + Indent).Append("keyOf: (T) -> ").Append(imports.External(KotlinSymbol.String)).Append(",\n")
-                .Append(Indent + Indent).Append("read: (").Append(reader).Append(") -> T,\n")
+                .Append(Indent + Indent).Append("read: (").Append(Reader()).Append(") -> T,\n")
                 .Append(Indent).Append(") {\n")
                 .Append(Indent + Indent).Append("private lateinit var state: ").Append(State()).Append('<').Append(list).Append("<T>>\n\n")
                 .Append(Indent + Indent).Append("init {\n")
@@ -221,7 +228,7 @@ internal static class KotlinModel
                 .Append("(stream, keyOf, read) { _, _rows -> if (::state.isInitialized) state.value = _rows }\n")
                 .Append(Indent + Indent + Indent).Append("if (!::state.isInitialized) state = ").Append(StateOf()).Append("(rows.value)\n")
                 .Append(Indent + Indent).Append("}\n\n")
-                .Append(Indent + Indent).Append(getValue).Append(": ").Append(list).Append("<T> = state.value\n")
+                .Append(Indent + Indent).Append(GetValue()).Append(": ").Append(list).Append("<T> = state.value\n")
                 .Append(Indent).Append("}\n");
         }
     }

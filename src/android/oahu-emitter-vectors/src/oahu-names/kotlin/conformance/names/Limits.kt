@@ -12,7 +12,6 @@ import com.adamessenmacher.oahu.abi.OahuPort as AbiOahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi as RuntimeOahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader as RuntimeOahuReader
-import com.adamessenmacher.oahu.runtime.OahuWriter
 import kotlin.Any as KotlinAny
 import kotlin.Int
 import kotlin.OptIn

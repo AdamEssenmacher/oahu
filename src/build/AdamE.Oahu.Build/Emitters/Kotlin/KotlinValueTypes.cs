@@ -310,9 +310,10 @@ internal static class KotlinValueTypes
 
         internal KotlinImports Imports => imports;
 
-        internal string Reader { get; } = imports.External(KotlinSymbol.OahuReader);
+        // Each is imported when it is first written, so a file imports only what it uses.
+        internal string Reader => imports.External(KotlinSymbol.OahuReader);
 
-        internal string Writer { get; } = imports.External(KotlinSymbol.OahuWriter);
+        internal string Writer => imports.External(KotlinSymbol.OahuWriter);
 
         // The spelling of the codec of a type the package generates.
         internal static string Name(string type) => KotlinNames.Escaped(type + "Codec");

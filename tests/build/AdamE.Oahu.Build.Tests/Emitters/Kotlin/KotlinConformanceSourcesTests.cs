@@ -132,6 +132,33 @@ public sealed class KotlinConformanceSourcesTests
             $"then review the change. {string.Join("; ", result.Changes.Select(change => $"{change.Kind} {change.Path}").Concat(result.Diagnostics.Select(diagnostic => diagnostic.ToString())))}");
     }
 
+    // Every checked-in generated file uses every name it imports: an import the file does not write elsewhere is one a
+    // generated file asked for before it knew it would write it.
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
+    {
+        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    /// <summary>The simple names or aliases a Kotlin file imports and writes nowhere else, as a whole word.</summary>
+    internal static IEnumerable<string> UnusedImports(string text)
+    {
+        var lines = text.Split('\n');
+        var body = string.Join('\n', lines.Where(line => !line.StartsWith("import ", StringComparison.Ordinal)));
+        foreach (var line in lines.Where(line => line.StartsWith("import ", StringComparison.Ordinal)))
+        {
+            var parts = line.Split(' ');
+            var name = parts.Length == 4 ? parts[3] : parts[1][(parts[1].LastIndexOf('.') + 1)..];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(body, $@"(?<![\w`]){System.Text.RegularExpressions.Regex.Escape(name)}(?![\w`])"))
+                yield return name;
+        }
+    }
+
     // The contract plans a file for each type of the vector file and nothing else, so every type is one the suite runs.
     [Fact]
     public void The_contract_uses_every_type_of_the_vector_file()
