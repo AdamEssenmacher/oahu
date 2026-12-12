@@ -1,6 +1,6 @@
 # Design brief for navigation in Oahu
 
-**Under investigation.** See the [probe findings and proposed implementation order](navigation-findings.md). Production work remains unscheduled. It adds no API to the current [hosting and mount model](architecture.md#other-operations).
+**Design for review.** The [probe findings](navigation-findings.md) inform the [first native helper design](#first-native-helper-design). The stack helpers have no release date. The only proposed runtime addition so far is a [native registration check](https://github.com/AdamEssenmacher/oahu/pull/686).
 
 ## Decision
 
@@ -43,9 +43,9 @@ The probes found a case that needs more than validation and revision tagging. A 
 
 ### Create and own a mount
 
-Let shared C# code ask a host for a mount by contract and view model. Keep native handles, registration callbacks and exporter setup inside the host. Preserve explicit contract selection, UI-thread rules and the existing ordered close behavior.
+Pass a typed mount function to shared code. The catalog shell takes `Func<ICatalogPage, OahuMount>`. On Android the app can pass `OahuScreens.Mount<ICatalogPage>` directly, as the [host smoke app](../tests/android/AdamE.Oahu.Android.Smoke/MountChecks.cs) does with its greeting contract. The test app supplies a function over `OahuTestLoop.Mount`. Neither consumer needs a shared mount factory interface.
 
-Make ownership visible at the call site. A caller can lend a view model or explicitly transfer a disposable resource on successful creation. On failure the host cleans up its partial work and the caller keeps its resource. Hiding a view, covering it or cancelling a gesture never transfers ownership or disposes the mount.
+Keep borrowed and owned creation explicit. For the [Android overload with an owned resource](../src/android/AdamE.Oahu.Android/OahuScreens.cs), null arguments or a wrong thread leave the resource with the caller. After those checks the host takes it even if creation later fails. Cleanup may finish after the native call. Do not dispose the same resource again in a catch block. Lower-level screen creation and test fixtures have their own transfer points. Verify the matching iOS host behavior before documenting a portable owned overload. Hiding a view or cancelling a gesture never transfers ownership.
 
 ### Describe a path
 
@@ -58,7 +58,7 @@ Accept an ordered snapshot from root to top. Each entry carries two values.
 
 Two visits to the same product need distinct keys. Rebuilding a visit can change its mount ID without creating a history entry. Persist only application data and any necessary logical keys. Register fresh mounts on restore.
 
-Keep string keys lossless and compare them ordinally across the seam. Follow the text constraints for [row keys](contracts.md#rows-and-keys), including rejection of lone surrogates and U+0000. Use [`OahuKey`](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift) for SwiftUI path elements, lookups and guards so Swift's canonical equivalence cannot merge distinct keys. Send its original string in callbacks. Use the string directly as Compose's Bundle-saveable `destinationKey`. Resolve the mount ID separately so a new registration for the same key updates the placement. Require a root and reject duplicate keys or unresolved registrations before changing the surface. Registration checks are a proposed capability. The current native registries restrict resolution to their own modules. Keep the root explicit even where the native control represents it separately.
+Keep string keys lossless and compare them ordinally across the seam. Follow the text constraints for [row keys](contracts.md#rows-and-keys), including rejection of lone surrogates and U+0000. Use [`OahuKey`](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift) for SwiftUI path elements, lookups and guards so Swift's canonical equivalence cannot merge distinct keys. Send its original string in callbacks. Use the string directly as Compose's Bundle-saveable `destinationKey`. Resolve the mount ID separately so a new registration for the same key updates the placement. Require a root and reject duplicate keys or unresolved registrations before changing the surface. The proposed native `OahuMounts.isRegistered(id)` check is instantaneous. Repeat it when applying deferred input. It gives no ownership or guarantee of later placement. Keep the root explicit even where the native control represents it separately.
 
 ### Transport across the contract
 
@@ -110,13 +110,42 @@ Do not assume that assigning a validated path can fail partway through. Leave tr
 
 For an ordinary pop, start by releasing retired mounts when the owner commits removal. When a replacement is pending during a gesture, test separately whether the old surface can create another placement before it settles. Keep covered entries alive. An already resolved [SwiftUI placement](../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/OahuMountView.swift) or [Compose placement](../src/android/oahu-compose/src/main/kotlin/com/adamessenmacher/oahu/compose/OahuMount.kt) retains its screen through exit after unregister and close. A fresh placement cannot resolve a retired ID. Test that an animated exit actually reuses the placement before adding any requirement to wait for animation completion.
 
-## Proposed package boundaries
+## First native helper design
 
-Keep shared mount creation alongside `OahuMount` in `AdamE.Oahu`, implemented by the platform hosts. Put the stock native helpers in `OahuSwiftUI` and `oahu-compose`. Keep optional dependencies out of the base libraries by using a separate adapter if needed. The app owns its contract and any external presenter ships independently.
+Keep the app's native UI in charge of choosing a surface. For the first implementation use a dedicated UIKit navigation controller hosting SwiftUI mount views on iOS and a separate Navigation 3 adapter on Android. Keep Navigation 3 optional. The stock SwiftUI binding remains a useful example for native-owned navigation. Do not reset the stack's identity to force convergence. The probes show that this erases drafts on retained visits.
 
-Run the native probes with fixtures first. Shared mount creation is the only proposed new public C# API. Its implementations depend on the [iOS host](roadmap.md#ios) (milestone 11) and [Android host](roadmap.md#android) (milestone 17). Land that work after both milestones and coordinate with the host maintainers before changing their code.
+### Inputs and callbacks
 
-If this lands, revise both the screen description and the hosting restriction in [Architecture](architecture.md), along with its list of future work. Distinguish optional native presentation helpers from routing and history, which stay outside Oahu.
+These are the responsibilities of each platform API. The names here are descriptive. They do not require a C# interface or a matching protocol on both platforms.
+
+| Operation | Semantics |
+| --- | --- |
+| Attach | Give one helper exclusive control of one stack. Bind closures for this attachment. The app owns the mounts and the source of truth. |
+| Submit | Provide a revision and ordered pairs of visit key and mount ID, including the root. An optional guard set belongs to that revision. Compare mount IDs even on an unchanged path. |
+| Request Back | Pass the applied revision before changing anything. This asks for one step. The owner may leave the path unchanged. At the root, leave system exit behavior to the host. |
+| Observe pop | Report the applied revision and the resulting keys once after a completed native pop. Never infer user intent from a transient controller list. |
+| Reject input | Identify the rejected revision and reason, including invalid path, missing registration or unsupported guard. Do not silently skip an entry, fall back to unguarded navigation or synthesize Back. The app may supply corrected input with a newer revision. |
+| Detach | Invalidate outstanding callbacks and scheduled work for this attachment. Release native references and restore any host hooks the helper took over. The owner decides which mounts to retain. |
+
+The UIKit candidate reports settled pops. The Navigation 3 candidate handles system Back as a request. A given interaction uses one path only. Do not add a common success callback that suggests both can verify presentation. Guarded paths require an explicit capability. **Neither stock helper should advertise a universal guard in the first release.** Apps requiring prevention must supply a surface that owns the relevant exits. A visible correction after dismissal may protect model data but cannot preserve every view-local edit.
+
+Choose a capable surface **before** accepting edits that depend on prevention. A guard arriving during a swipe cannot veto an earlier interaction. On rejection, the host must block new exits or detach the surface while it rebuilds from corrected input. The previously applied path can reference registrations the owner has already retired. Never assume it is safe to resume interaction just because installation was skipped.
+
+### Ordering on the UI thread
+
+1. Accept strictly increasing owner revisions within an attachment. Replaying the same input is a no-op. Ignore superseded work. Keep the highest submitted revision separate from the revision installed in the control. Reject malformed snapshots before changing the stack.
+2. If an interaction, installation, callback or scheduled update is outstanding, keep only the newest pending input. A newer rejected revision also invalidates older pending work. Preserve the applied revision through the interaction.
+3. On cancellation, publish no pop. On completion, handle at most one user callback. The owner can publish synchronously in that call. Never install a second path recursively or report a programmatic change as user input.
+4. Schedule at most one update on a safe UI turn. Read the latest pending input at execution time. Check attachment identity, active interactions, revision and registrations again. A newly started gesture defers it again. An old task must never clear a newer attachment's work.
+5. Install the complete input, including current IDs for retained keys. During a transition keep old placements independent from new lookups. Never reuse a retired ID when a key returns. Suppress callbacks caused by the installation, including those that arrive before its setter returns.
+
+On UIKit, inspect the full settled controller list. A same-top change may produce no display callback. On Compose, read the current ID inside entry content and preserve the outgoing slot through exit. The [findings](navigation-findings.md) describe the tested interleavings and limits. Nested surfaces, adaptive topology and general navigation transactions stay outside this first design.
+
+### Package boundaries and sequencing
+
+Keep native registration lookup in `OahuSwiftUI` and `oahu-compose`. An optional navigation adapter must need no private registry access. Keep screen construction in the platform hosts. After [milestones 11 and 17](roadmap.md), verify that both can supply the same delegate shape and ownership behavior. Add a new shared abstraction only if a concrete consumer cannot use that shape.
+
+When helpers ship, revise the screen description, hosting restriction and list of future work in [Architecture](architecture.md). Routing and history stay outside Oahu.
 
 ## Guardrails for convenience APIs
 
@@ -145,15 +174,19 @@ Run the following checks on both native platforms. Test callback ordering and ow
 | Replace sign-in with a product | Back returns to the catalog. No intermediate sign-in entry survives. |
 | Use U+00E9 and U+0065 U+0301 as separate keys | The two visits, guarded keys and callback strings remain distinct. |
 | Visit the same product twice | Popping the second visit preserves the first visit's state. |
-| Cancel a swipe, then complete a multi-entry pop | Cancellation retires nothing. The completed pop produces one accurate change. |
+| Cancel a swipe, then choose a multi-entry pop where a menu exists | Cancellation retires nothing. The completed pop produces one accurate change. |
 | Recreate the host during an update | Fresh registrations display the retained visits. Old callbacks cannot complete the new operation. |
 | Restore after Android process death | C# rebuilds visits from persisted keys and application data. Fresh registrations replace all old IDs. Each visit recovers its own saveable state once, with no duplicate payload or provider. |
-| Publish a new snapshot synchronously in `ObservedPop` on both platforms | The model settles before the outer call returns. The path converges without recursive pops, unsafe view updates, runtime warnings or stale deferred writes. |
+| Publish synchronously in `ObservedPop` on UIKit or `RequestBack` on Android | The model settles before the outer call returns. The path converges without recursive pops, unsafe view updates, runtime warnings or stale deferred writes. |
 | Leave an editor with unsaved changes | Try swipe, system and toolbar Back, and a menu pop past the editor where available. Every permitted exit goes through a request before removal, or the surface declines the guard. Refusal leaves edits intact. |
+| Stage `abc → axy → aby` during Back | Apply only the newest pending snapshot. Back from `y` reaches a live `b`, even if its earlier registration was closed. |
+| Detach after scheduling an update | The old task cannot mutate or clear the new attachment. Back on the new surface works once. |
+| Unregister a pending ID before installation | Reject that revision before changing the surface. A corrected snapshot can still install. |
+| Queue a valid revision, reject a newer one, then correct it | Never install the superseded revision. Block exits or detach until the corrected revision is installed. |
 | Fail the second mount creation | The first new mount closes once and the old path stays usable. |
 | Replace `[a,b,c]` with `[a,x,y]` | Keep `a`, show `y` above `x` and retire only `b` and `c`. |
-| Race a pop from `[a,b,c]` with replacement by `[a,x,y]` | Try callbacks before and after replacement. Check both revision and remaining keys. Try both a late `[a,b]` and a plausible `[a,x]` carrying the newest revision. Neither may remove `y`. Both sides converge on the coordinator's decision. |
-| Apply a push, pop and replacement from C# | No request or user observation echoes back. The next real user pop reports once. |
+| Race a pop from `[a,b,c]` with replacement by `[a,x,y]` | Try callbacks before and after replacement. Check both revision and remaining keys. Try both a late `[a,b]` and a plausible `[a,x]` carrying the newest revision. The helper must prevent the plausible wrong-gesture callback from reaching C#. Neither may remove `y`. Both sides converge on the coordinator's decision. |
+| Apply a push, pop and replacement from C# | No request or user observation echoes back. The next real Back emits one request or observation, as appropriate for that surface. |
 | Close a retired mount at commit during an animated pop | The outgoing placement finishes visibly, no new placement resolves the retired ID and resources close once. |
 | Reassert identical entries with a fresh revision after divergence | The native path is repaired even though the entry list did not change. |
 | Change layout while showing a product | The layout change alone produces no application navigation. |
