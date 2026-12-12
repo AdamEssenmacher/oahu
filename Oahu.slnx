@@ -29,6 +29,9 @@
   <Folder Name="/tests/ios/">
     <Project Path="tests/ios/AdamE.Oahu.iOS.Tests/AdamE.Oahu.iOS.Tests.csproj" />
   </Folder>
+  <Folder Name="/tests/navigation/">
+    <Project Path="tests/navigation/AdamE.Oahu.Navigation.Tests/AdamE.Oahu.Navigation.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/testing/">
     <Project Path="tests/testing/AdamE.Oahu.Testing.Tests/AdamE.Oahu.Testing.Tests.csproj" />
   </Folder>

@@ -1,0 +1,24 @@
+# A catalog coordinator as an Oahu consumer
+
+Run from the repository root with the .NET SDK selected by `global.json`.
+
+```sh
+dotnet test tests/navigation/AdamE.Oahu.Navigation.Tests -c Release
+```
+
+This is an investigation fixture. The app owns [the shell and its contract](CatalogShell.cs). A catalog visit has a key and a destination. Two visits can display the same product without sharing an editor or a registration. The coordinator prepares new mounts before retiring any old ones. Reattachment keeps the visits and replaces all registrations.
+
+[The tests](CatalogShellTests.cs) use the public test loop to supply stand-in mounts. They connect an in-memory sink to the generated shell exporter and send it encoded calls. In the multiple-pop case the trace is `call → receive → return`. The posted queue runs afterwards. This establishes model delivery within the call. Native layout and gestures require separate platform probes.
+
+## What the surface must do
+
+- Render entries by key and look up their current mount IDs. Persist application visits separately from process-local IDs.
+- Distinguish a request before Back from an observed pop. The sample refuses a request over unsaved edits. A surface that has already popped cannot protect the editor this way.
+- Keep successive user actions separate. One observation with the remaining keys removes two visits in one delivery. Reporting two pops exposes the intermediate visit.
+- Send the revision actually applied to the surface. An obsolete request is ignored. An obsolete or incompatible observation causes a fresh delivery of the desired path, even if the entries are unchanged.
+
+## Counterexample to revision checking alone
+
+Start a swipe on `[a,b,c]`. The app replaces the path with `[a,x,y]` before the swipe completes. A late observation of `[a,b]` is visibly incompatible. But an observation of `[a,x]` carrying the new revision is indistinguishable from an intentional pop of `y`. The test records the removal of `y` to expose this limit of the inputs. Adding another prefix check to the coordinator cannot fix it.
+
+If the native surface can defer installing the replacement during the interaction, it can report the request with the old applied revision. The test for deferred requests verifies that the coordinator ignores that request and still accepts the next real Back. This fixture does not establish which platforms can defer safely or whether old placements can be recreated after early unregistration.
