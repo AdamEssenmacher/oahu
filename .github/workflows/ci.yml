@@ -46,10 +46,12 @@ jobs:
       # The Compose library is a project of the same Gradle build and is configured too. Without an Android SDK in
       # the environment, the runtime's tasks must still run: the Android Gradle plugin looks for the SDK only when a
       # task that needs it is scheduled.
-      - name: Build and run the wire conformance tests on the JVM without an Android SDK
+      # The Kotlin emitter's value vectors compile its checked-in output against the runtime and run the wire format's
+      # vectors through it; a test of the build tool keeps that output current.
+      - name: Build and run the wire conformance tests and the Kotlin emitter's value vectors on the JVM without an Android SDK
         id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
-        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build :oahu-emitter-vectors:build
 
       - name: Verify the unchanged Android API check is up to date
         id: gradle-up-to-date
@@ -342,65 +344,73 @@ jobs:
       # no such Xcode.
       - name: Select the Xcode the iOS workload requires
         id: xcode
-        run: |
-          version=$(dotnet msbuild "$PROBE" -p:ProbePlatform=-ios -getProperty:RecommendedXcodeVersion)
-          if [[ ! $version =~ ^[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Unexpected recommended Xcode version '$version'"
-            exit 1
-          fi
-          # Releases only, such as Xcode_27.2.app or Xcode_27.2.1.app; the newest patch wins.
-          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | grep -E "/Xcode_${version//./\\.}(\.[0-9]+)?\.app$" | sort -V | tail -n 1 || true)
-          if [ -z "$xcode" ]; then
-            ls -d /Applications/Xcode*.app
-            echo "::error::The runner has no Xcode $version, which the iOS workload requires"
-            exit 1
-          fi
-          sudo xcode-select -s "$xcode/Contents/Developer"
-          xcodebuild -version
-          xcodebuild -version | grep -E "^Xcode ${version//./\\.}(\.[0-9]+)?$"
+        run: bash tests/ios/select-xcode.sh "$PROBE"
 
+      # Every build comes before the simulator exists. A build beside a simulator, booting or booted, took four to
+      # five times as long on a hosted runner.
       # Full trimming, as the probe's Release configuration sets it.
       - name: Build the registration probe for the iOS simulator
         id: simulator-app
         run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
 
-      - name: Run the registration probe on an iOS simulator
-        run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
-
       # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
-      # runs whenever Xcode was selected, also after a failed simulator build or run, so that neither hides the other.
+      # runs whenever Xcode was selected, also after a failed simulator build, so that neither hides the other.
       - name: Compile the registration probe for an iOS device with NativeAOT
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
-      # The iOS host's smoke app checks the main thread's loop, and the port and the sink against a Swift fixture that
-      # its build compiles with the Swift runtime's sources. Its steps run whenever Xcode was selected, also after a
-      # failed probe step, so that neither hides the other.
+      # The iOS host's smoke app checks the main thread's loop, the port and the sink, and containers, against a Swift
+      # fixture and screen providers that its build compiles with the Swift runtime and SwiftUI library's sources. Its
+      # steps run whenever Xcode was selected, also after a failed probe step, so that neither hides the other.
       - name: Build the iOS host smoke app for the simulator
         id: smoke-app
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
 
+      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
+      # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
+      # on a hosted runner. The image's own iPhone simulator is used when it has one for the selected Xcode's
+      # runtime, and one is created only when it has none: a created simulator's first boot took from three to more
+      # than five minutes here. It starts when either app was built, and the first launch waits for its boot, within
+      # the script's time limit.
+      - name: Start an iOS simulator
+        id: simulator
+        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success') }}
+        run: |
+          if ! simulator=$(bash tests/ios/run-probe.sh --find-simulator); then
+            simulator=$(bash tests/ios/run-probe.sh --start-simulator)
+            echo "PROBE_SIMULATOR_CREATED=$simulator" >> "$GITHUB_ENV"
+          fi
+          echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
+
+      - name: Run the registration probe on an iOS simulator
+        if: ${{ !cancelled() && steps.simulator-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
+
       - name: Run the iOS host smoke app on an iOS simulator
-        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.
       - name: Check that a call to a disposed iOS port ends the app
-        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 
       # A launch of its own, because it ends the app: Swift rejects a keyed-list batch under a host with the default
       # handlers, and the loop must end the process with Swift's report before Swift's own stop.
       - name: Check that a rejected batch ends the iOS app with Swift's report
-        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
-      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+      # Only a simulator this job created; the image's own is left.
+      - name: Delete the iOS simulator
+        if: ${{ always() && env.PROBE_SIMULATOR_CREATED != '' }}
+        run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR_CREATED"
 
   build:
     name: Build and test (${{ matrix.name }})
@@ -536,9 +546,54 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
 
+  # The SwiftUI simulator job runs on a pull request only when it changes what the job builds or runs, and always on
+  # main and when started by hand, as the iOS simulator job does and for the same reason: macOS jobs wait for a
+  # runner, and most pull requests change no Swift.
+  swiftui-changes:
+    name: Decide whether the SwiftUI simulator job runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Compare the changed paths with the SwiftUI job's inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The SwiftUI library and the Swift runtime its package builds from, and this workflow. The job uses the
+          # image's Xcode and simulator and nothing else of the repository.
+          inputs=(
+            src/swift/
+            .github/workflows/ci.yml
+          )
+          # Without rename detection, so a watched file moved elsewhere is seen as removed from its watched path.
+          # Literal pathspecs: a watched name is a path, never a pattern.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the SwiftUI job inputs.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   swiftui:
     name: Test the SwiftUI library on a simulator
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: swiftui-changes
+    if: needs.swiftui-changes.outputs.run == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -581,6 +636,184 @@ jobs:
           xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests \
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
+
+  # The text-editing UI tests run on a pull request only when it changes what they build or run, and always on main
+  # and when started by hand. The choice is a job of its own rather than a paths filter on the workflow: a job
+  # skipped by its condition reports a skipped check, which a required check accepts, while a workflow that a paths
+  # filter never starts leaves its checks pending.
+  text-editing-changes:
+    name: Decide whether the text-editing UI tests run
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Compare the changed paths with the UI tests' inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The two Swift packages, the harness and this workflow. Git matches them as pathspecs, so a path it would
+          # print quoted, such as one with a non-ASCII character, a quote or a line break, is still seen.
+          inputs=(
+            src/swift/
+            tests/swift/TextEditing/
+            .github/workflows/ci.yml
+          )
+          # Without rename detection, so a watched file moved elsewhere is seen as removed from its watched path.
+          # Literal pathspecs: a watched name is a path, never a pattern.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the text-editing inputs.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The harness types into a SwiftUI text field with the simulator's keyboard: on iOS 17, the deployment target, on the
+  # oldest iOS a hosted image has and on the newest. No hosted image has an iOS 17 simulator, so that leg downloads
+  # the runtime each run; at several gigabytes it is too large to keep in the Actions cache. The oldest on an image
+  # is iOS 18.5, on macos-15, with Xcode 26.3, the newest Xcode there, which also runs the iOS 17 simulator.
+  text-editing:
+    name: Test text editing on iOS ${{ matrix.name }}
+    needs: text-editing-changes
+    if: needs.text-editing-changes.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "17.5"
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+            download: "17.5"
+            pick: "17.5"
+          - name: oldest
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+            download: ""
+            pick: oldest
+          - name: newest
+            runner: xcode-27
+            xcode: ""
+            download: ""
+            pick: newest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
+      # simulator, so this creates an iPhone on it. Right after the Xcode switch the download can fail with "Unable
+      # to connect to simulator", as CoreSimulatorService is not up yet: simctl starts it, and a failed download is
+      # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows. iOS 17 runtimes exist
+      # only as universal images: asking for the arm64 variant gets "iOS 17.5 (arm64Only) is not available".
+      - name: Download the iOS ${{ matrix.download }} simulator runtime
+        if: matrix.download != ''
+        env:
+          VERSION: ${{ matrix.download }}
+        run: |
+          xcrun simctl list runtimes
+          start=$SECONDS
+          downloaded=false
+          for attempt in 1 2 3; do
+            if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" > "$RUNNER_TEMP/download.log" 2>&1; then
+              downloaded=true
+              break
+            fi
+            echo "::group::Attempt $attempt failed: xcodebuild's output"
+            cat "$RUNNER_TEMP/download.log"
+            echo "::endgroup::"
+            sleep 15
+          done
+          if [ "$downloaded" != true ]; then
+            echo "::error::Downloading the iOS $VERSION simulator runtime failed three times; the output is above."
+            xcrun simctl runtime list || true
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/download.log"
+          echo "Downloaded in $((SECONDS - start)) s."
+          runtime=$(xcrun simctl list runtimes --json | python3 -c '
+          import json, os, sys
+          version = os.environ["VERSION"]
+          print(next((runtime["identifier"] for runtime in json.load(sys.stdin)["runtimes"]
+                      if runtime["platform"] == "iOS" and runtime["version"] == version and runtime["isAvailable"]), ""))
+          ')
+          if [ -z "$runtime" ]; then
+            echo "::error::No available iOS $VERSION simulator runtime after the download."
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          xcrun simctl create "iPhone 15 (iOS $VERSION)" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$runtime"
+
+      # The iOS runtime the leg names (by version, or the oldest or the newest on the image), and its first available
+      # iPhone. A missing simulator fails the job rather than skipping the tests.
+      - name: Choose an iPhone simulator
+        id: simulator
+        env:
+          PICK: ${{ matrix.pick }}
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          def version(name):
+              match = re.search(r"SimRuntime\.iOS-([0-9-]+)$", name)
+              return tuple(int(part) for part in match.group(1).split("-")) if match else None
+          ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
+                       key=lambda runtime: runtime[0])
+          pick = os.environ["PICK"]
+          if pick == "oldest" or pick == "newest":
+              chosen = (ios[0] if pick == "oldest" else ios[-1]) if ios else None
+          else:
+              wanted = tuple(int(part) for part in pick.split("."))
+              chosen = next((runtime for runtime in ios if runtime[0] == wanted), None)
+          phones = [device for device in (chosen[1] if chosen else []) if device["name"].startswith("iPhone")]
+          if phones:
+              print("iOS " + ".".join(map(str, chosen[0])) + ", " + phones[0]["name"], file=sys.stderr)
+          print(phones[0]["udid"] if phones else "")
+          ')
+          if [ -z "$udid" ]; then
+            echo "::error::No available iPhone simulator on the iOS runtime '$PICK' of this image."
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count at least
+      # one test, so a run that finds none fails. Expected failures (XCTExpectFailure, the plain field before iOS 18)
+      # do not fail the run, and the summary's failure count leaves them out.
+      - name: Run the text-editing UI tests
+        working-directory: tests/swift/TextEditing
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
+            | tee "$RUNNER_TEMP/text-editing.log"
+          grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
+          grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
 
   format-and-pack:
     name: Format and pack

@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
     <PropertyGroup>
         <TargetFramework>net11.0-ios</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -15,11 +17,15 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj" />
+        <!-- The generator writes the exporters of the test contracts in ContainerChecks.cs. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
-    <!-- The Swift fixture the port checks drive: the Swift runtime's sources and the fixture in one framework, for the
-         simulator and for devices. It is built with swiftc, as the Android smoke app builds its Kotlin with Gradle,
-         whenever a runtime source, the fixture or its script changed, or a source was added, removed or renamed. -->
+    <!-- The Swift the port and container checks drive: the Swift runtime, Oahu's SwiftUI library and the fixture with
+         its screen providers, as three frameworks for the simulator and for devices, as an app has them. They are
+         built with swiftc, as the Android smoke app builds its Kotlin with Gradle, whenever a source of either package,
+         a package manifest, the fixture or its script changed, or a source was added, removed or renamed. -->
     <PropertyGroup>
         <SmokeFixtureDir>$(BaseIntermediateOutputPath)fixture/</SmokeFixtureDir>
         <SmokeFixtureManifest>$(SmokeFixtureDir)inputs.txt</SmokeFixtureManifest>
@@ -28,7 +34,11 @@
     <ItemGroup>
         <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Sources/OahuRuntime/*.swift" />
         <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Package.swift" />
+        <SmokeFixtureInput Include="../../../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/*.swift" />
+        <SmokeFixtureInput Include="../../../src/swift/OahuSwiftUI/Package.swift" />
         <SmokeFixtureInput Include="Fixture/*.swift;Fixture/build-fixture.sh" />
+        <NativeReference Include="$(SmokeFixtureDir)OahuRuntime.xcframework" Kind="Framework" />
+        <NativeReference Include="$(SmokeFixtureDir)OahuSwiftUI.xcframework" Kind="Framework" />
         <NativeReference Include="$(SmokeFixtureDir)OahuSmokeFixture.xcframework" Kind="Framework" />
     </ItemGroup>
 
@@ -44,8 +54,8 @@
         <WriteLinesToFile File="$(SmokeFixtureManifest)" Lines="@(_SmokeFixtureSortedInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput);$(SmokeFixtureManifest)" Outputs="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
+    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput);$(SmokeFixtureManifest)" Outputs="$(SmokeFixtureDir)OahuRuntime.xcframework/Info.plist;$(SmokeFixtureDir)OahuSwiftUI.xcframework/Info.plist;$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
         <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeFixtureDir)&quot;" />
-        <Touch Files="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist" />
+        <Touch Files="$(SmokeFixtureDir)OahuRuntime.xcframework/Info.plist;$(SmokeFixtureDir)OahuSwiftUI.xcframework/Info.plist;$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist" />
     </Target>
 </Project>
