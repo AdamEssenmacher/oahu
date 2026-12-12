@@ -548,7 +548,9 @@ jobs:
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
-      # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
+      # Keep Swift in the required macOS check and run it even if a .NET step failed. On a pull request these steps
+      # run only when the step "Decide whether the Swift steps run" does not say no, so a Swift step added here
+      # takes the same condition. The wire format page says the
       # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both. The
       # SwiftUI library's package depends on the runtime's package by a relative path; on the build machine its tests
       # run on macOS, and the simulator job runs them on iOS.
