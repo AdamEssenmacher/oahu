@@ -33,11 +33,15 @@ package=(--package-path "$root/src/swift/OahuRuntime" --scratch-path "$work/buil
 swift build "${package[@]}" --product OahuRuntime \
     -Xswiftc -enable-library-evolution -Xswiftc -emit-module-interface -Xswiftc -verify-emitted-module-interface
 products=$(swift build "${package[@]}" --show-bin-path)
+[[ -d $products ]] || { echo "The build did not say where its products are." >&2; exit 1; }
 interface=$(find "$work/build" -name OahuRuntime.swiftinterface -path '*OahuRuntime*' | head -n 1)
-[[ -n $interface ]] || { echo "No OahuRuntime.swiftinterface was built." >&2; exit 1; }
+[[ -s $interface ]] || { echo "No OahuRuntime.swiftinterface was built." >&2; exit 1; }
 
+# Every interface imports Swift, so an interface without that import was not read.
 imports=$(sed -n 's/^import \([A-Za-z0-9_]*\).*/\1/p' "$interface")
-named=$({ grep -oE '\b_[A-Za-z0-9_]*::' "$interface" || true; } | sed 's/::$//' | sort -u)
+grep -qx Swift <<< "$imports" || { echo "The interface does not import Swift." >&2; exit 1; }
+# grep finding no name is the passing case; any other failure of grep is not.
+named=$({ grep -oE '\b_[A-Za-z0-9_]*::' "$interface" || (( $? == 1 )); } | sed 's/::$//' | sort -u)
 for module in $named; do
     if ! grep -qx "$module" <<< "$imports"; then
         echo "The interface names $module, which it does not import:" >&2
@@ -46,13 +50,16 @@ for module in $named; do
     fi
 done
 
-# A declaration's attributes are on its own line or on the attribute-only lines just before it.
+# A declaration's attributes are on its own line or on the attribute-only lines just before it. The runtime has public
+# enums, so a scan that finds none read the wrong file or a pattern that no longer matches, and fails.
 unfrozen=$(awk '
     /^[[:space:]]*@[^[:space:]]+([[:space:]]*@[^[:space:]]+)*[[:space:]]*$/ { attributes = attributes " " $0; next }
     /(^|[[:space:]])public[[:space:]]+(indirect[[:space:]]+)?enum[[:space:]]/ {
+        enums++
         if ((attributes " " $0) !~ /@frozen/) print FILENAME ":" FNR ": " $0
     }
     { attributes = "" }
+    END { if (enums == 0) { print "The scan found no public enum in " FILENAME "." > "/dev/stderr"; exit 1 } }
 ' "$interface")
 if [[ -n $unfrozen ]]; then
     echo "A public enum is not @frozen, so a codec's exhaustive switch over it would need @unknown default:" >&2
@@ -77,13 +84,34 @@ xcrun swiftc -swift-version 6 -warnings-as-errors -Ounchecked -target "$target" 
     "$root/tests/swift/binary-client.swift" -o "$client/binary-client"
 "$client/binary-client"
 
-# Each fault must end the process with a signal, as a trap does; an exit with a status is the client's own failure.
+# The client must list exactly these faults, so a fault that left its list is not skipped unseen.
+expected_faults='read-cursor-item-of-no-bytes
+read-index-of-no-values
+write-cursor-item-of-no-bytes
+write-index-out-of-range
+write-list-item-of-no-bytes'
+faults=$("$client/binary-client" faults) || { echo "The client could not list its faults." >&2; exit 1; }
+if [[ $faults != "$expected_faults" ]]; then
+    echo "The client lists these faults:" >&2
+    echo "${faults:-(none)}" >&2
+    echo "The check expects these:" >&2
+    echo "$expected_faults" >&2
+    exit 1
+fi
+# The runtime's stops end the process with the trap instruction's signal: SIGTRAP on arm64, SIGILL on x86_64. Any other
+# end, a crash on another signal included, is not the stop.
+case ${target%%-*} in
+    arm64) stop_status=$(( 128 + 5 )) ;;
+    x86_64) stop_status=$(( 128 + 4 )) ;;
+    *) echo "No stop status is known for ${target%%-*}." >&2; exit 1 ;;
+esac
 failed=0
-for fault in $("$client/binary-client" faults); do
+for fault in $faults; do
     status=0
-    "$client/binary-client" "$fault" > /dev/null 2>&1 || status=$?
-    if (( status <= 128 )); then
-        echo "The fault $fault did not stop the process (exit status $status)." >&2
+    # In a group the redirection also takes bash's own report of the signal, one line a fault.
+    { "$client/binary-client" "$fault"; } > /dev/null 2>&1 || status=$?
+    if (( status != stop_status )); then
+        echo "The fault $fault did not stop the process: exit status $status, where a stop is $stop_status." >&2
         failed=1
     fi
 done
