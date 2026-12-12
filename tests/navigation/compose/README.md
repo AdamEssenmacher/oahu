@@ -17,7 +17,17 @@ adb -s "$ANDROID_SERIAL" install -r build/outputs/apk/debug/navigation-probe-deb
 python3 run.py
 ```
 
-The driver prints the device fingerprint, process IDs and trace. Use normal animation speeds. Its timings allow
+Use `--suite baseline` for the single-replacement and restoration checks or `--suite repeated`
+for the two-replacement checks. The default runs both. To rerun the latter on another Navigation 3
+version, build and install again.
+
+```sh
+../../../src/android/gradlew :assembleDebug -PnavigationVersion=1.2.2
+adb -s "$ANDROID_SERIAL" install -r build/outputs/apk/debug/navigation-probe-debug.apk
+python3 run.py --suite repeated
+```
+
+The driver prints the device fingerprint and trace. The baseline includes process IDs. Use normal animation speeds. Its timings allow
 a short wait for each transition. Gesture delivery is device dependent. To interpret the race, verify that the
 preview of `b` begins before the scheduled replacement and that the Back request follows it. A missed overlap
 is inconclusive and fails the timing check. The immediate replacement is a negative control. The driver reports
@@ -26,7 +36,7 @@ if the race no longer removes the new top on another build. Keep the app in the 
 ## Observations
 
 Tested on Android 16 API 36, arm64 emulator build BE2A.250530.026.F3/13894323, gesture mode 2.
-The debug build uses Navigation 3 UI 1.2.1, Compose 1.11.3, Activity Compose 1.13.0 and Navigation Event 1.1.1.
+The default debug build uses Navigation 3 UI 1.2.1, Compose 1.11.3, Activity Compose 1.13.0 and Navigation Event 1.1.1.
 The only explicit entry decorator is `rememberSaveableStateHolderNavEntryDecorator()`.
 The same visit string is both `NavEntry.contentKey` and `OahuMount.destinationKey`.
 
@@ -81,10 +91,36 @@ submit Input(revision=3, path=[a, x, y], guarded=false)
 applied Input(revision=3, path=[a, x, y], guarded=false)
 ```
 
-Both screens had resolved before close. This single replacement provides no assurance about a fresh placement
-during a gesture or another update that restores a retired visit while the queue is pending.
+Both screens had resolved before close. The next experiment forces a fresh placement after a second update.
 
 This is evidence for separating the owner's decision from the helper's applied snapshot. It does not establish
-a universal callback order, support for nested dispatchers or a transaction protocol. Repeat on the target
-Navigation 3 version before selecting a dependency. Toolbar or menu exits, restoration by a C# host, layout
-changes and reattachment mid-gesture remain unverified.
+a universal callback order, support for nested dispatchers or a transaction protocol. Toolbar and menu exits,
+restoration by a C# host, layout changes and reattachment during a gesture remain unverified.
+
+### Two replacements during one gesture
+
+The repeated suite ran on Navigation 3 UI 1.2.1 and 1.2.2 on the same API 36 emulator profile.
+After seeing a gesture in progress, the fixture submits `[a,x,y]` at 220 ms and `[a,b,y]` a further 160 ms
+later. It releases the old `b` and `c` registrations on the first submission. Both replacements queue while
+the helper still shows `[a,b,c]`. The script checks the preview, both queued revisions and the eventual
+placement of `b` after another Back.
+
+**A retained slot can refer to a closed registration.** In the negative control, matching keys alone reused
+the retired ID when `b` returned. Back removed `y` and the resulting entry attempted to place `b`, but the
+screen never entered composition or rendered. In the working variant the fixture issues a new registration
+and updates the existing observable slot before installing the final path. The next Back renders the new ID.
+
+| Experiment | Observed result |
+| --- | --- |
+| Commit the swipe | The old request carried revision 2 while the owner was at 4. Only revision 4 reached the stack. Back from `y` showed a live `b`. |
+| Cancel it | No Back request arrived. The application replacement still installed and the next Back showed the new registration. |
+| Another Back before installation | The fixture invoked the activity Back dispatcher in the posted callback. Both requests carried revision 2 against owner 4. Neither removed `y`. |
+| Recreate before installation | A deliberately delayed installation ran after the old activity was destroyed and was discarded. A new activity restored `[a,b,y]` from the pending path at revision 5 with new registrations. |
+| Guard the final top | The next swipe and Back key both saw the guard from revision 4. The fixture refused both. Disabling the guard allowed the next Back to show `b`. |
+
+The fixture registers the final path locally. A native helper consuming a real C# snapshot would use
+the fresh ID supplied by the owner. A native slot must track the latest registration even when a key
+appears unchanged across the two *displayed* paths. These checks establish that the new screen renders.
+They do not test whether a returning key should retain an old edit. That depends on whether the application
+is restoring a visit or starting a new one. The second Back and delayed callback use controlled timing
+to test these orderings. They do not establish how often a device produces them naturally.

@@ -1,4 +1,5 @@
 """Run against a dedicated, unlocked API 36 emulator after installing the debug APK."""
+import argparse
 import os
 import re
 import subprocess
@@ -46,9 +47,9 @@ def swipe(duration):
     time.sleep(1)
 
 
-def cancel():
+def cancel(hold=0.4):
     shell("input motionevent DOWN 1 1200; input motionevent MOVE 200 1200; "
-          "input motionevent MOVE 480 1200; sleep 0.4; input motionevent CANCEL 480 1200")
+          f"input motionevent MOVE 480 1200; sleep {hold}; input motionevent CANCEL 480 1200")
     time.sleep(1)
 
 
@@ -71,13 +72,7 @@ def trace():
     return log.split(marker)[-1].strip()
 
 
-if "1080x2400" not in shell("wm size") or shell("settings get secure navigation_mode") != "2":
-    raise SystemExit("Run at 1080x2400 with gesture navigation")
-print(shell("getprop ro.build.fingerprint"), flush=True)
-marker = f"probe-{time.time_ns()}"
-shell("log", "-t", "OahuNavProbe", marker)
-
-try:
+def baseline():
     fresh("--ez", "standalone", "true")
     command("edit")
     command("recreate", 2)
@@ -143,5 +138,82 @@ try:
                 assert "draw-after-close c" in race and "draw-after-close b" in race
             back()
             assert "enter x " in trace().split("command replaceLater")[-1]
+
+
+def repeated(action="repeat", *, stale=False, cancelled=False):
+    fresh("--ez", "defer", "true", "--ez", "releaseOnQueue", "true", "--ez", "stale", str(stale).lower())
+    command("abc")
+    start = len(trace())
+    command(action, 0)
+    if cancelled:
+        cancel(1)
+    else:
+        swipe(1400)
+    time.sleep(1)
+    pending = trace()[start:]
+    assert f"command {action}\n" in pending
+    overlap = (r"enter b (\d+).*?queue Input\(revision=3, path=\[a, x, y\].*?close b"
+               r".*?queue Input\(revision=4, path=\[a, b, y\]")
+    match = re.search(overlap, pending, re.S)
+    assert match, f"{action}: missed the preview or either replacement"
+    old = match[1]
+    assert "submit Input(revision=3" not in pending
+    if cancelled:
+        assert "request rev=" not in pending
+    else:
+        assert "request rev=2 owner=4" in pending[match.end():]
+    assert "enter y " in pending and "close y" not in pending
+    renewed = None
+    if action == "detach":
+        assert "detach before drain" in pending and "discard detached drain" in pending
+        assert "restored=true" in pending and "submit Input(revision=4" not in pending
+    elif stale:
+        assert f"stale b {old}" in pending
+    else:
+        renewed = re.search(rf"renew b {old} -> (\d+)", pending)
+        assert renewed and renewed[1] != old
+        if action == "secondBack":
+            assert pending.count("request rev=2 owner=4") == 2
+        if action == "guardRepeat":
+            swipe(500)
+            back()
+            rejected = trace()[start:]
+            assert rejected.count("request rev=4 owner=4 guarded=true") == 2 and "close y" not in rejected
+            command("guard")
+
+    before = trace()
+    back()
+    after = trace()[len(before):]
+    assert "path=[a, b]" in after and "close y" in after
+    if stale:
+        assert f"place b {old}" in after and "enter b " not in after and "render b " not in after
+        print("Stale control attempted b without entering its content.", flush=True)
+    else:
+        entry = re.search(r"enter b (\d+)", after)
+        assert entry and entry[1] != old and "render b " in after
+        if action != "detach":
+            assert renewed and entry[1] == renewed[1]
+        print(f"{action} cancelled={cancelled} restored a live b.", flush=True)
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--suite", choices=("baseline", "repeated", "all"), default="all")
+suite = parser.parse_args().suite
+if "1080x2400" not in shell("wm size") or shell("settings get secure navigation_mode") != "2":
+    raise SystemExit("Run at 1080x2400 with gesture navigation")
+print(shell("getprop ro.build.fingerprint"), flush=True)
+marker = f"probe-{time.time_ns()}"
+shell("log", "-t", "OahuNavProbe", marker)
+
+try:
+    if suite != "repeated":
+        baseline()
+    if suite != "baseline":
+        repeated(stale=True)
+        repeated()
+        repeated(cancelled=True)
+        repeated("secondBack")
+        repeated("detach")
+        repeated("guardRepeat")
 finally:
     print(trace())

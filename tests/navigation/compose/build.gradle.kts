@@ -20,11 +20,13 @@ android {
     }
 }
 
+val navigationVersion = providers.gradleProperty("navigationVersion").orElse("1.2.1")
+
 dependencies {
     implementation(project(":oahu-compose"))
     implementation(libs.compose.foundation)
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.navigation3:navigation3-ui:1.2.1")
+    implementation("androidx.navigation3:navigation3-ui:${navigationVersion.get()}")
 }
 
 // Keep this experiment's outputs out of the shipping Android build.

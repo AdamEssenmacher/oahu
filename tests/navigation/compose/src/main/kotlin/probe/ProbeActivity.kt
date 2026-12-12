@@ -2,6 +2,8 @@ package probe
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Parcel
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -23,6 +25,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import androidx.navigationevent.NavigationEventTransitionState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.navigation3.runtime.NavEntry
@@ -41,6 +44,7 @@ class ProbeActivity : ComponentActivity() {
     private var captureId = false
     private var deferReplacement = false
     private var pending: Input? = null
+    private var exercise = ""
     private val visits = mutableMapOf<String, Slot>()
 
     private inner class Slot(initial: Visit) {
@@ -97,19 +101,28 @@ class ProbeActivity : ComponentActivity() {
         if (deferReplacement && (pending != null || transition.value is NavigationEventTransitionState.InProgress)) {
             trace("queue $input")
             if (intent.getBooleanExtra("releaseOnQueue", false)) {
-                // Isolate the single-replacement case. Retired slots can still draw through their
-                // old placements, but the IDs are no longer available to any fresh placement.
+                // Existing placements can draw until disposal. New placements need a live registration.
                 visits.filterKeys { it !in path }.values.forEach { it.current.retire() }
             }
             if (pending == null) {
                 lifecycleScope.launch {
                     transition.first { it is NavigationEventTransitionState.Idle }
                     // Keep the old path until the completion callback has returned, even if Idle came first.
-                    window.decorView.post {
+                    Handler(Looper.getMainLooper()).post {
                         if (isDestroyed) return@post
-                        val target = checkNotNull(pending)
-                        pending = null
-                        applyInput(target)
+                        when (exercise) {
+                            "detach" -> {
+                                trace("detach before drain")
+                                recreate()
+                                delayDrain()
+                            }
+                            "secondBack" -> {
+                                trace("second Back before drain")
+                                onBackPressedDispatcher.onBackPressed()
+                                drain()
+                            }
+                            else -> drain()
+                        }
                     }
                 }
             }
@@ -119,11 +132,38 @@ class ProbeActivity : ComponentActivity() {
         applyInput(input)
     }
 
+    private fun delayDrain() {
+        // Intentionally leave this callback outstanding across recreation to test the attachment check.
+        Handler(Looper.getMainLooper()).postDelayed({ drain() }, 600)
+    }
+
+    private fun drain() {
+        if (isDestroyed || isChangingConfigurations) {
+            trace("discard detached drain")
+            return
+        }
+        val target = checkNotNull(pending)
+        pending = null
+        exercise = ""
+        applyInput(target)
+    }
+
     private fun applyInput(input: Input) {
         val path = input.path
         val retired = visits.filterKeys { it !in path }
         retired.keys.forEach { visits.remove(it) }
-        path.forEach { key -> visits.getOrPut(key) { Slot(Visit(key)) } }
+        path.forEach { key ->
+            val slot = visits.getOrPut(key) { Slot(Visit(key)) }
+            if (slot.current.closed) {
+                val retiredId = slot.current.id
+                if (intent.getBooleanExtra("stale", false)) {
+                    trace("stale $key $retiredId")
+                } else {
+                    slot.current = Visit(key)
+                    trace("renew $key $retiredId -> ${slot.current.id}")
+                }
+            }
+        }
         state = input
         trace("submit $state")
         retired.values.forEach { it.current.retire() }
@@ -159,7 +199,9 @@ class ProbeActivity : ComponentActivity() {
                         val slot = visits.getValue(key)
                         val captured = slot.current.id
                         NavEntry(key, contentKey = key) {
-                            OahuMount(if (captureId) captured else slot.current.id, destinationKey = key)
+                            val id = if (captureId) captured else slot.current.id
+                            SideEffect { trace("place $key $id") }
+                            OahuMount(id, destinationKey = key)
                         }
                     },
                 )
@@ -184,6 +226,18 @@ class ProbeActivity : ComponentActivity() {
             }
             "recreate" -> recreate()
             "reassert" -> submit(state.path)
+            "repeat", "guardRepeat", "secondBack", "detach" -> {
+                exercise = command
+                lifecycleScope.launch {
+                    navigationEventDispatcher.transitionState.first {
+                        it is NavigationEventTransitionState.InProgress
+                    }
+                    delay(220)
+                    submit(listOf("a", "x", "y"))
+                    delay(160)
+                    submit(listOf("a", "b", "y"), guard = command == "guardRepeat")
+                }
+            }
             "replaceLater" -> window.decorView.postDelayed({ submit(listOf("a", "x", "y")) }, 850)
             else -> {
                 require(command.matches(Regex("a[bcxy]*")) && command.toSet().size == command.length)
