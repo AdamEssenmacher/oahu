@@ -247,7 +247,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         var build = await builds.Of("unrelated generator");
 
         Assert.True(build.ExitCode == 0, build.Output);
-        Assert.Empty(build.Errors);
+        Assert.True(build.Errors.Count == 0, build.Output);
         Assert.DoesNotContain("OAHU", build.Output, StringComparison.Ordinal);
     }
 
@@ -259,10 +259,12 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
     {
         var build = await builds.Of("rebinding generator");
 
-        Assert.NotEqual(0, build.ExitCode);
-        var error = Assert.Single(build.Errors);
+        Assert.True(build.ExitCode != 0, build.Output);
+        Assert.True(build.Errors.Count == 1, build.Output);
+        var error = build.Errors[0];
         Assert.Equal(("OAHU047", "Contract.cs", 8, 29), (error.Id, Path.GetFileName(error.File), error.Line, error.Column));
         Assert.Equal(Rebinding, error.Message);
+        Assert.True(Builds.Printed(build.Output, "OAHU047") == 1, build.Output);
     }
 
     // The same build in a project that references the analyzer without the package's props: nothing marks the
@@ -272,11 +274,27 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
     {
         var build = await builds.Of("rebinding generator without the props");
 
-        Assert.NotEqual(0, build.ExitCode);
-        var error = Assert.Single(build.Errors);
+        Assert.True(build.ExitCode != 0, build.Output);
+        Assert.True(build.Errors.Count == 1, build.Output);
+        var error = build.Errors[0];
         Assert.Equal(("OAHU047", "CSC", 0, 0), (error.Id, error.File, error.Line, error.Column));
         Assert.Equal(Rebinding, error.Message);
+        Assert.True(Builds.Printed(build.Output, "OAHU047") == 1, build.Output);
     }
+
+    // The errors a build printed before its summary, which repeats them, each line counted: a diagnostic reported twice
+    // is two lines there.
+    [Fact]
+    public void The_count_of_an_error_is_of_the_lines_the_build_printed_before_its_summary()
+    {
+        const string twice = "Contract.cs(8,29): error OAHU047: Exporter. [App.csproj]\nContract.cs(8,29): error OAHU047: Exporter. [App.csproj]\n" +
+            "\nBuild FAILED.\n\nContract.cs(8,29): error OAHU047: Exporter. [App.csproj]\n";
+        Assert.Equal(2, Builds.Printed(twice, "OAHU047"));
+        Assert.Equal(1, Builds.Printed("CSC : error OAHU047: Exporter. [App.csproj]\n\nBuild FAILED.\n\nCSC : error OAHU047: Exporter. [App.csproj]\n", "OAHU047"));
+    }
+
+    // The app names the type the unrelated generator writes, so the build fails if the generator writes nothing.
+    private const string UsesTheUnrelatedType = "\npublic static class Probe\n{\n    public static Type Generated => typeof(Unrelated);\n}\n";
 
     private const string Rebinding =
         "Exporter ScreenExporter and the built contract have different wire signatures. The first difference is " +
@@ -322,7 +340,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
     /// <summary>The builds, each started when the first test asks, all at once, and each run once.</summary>
     public sealed partial class Builds : IDisposable
     {
-        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-no-exporter-");
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-no-exporter-R&D'-");
         private readonly Lazy<Dictionary<string, Task<Build>>> _builds;
 
         public Builds() => _builds = new(() =>
@@ -344,7 +362,8 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                 ["name taken by another generator"] = Run(
                     "name-taken-by-another-generator", Fixed, HeldInAField, OtherGenerator("Taker", "namespace App;\n" + TakesTheName), []),
                 ["unrelated generator"] = Run(
-                    "unrelated-generator", Fixed, HeldInAField, OtherGenerator("Unrelated", "namespace App;\npublic sealed record Unrelated(int N);"), [],
+                    "unrelated-generator", Fixed, HeldInAField + UsesTheUnrelatedType,
+                    OtherGenerator("Unrelated", "namespace App;\npublic sealed record Unrelated(int N);"), [],
                     props: true),
                 ["rebinding generator"] = Run("rebinding-generator", NestedInAPartialClass, NamedInAMethodOnly, rebinding, [], props: true),
                 ["rebinding generator without the props"] = Run("rebinding-generator-without-props", NestedInAPartialClass, NamedInAMethodOnly, rebinding, []),
@@ -404,16 +423,16 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
             var project = _directory.CreateSubdirectory(name);
             await File.WriteAllTextAsync(Path.Combine(project.FullName, "App.csproj"), $"""
                 <Project Sdk="Microsoft.NET.Sdk">
-                  {(props ? $"<Import Project=\"{Path.Combine(AppContext.BaseDirectory, "Props", "AdamE.Oahu.props")}\" />" : "")}
+                  {(props ? $"<Import Project=\"{Escaped(Path.Combine(AppContext.BaseDirectory, "Props", "AdamE.Oahu.props"))}\" />" : "")}
                   <PropertyGroup>
                     <TargetFramework>net{Environment.Version.Major}.0</TargetFramework>
                     <Nullable>enable</Nullable>
                     <ImplicitUsings>enable</ImplicitUsings>
                   </PropertyGroup>
                   <ItemGroup>
-                    <Reference Include="{typeof(OahuContractAttribute).Assembly.Location}" />
-                    <Analyzer Include="{typeof(ExporterGenerator).Assembly.Location}" />
-                    {(generator is null ? "" : $"<Analyzer Include=\"{generator}\" />")}
+                    <Reference Include="{Escaped(typeof(OahuContractAttribute).Assembly.Location)}" />
+                    <Analyzer Include="{Escaped(typeof(ExporterGenerator).Assembly.Location)}" />
+                    {(generator is null ? "" : $"<Analyzer Include=\"{Escaped(generator)}\" />")}
                   </ItemGroup>
                 </Project>
                 """);
@@ -475,9 +494,24 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                 ]);
         }
 
-        // "path(line,column): error ID: message [project]", as the compiler and MSBuild print an error, or "CSC : error ID:
-        // message [project]" for an error with no location.
-        [GeneratedRegex(@"^(?:(?<file>.+?)\((?<line>\d+),(?<column>\d+)\)|(?<file>CSC) ): error (?<id>\w+): (?<message>.*?)( \[[^\]]*\])?\r?$", RegexOptions.Multiline)]
+        // A path as a project file's attribute holds it: escaped for MSBuild, which reads %, $, @, ', ;, * and ? in it as
+        // its own syntax, then for XML.
+        private static string Escaped(string path) =>
+            System.Security.SecurityElement.Escape(path.Replace("%", "%25", StringComparison.Ordinal)
+                .Replace("$", "%24", StringComparison.Ordinal).Replace("@", "%40", StringComparison.Ordinal)
+                .Replace("'", "%27", StringComparison.Ordinal).Replace(";", "%3B", StringComparison.Ordinal)
+                .Replace("*", "%2A", StringComparison.Ordinal).Replace("?", "%3F", StringComparison.Ordinal));
+
+        // How many lines of the build's output before its summary, which repeats them, are errors with the ID.
+        internal static int Printed(string output, string id)
+        {
+            var summary = output.IndexOf("Build FAILED.", StringComparison.Ordinal);
+            return ErrorLine().Matches(summary < 0 ? output : output[..summary]).Count(match => match.Groups["id"].Value == id);
+        }
+
+        // "path(line,column): error ID: message [project]", as the compiler and MSBuild print an error, or "origin : error
+        // ID: message [project]" for an error with no location, such as "CSC", "MSBUILD" or the project's path.
+        [GeneratedRegex(@"^(?:(?<file>.+?)\((?<line>\d+),(?<column>\d+)\)|(?<file>.+?) ): error (?<id>\w+): (?<message>.*?)( \[[^\]]*\])?\r?$", RegexOptions.Multiline)]
         private static partial Regex ErrorLine();
     }
 }
