@@ -18,12 +18,15 @@ namespace AdamE.Oahu.Testing;
 /// copy as the operations before it leave it, and changes <see cref="Rows"/> only when the whole batch is valid.
 /// </para>
 /// <para>
-/// A batch fails the check when it is <see langword="null"/> or empty or has a negative count, when it is delivered on a thread other than
-/// the one that attached the check or after <see cref="Dispose"/>, or when an operation in it is
-/// <see langword="null"/>, has an index out of range, inserts a row whose key the copy has, replaces a row with one of
-/// another key, or has a <see langword="null"/> row or a row whose key is <see langword="null"/> or holds U+0000 or a
-/// lone surrogate. A list that completes or fails fails the check too. Each operation is checked by the same rules, in
-/// the same order and with the same words, as a batch given to <see cref="KeyedListSource{T}.Apply"/>.
+/// A batch fails the check when it is <see langword="null"/> or empty or has a negative count, when it is delivered
+/// on a thread other than the one that attached the check, after <see cref="Dispose"/>, or while the check is still
+/// applying another batch, as from that batch's <see cref="IReadOnlyCollection{T}.Count"/> or indexer, or when an
+/// operation in it is <see langword="null"/>, has an index out of range, inserts a row whose key the copy has,
+/// replaces a row with one of another key, or has a <see langword="null"/> row or a row whose key is
+/// <see langword="null"/> or holds U+0000 or a lone surrogate. A list that completes or fails fails the check too.
+/// Each operation is checked by the same rules, in the same order and with the same words, as a batch given to
+/// <see cref="KeyedListSource{T}.Apply"/>. A batch delivered while another is applied fails by its own number, and
+/// neither is applied.
 /// </para>
 /// <para>
 /// At the first broken rule the check records an <see cref="OahuKeyedListCheckException"/>, which
@@ -73,6 +76,9 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     private ImmutableHashSet<string> _keys = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
     private IDisposable? _subscription;
     private int _batches;
+
+    // The number of the batch the check is applying, on the attaching thread, or 0.
+    private int _applying;
     private volatile bool _disposed;
     private OahuKeyedListCheckException? _fault;
 
@@ -153,8 +159,9 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
         if (FirstFault is { } fault)
             ExceptionDispatchInfo.Throw(fault);
 
-        var copy = _rows;
+        // Items first: a list may deliver a batch from its getter, and the copy then includes it.
         var items = _list.Items;
+        var copy = _rows;
         if (items is null)
             throw ItemsDiffer(copy.Count, "Items is null");
 
@@ -242,12 +249,35 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             return;
         }
 
+        if (_applying != 0)
+        {
+            // The outer batch is not applied either: this fault comes first, and the check applies nothing after it.
+            Fail(BatchNotValid(
+                number, Invariant($"it was delivered while the check was still applying batch {_applying}: a keyed list ") +
+                "delivers a batch only once its observer has returned from the one before"));
+            return;
+        }
+
         if (batch is null)
         {
             Fail(BatchNotValid(number, "it is null"));
             return;
         }
 
+        _applying = number;
+        try
+        {
+            Apply(batch, number);
+        }
+        finally
+        {
+            _applying = 0;
+        }
+    }
+
+    // Checks the batch's operations against the copy and publishes the rows they give, unless a fault comes first.
+    private void Apply(IReadOnlyList<ListOp<T>> batch, int number)
+    {
         var length = batch.Count;
         if (length <= 0)
         {

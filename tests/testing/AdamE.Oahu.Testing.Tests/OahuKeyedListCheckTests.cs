@@ -432,7 +432,7 @@ public sealed class OahuKeyedListCheckTests
     public void A_fault_that_loses_to_a_fault_found_during_it_throws_nothing()
     {
         // The outer batch passes the check for an earlier fault, then, while the check reads its operation, the list
-        // delivers a null batch, which fails first, and swallows that fault. The outer batch's own broken rule, its
+        // delivers another batch, which fails first, and swallows that fault. The outer batch's own broken rule, its
         // null operation, then loses: the check throws nothing more.
         var list = new ScriptedList(A);
         using var check = OahuKeyedListCheck<Row>.Attach(list);
@@ -442,7 +442,7 @@ public sealed class OahuKeyedListCheckTests
 
         var first = Assert.IsType<OahuKeyedListCheckException>(check.FirstFault);
         Assert.Equal(3, first.BatchNumber);
-        Assert.EndsWith("it is null.", first.Message);
+        Assert.EndsWith(Nested, first.Message);
         Assert.Equal([A], check.Rows);
     }
 
@@ -462,6 +462,68 @@ public sealed class OahuKeyedListCheckTests
         Assert.Same(check.FirstFault, Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems));
     }
 
+    private const string Nested =
+        "it was delivered while the check was still applying batch 2: a keyed list delivers a batch only once its " +
+        "observer has returned from the one before.";
+
+    [Fact]
+    public void A_valid_batch_delivered_while_another_is_applied_fails_and_neither_is_applied()
+    {
+        // The list delivers a valid batch from the outer batch's indexer, and lets the check's exception go through
+        // the outer batch's callback.
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var outer = new CountedBatch(1)
+        {
+            Reading = () => list.Deliver(new ListOp<Row>.Insert(1, B)),
+            Operation = new ListOp<Row>.Clear(),
+        };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.DeliverBatch(outer));
+
+        Assert.Same(failure, check.FirstFault);
+        Assert.Equal(
+            "Batch 3 of the keyed list is not valid, where the copy has 1 rows: " + Nested, failure.Message);
+        Assert.Equal(3, failure.BatchNumber);
+        Assert.Null(failure.Position);
+        Assert.Equal(1, failure.RowCount);
+        Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void A_batch_delivered_from_another_batch_s_Count_fails()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var outer = new CountedBatch(1) { Counting = () => list.Deliver(new ListOp<Row>.Insert(1, B)) };
+
+        var failure = Assert.Throws<OahuKeyedListCheckException>(() => list.DeliverBatch(outer));
+
+        Assert.Equal(3, failure.BatchNumber);
+        Assert.EndsWith(Nested, failure.Message);
+        Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void Batches_one_after_another_and_a_batch_from_the_Items_getter_are_not_nested()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        list.Deliver(new ListOp<Row>.Insert(1, B));
+        list.Deliver(new ListOp<Row>.Remove(0));
+
+        // A list that brings its batches up to date when Items is read.
+        list.Items = [B, C];
+        list.ReadingItems = () =>
+        {
+            list.ReadingItems = null;
+            list.Deliver(new ListOp<Row>.Insert(1, C));
+        };
+        check.VerifyMatchesItems();
+
+        Assert.Null(check.FirstFault);
+        Assert.Equal([B, C], check.Rows);
+    }
     [Fact]
     public void A_batch_on_another_thread_fails()
     {
@@ -649,7 +711,19 @@ public sealed class OahuKeyedListCheckTests
             Replay = [new ListOp<Row>.Clear(), .. rows.Select((row, index) => new ListOp<Row>.Insert(index, row))];
         }
 
-        public IReadOnlyList<Row> Items { get; set; }
+        public IReadOnlyList<Row> Items
+        {
+            get
+            {
+                ReadingItems?.Invoke();
+                return _items;
+            }
+            set => _items = value;
+        }
+
+        private IReadOnlyList<Row> _items = [];
+
+        public Action? ReadingItems { get; set; }
 
         public IReadOnlyList<ListOp<Row>>? Replay { get; init; }
 
@@ -724,7 +798,16 @@ public sealed class OahuKeyedListCheckTests
 
         public ListOp<Row>? Operation { get; init; }
 
-        public int Count => count;
+        public Action? Counting { get; init; }
+
+        public int Count
+        {
+            get
+            {
+                Counting?.Invoke();
+                return count;
+            }
+        }
 
         public ListOp<Row> this[int index]
         {
