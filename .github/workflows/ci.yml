@@ -176,6 +176,19 @@ jobs:
           grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$log"
           if grep -F 'gradlew' "$log"; then echo 'The x86-64 smoke build started Gradle.'; exit 1; fi
 
+      # Each configuration keeps its own Kotlin jars and record, so a Release clean of the smoke app, which also
+      # cleans the binding it references, must leave both Debug jar targets current. Nothing has built Release yet.
+      - name: Verify a Release clean leaves the Debug Kotlin jars current
+        run: |
+          set -o pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          dotnet clean "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -nologo
+          dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-after-clean.log"
+          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-after-clean.log"
+          grep -F 'Skipping target "BuildKotlinRuntime" because all output files are up-to-date' "$RUNNER_TEMP/runtime-after-clean.log"
+          grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$RUNNER_TEMP/probe-after-clean.log"
+          if grep -F 'gradlew' "$RUNNER_TEMP/runtime-after-clean.log" "$RUNNER_TEMP/probe-after-clean.log"; then echo 'A Debug jar target started Gradle after the Release clean.'; exit 1; fi
+
       # Change a runtime source's content and run only the two jar targets: each must start Gradle again. The source is
       # restored afterwards; the APKs are already built.
       - name: Verify a changed Kotlin source starts Gradle
