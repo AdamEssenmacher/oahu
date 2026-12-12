@@ -74,9 +74,10 @@
             <_KotlinProbeHeldJar Include="@(_KotlinProbeHeldScreen)" StampName="screens/%(_KotlinProbeHeldScreen.Filename)%(_KotlinProbeHeldScreen.Extension)" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
-             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
-             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <!-- A jar can disappear between the check above and its hash, for example when obj is deleted. The hash then
+             fails, returns no items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a
+             message, not a warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the
+             build. -->
         <GetFileHash Files="@(_KotlinProbeHeldJar)" Condition="'@(_KotlinProbeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_KotlinProbeHeldJarHash" />
         </GetFileHash>
@@ -170,10 +171,12 @@
         </ItemGroup>
     </Target>
 
-    <!-- Clean deletes this configuration's files and record only. It leaves obj/kotlin-gradle: it cannot tell a killed
-         run's directory from a running build's. Deleting obj removes what killed runs left. -->
+    <!-- Clean deletes this configuration's stamp and input list only. Without a stamp the next build runs Gradle, and
+         BuildKotlinProbe replaces the jar and the whole screens folder before anything reads them, so a file clean
+         leaves is never used as current. The files stay because a build for another runtime identifier, which shares
+         them, may already have accepted them and read them later. Clean leaves obj/kotlin-gradle too: it cannot tell a
+         killed run's directory from a running build's. Deleting obj removes both. -->
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
-        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
-        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
+        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp)" />
     </Target>
 </Project>

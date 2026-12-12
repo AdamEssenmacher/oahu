@@ -25,7 +25,33 @@ public sealed class ProbeActivity : Activity
         }
 
         s_started = true;
+        if (Intent?.GetStringExtra(ModeExtra) == ForeignRunMode)
+        {
+            RunOnForeignPort();
+            return;
+        }
+
         _ = RunChecksAsync();
+    }
+
+    // The runner's expected-crash case starts the activity with this extra. The activity then calls the JVM run
+    // method of a managed port that is not the exporter's, which the run connector must answer by ending the process
+    // with its message naming the type. Nothing is logged under the smoke tag, so neither PASS nor FAIL can appear.
+    private const string ModeExtra = "oahu_mode";
+    private const string ForeignRunMode = "foreign-run";
+
+    private static unsafe void RunOnForeignPort()
+    {
+        var other = new OtherPort();
+        using var portType = new JniType("com/adamessenmacher/oahu/abi/OahuPort");
+        var run = portType.GetInstanceMethod("run", "(ILjava/nio/ByteBuffer;)V");
+        using var payload = Java.Nio.ByteBuffer.AllocateDirect(1)!;
+        var args = stackalloc JniArgumentValue[2];
+        args[0] = new JniArgumentValue(0);
+        args[1] = new JniArgumentValue(payload.PeerReference);
+        JniEnvironment.InstanceMethods.CallVoidMethod(other.PeerReference, run, args);
+        // Reached only if the connector let the call through.
+        Log.Error("OahuJniSmoke", "FAIL The run connector returned from a call on a port other than the exporter's.");
     }
 
     // Starts inside OnCreate on the main thread; after an await it resumes there through the runtime's context.

@@ -143,6 +143,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort : com/adames
 	public final fun setState (ILkotlin/jvm/functions/Function1;)V
 	public fun subscribe (I)V
 	public fun unsubscribe (I)V
+	public final fun updateList (ILjava/util/List;)V
 }
 
 public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort$Call {

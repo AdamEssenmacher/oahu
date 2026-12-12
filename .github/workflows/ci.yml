@@ -209,6 +209,25 @@ jobs:
           grep -F './gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar' "$RUNNER_TEMP/runtime-changed.log"
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
+      # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
+      # accepted the jars and screen libraries, which it reads later. The clean targets run alone, so the Debug APKs
+      # stay; after the step above the Debug stamps are stale anyway.
+      - name: Verify a clean keeps the Kotlin jars
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:CleanKotlinRuntime -nologo
+          dotnet msbuild "$SMOKE_PROJECT" -t:CleanKotlinProbe -nologo
+          runtime=src/android/AdamE.Oahu.Android/obj/Debug smoke=tests/android/AdamE.Oahu.Android.Smoke/obj/Debug
+          # One test per line: bash -e does not stop at a failure before the last command of a && list.
+          test ! -e "$runtime/kotlin-runtime.stamp"
+          test ! -e "$runtime/kotlin-runtime-inputs.txt"
+          test ! -e "$smoke/kotlin-probe.stamp"
+          test ! -e "$smoke/kotlin-probe-inputs.txt"
+          test -s "$runtime/kotlin/oahu-runtime.jar"
+          test -s "$runtime/kotlin/oahu-runtime-abi.jar"
+          test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
+          ls "$smoke/kotlin/screens/"*.aar > /dev/null
+
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
       - name: Publish the x86-64 registration probe with full trimming
@@ -230,7 +249,8 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
-      # the first line that fails: a failed smoke run must not keep the probe from running.
+      # the first line that fails: a failed smoke run must not keep the probe from running. Each smoke APK also runs
+      # once in its foreign-run mode, which must end the process with the run connector's fail-fast line.
       - name: Run the smoke activity and the registration probe on Android API 28
         if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -243,13 +263,20 @@ jobs:
           arch: x86_64
           script: >-
             status=0;
+            foreign_line="OahuPort.run reached AdamE.Oahu.Android.Smoke.ProbeActivity+OtherPort. Only the exporter's port may receive run.";
             if [ "$SMOKE_APK_BUILT" = success ]; then
             echo 'Debug smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            echo 'Debug foreign-run check';
+            bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk
+            com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
             fi;
             if [ "$SMOKE_RELEASE_APK_BUILT" = success ]; then
             echo 'Release smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            echo 'Release foreign-run check';
+            bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
+            com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
             fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
             echo 'Registration probe run';
@@ -438,9 +465,39 @@ jobs:
           - name: macOS
             os: macos-latest
     steps:
+      # The second commit is for the Swift decision below: a pull request's checkout is its merge commit, whose first
+      # parent is the base branch's tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # The Swift steps take about five of this job's ten minutes on macOS, where jobs wait for a runner, and most
+      # pull requests change nothing they build or read. On a pull request they run only when it changes one of
+      # these paths; they always run on main and when the workflow is started by hand. The steps run unless this
+      # says no, so a decision that did not run skips nothing.
+      - name: Decide whether the Swift steps run
+        id: swift
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: |
+          # The two Swift packages, the app and the script that check them, the wire vectors the runtime's tests
+          # read from the checkout, and this workflow.
+          inputs=(
+            src/swift/
+            tests/swift/
+            tests/conformance/
+            .github/workflows/ci.yml
+          )
+          # Without rename detection, so a watched file moved elsewhere is seen as removed from its watched path.
+          # Literal pathspecs: a watched name is a path, never a pattern.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the inputs of the Swift steps.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -522,18 +579,20 @@ jobs:
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
-      # Keep Swift in the required macOS check and run it even if a .NET step failed. The wire format page says the
+      # Keep Swift in the required macOS check and run it even if a .NET step failed. On a pull request these steps
+      # run only when the step "Decide whether the Swift steps run" does not say no, so a Swift step added here
+      # takes the same condition. The wire format page says the
       # deepest value fits a 512 KiB stack in a debug build as well as a release one, so the tests run in both. The
       # SwiftUI library's package depends on the runtime's package by a relative path; on the build machine its tests
       # run on macOS, and the simulator job runs them on iOS.
       - name: Test Swift runtime with the debug build
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path src/swift/OahuRuntime
 
       # The app check shares the SwiftUI library's build directory, so that it builds only its own small target.
       - name: Test the SwiftUI library with the debug build
         id: swiftui-debug
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path src/swift/OahuSwiftUI --scratch-path "$RUNNER_TEMP/swiftui-debug"
 
       - name: Check that an app linking both Swift libraries has one runtime
@@ -541,11 +600,11 @@ jobs:
         run: swift run --package-path tests/swift/OneRuntime --scratch-path "$RUNNER_TEMP/swiftui-debug"
 
       - name: Test Swift runtime
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
 
       - name: Test the SwiftUI library
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 
       # The runtime ships as a prebuilt framework built with library evolution. The script builds it that way,
@@ -553,7 +612,7 @@ jobs:
       # names a private module of the SDK, and on a public enum in the interface without @frozen. It then compiles a
       # codec module from the interface alone with -Ounchecked and checks that each fault in a codec still stops it.
       - name: Check the Swift runtime's library-evolution interface
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
 
   # The SwiftUI simulator job runs on main when what it builds or runs changed since it last passed there, and when

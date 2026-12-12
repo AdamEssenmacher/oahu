@@ -38,7 +38,10 @@ internal partial class IOahuPortInvoker
     }
 
     /// <summary>The exporter's port behind a Java object that received run, or null and the reason to end.</summary>
-    /// <remarks>The smoke app checks the decision here, which needs no separate process as the failure does.</remarks>
+    /// <remarks>
+    /// The smoke app checks the decision here in process, and the failure in a launch of its own that must end the
+    /// process with this message.
+    /// </remarks>
     internal static AndroidExporterPort? FindRunTarget(IntPtr self, out string rejection)
     {
         var port = Java.Lang.Object.GetObject<Java.Lang.Object>(self, JniHandleOwnership.DoNotTransfer);
