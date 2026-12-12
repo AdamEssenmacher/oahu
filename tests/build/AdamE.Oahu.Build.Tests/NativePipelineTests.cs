@@ -1,0 +1,463 @@
+using System.Collections.Immutable;
+using AdamE.Oahu.Analyzers.Model;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests;
+
+/// <summary>
+/// The pipeline, run in process over an assembly the compiler emits with Oahu's generator and the fake emitters: it
+/// writes each language's folder, or checks it, and on any error of any language touches no folder.
+/// </summary>
+public sealed class NativePipelineTests : IDisposable
+{
+    private readonly StampReaderTests _stamps = new();
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-pipeline-");
+
+    public void Dispose()
+    {
+        _stamps.Dispose();
+        _directory.Delete(recursive: true);
+    }
+
+    private string Assembly => field ??= _stamps.Build("App.Contracts", [StampReaderTests.Screen]).ImplementationPath;
+
+    private string Swift => Path.Combine(_directory.FullName, "Swift");
+
+    private string Kotlin => Path.Combine(_directory.FullName, "Kotlin");
+
+    // The fake emitters, Kotlin's taking its name as a package, as the command line gives it.
+    internal static IReadOnlyDictionary<string, Func<INativeEmitter>> Fakes(Func<INativeEmitter>? kotlin = null, Func<INativeEmitter>? swift = null) =>
+        new Dictionary<string, Func<INativeEmitter>>(StringComparer.Ordinal)
+        {
+            ["kotlin"] = kotlin ?? (() => new FakeEmitter("kotlin") { NameOption = "package" }),
+            ["swift"] = swift ?? (() => new FakeEmitter()),
+        };
+
+    private LanguageRequest SwiftAt(string folder, string header = "one") =>
+        new("swift", folder, Options(("module", "App"), ("header", header)));
+
+    private LanguageRequest KotlinAt(string folder, string header = "one") =>
+        new("kotlin", folder, Options(("package", "app.screens"), ("header", header)));
+
+    private static ImmutableSortedDictionary<string, string> Options(params (string Name, string Value)[] options) =>
+        options.ToImmutableSortedDictionary(option => option.Name, option => option.Value, StringComparer.Ordinal);
+
+    private PipelineRequest Request(bool check, params LanguageRequest[] languages) =>
+        new(ImmutableArray.Create(Assembly), languages.ToImmutableArray(), check);
+
+    private static PipelineResult Run(PipelineRequest request, IReadOnlyDictionary<string, Func<INativeEmitter>>? emitters = null) =>
+        NativePipeline.Run(request, emitters ?? Fakes(), TestContext.Current.CancellationToken);
+
+    // Every file under the folders, with its bytes and its last write time, by its path; and each folder, by its path.
+    internal static SortedDictionary<string, (string Bytes, DateTime Written)> Snapshot(params string[] folders)
+    {
+        var snapshot = new SortedDictionary<string, (string, DateTime)>(StringComparer.Ordinal);
+        foreach (var folder in folders.Where(Directory.Exists))
+        {
+            snapshot[folder] = ("folder", Directory.GetLastWriteTimeUtc(folder));
+            foreach (var entry in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
+            {
+                snapshot[entry] = File.Exists(entry)
+                    ? (Bytes(entry), File.GetLastWriteTimeUtc(entry))
+                    : ("folder", Directory.GetLastWriteTimeUtc(entry));
+            }
+        }
+
+        return snapshot;
+    }
+
+    // A file's bytes; or, where it cannot be read, as one a test made unreadable or a link that leads nowhere, what
+    // the entry itself says: its length and where it leads.
+    private static string Bytes(string path)
+    {
+        try
+        {
+            return Convert.ToBase64String(File.ReadAllBytes(path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            var entry = new FileInfo(path);
+            return $"unreadable, {entry.Length} bytes, {entry.LinkTarget}";
+        }
+    }
+
+    [Fact]
+    public void A_run_writes_each_language_and_prints_one_summary_line_for_each_in_ordinal_order()
+    {
+        var result = Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(
+            [$"kotlin: 4 written, 0 deleted, 0 unchanged in {Kotlin}", $"swift: 4 written, 0 deleted, 0 unchanged in {Swift}"],
+            result.Lines);
+        Assert.True(File.Exists(Path.Combine(Swift, "Oahu.swift")));
+        Assert.True(File.Exists(Path.Combine(Kotlin, "Oahu.kt")));
+    }
+
+    [Fact]
+    public void A_second_run_on_the_same_input_writes_nothing_and_counts_its_files_unchanged()
+    {
+        Run(Request(false, SwiftAt(Swift)));
+        var before = Snapshot(Swift);
+
+        var result = Run(Request(false, SwiftAt(Swift)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([$"swift: 0 written, 0 deleted, 4 unchanged in {Swift}"], result.Lines);
+        Assert.Equal(before, Snapshot(Swift));
+    }
+
+    [Fact]
+    public void A_check_of_current_folders_is_exit_0_with_one_current_line_for_each_language()
+    {
+        Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+
+        var result = Run(Request(true, SwiftAt(Swift), KotlinAt(Kotlin)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([$"kotlin: current, 4 files in {Kotlin}", $"swift: current, 4 files in {Swift}"], result.Lines);
+    }
+
+    [Fact]
+    public void A_check_of_a_stale_folder_is_exit_1_with_one_line_for_each_difference_and_writes_nothing()
+    {
+        Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+        var before = Snapshot(Swift, Kotlin);
+
+        var result = Run(Request(true, SwiftAt(Swift, header: "two"), KotlinAt(Kotlin)));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal($"kotlin: current, 4 files in {Kotlin}", result.Lines[0]);
+        Assert.Contains($"swift: changed {Path.Combine(Swift, "Oahu.swift")}", result.Lines);
+        Assert.All(result.Lines.Skip(1), line => Assert.StartsWith($"swift: changed {Swift}", line, StringComparison.Ordinal));
+        Assert.Equal(result.Lines.Skip(1).Order(StringComparer.Ordinal), result.Lines.Skip(1));
+        Assert.Equal(before, Snapshot(Swift, Kotlin));
+    }
+
+    [Fact]
+    public void A_check_of_a_folder_never_written_is_exit_1_and_makes_no_folder()
+    {
+        var result = Run(Request(true, SwiftAt(Swift)));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"swift: missing {Path.Combine(Swift, "Oahu.swift")}", result.Lines);
+        Assert.All(result.Lines, line => Assert.StartsWith("swift: missing ", line, StringComparison.Ordinal));
+        Assert.False(Directory.Exists(Swift));
+    }
+
+    // The second language's emitter fails after the first's planned: neither folder is touched, not even the first's.
+    [Fact]
+    public void When_one_language_s_emitter_fails_neither_folder_is_touched()
+    {
+        Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+        var before = Snapshot(Swift, Kotlin);
+        var emitters = Fakes(swift: () => new FakeEmitter { Throws = new InvalidOperationException("broken") });
+
+        var result = Run(Request(false, SwiftAt(Swift, header: "two"), KotlinAt(Kotlin, header: "two")), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([NativeRules.EmitterFailed], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Empty(result.Lines);
+        Assert.Equal(before, Snapshot(Swift, Kotlin));
+    }
+
+    // Kotlin plans well and comes first, and Swift's folder refuses its plan: Kotlin's folder is not written either.
+    [Fact]
+    public void When_one_language_s_folder_refuses_its_plan_neither_folder_is_touched()
+    {
+        Directory.CreateDirectory(Swift);
+        File.WriteAllText(Path.Combine(Swift, "Oahu.swift"), "// the user's own");
+        var before = Snapshot(Swift, Kotlin);
+
+        var result = Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([NativeRules.FolderRefused], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Empty(result.Lines);
+        Assert.Equal(before, Snapshot(Swift, Kotlin));
+        Assert.False(Directory.Exists(Kotlin));
+    }
+
+    [Fact]
+    public void A_language_with_no_emitter_is_one_error_and_no_folder_is_touched()
+    {
+        var emitters = new Dictionary<string, Func<INativeEmitter>>(StringComparer.Ordinal) { ["swift"] = () => new FakeEmitter() };
+
+        var result = Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(
+            new NativeDiagnostic(NativeRules.NoEmitter, NativeSeverity.Error,
+                $"[kotlin] this build of the tool has no kotlin emitter, so it cannot generate the kotlin output for {Kotlin}. " +
+                "Leave the kotlin output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.",
+                null),
+            diagnostic);
+        Assert.False(Directory.Exists(Swift));
+        Assert.False(Directory.Exists(Kotlin));
+    }
+
+    [Fact]
+    public void The_tool_s_own_registry_has_no_emitter_yet_so_any_language_is_an_error()
+    {
+        var result = NativePipeline.Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)), TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([NativeRules.NoEmitter, NativeRules.NoEmitter], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.StartsWith("[kotlin]", result.Diagnostics[0].Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Swift));
+    }
+
+    [Theory]
+    [InlineData("Out", "Out", "one folder")]
+    [InlineData("Out", "Out/Swift", "one inside the other")]
+    [InlineData("Out/Kotlin", "Out", "one inside the other")]
+    [InlineData("OUT", "out", "one folder")]
+    public void Two_languages_folders_that_overlap_are_refused_before_either_is_planned(string kotlin, string swift, string how)
+    {
+        var (kotlinFolder, swiftFolder) = (Path.Combine(_directory.FullName, kotlin), Path.Combine(_directory.FullName, swift));
+
+        var result = Run(Request(false, SwiftAt(swiftFolder), KotlinAt(kotlinFolder)));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains($"are {how}, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(Snapshot(kotlinFolder, swiftFolder));
+    }
+
+    [Fact]
+    public void Folders_whose_names_only_start_alike_do_not_overlap()
+    {
+        var result = Run(Request(false, SwiftAt(Path.Combine(_directory.FullName, "Out")), KotlinAt(Path.Combine(_directory.FullName, "Out2"))));
+
+        Assert.Equal(0, result.ExitCode);
+    }
+
+    // One folder reached through a linked parent, or a folder inside it so reached, is one folder to the overlap check:
+    // the folders are resolved as the file system resolves them, even before they exist (reviews raf:a6de80533a,
+    // raf:478d7cdfb2).
+    [Theory]
+    [InlineData("Real/Out", "Alias/Out", "one folder")]
+    [InlineData("Real/Out", "Alias/Out/Swift", "one inside the other")]
+    [InlineData("Alias/Out/Kotlin", "Real/Out", "one inside the other")]
+    public void Two_languages_folders_that_overlap_through_a_link_are_refused(string kotlin, string swift, string how)
+    {
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
+        Linked(Path.Combine(_directory.FullName, "Alias"), real);
+        var (kotlinFolder, swiftFolder) = (Path.Combine(_directory.FullName, kotlin), Path.Combine(_directory.FullName, swift));
+
+        var result = Run(Request(false, SwiftAt(swiftFolder), KotlinAt(kotlinFolder)));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains($"are {how}, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(real));
+    }
+
+    // Each state of the table of OwnedFolder's remarks that fails a step of Swift's write, beside a fresh Kotlin folder:
+    // the run refuses before either folder is touched (reviews raf:5e9c4e2f60, raf:2b23a3e3ff, raf:bc697cb8db).
+    [Theory]
+    [MemberData(nameof(BlockedStep.RefusedNames), MemberType = typeof(BlockedStep))]
+    public void A_step_that_the_disk_would_fail_in_one_folder_touches_neither(string name)
+    {
+        var step = BlockedStep.Named(name);
+        var root = _directory.CreateSubdirectory("swift").FullName;
+        var (folder, plan) = step.Arrange(root);
+        var before = Snapshot(root);
+        var emitters = Fakes(swift: () => new DelegateEmitter(context =>
+        {
+            foreach (var file in plan)
+                context.AddFile(file.Path, ModelRef.Run, file.Text);
+        }));
+
+        var result = Run(Request(false, new LanguageRequest("swift", folder, Options()), KotlinAt(Kotlin)), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([step.Refusal], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(before, Snapshot(root));
+        Assert.False(Directory.Exists(Kotlin));
+    }
+
+    // A write run asks whether the write would refuse, and not whether the folder is current: a generated file it
+    // cannot read is written over, and the run succeeds (review raf:0cb0c410a5).
+    [Fact]
+    public void A_write_run_repairs_a_generated_file_it_cannot_read()
+    {
+        Run(Request(false, SwiftAt(Swift)));
+        var oahu = Path.Combine(Swift, "Oahu.swift");
+        Unreadable(oahu);
+
+        var check = Run(Request(true, SwiftAt(Swift, header: "two")));
+        var result = Run(Request(false, SwiftAt(Swift, header: "two")));
+
+        Assert.Equal(2, check.ExitCode);
+        Assert.Equal([NativeRules.FileSystemFailure], check.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Diagnostics);
+        Assert.StartsWith("// two\n", File.ReadAllText(oahu), StringComparison.Ordinal);
+    }
+
+    // An error a write would go on past stops the run as a refusal does: here a stale file of the tool's it cannot read
+    // in Swift's folder, which no run can delete until it can be read; neither folder is touched.
+    [Fact]
+    public void An_error_a_write_would_go_on_past_touches_neither_folder()
+    {
+        Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+        var stale = Directory.GetFiles(Path.Combine(Swift, "Contracts"), "*.swift", SearchOption.AllDirectories)[0];
+        Unreadable(stale);
+        var before = Snapshot(Swift, Kotlin);
+        var emitters = Fakes(swift: () => new DelegateEmitter(context =>
+            context.AddFile(new OutputPath([], "Oahu", ".swift"), ModelRef.Run, "// only\n")));
+
+        var result = Run(Request(false, new LanguageRequest("swift", Swift, Options()), KotlinAt(Kotlin, header: "two")), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([NativeRules.FileSystemFailure], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Empty(result.Lines);
+        Assert.Equal(before, Snapshot(Swift, Kotlin));
+    }
+
+    // What the tool did not write does not fail a check: it is the write's warning, on no line, and exit 0
+    // (review raf:19aa405fef).
+    [Fact]
+    public void A_check_of_a_folder_with_a_stray_file_and_folder_is_exit_0_with_the_write_s_warning()
+    {
+        Run(Request(false, SwiftAt(Swift)));
+        File.WriteAllText(Path.Combine(Swift, ".DS_Store"), "finder\n");
+        Directory.CreateDirectory(Path.Combine(Swift, "Empty"));
+
+        var check = Run(Request(true, SwiftAt(Swift)));
+        var write = Run(Request(false, SwiftAt(Swift)));
+
+        Assert.Equal(0, check.ExitCode);
+        Assert.Equal([$"swift: current, 4 files in {Swift}"], check.Lines);
+        Assert.Equal([NativeRules.UnexpectedEntries], check.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(write.Diagnostics, check.Diagnostics);
+    }
+
+    // Each language's diagnostics together, its emitter's and then its folder's, language by language
+    // (reviews raf:8ad3ebdff6, raf:85a410de8d).
+    [Fact]
+    public void Each_language_s_emitter_and_folder_diagnostics_come_together_in_language_order()
+    {
+        Directory.CreateDirectory(Kotlin);
+        File.WriteAllText(Path.Combine(Kotlin, "Mine.kt"), "mine\n");
+        var emitters = Fakes(swift: () => new FakeEmitter { Refuses = "ScreenViewModel" });
+
+        var result = Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)), emitters);
+
+        Assert.Equal([NativeRules.FolderRefused, "OAHU300"], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Contains(Kotlin, result.Diagnostics[0].Message, StringComparison.Ordinal);
+    }
+
+    // Makes the file unreadable, where the system has Unix file modes, as Windows does not, and this user is held to
+    // them; else skips the test.
+    private static void Unreadable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("A file is made unreadable by its Unix mode, which Windows does not have.");
+            return;
+        }
+
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            _ = File.ReadAllBytes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        Assert.Skip("This user reads what its mode forbids, as root does.");
+    }
+
+    // Links the path to the folder, or skips the test where the system does not let it.
+    internal static void Linked(string path, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(path, target);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This system does not let the test make a symbolic link.");
+        }
+    }
+
+    [Fact]
+    public void An_assembly_that_cannot_be_read_is_an_error_and_no_folder_is_touched()
+    {
+        var missing = Path.Combine(_directory.FullName, "Missing.dll");
+
+        var result = Run(new PipelineRequest(ImmutableArray.Create(Assembly, missing), ImmutableArray.Create(SwiftAt(Swift)), false));
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == NativeRules.UnreadableAssembly && diagnostic.Assembly == missing);
+        Assert.False(Directory.Exists(Swift));
+    }
+
+    [Fact]
+    public void An_emitter_s_warnings_and_its_folder_s_are_kept_on_a_good_run()
+    {
+        Directory.CreateDirectory(Swift);
+        Run(Request(false, SwiftAt(Swift)));
+        File.WriteAllText(Path.Combine(Swift, "Notes.txt"), "the user's own");
+
+        var result = Run(Request(false, SwiftAt(Swift, header: "two")));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([NativeRules.UnexpectedEntries], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.StartsWith("// two\n", File.ReadAllText(Path.Combine(Swift, "Oahu.swift")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Diagnostics_come_in_one_order_the_missing_emitter_the_overlap_the_set_then_each_language()
+    {
+        var emitters = new Dictionary<string, Func<INativeEmitter>>(StringComparer.Ordinal) { ["swift"] = () => new FakeEmitter { Refuses = "ScreenViewModel" } };
+        var folder = Path.Combine(_directory.FullName, "Out");
+        var missing = Path.Combine(_directory.FullName, "Missing.dll");
+
+        var result = Run(new PipelineRequest(ImmutableArray.Create(missing, Assembly), ImmutableArray.Create(SwiftAt(folder), KotlinAt(folder)), false), emitters);
+
+        Assert.Equal(
+            [NativeRules.NoEmitter, NativeRules.FolderRefused, NativeRules.UnreadableAssembly, "OAHU300"],
+            result.Diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory]
+    [InlineData("relative assembly")]
+    [InlineData("relative folder")]
+    [InlineData("no assembly")]
+    [InlineData("no language")]
+    [InlineData("a language twice")]
+    public void A_request_the_command_line_never_makes_is_refused_with_an_exception(string what)
+    {
+        var request = what switch
+        {
+            "relative assembly" => new PipelineRequest(ImmutableArray.Create("App.dll"), ImmutableArray.Create(SwiftAt(Swift)), false),
+            "relative folder" => Request(false, SwiftAt("Swift")),
+            "no assembly" => new PipelineRequest(ImmutableArray<string>.Empty, ImmutableArray.Create(SwiftAt(Swift)), false),
+            "no language" => Request(false),
+            _ => Request(false, SwiftAt(Swift), SwiftAt(Kotlin)),
+        };
+
+        Assert.Throws<ArgumentException>(() => Run(request));
+        Assert.False(Directory.Exists(Swift));
+    }
+
+    [Fact]
+    public void A_cancelled_run_throws_and_writes_nothing()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => NativePipeline.Run(Request(false, SwiftAt(Swift)), Fakes(), cancellation.Token));
+        Assert.False(Directory.Exists(Swift));
+    }
+}

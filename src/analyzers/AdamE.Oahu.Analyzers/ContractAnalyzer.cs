@@ -228,7 +228,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        Rules.Values.Append(ExporterLookup.Rule).OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
+        Rules.Values.Append(ExporterLookup.Rule).Append(AsyncVoidImplementations.Rule).OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -248,6 +248,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 start.RegisterOperationAction(lookups.CheckInvocation, OperationKind.Invocation);
                 start.RegisterOperationAction(lookups.CheckReference, OperationKind.MethodReference);
             }
+
+            start.RegisterSymbolAction(new AsyncVoidImplementations(values).Check, SymbolKind.NamedType);
 
             var compilation = start.Compilation;
             var options = start.Options.AnalyzerConfigOptionsProvider;

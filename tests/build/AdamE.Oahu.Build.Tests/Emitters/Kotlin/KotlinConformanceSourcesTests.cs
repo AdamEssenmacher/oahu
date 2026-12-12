@@ -1,0 +1,243 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json.Nodes;
+using AdamE.Oahu.Build.Emitters.Kotlin;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests.Emitters.Kotlin;
+
+/// <summary>
+/// The Kotlin sources that the JVM conformance module <c>src/android/oahu-emitter-vectors</c> compiles and tests, each
+/// the emitter's output for one contract, kept in an owned folder of the repository: <c>src/oahu/kotlin</c>, the value
+/// types and codecs of one contract that uses every record, union and enum of
+/// <c>tests/conformance/wire-format/vectors.json</c>, which the module runs that file's vectors through; and
+/// <c>src/oahu-names/kotlin</c>, the types of a contract whose names hide what generated code refers to, which the
+/// module's own code names by their full names. This test checks that each folder is what the emitter writes now. Run
+/// it with <c>OAHU_WRITE_KOTLIN_VECTORS=1</c> to write the folders instead, then review the change.
+/// </summary>
+public sealed class KotlinConformanceSourcesTests
+{
+    private const string WriteVariable = "OAHU_WRITE_KOTLIN_VECTORS";
+
+    /// <summary>
+    /// Names Kotlin takes only as the emitter writes them. Types named as what generated code refers to: Kotlin's
+    /// <c>String</c>, <c>List</c>, <c>Unit</c>, <c>Any</c> and <c>Nothing</c>, the runtime's <c>OahuReader</c> and
+    /// <c>OahuGeneratedApi</c>, <c>java.time.Duration</c> and <c>Instant</c>, <c>JvmField</c>. Fields named for hard
+    /// keywords, for packages and for a data class's own members. A union with a case named as a record another case
+    /// holds; a row's union with a case named <c>Companion</c>. An enum whose entries are every Kotlin keyword, of
+    /// <see cref="KotlinEmitterTests.Keywords"/>, and a record with a field of each; an enum whose entries are the enum's
+    /// own functions, <c>Companion</c> and the enum's name.
+    /// </summary>
+    internal static readonly string Names = """
+        oahu 1 contract Names
+        stream 0 state Text: String
+        stream 1 state Outcome: Results
+        stream 2 state Boxes: Box
+        stream 3 state Kinds: OahuReader
+        stream 4 state Times: Instant
+        stream 5 state Modes: Mode
+        stream 6 state Wording: Words
+        stream 7 state Units: Unit
+        stream 8 state Words: Keyword
+        stream 9 state Spellings: Keywords
+        type String = record {Value: string, In: int, Fun: list<string>, When: list<String>?}
+        type Results = union {Destination {Where: Destination, Kotlin: string}, Error {Message: string, Java: Duration?}}
+        type Destination = record {Folder: string, Com: List}
+        type List = record {Items: list<int>}
+        type Duration = enum {Short, Long}
+        type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
+        type OahuReader = enum {Some, Other}
+        type Instant = record {At: instant, Took: duration, Mark: JvmField, Api: OahuGeneratedApi}
+        type JvmField = record {Object: color}
+        type OahuGeneratedApi = union {Val {Var: double}}
+        type Mode = enum {values, valueOf, compareTo, Companion, Mode}
+        type Words = record {Copy: int, Component1: int, HashCode: int, ToString: int, Equals: int, Class: int, This: string, Super: bool}
+        type Unit = record {Any: Any, Nothing: Nothing?}
+        type Any = enum {One}
+        type Nothing = record {}
+        """ + "\n" +
+        $"type Keyword = enum {{{string.Join(", ", KotlinEmitterTests.Keywords)}}}\n" +
+        $"type Keywords = record {{{string.Join(", ", KotlinEmitterTests.Keywords.Select(word => $"{char.ToUpperInvariant(word[0])}{word[1..]}: int"))}}}";
+
+    /// <summary>
+    /// The widest data classes the JVM loads: a record, and a union's case, of 124 non-null <c>long</c> fields and an
+    /// <c>int</c>, whose <c>copy$default</c> takes 255 parameter slots, the most a method may have.
+    /// </summary>
+    internal static readonly string Limits =
+        "oahu 1 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
+        $"type Widest = record {{{Widest}}}\n" +
+        $"type Wide = union {{Widest {{{Widest}}}, Narrow {{}}}}";
+
+    /// <summary>
+    /// A model with a member of each kind, named to hide what its file refers to: a hard keyword for a state, an
+    /// editable, events, a keyed list and a method's parameter; an editable whose JVM getter is its own name, isOpen;
+    /// a stream named as the constructor's port; streams and methods named as what the model and its nested holders call,
+    /// openSubscription, call, close, subscribeEvents, Compose's mutableStateOf and Kotlin's checkNotNull; and types named as Flow, MutableState, KProperty,
+    /// OahuConnection, OahuPort and T, the holders' type parameter. Every value kind a stream or a method carries is
+    /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
+    /// </summary>
+    internal static readonly string Members = """
+        oahu 1 contract Members
+        stream 0 state Fun: Flow
+        stream 1 editable Is: string
+        stream 2 editable IsOpen: bool
+        stream 3 events Object: MutableState
+        stream 4 events Pinged: unit
+        stream 5 list In: Box
+        stream 6 state Port: T?
+        stream 7 state OpenSubscription: list<OahuConnection>
+        stream 8 editable Lasts: duration?
+        member 0 method Return()
+        member 1 edit Is: stream 1
+        member 2 edit IsOpen: stream 2
+        member 3 method Call(when: KProperty)
+        member 4 edit Lasts: stream 8
+        member 5 method Close(port: OahuPort?)
+        member 6 method SubscribeEvents(value: list<duration?>)
+        member 7 method MutableStateOf(value: int)
+        member 8 method CheckNotNull(value: string?)
+        type Flow = record {Value: int}
+        type MutableState = enum {Set, Unset}
+        type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
+        type T = record {Connection: string}
+        type OahuConnection = record {Reader: int}
+        type KProperty = union {Some {}, None {}}
+        type OahuPort = enum {Here}
+        """;
+
+    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };
+
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
+    {
+        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names");
+        var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        Assert.Empty(emitted.Diagnostics);
+
+        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
+        {
+            var written = OwnedFolder.Write(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+            Assert.Empty(written.Diagnostics);
+            return;
+        }
+
+        var result = OwnedFolder.Check(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+        Assert.True(
+            result.IsCurrent,
+            $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
+            $"then review the change. {string.Join("; ", result.Changes.Select(change => $"{change.Kind} {change.Path}").Concat(result.Diagnostics.Select(diagnostic => diagnostic.ToString())))}");
+    }
+
+    // Every checked-in generated file uses every name it imports: an import the file does not write elsewhere is one a
+    // generated file asked for before it knew it would write it.
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
+    {
+        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    /// <summary>The simple names or aliases a Kotlin file imports and writes nowhere else, as a whole word.</summary>
+    internal static IEnumerable<string> UnusedImports(string text)
+    {
+        var lines = text.Split('\n');
+        var body = string.Join('\n', lines.Where(line => !line.StartsWith("import ", StringComparison.Ordinal)));
+        foreach (var line in lines.Where(line => line.StartsWith("import ", StringComparison.Ordinal)))
+        {
+            var parts = line.Split(' ');
+            var name = parts.Length == 4 ? parts[3] : parts[1][(parts[1].LastIndexOf('.') + 1)..];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(body, $@"(?<![\w`]){System.Text.RegularExpressions.Regex.Escape(name)}(?![\w`])"))
+                yield return name;
+        }
+    }
+
+    // The contract plans a file for each type of the vector file and nothing else, so every type is one the suite runs.
+    [Fact]
+    public void The_contract_uses_every_type_of_the_vector_file()
+    {
+        var set = Set();
+        var types = Assert.Single(set.Contracts).Stamp.Model.Types.Select(type => type.Name).Order(StringComparer.Ordinal);
+
+        Assert.Equal(VectorTypes().Select(type => (string)type!["name"]!).Order(StringComparer.Ordinal), types);
+    }
+
+    /// <summary>
+    /// One contract with a state of each type of the vector file, in the file's order, so that it reaches every type. A
+    /// record whose fields include <c>Key: string</c>, and a union each of whose cases' do, is a row.
+    /// </summary>
+    internal static ContractSet Set() => EmitContextTests.Set(("Conformance.IWireValues", Signature()));
+
+    private static string Signature()
+    {
+        var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
+        var text = new StringBuilder("oahu 1 contract WireValues");
+        var stream = 0;
+        foreach (var name in types.Keys)
+            text.Append('\n').Append($"stream {Count(stream++)} state Of{name}: {name}");
+
+        var reached = new List<string>();
+        void Reach(string name)
+        {
+            if (reached.Contains(name))
+                return;
+            reached.Add(name);
+            foreach (var field in Fields(types[name]))
+            {
+                foreach (var used in Named((string)field["type"]!, types))
+                    Reach(used);
+            }
+        }
+
+        foreach (var name in types.Keys)
+            Reach(name);
+        foreach (var name in reached)
+            text.Append('\n').Append(Line(types[name]));
+        return text.ToString();
+    }
+
+    private static string Line(JsonObject type)
+    {
+        static string FieldsOf(IEnumerable<JsonNode?> fields) =>
+            "{" + string.Join(", ", fields.Select(field => $"{field!["name"]}: {field["type"]}")) + "}";
+        static bool HasKey(JsonArray fields) => fields.Any(field => (string)field!["name"]! == "Key" && (string)field["type"]! == "string");
+
+        var name = (string)type["name"]!;
+        if (type["record"] is JsonArray record)
+            return $"type {name} = {(HasKey(record) ? "keyed " : "")}record {FieldsOf(record)}";
+        if (type["union"] is JsonArray union)
+        {
+            var keyed = union.All(@case => HasKey(@case!["fields"]!.AsArray()));
+            return $"type {name} = {(keyed ? "keyed " : "")}union {{{string.Join(", ", union.Select(@case => $"{@case!["name"]} {FieldsOf(@case["fields"]!.AsArray())}"))}}}";
+        }
+
+        return $"type {name} = enum {{{string.Join(", ", type["enum"]!.AsArray().Select(member => (string)member!))}}}";
+    }
+
+    private static IEnumerable<JsonObject> Fields(JsonObject type) =>
+        type["record"] is JsonArray record
+            ? record.Select(field => field!.AsObject())
+            : type["union"] is JsonArray union
+                ? union.SelectMany(@case => @case!["fields"]!.AsArray().Select(field => field!.AsObject()))
+                : [];
+
+    // The declared names a type expression uses, in order.
+    private static IEnumerable<string> Named(string expression, IReadOnlyDictionary<string, JsonObject> types) =>
+        expression.Split('<', '>', '?').Where(types.ContainsKey);
+
+    // The file's values nest up to 256 levels deep.
+    private static JsonArray VectorTypes() =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray();
+
+    private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string Root { get; } =
+        typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
+}

@@ -12,6 +12,8 @@ public enum OahuWriteError: Error, Equatable {
     case intOverflow
     /// A date was nonfinite or outside UTC years 0001 through 9999.
     case instantOutOfRange
+    /// A duration was shorter than `Int64.min` or at least `Int64.max + 1` ticks of 100 nanoseconds.
+    case durationOutOfRange
     /// A batch had no operations.
     case emptyBatch
     /// An inserted or replacing row's key held U+0000.
@@ -213,6 +215,17 @@ public struct OahuWriter: ~Copyable {
     @inlinable
     public mutating func writeDurationTicks(_ ticks: Int64) {
         writeLong(ticks)
+    }
+
+    /// Writes a duration as 100-nanosecond ticks, rounding a part of a tick down, towards negative infinity: one
+    /// nanosecond is 0 ticks and minus one nanosecond is -1. A duration whose ticks do not fit an `Int64` is refused
+    /// before any of its bytes.
+    public mutating func writeDuration(_ value: Duration) throws(OahuWriteError) {
+        do throws(OahuWriteError) {
+            try writeLong(WireDuration.ticks(value))
+        } catch {
+            throw refuse(error)
+        }
     }
 
     /// Writes four straight-alpha sRGB bytes in red, green, blue, alpha order.

@@ -40,4 +40,7 @@ check refused 1.2.3-SNAPSHOT      # timestamped Maven file names
 check refused 1.2.3-snapshot
 check refused 1.2.3-preview-SNAPSHOT
 check refused 1.2.3 -p:PackageVersion=1.2.4
+check refused 1.2.3-preview.1 -p:PackageVersion=1.2.3-PREVIEW.1   # differs only in case
+check accepted 1.2.3-Preview.1    # the label's case is kept everywhere; see the README
+check accepted 1.2.3-preview.1 -p:PackageVersion=1.2.3-preview.1
 exit $status

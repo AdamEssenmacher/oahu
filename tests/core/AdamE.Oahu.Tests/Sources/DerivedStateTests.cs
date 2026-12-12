@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Sources;
@@ -171,6 +172,7 @@ public sealed class DerivedStateTests
 
         // Warm up the same code before measuring allocations on this thread.
         Assert.Equal(expected, result.Current);
+        Allocations.AssertNoBackgroundCollection();
         var sum = 0;
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var read = 0; read < 100; read++)
@@ -216,6 +218,7 @@ public sealed class DerivedStateTests
         var result = OahuState.Derive(outer, second, static (left, right) => left + right);
 
         Assert.Equal(6, result.Current);
+        Allocations.AssertNoBackgroundCollection();
         var before = GC.GetAllocatedBytesForCurrentThread();
         var value = result.Current;
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
