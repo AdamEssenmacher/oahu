@@ -42,8 +42,10 @@ public sealed class ProbeActivity : Activity
             VerifyDisposedPortActivates();
             VerifyRunAcceptsOnlyTheExporterPort();
             // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
-            await HostLoopChecks.VerifyBeforeInitializeAsync();
+            await HostLoopChecks.VerifyBeforeInitializeAsync(this);
             await HostLoopChecks.VerifyProcessLoopAsync();
+            await ContainerChecks.VerifyAsync(this);
+            await MountChecks.VerifyAsync(this);
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)
@@ -56,11 +58,12 @@ public sealed class ProbeActivity : Activity
         }
     }
 
+    // The port does not own its exporter, so each check disposes both: the port first, as a screen's owner does.
     private static void VerifyCalls()
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        var exporter = new ProbeExporter();
+        using var exporter = new ProbeExporter();
         using var port = new AndroidExporterPort(exporter);
         KotlinProbes.VerifyCalls(port);
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
@@ -71,7 +74,7 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        var exporter = new ProbeExporter();
+        using var exporter = new ProbeExporter();
         using var port = new AndroidExporterPort(exporter);
         using var portType = new JniType("com/adamessenmacher/oahu/abi/OahuPort");
         using var bufferType = new JniType("java/nio/ByteBuffer");
@@ -127,7 +130,8 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        using var port = new AndroidExporterPort(new ProbeExporter());
+        using var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
         KotlinProbes.VerifyReadOnlyMessages(port);
         if (host.Faults.Count != 0)
             throw new InvalidOperationException("The read-only delivery faulted.", host.Faults[0]);
@@ -138,7 +142,8 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        using var port = new AndroidExporterPort(new ProbeExporter());
+        using var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
         call(port);
         var fault = host.Faults.Single();
         if (fault is not OahuFaultException || !fault.Message.Contains(expected, StringComparison.Ordinal))
@@ -151,7 +156,8 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        var port = new AndroidExporterPort(new ProbeExporter());
+        using var exporter = new ProbeExporter();
+        var port = new AndroidExporterPort(exporter);
         var java = port.PeerReference.NewGlobalRef();
         try
         {
@@ -173,7 +179,8 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        using var port = new AndroidExporterPort(new ProbeExporter());
+        using var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
         if (!ReferenceEquals(Abi.IOahuPortInvoker.FindRunTarget(port.Handle, out _), port))
             throw new InvalidOperationException("The run connector refused the exporter's port.");
 
@@ -203,7 +210,8 @@ public sealed class ProbeActivity : Activity
     {
         using var host = new ProbeHost();
         using var loop = new OahuLoop(host, host, host);
-        using var port = new AndroidExporterPort(new ProbeExporter());
+        using var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
         KotlinProbes.VerifyRejectedBatch(port);
         var fault = host.Faults.Single();
         if (!host.FaultWasOnUiThread || fault is not OahuFaultException ||
