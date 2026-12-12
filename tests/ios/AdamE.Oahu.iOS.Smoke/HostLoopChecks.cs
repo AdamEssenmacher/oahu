@@ -203,7 +203,7 @@ internal static class HostLoopChecks
                 throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: {reads} reads, the last with {entries.Count} entries" + (entries.Count > 0 ? " of " + Total(entries[0]) : string.Empty) + ".");
             var read = Task.Run(() => ReadEntries(store, start));
             if (await Task.WhenAny(read, Task.Delay(left)) != read)
-                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: a read did not return, after {reads} that did, the last with {entries.Count} entries.");
+                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: a read did not return in the {left} that was left, after {reads} that did, the last with {entries.Count} entries.");
             entries = await read;
             reads++;
             if (entries.Count > 0 && entries.Count == Total(entries[0]))
