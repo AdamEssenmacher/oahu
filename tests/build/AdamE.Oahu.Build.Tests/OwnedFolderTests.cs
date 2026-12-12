@@ -1780,6 +1780,10 @@ public sealed class OwnedFolderTests : IDisposable
 
             foreach (var info in entries)
             {
+                // Read from the entry itself, not from its folder's listing: NTFS updates what a listing says of an
+                // entry's time and length lazily, as when a handle to it is next closed, so the listing can say less than
+                // the entry until anything opens the folder, a check that changes nothing included.
+                info.Refresh();
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
                 if (info is DirectoryInfo inner && info.LinkTarget is null)
                 {
