@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** this page describes the design Oahu is being built to. Milestones 1 to 3, 5 and 7 of the core have landed, and milestones 4 and 6 are under way. The rest arrives in small pull requests in the order set out in the [roadmap](roadmap.md), and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
+> **Status:** this page describes the design Oahu is being built to. Milestones 1 to 7, the core, have landed. The rest arrives in small pull requests in the order set out in the [roadmap](roadmap.md), and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
 
 ## The central idea
 
