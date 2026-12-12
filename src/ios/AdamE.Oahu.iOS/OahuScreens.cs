@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.iOS;
 using Foundation;
@@ -56,6 +57,131 @@ public static class OahuScreens
     {
         ArgumentNullException.ThrowIfNull(options);
         Start(options);
+    }
+
+    /// <summary>Shows a view model's screen in a view controller, for the app to present.</summary>
+    /// <remarks>
+    /// <para>
+    /// Call on the main thread. It calls <see cref="Initialize()"/> first, so only an app that uses Oahu before its
+    /// first screen calls that itself. It creates the exporter registered for <typeparamref name="TContract"/>, finds
+    /// the contract's generated Swift screen provider by its Objective-C class name,
+    /// <c>OAHU</c><i>Name</i><c>ScreenProvider</c> for the contract's native name, checks that both were generated from
+    /// the same contract, and has the provider connect a screen to the view model.
+    /// </para>
+    /// <para>
+    /// The contract is <typeparamref name="TContract"/>, so name it when the view model's type is a class:
+    /// <c>CreateContainer&lt;IMyViewModel&gt;(viewModel)</c>.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The view model.</param>
+    /// <returns>
+    /// The container, whose <see cref="OahuContainer.ViewController"/> the app presents. Dispose it to close the screen.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no screen
+    /// provider for the contract, as when its Swift package was not generated or not built into the app; or the
+    /// provider was generated from another version of the contract.
+    /// </exception>
+    public static OahuContainer CreateContainer<[OahuContractLookup] TContract>(TContract viewModel)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        CheckMainThread();
+        return Contain(viewModel, null);
+    }
+
+    /// <summary>
+    /// Shows a view model's screen in a view controller, for the app to present, and disposes
+    /// <paramref name="owned"/> once the screen has closed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As <see cref="CreateContainer{TContract}(TContract)"/>. <paramref name="owned"/> is something that lives as
+    /// long as the screen, such as the view model itself or its scope. Disposing the container disposes it last, after
+    /// the native screen has closed and the exporter is disposed.
+    /// </para>
+    /// <para>
+    /// If an argument is null or the caller is not on the main thread, this throws and leaves <paramref name="owned"/>
+    /// as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes it in one of two ways. If
+    /// the screen is not created, because creating the loop or the exporter, the provider lookup, the hash check or the
+    /// provider's <c>createScreenWithPort:</c> fails, the host disposes <paramref name="owned"/> before the exception
+    /// reaches the caller. If disposing it throws, what it threw is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>, or written to the unified log if creating the loop is what failed. If
+    /// the screen was created and reading its view controller fails, the screen closes in teardown order and disposes
+    /// <paramref name="owned"/> last. That close runs before the exception reaches the caller, unless this is called
+    /// inside a call from the native side, such as a view model method that a screen called. Then it runs on a later
+    /// main-thread pass, after the outermost such call has returned, so the caller can catch the exception while
+    /// <paramref name="owned"/> is still live. What the close's steps throw is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>. Either way, the creation's exception is the one thrown.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The view model.</param>
+    /// <param name="owned">
+    /// Disposed after the screen closes, or after creating it fails, at the time the remarks give.
+    /// </param>
+    /// <returns>
+    /// The container, whose <see cref="OahuContainer.ViewController"/> the app presents. Dispose it to close the screen.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> or <paramref name="owned"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the contract has no exporter registration; the app has no screen
+    /// provider for the contract, as when its Swift package was not generated or not built into the app; or the
+    /// provider was generated from another version of the contract.
+    /// </exception>
+    public static OahuContainer CreateContainer<[OahuContractLookup] TContract>(TContract viewModel, IDisposable owned)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(owned);
+        CheckMainThread();
+        return Contain(viewModel, owned);
+    }
+
+    private static OahuContainer Contain<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
+    {
+        OahuScreen<IosScreen> screen;
+        try
+        {
+            Initialize();
+            screen = IosScreen.Open(viewModel, owned);
+        }
+        catch
+        {
+            DisposeAfterFailure(owned);
+            throw;
+        }
+
+        // The owner has owned now. If the view controller cannot be read, the core closes the screen, which disposes
+        // it: at once, or on a later pass if this runs inside a native call.
+        var viewController = screen.CreateContainer(static screen => screen.ViewController, static _ => { });
+        return new OahuContainer(screen, viewController);
+    }
+
+    private static void DisposeAfterFailure(IDisposable? owned)
+    {
+        try
+        {
+            owned?.Dispose();
+        }
+        catch (Exception failure)
+        {
+            // The creation's exception is the one that leaves. What owned threw is reported as the core reports what
+            // an owner's resource throws as it closes: to the failure handler, or, when creating the loop is what
+            // failed and there is none, to the unified log as the default handler would.
+            if (s_host is { } host)
+                host.ReportCleanupFailure(failure);
+            else
+                IosMainThreadHost.LogFailure(failure);
+        }
+    }
+
+    private static void CheckMainThread([CallerMemberName] string caller = "")
+    {
+        if (!NSThread.IsMain)
+            throw new InvalidOperationException($"OahuScreens.{caller} must be called on the iOS main thread.");
     }
 
     private static void Start(OahuHostOptions? options)
