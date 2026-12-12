@@ -11,7 +11,7 @@
             developmentRegion = en;
             knownRegions = (en, Base);
             mainGroup = ROOT;
-            packageReferences = (LOCAL);
+            packageReferences = (LOCAL, RUNTIME);
             targets = (APP, TEST);
         };
         ROOT = { isa = PBXGroup; children = (SOURCE, UITEST, PRODUCTS); sourceTree = "<group>"; };
@@ -29,14 +29,17 @@
             productType = "com.apple.product-type.application";
             buildConfigurationList = APPCONFIGS;
             buildPhases = (APPSOURCES, FRAMEWORKS);
-            packageProductDependencies = (OAHU);
+            packageProductDependencies = (OAHU, KEYS);
         };
         APPSOURCES = { isa = PBXSourcesBuildPhase; files = (APPFILE); };
         APPFILE = { isa = PBXBuildFile; fileRef = SOURCE; };
         LOCAL = { isa = XCLocalSwiftPackageReference; relativePath = ../../../src/swift/OahuSwiftUI; };
         OAHU = { isa = XCSwiftPackageProductDependency; package = LOCAL; productName = OahuSwiftUI; };
         LIBRARY = { isa = PBXBuildFile; productRef = OAHU; };
-        FRAMEWORKS = { isa = PBXFrameworksBuildPhase; files = (LIBRARY); };
+        RUNTIME = { isa = XCLocalSwiftPackageReference; relativePath = ../../../src/swift/OahuRuntime; };
+        KEYS = { isa = XCSwiftPackageProductDependency; package = RUNTIME; productName = OahuRuntime; };
+        KEYLIBRARY = { isa = PBXBuildFile; productRef = KEYS; };
+        FRAMEWORKS = { isa = PBXFrameworksBuildPhase; files = (LIBRARY, KEYLIBRARY); };
 
         TEST = {
             isa = PBXNativeTarget;

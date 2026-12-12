@@ -1,9 +1,30 @@
+import OahuRuntime
 import OahuSwiftUI
 import SwiftUI
 
+private let resetProbe = CommandLine.arguments.contains("-reset")
+private let identityProbe = resetProbe || CommandLine.arguments.contains("-swap")
+
+private extension OahuKey {
+    static let root = OahuKey("a")
+    static let composed = OahuKey("\u{e9}")
+    static let decomposed = OahuKey("e\u{301}")
+
+    var name: String {
+        if self == .composed { return "NFC" }
+        if self == .decomposed { return "NFD" }
+        return string
+    }
+}
+
+private extension Array where Element == OahuKey {
+    var names: String { map(\.name).joined() }
+}
+
 @MainActor
 private enum Trace {
-    static let file = URL.documentsDirectory.appending(path: "events.txt")
+    static let name = resetProbe ? "reset" : identityProbe ? "swap" : "events"
+    static let file = URL.documentsDirectory.appending(path: name + ".txt")
     static var lines = [String]()
     static let start = ProcessInfo.processInfo.systemUptime
 
@@ -15,6 +36,29 @@ private enum Trace {
     }
 }
 
+private struct Visit: View {
+    let key: OahuKey
+    let label: String
+    @State private var draft = "empty"
+
+    var body: some View {
+        VStack {
+            Text(label)
+                .font(.largeTitle)
+                .accessibilityIdentifier("mounted-" + key.name)
+            if identityProbe {
+                Text(draft).accessibilityIdentifier("draft-" + key.name)
+                Button("Edit") {
+                    draft = "edited"
+                    Trace.record("edit " + label)
+                }
+            }
+        }
+        .onAppear { Trace.record("appear \(label) \(draft)") }
+        .onDisappear { Trace.record("disappear " + label) }
+    }
+}
+
 @MainActor
 @Observable
 private final class Shell {
@@ -23,37 +67,35 @@ private final class Shell {
         let id: Int64
     }
 
-    var path: [String] = []
-    var ids: [String: Int64] = [:]
+    var path: [OahuKey] = []
+    var ids: [OahuKey: Int64] = [:]
     var revision = 0
     var observations = 0
     var generation = 0
     var reassert = false
     var attachment = 0
-    private var active: [String: Registration] = [:]
+    var rejected = false
+    private var active: [OahuKey: Registration] = [:]
 
     init() {
         apply([])
     }
 
-    func apply(_ keys: [String], remount: Bool = false, rebuild: Bool = false) {
+    func apply(_ keys: [OahuKey], remount: Bool = false, rebuild: Bool = false) {
         revision += 1
-        let full = ["a"] + keys
-        Trace.record("apply r\(revision) \(full.joined())")
-        for key in active.keys.sorted() where rebuild || !full.contains(key) || (remount && key == full.last) {
+        let full = [OahuKey.root] + keys
+        Trace.record("apply r\(revision) \(full.names)")
+        for key in active.keys.sorted(by: { $0.name < $1.name }) {
+            guard rebuild || !full.contains(key) || (remount && key == full.last) else { continue }
             let registration = active.removeValue(forKey: key)!
             OahuMounts.unregister(registration.id)
             registration.screen.close()
         }
         for key in full where active[key] == nil {
             generation += 1
-            let label = key + String(generation)
+            let label = key.name + String(generation)
             let screen = OahuScreen(onClose: { Trace.record("close " + label) }) {
-                Text(label)
-                    .font(.largeTitle)
-                    .accessibilityIdentifier("mounted-" + key)
-                    .onAppear { Trace.record("appear " + label) }
-                    .onDisappear { Trace.record("disappear " + label) }
+                Visit(key: key, label: label)
             }
             let id = OahuMounts.register(screen)
             active[key] = Registration(screen: screen, id: id)
@@ -63,11 +105,12 @@ private final class Shell {
         path = keys
     }
 
-    var binding: Binding<[String]> {
+    var binding: Binding<[OahuKey]> {
         let source = attachment
         return Binding(get: { self.path }, set: { keys in
             guard source == self.attachment else {
-                Trace.record("detached setter a" + keys.joined())
+                self.rejected = true
+                Trace.record("detached setter a" + keys.names)
                 return
             }
             self.observe(keys)
@@ -79,12 +122,12 @@ private final class Shell {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             if detach { attachment += 1 }
-            apply(["x", "y"])
+            apply([OahuKey("x"), OahuKey("y")])
         }
     }
 
-    func observe(_ keys: [String]) {
-        Trace.record("setter r\(revision) a\(keys.joined())")
+    func observe(_ keys: [OahuKey]) {
+        Trace.record("setter r\(revision) a\(keys.names)")
         guard keys != path else { return }
         observations += 1
         // Model the synchronous publication a coordinator can make before returning.
@@ -101,44 +144,69 @@ private final class Shell {
 @main
 private struct Probe: App {
     @State private var shell = Shell()
+    @State private var detached: Binding<[OahuKey]>?
 
     var body: some Scene {
         WindowGroup {
             VStack {
                 NavigationStack(path: shell.binding) {
-                    page("a")
-                        .navigationDestination(for: String.self) { key in page(key) }
+                    page(.root)
+                        .navigationDestination(for: OahuKey.self) { key in page(key) }
                 }
                 .id(shell.attachment)
-                Text("r\(shell.revision) a\(shell.path.joined()) pops\(shell.observations)")
+                Text("r\(shell.revision) a\(shell.path.names) pops\(shell.observations)")
                     .accessibilityIdentifier("status")
-                HStack {
-                    Button("ABC") { shell.apply(["b", "c"]) }
-                    Button("AXY") { shell.apply(["x", "y"]) }
-                    Button("Pop") {
-                        withAnimation { shell.apply(Array(shell.path.dropLast())) }
+                if identityProbe {
+                    if shell.rejected {
+                        Text("Ignored detached write").accessibilityIdentifier("detached")
                     }
-                    Button("Remount") { shell.apply(shell.path, remount: true) }
-                }
-                HStack {
-                    Button("Rebuild") {
-                        shell.attachment += 1
-                        shell.apply(shell.path, rebuild: true)
+                    HStack {
+                        Button("NFC") { shell.apply([.composed]) }
+                        Button("NFD") { shell.apply([.composed, .decomposed]) }
+                        Button("Swap") { shell.apply([.composed, OahuKey("z")]) }
+                        Button("Reset") {
+                            detached = shell.binding
+                            shell.attachment += 1
+                            shell.apply([.composed, OahuKey("z")])
+                        }
+                        Button("Late") {
+                            detached?.wrappedValue = [.composed]
+                            detached = nil
+                        }.disabled(detached == nil)
                     }
-                    Button("Reassert") {
-                        shell.reassert = true
-                        Trace.record("reassert armed")
-                    }
-                    Button("Race") { shell.scheduleReplacement(detach: false) }
-                    Button("Detach") { shell.scheduleReplacement(detach: true) }
+                } else {
+                    gestureControls
                 }
             }.padding(.bottom)
         }
     }
 
-    private func page(_ key: String) -> some View {
+    @ViewBuilder private var gestureControls: some View {
+        HStack {
+            Button("ABC") { shell.apply([OahuKey("b"), OahuKey("c")]) }
+            Button("AXY") { shell.apply([OahuKey("x"), OahuKey("y")]) }
+            Button("Pop") {
+                withAnimation { shell.apply(Array(shell.path.dropLast())) }
+            }
+            Button("Remount") { shell.apply(shell.path, remount: true) }
+        }
+        HStack {
+            Button("Rebuild") {
+                shell.attachment += 1
+                shell.apply(shell.path, rebuild: true)
+            }
+            Button("Reassert") {
+                shell.reassert = true
+                Trace.record("reassert armed")
+            }
+            Button("Race") { shell.scheduleReplacement(detach: false) }
+            Button("Detach") { shell.scheduleReplacement(detach: true) }
+        }
+    }
+
+    private func page(_ key: OahuKey) -> some View {
         OahuMountView(id: shell.ids[key]!)
-            .navigationTitle(key)
+            .navigationTitle(key.name)
             .navigationBarTitleDisplayMode(.inline)
     }
 }

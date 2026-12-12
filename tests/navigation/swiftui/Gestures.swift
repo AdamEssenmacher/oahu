@@ -76,4 +76,58 @@ final class Gestures: XCTestCase {
         drag(to: 0.8, hold: 2)
         inspect("race-detach")
     }
+
+    func testSwapPreservesDrafts() {
+        compareVisits(reset: false)
+    }
+
+    func testResetLosesDrafts() {
+        compareVisits(reset: true)
+    }
+
+    private func compareVisits(reset: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments += [reset ? "-reset" : "-swap"]
+        app.launch()
+
+        func check(_ key: String, _ mount: Int, _ draft: String) {
+            let registration = app.staticTexts["mounted-" + key]
+            XCTAssertTrue(registration.waitForExistence(timeout: 3))
+            XCTAssertEqual(registration.label, key + String(mount))
+            XCTAssertEqual(app.staticTexts["draft-" + key].label, draft)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(key)\(mount)-\(draft)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        app.buttons["Edit"].tap()
+        check("a", 1, "edited")
+        app.buttons["NFC"].tap()
+        app.buttons["Edit"].tap()
+        check("NFC", 2, "edited")
+        app.buttons["NFD"].tap()
+        check("NFD", 3, "empty")
+        XCTAssertEqual(app.staticTexts["status"].label, "r3 aNFCNFD pops0")
+        app.navigationBars.buttons.firstMatch.tap()
+        check("NFC", 2, "edited")
+        XCTAssertEqual(app.staticTexts["status"].label, "r4 aNFC pops1")
+
+        // Both runs replace the top visit while retaining a1 and NFC2.
+        app.buttons["NFD"].tap()
+        app.buttons[reset ? "Reset" : "Swap"].tap()
+        check("z", 5, "empty")
+        if reset {
+            app.buttons["Late"].tap()
+            XCTAssertEqual(app.staticTexts["status"].label, "r6 aNFCz pops1")
+            XCTAssertTrue(app.staticTexts["detached"].exists)
+            check("z", 5, "empty")
+        }
+
+        let expected = reset ? "empty" : "edited"
+        app.navigationBars.buttons.firstMatch.tap()
+        check("NFC", 2, expected)
+        app.navigationBars.buttons.firstMatch.tap()
+        check("a", 1, expected)
+    }
 }

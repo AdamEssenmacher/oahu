@@ -7,4 +7,7 @@ echo "Results in $build"
 xcodebuild test -project Probe.xcodeproj -scheme Probe -derivedDataPath "$build" \
     -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO
 container=$(xcrun simctl get_app_container "$device" org.oahu.probe.swiftui data)
-cat "$container/Documents/events.txt"
+for trace in events swap reset; do
+    echo "Trace for $trace"
+    cat "$container/Documents/$trace.txt"
+done
