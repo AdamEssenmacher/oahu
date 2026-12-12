@@ -110,9 +110,9 @@ public sealed partial class ContractModelTests
         var same = Parsed(Other.Replace("contract Other", "contract Again", StringComparison.Ordinal)
             .Replace("{Name: string}", "{First: string, Mood: Mood, Pet: Pet?}\ntype Mood = enum {Calm, Busy}\ntype Pet = union {Cat {Name: string}, Dog {}}", StringComparison.Ordinal));
 
-        Assert.Empty(ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("App", "App.IAgain", same)]).Findings);
+        Assert.Empty(ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("App", "App.IAgain", same)], TestContext.Current.CancellationToken).Findings);
 
-        var across = ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("Lib", "Lib.IOther", other), ("Lib", "Lib.IThird", third)]);
+        var across = ContractChecks.CheckAcrossContracts([("App", "App.IScreen", sample), ("Lib", "Lib.IOther", other), ("Lib", "Lib.IThird", third)], TestContext.Current.CancellationToken);
 
         Assert.Equal(
             [
@@ -146,10 +146,10 @@ public sealed partial class ContractModelTests
         static string Named(ContractChecks.AcrossContracts across, int contract) =>
             $"{across.Contracts[contract].Assembly}:{across.Contracts[contract].FullName}";
 
-        var forward = Said(ContractChecks.CheckAcrossContracts(contracts)).ToArray();
+        var forward = Said(ContractChecks.CheckAcrossContracts(contracts, TestContext.Current.CancellationToken)).ToArray();
 
-        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([.. contracts.Reverse()])));
-        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([contracts[2], contracts[4], contracts[0], contracts[3], contracts[1]])));
+        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([.. contracts.Reverse()], TestContext.Current.CancellationToken)));
+        Assert.Equal(forward, Said(ContractChecks.CheckAcrossContracts([contracts[2], contracts[4], contracts[0], contracts[3], contracts[1]], TestContext.Current.CancellationToken)));
         Assert.Equal(
             [
                 "SameNativeName A:V.IScreen  A:Y.IScreen 2",
@@ -175,7 +175,7 @@ public sealed partial class ContractModelTests
         var a = ("App", "App.IA", Parsed("oahu 1 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}"));
         var b = ("App", "App.IB", Parsed("oahu 1 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}"));
 
-        var across = ContractChecks.CheckAcrossContracts(aFirst ? [a, b] : [b, a]);
+        var across = ContractChecks.CheckAcrossContracts(aFirst ? [a, b] : [b, a], TestContext.Current.CancellationToken);
 
         Assert.Equal(
             [
@@ -207,7 +207,7 @@ public sealed partial class ContractModelTests
             ("App", "App.IA", model),
             ("App", "App.IB", Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "B", "int"))),
             ("App", "App.IC", Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "C", "string"))),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         Assert.Equal(4, across.Types.Length);
         Assert.Equal(
@@ -216,6 +216,20 @@ public sealed partial class ContractModelTests
             ],
             across.Findings.Select(finding =>
                 $"{across.Contracts[finding.Contract].FullName} {across.Types[across.Uses[finding.Contract][finding.Use]].Name} {finding.Count}"));
+    }
+
+    // The checks across contracts take a token, and a cancelled one stops them before they compare a contract.
+    [Fact]
+    public void A_cancelled_token_stops_the_checks_across_contracts()
+    {
+        var model = Parsed(Sample);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            ContractChecks.CheckAcrossContracts([("App", "App.IScreen", model), ("Lib", "Lib.IScreen", model)], cancelled.Token));
+        Assert.Throws<OperationCanceledException>(() =>
+            ContractChecks.NativeNames([new ContractChecks.AcrossContract("App", "Screen", [])], [], cancelled.Token));
     }
 
     private static ContractModel Parsed(string text)

@@ -320,7 +320,13 @@ internal static partial class ContractChecks
     /// where every contract has every line; when each is one type, as when all are alike, O(k n).
     /// </para>
     /// </remarks>
-    internal static AcrossContracts CheckAcrossContracts(IReadOnlyList<(string Assembly, string FullName, ContractModel Model)> contracts)
+    /// <param name="contracts">The contracts, each with its assembly's name and its full name.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the check: it is checked before each contract's types are compared, before each pair of models is read,
+    /// and before each contract's findings.
+    /// </param>
+    internal static AcrossContracts CheckAcrossContracts(
+        IReadOnlyList<(string Assembly, string FullName, ContractModel Model)> contracts, CancellationToken cancellationToken = default)
     {
         var lines = contracts.Select(contract => contract.Model.Types.Select(ContractSignature.Line).ToArray()).ToArray();
         var models = new ModelReach?[contracts.Count];
@@ -333,6 +339,7 @@ internal static partial class ContractChecks
         var uses = ImmutableArray.CreateBuilder<ImmutableArray<int>>();
         for (var contract = 0; contract < contracts.Count; contract++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var model = contracts[contract].Model;
             var own = ImmutableArray.CreateBuilder<int>(model.Types.Length);
             for (var at = 0; at < model.Types.Length; at++)
@@ -371,14 +378,18 @@ internal static partial class ContractChecks
 
         var findings = NativeNames(
             [.. contracts.Select((contract, index) => new AcrossContract(contract.Assembly + "\0" + contract.FullName, contract.Model.NativeName, uses[index]))],
-            [.. types.Select((type, index) => new AcrossType(type.Name, keys[index]))]);
+            [.. types.Select((type, index) => new AcrossType(type.Name, keys[index]))], cancellationToken);
         return new AcrossContracts([.. contracts], types.ToImmutable(), uses.ToImmutable(), findings);
 
         // Whether each type of one model reads as the type of its name in another, and so does every type it reaches.
         bool[] AlikeWith(int one, int other)
         {
             if (!alike.TryGetValue((one, other), out var each))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 alike.Add((one, other), each = Reach(one).AlikeWith(lines[one], Reach(other), lines[other]));
+            }
+
             return each;
         }
     }

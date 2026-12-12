@@ -20,10 +20,10 @@ public sealed partial class ContractModelTests
         const int Records = 2_000;
         var models = Enumerable.Range(0, count).Select(contract => Parsed(Chain($"C{contract.ToString(CultureInfo.InvariantCulture)}", Records))).ToArray();
         var given = models.Select((model, index) => ("App", $"App.IC{index.ToString(CultureInfo.InvariantCulture)}", model)).ToArray();
-        ContractChecks.CheckAcrossContracts(given);
+        ContractChecks.CheckAcrossContracts(given, TestContext.Current.CancellationToken);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var across = ContractChecks.CheckAcrossContracts(given);
+        var across = ContractChecks.CheckAcrossContracts(given, TestContext.Current.CancellationToken);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(Records, across.Types.Length);
