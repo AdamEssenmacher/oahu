@@ -373,7 +373,8 @@ jobs:
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
-      # The iOS host's smoke app checks the main thread's loop. Its steps run whenever Xcode was selected, also after a
+      # The iOS host's smoke app checks the main thread's loop, and the port and the sink against a Swift fixture that
+      # its build compiles with the Swift runtime's sources. Its steps run whenever Xcode was selected, also after a
       # failed probe step, so that neither hides the other.
       - name: Build the iOS host smoke app for the simulator
         id: smoke-app
@@ -382,7 +383,13 @@ jobs:
 
       - name: Run the iOS host smoke app on an iOS simulator
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
-        run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host loop'
+        run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
+
+      # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
+      # disposed it, and the port must end the process with its fixed message.
+      - name: Check that a call to a disposed iOS port ends the app
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 
       - name: Compile the iOS host smoke app for an iOS device with NativeAOT
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
