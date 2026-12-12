@@ -38,9 +38,12 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
 
     public string Language => language;
 
-    public ImmutableArray<EmitterOption> Options { get; } =
+    /// <summary>The name of its required option, which names its module: <c>module</c>, or <c>package</c> as Kotlin's is.</summary>
+    public string NameOption { get; init; } = "module";
+
+    public ImmutableArray<EmitterOption> Options =>
     [
-        new("module", Required: true, Validate: value => value.Length == 0 ? (NativeRules.OptionInvalid, "a module has a name") : null),
+        new(NameOption, Required: true, Validate: value => value.Length == 0 ? (NativeRules.OptionInvalid, "a module has a name") : null),
         new("header", Required: false),
     ];
 
@@ -49,7 +52,7 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
     public void Emit(EmitContext context)
     {
         Kept = context;
-        var module = context.Option("module")!;
+        var module = context.Option(NameOption)!;
         var header = context.Option("header") ?? "fake";
         var scope = $"module {module}";
         context.Names.Open(scope, ["Oahu"], ignoreCase: false);
@@ -59,6 +62,8 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
             (Path([], "Oahu"), ModelRef.Run, $"// {header}\r\n// {string.Join(", ", context.Contracts.Contracts.Select(contract => contract.Stamp.Model.NativeName))}\r\n"),
         };
 
+        // A type's name is one type across the set's contracts (OAHU043), so a type two contracts share is declared once.
+        var declaredTypes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -77,7 +82,8 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
             foreach (var type in model.Types)
             {
                 var typeOrigin = new ModelRef(contract, type.Name);
-                context.Names.Declare(scope, type.Name, typeOrigin);
+                if (declaredTypes.Add(type.Name))
+                    context.Names.Declare(scope, type.Name, typeOrigin);
                 planned.Add((Path(["Contracts", model.NativeName, "Types"], type.Name), typeOrigin, $"// {header}\n// {type.Kind} {type.Name}\n"));
             }
 

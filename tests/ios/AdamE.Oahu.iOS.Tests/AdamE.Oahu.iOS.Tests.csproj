@@ -14,6 +14,7 @@
     <ItemGroup>
         <Compile Include="../../../src/ios/AdamE.Oahu.iOS/ActionRing.cs" Link="Host/%(Filename)%(Extension)" />
         <Compile Include="../../../src/ios/AdamE.Oahu.iOS/LogEntries.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../src/ios/AdamE.Oahu.iOS/ScreenProviderMessages.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 
 </Project>
