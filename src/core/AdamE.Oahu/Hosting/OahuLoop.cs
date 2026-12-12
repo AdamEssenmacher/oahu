@@ -184,10 +184,7 @@ public sealed class OahuLoop : IDisposable
     // when it drops it, as WhenDelivered says. The loop's thread only.
     private List<(Action Run, Action Dropped)>? _whenDelivered;
 
-    // Core cleanup that must follow every settlement callback for this delivery.
-    private List<Action>? _afterDelivery;
-
-    private bool HasDeliveryActions => _whenDelivered is not null || _afterDelivery is not null;
+    private bool HasDeliveryActions => _whenDelivered is not null;
 
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
@@ -678,46 +675,13 @@ public sealed class OahuLoop : IDisposable
         (_whenDelivered ??= []).Add((action, dropped));
     }
 
-    /// <summary>
-    /// Releases core state after the enclosing delivery and its settlement callbacks finish, even if a fault drops
-    /// the remaining work while a callback is running.
-    /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
-    /// </summary>
-    internal void AfterDelivery(Action release)
-    {
-        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
-        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
-        (_afterDelivery ??= []).Add(release);
-    }
-
     private void FinishDelivery(bool dropped)
-    {
-        if (!HasDeliveryActions)
-            return;
-
-        Debug.Assert(dropped || _turnRunning, "Settlement callbacks run inside delivery.");
-        // Releases registered by a settlement belong to the next delivery.
-        var releases = _afterDelivery;
-        _afterDelivery = null;
-        try
-        {
-            FinishSettlements(dropped);
-        }
-        finally
-        {
-            if (releases is not null)
-            {
-                foreach (var release in releases)
-                    release();
-            }
-        }
-    }
-
-    private void FinishSettlements(bool dropped)
     {
         var settlements = _whenDelivered;
         if (settlements is null)
             return;
+
+        Debug.Assert(dropped || _turnRunning, "Settlement callbacks run inside delivery.");
 
         _whenDelivered = null;
         foreach (var (run, drop) in settlements)
@@ -1033,13 +997,7 @@ public sealed class OahuLoop : IDisposable
     {
         _waiting.Clear();
         DropEntries();
-
-        // An active observer or native callback can still call the exporter after its fault sink returns.
-        // Keep its screen claim until the enclosing run or outermost native call finishes.
-        if (_turnRunning || _nativeCalls > 0)
-            FinishSettlements(dropped: true);
-        else
-            FinishDelivery(dropped: true);
+        FinishDelivery(dropped: true);
 
         if (_dropOnEnd is { } drops)
         {
