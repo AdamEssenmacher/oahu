@@ -17,9 +17,11 @@ namespace AdamE.Oahu.Analyzers;
 /// on T is declared by a type D:
 /// <list type="number">
 /// <item>D is T: reported on the method's name.</item>
-/// <item>D is another type that runs the same method for M: nothing here, as D reports it.</item>
-/// <item>D is another type that does not, as a base class that does not implement the contract: reported on T's name,
-/// where the method becomes the contract's implementation, once for each class that so takes it.</item>
+/// <item>D, or T's base class, is another type that runs the same method for M: nothing here, as that type reports it.
+/// A class that lists the contract again, taking the method its base class already runs for it, reports nothing.</item>
+/// <item>Neither does, as for a class that takes the method from a base class that does not implement the contract:
+/// reported on T's name, where the method becomes the contract's implementation, once for each class that so takes it,
+/// and not for the classes that derive from it.</item>
 /// </list>
 /// Only a method declared in the project being built is examined: one of a referenced assembly or project is not, as
 /// its own project reports it where it implements the contract there.
@@ -56,7 +58,10 @@ internal sealed class AsyncVoidImplementations(ContractValues values)
 
                 var declaring = method.ContainingType;
                 var here = SymbolEqualityComparer.Default.Equals(declaring, type.OriginalDefinition);
-                if (!here && SymbolEqualityComparer.Default.Equals(Runs(declaring, member), method))
+                // A type that the method comes from, its base class or the interface that declares it, and that runs it
+                // for the contract's method already, reports it, so this type does not.
+                if ((!here && SymbolEqualityComparer.Default.Equals(Runs(declaring, member), method)) ||
+                    (type.BaseType is { } baseType && SymbolEqualityComparer.Default.Equals(Runs(baseType, member), method)))
                     continue;
 
                 if (!found.TryGetValue(method, out var first) ||

@@ -128,9 +128,39 @@ public sealed class AsyncVoidImplementationTests
             $$"""
             public class Base : IScreen { public void Save() { } {{Load}} }
             public class Middle : Base { public new async void Save() => await Task.Yield(); }
-            public sealed class Last : Middle, IScreen { }
+            public class Last : Middle, IScreen { }
+            public sealed class Below : Last { }
             """,
             ["Last 15 Last"]
+        },
+
+        // The class that takes a base class's method for the contract reports it; a class below it, which takes the
+        // contract's implementation from it, does not, nor does one that lists the contract again.
+        {
+            """
+            public class Base { public async void Save() => await Task.Yield(); public Task Load() => Task.CompletedTask; }
+            public class First : Base, IScreen { }
+            public sealed class Second : First { }
+            """,
+            ["First 14 First"]
+        },
+        {
+            """
+            public class Base { public async void Save() => await Task.Yield(); public Task Load() => Task.CompletedTask; }
+            public class First : Base, IScreen { }
+            public class Second : First { }
+            public sealed class Third : Second, IScreen { }
+            """,
+            ["First 14 First"]
+        },
+
+        // A class that lists the contract again, taking the method its base class already runs for it, reports nothing.
+        {
+            $$"""
+            public class Base : IScreen { public async void Save() => await Task.Yield(); {{Load}} }
+            public sealed class Derived : Base, IScreen { }
+            """,
+            ["Save 13 Base"]
         },
 
         // Two classes that implement the contract each report their own.
@@ -166,6 +196,16 @@ public sealed class AsyncVoidImplementationTests
             $$"""
             public interface IDefault : IScreen { async void IScreen.Save() => await Task.Yield(); }
             public sealed class Screen : IDefault { {{Load}} }
+            """,
+            ["Save 13 IDefault"]
+        },
+
+        // Only the interface that declares the implementation reports it, not one that derives from it.
+        {
+            $$"""
+            public interface IDefault : IScreen { async void IScreen.Save() => await Task.Yield(); }
+            public interface IMore : IDefault { }
+            public sealed class Screen : IMore { {{Load}} }
             """,
             ["Save 13 IDefault"]
         },
