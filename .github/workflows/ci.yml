@@ -529,9 +529,54 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
 
+  # The SwiftUI simulator job runs on a pull request only when it changes what the job builds or runs, and always on
+  # main and when started by hand, as the iOS simulator job does and for the same reason: macOS jobs wait for a
+  # runner, and most pull requests change no Swift.
+  swiftui-changes:
+    name: Decide whether the SwiftUI simulator job runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Compare the changed paths with the SwiftUI job's inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The SwiftUI library and the Swift runtime its package builds from, and this workflow. The job uses the
+          # image's Xcode and simulator and nothing else of the repository.
+          inputs=(
+            src/swift/
+            .github/workflows/ci.yml
+          )
+          # Without rename detection, so a watched file moved elsewhere is seen as removed from its watched path.
+          # Literal pathspecs: a watched name is a path, never a pattern.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The pull request changes none of the SwiftUI job inputs.'
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   swiftui:
     name: Test the SwiftUI library on a simulator
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: swiftui-changes
+    if: needs.swiftui-changes.outputs.run == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
