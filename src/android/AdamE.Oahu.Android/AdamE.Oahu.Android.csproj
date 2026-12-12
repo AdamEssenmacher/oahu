@@ -187,7 +187,9 @@
             <_KotlinModuleVersionForm>^$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)(-$(_KotlinModuleVersionLabel)([.]$(_KotlinModuleVersionLabel))*)?$</_KotlinModuleVersionForm>
         </PropertyGroup>
         <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '$(_KotlinModuleVersionForm)')) or $(Version.ToUpperInvariant().EndsWith('SNAPSHOT'))" Text="The version '$(Version)' cannot name the Kotlin modules. Use MAJOR.MINOR.PATCH with an optional pre-release label and no build metadata, such as 1.2.4 or 1.2.4-preview.1, and not a -SNAPSHOT version: NuGet would rewrite the others, and Maven gives a snapshot timestamped file names." />
-        <Error Condition="'$(PackageVersion)' != '$(Version)'" Text="The package version $(PackageVersion) differs from the version $(Version) that names the Kotlin modules. Set Version instead." />
+        <!-- Compared with String.Equals, which is ordinal: MSBuild's != ignores case, and the props and the module
+             folders would then spell the label differently. -->
+        <Error Condition="!$(Version.Equals('$(PackageVersion)'))" Text="The package version $(PackageVersion) differs from the version $(Version) that names the Kotlin modules. Set Version instead." />
     </Target>
 
     <!-- The published repository as the package's maven folder, and the props that tell a consumer's build where that
