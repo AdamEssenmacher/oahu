@@ -68,33 +68,42 @@ internal sealed record EmitterOption(string Name, bool Required, Func<string, (s
 /// was read from the contract's signature, so a fact marked <c>CSharpOnly</c>, such as its namespace, is empty or false.
 /// The signature's grammar holds: every name is ASCII letters, digits and underscores and starts with a letter, and the
 /// name of a contract, a type or a case starts with an upper-case letter. And each contract breaks none of the rules
-/// the set checks again with the analyzer's kernels: the shape's, <c>OAHU009</c>, <c>OAHU018</c>, <c>OAHU021</c>,
-/// <c>OAHU030</c>, <c>OAHU032</c>, <c>OAHU033</c> and <c>OAHU037</c> as far as a model tells them, and the graph's,
-/// <c>OAHU034</c>, <c>OAHU035</c>, <c>OAHU036</c>, <c>OAHU048</c> and <c>OAHU050</c>.
+/// <see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/> checks again, which its remarks list: at
+/// least the shape's, <c>OAHU009</c>, <c>OAHU018</c>, <c>OAHU021</c>, <c>OAHU030</c>, <c>OAHU032</c>,
+/// <c>OAHU033</c> and <c>OAHU037</c> as far as a model tells them, and the graph's, <c>OAHU034</c>, <c>OAHU035</c>,
+/// <c>OAHU036</c>, <c>OAHU048</c> and <c>OAHU050</c>.
 /// </para>
 /// <para>
-/// It may not assume what the set does not yet check: <c>OAHU022</c>, two types of one contract with one name, or a type
-/// with the contract's native name; <c>OAHU042</c>, a case's name; and <c>OAHU043</c>, across contracts: two contracts
-/// may have one native name, and two contracts may each use a type of one name that are not one type. An emitter
-/// declares each name it generates in <see cref="EmitContext.Names"/>, which reports a clash, and never assumes one
-/// cannot happen. Nor may it read anything from <see cref="ContractSet.Diagnostics"/>: the set may have errors, and the
-/// contracts they left out are not in it; the run, and not the emitter, decides what an error stops.
+/// Whatever rules the set checks, an emitter declares each name it generates in <see cref="EmitContext.Names"/>, which
+/// reports a clash, and never assumes a clash cannot happen; it does not rely on <c>OAHU022</c>, two types of one
+/// contract with one name or a type with the contract's native name, on <c>OAHU042</c>, a case's name, or on
+/// <c>OAHU043</c>, two contracts with one native name or with types of one name that are not one type, unless the
+/// remarks of <see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/> say the set checks them. Nor
+/// does it read anything from <see cref="ContractSet.Diagnostics"/>: the set may have errors, and the contracts they
+/// left out are not in it; the run, and not the emitter, decides what an error stops.
 /// </para>
 /// <para>
 /// <b>What an emitter must not do.</b> It is pure: it reads nothing but its context and its own constants, and touches
-/// no file, folder, console, environment variable, clock or random number; two runs on equal sets and options plan
-/// the same files with the same text and report the same diagnostics in the same order. So it never depends on the order
-/// of a hash set or a dictionary it did not sort, nor on threads finishing in an order. It does not keep its context
-/// after <see cref="Emit"/> returns: the context then refuses every call. It reports what a contract makes impossible to
-/// generate with <see cref="EmitContext.Report"/>, and does not throw for it: a throw is an emitter's bug, and so is a call the context refuses with an exception; the
-/// run gives either as <see cref="NativeRules.EmitterFailed"/>, after the diagnostics reported before it, and plans no
-/// file. It does not
+/// no file, folder, console, environment variable, clock, time zone, current culture, thread or random number; two runs
+/// on equal sets and options plan the same files with the same text and report the same diagnostics in the same order,
+/// as a test runs each emitter to show. So it never depends on the order of a hash set or a dictionary it did not sort,
+/// nor on threads finishing in an order, and it formats and compares text with the invariant culture or ordinally.
+/// </para>
+/// <para>
+/// It does not keep its context after <see cref="Emit"/> returns: the context then refuses every call. It reports what
+/// a contract makes impossible to generate with <see cref="EmitContext.Report"/>, and does not throw for it. A throw is
+/// an emitter's bug, and so is a call the context refuses with an exception, as a file of another language's extension
+/// or a reference to a name the contract does not have: the run gives either as
+/// <see cref="NativeRules.EmitterFailed"/>, after the diagnostics reported before it, and plans no file. It does not
 /// catch the <see cref="OperationCanceledException"/> of <see cref="EmitContext.Cancellation"/>, which it checks
-/// between contracts. It writes text with any line breaks and lets the core write them as line feeds, and does not
-/// add a byte order mark. It does not turn a name into a file's name for a device Windows reserves, nor check a path's
-/// length or a collision of paths: <see cref="OutputPath"/> and the core do. A union case is in its union's file. Its
-/// source lives under the folder <c>Emitters/</c> of the build project, in a namespace of its own under
-/// <c>AdamE.Oahu.Build.Emitters</c>, where a test finds what it must not use.
+/// between contracts.
+/// </para>
+/// <para>
+/// It writes text with any line breaks and lets the core write them as line feeds, and does not add a byte order mark.
+/// It does not turn a name into a file's name for a device Windows reserves, nor check a path's length or a collision
+/// of paths: <see cref="OutputPath"/> and the core do. A union case is in its union's file. Its source lives under the
+/// folder <c>Emitters/</c> of the build project, in a namespace of its own under <c>AdamE.Oahu.Build.Emitters</c>,
+/// where the culture analyzers are errors and a test looks for what it must not use.
 /// </para>
 /// <para>
 /// <b>Order.</b> The core orders the planned files in ordinal order of their relative paths, whatever order they are
