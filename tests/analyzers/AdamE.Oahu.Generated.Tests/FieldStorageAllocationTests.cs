@@ -46,6 +46,11 @@ public sealed class FieldStorageAllocationTests
     [Fact]
     public void Reading_rows_whose_type_cannot_contain_itself_allocates_only_the_rows()
     {
+        Assert.False(
+            (bool)GC.GetConfigurationVariables()["ConcurrentGC"],
+            "Background collection is on, so the counts below can drift by kilobytes. The project file turns it off with " +
+            "ConcurrentGarbageCollection; keep that, and run without DOTNET_gcConcurrent=1.");
+
         var smaller = Message(Rows, shape: false);
         var larger = Message(2 * Rows, shape: false);
         var smallerShapes = Message(Rows, shape: true);
