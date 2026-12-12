@@ -49,8 +49,10 @@ final class TextEditingUITests: XCTestCase {
         _ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line
     ) {
         let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        guard XCTWaiter.wait(for: [shown], timeout: 15) != .completed else { return }
+        _ = XCTWaiter.wait(for: [shown], timeout: 15)
+        // The wait only waits: what the field shows is decided on one reading after it, which the failure reports.
         let actual = element.value as? String ?? "nil"
+        guard actual != value else { return }
         if app.buttons["read"].isHittable { app.buttons["read"].tap() }
         XCTFail(
             "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
@@ -106,42 +108,41 @@ final class TextEditingUITests: XCTestCase {
             return
         }
         element.typeText(keys.joined())
-        if !waitForKeys(before + keys.count) {
-            let trace = keysLabel.label
-            guard let received = Self.received(keys, since: before, in: trace) else {
-                XCTFail(
-                    "UIKit's edits for the keys '\(keys.joined())' are not a prefix of them: \(trace)",
-                    file: file, line: line)
-                return
-            }
-            if received < keys.count {
-                let missing = keys.dropFirst(received).joined()
-                XCTContext.runActivity(
-                    named: "UIKit received \(received) of the keys of '\(keys.joined())'; typing '\(missing)' again"
-                ) { _ in
-                    element.typeText(missing)
-                }
-                if !waitForKeys(before + keys.count) {
-                    XCTFail(
-                        "UIKit's edits for the keys '\(keys.joined())', with '\(missing)' typed again, are "
-                            + "\(keysLabel.label)",
-                        file: file, line: line)
-                    return
-                }
-            }
+        // Each wait only waits: every decision is taken on one reading of the trace after it.
+        waitForKeys(before + keys.count)
+        var trace = keysLabel.label
+        guard let received = Self.received(keys, since: before, in: trace) else {
+            XCTFail(
+                "UIKit's edits for the keys '\(keys.joined())' are not a prefix of them: \(trace)",
+                file: file, line: line)
+            return
         }
-        let trace = keysLabel.label
+        var retyped = ""
+        if received < keys.count {
+            retyped = keys.dropFirst(received).joined()
+            XCTContext.runActivity(
+                named: "UIKit received \(received) of the keys of '\(keys.joined())'; typing '\(retyped)' again"
+            ) { _ in
+                element.typeText(retyped)
+            }
+            waitForKeys(before + keys.count)
+            trace = keysLabel.label
+        }
         guard Self.received(keys, since: before, in: trace) == keys.count else {
             XCTFail(
-                "UIKit's edits for the keys '\(keys.joined())' are not them in order: \(trace)", file: file, line: line)
+                "UIKit's edits for the keys '\(keys.joined())'"
+                    + (retyped.isEmpty ? "" : ", with '\(retyped)' typed again,") + " are not them in order: \(trace)",
+                file: file, line: line)
             return
         }
     }
 
-    private func waitForKeys(_ count: Int) -> Bool {
+    /// Waits up to fifteen seconds for the `keys` label to count `count` edits. It decides nothing: the caller reads
+    /// the trace once after it and decides on that.
+    private func waitForKeys(_ count: Int) {
         let received = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label.integerValue >= %d", count), object: keysLabel)
-        return XCTWaiter.wait(for: [received], timeout: 15) == .completed
+        _ = XCTWaiter.wait(for: [received], timeout: 15)
     }
 
     /// The retry's decision on one reading of the label, without the app: a trace that has become complete by the
