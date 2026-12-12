@@ -66,16 +66,18 @@ public sealed class NativePipelineTests : IDisposable
         return snapshot;
     }
 
-    // A file's bytes, or its length where it cannot be read, as one a test made unreadable.
+    // A file's bytes; or, where it cannot be read, as one a test made unreadable or a link that leads nowhere, what
+    // the entry itself says: its length and where it leads.
     private static string Bytes(string path)
     {
         try
         {
             return Convert.ToBase64String(File.ReadAllBytes(path));
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return $"unreadable, {new FileInfo(path).Length} bytes";
+            var entry = new FileInfo(path);
+            return $"unreadable, {entry.Length} bytes, {entry.LinkTarget}";
         }
     }
 
@@ -254,6 +256,30 @@ public sealed class NativePipelineTests : IDisposable
         Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
         Assert.Contains($"are {how}, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
         Assert.Empty(Directory.GetFileSystemEntries(real));
+    }
+
+    // Each state of the table of OwnedFolder's remarks that fails a step of Swift's write, beside a fresh Kotlin folder:
+    // the run refuses before either folder is touched (reviews raf:5e9c4e2f60, raf:2b23a3e3ff, raf:bc697cb8db).
+    [Theory]
+    [MemberData(nameof(BlockedStep.RefusedNames), MemberType = typeof(BlockedStep))]
+    public void A_step_that_the_disk_would_fail_in_one_folder_touches_neither(string name)
+    {
+        var step = BlockedStep.Named(name);
+        var root = _directory.CreateSubdirectory("swift").FullName;
+        var (folder, plan) = step.Arrange(root);
+        var before = Snapshot(root);
+        var emitters = Fakes(swift: () => new DelegateEmitter(context =>
+        {
+            foreach (var file in plan)
+                context.AddFile(file.Path, ModelRef.Run, file.Text);
+        }));
+
+        var result = Run(Request(false, new LanguageRequest("swift", folder, Options()), KotlinAt(Kotlin)), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([step.Refusal], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(before, Snapshot(root));
+        Assert.False(Directory.Exists(Kotlin));
     }
 
     // A write run asks whether the write would refuse, and not whether the folder is current: a generated file it

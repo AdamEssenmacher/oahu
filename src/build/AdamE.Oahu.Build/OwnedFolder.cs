@@ -209,14 +209,27 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// </para>
 /// <para>
 /// <b>Rehearsing</b> a write runs the write's own steps up to its first change on the disk, and stops there: it refuses
-/// exactly what the write refuses before it changes anything, and reports what the write would report by then. It and a
-/// check differ where a write goes on and a check cannot tell: a planned file of the tool's that cannot be read is an
-/// error to a check, which cannot tell whether it is current, and none to a write, which renames a new file over it. A
-/// write refuses a folder, and changes nothing in it, for what these remarks say it refuses: a folder it will not own,
-/// a planned path that is taken, a marker too large. It also writes no planned file when it cannot tell whether the Git
-/// attributes are its own, which a rehearsal counts as refused too. Every other error a write reports is about one
-/// path, and the write goes on with the rest: a file or folder it cannot tell of, which it leaves; and what fails as it
-/// is done, as a file that cannot be written or a rename that fails, which no rehearsal can see before it is tried.
+/// exactly what the write refuses before it changes anything, and reports what the write would report by then. Before
+/// that first change, the write looks at every path it will make, write by its staged name, or rename through, and
+/// refuses, changing nothing, when what is on the disk would make that step fail whatever the disk does; so no step
+/// fails after another has deleted or renamed. Each step, and what makes it fail:
+/// <list type="table">
+/// <listheader><term>Step, in order</term><description>Fails for certain when / what the write does first</description></listheader>
+/// <item><term>The folder made, with each folder above it not there</term><description>a folder above it is a file, or a link that leads to no folder / refused, <see cref="NativeRules.FolderRefused"/></description></item>
+/// <item><term>A staged marker left by a stopped run deleted</term><description>never: it is a regular file, the tool's by its name; anything else there is the next row's</description></item>
+/// <item><term>The first marker, and the last, each made new at its staged name and renamed over it, when it differs</term><description>a folder or a link at the staged name, or anything there in other letter case / refused, <see cref="NativeRules.PathTaken"/>; when the marker needs no writing, nothing is in its way</description></item>
+/// <item><term>Each stale file deleted, then each folder the tool's to remove</term><description>never by what is on the disk: what is in a folder to remove is the tool's to delete, by the scan</description></item>
+/// <item><term>Each folder re-spelled, renamed to its planned folder's staged name and then to the planned spelling</term><description>anything at that staged name, in any letter case, that is not going away / refused, PathTaken; a folder of the planned spelling there already is no rename at all</description></item>
+/// <item><term>The Git attributes, at their staged name</term><description>anything at the Git attributes or their staged name that is not the tool's / refused, PathTaken</description></item>
+/// <item><term>Each planned file's folders made, and the file made new at its staged name and renamed over it</term><description>a file or link at one of its folders, anything at its staged name that is not going away, or anything at its path that is not the tool's / refused, PathTaken</description></item>
+/// </list>
+/// A step can still fail by what no look can tell before it is tried: a folder or file the user may not change, as
+/// permissions, an access list, a read-only mount or a locked file decide; a full disk; and another process. Those are
+/// <see cref="NativeRules.FileSystemFailure"/> as they happen, and the next run repairs what was done. A rehearsal also
+/// reports what the write reports for a path it cannot tell of, and refuses when it cannot tell whether the Git
+/// attributes are its own, as the write then writes no planned file. It differs from a check in one thing more: a planned
+/// file of the tool's that cannot be read is an error to a check, which cannot tell whether it is current, and none to a
+/// write, which renames a new file over it.
 /// </para>
 /// <para>
 /// The text of a file is written as UTF-8 without a byte order mark, with its line breaks written as line feeds. All
@@ -391,6 +404,20 @@ internal static class OwnedFolder
             return Stop(Refused(diagnostics, $"The {language} output folder {full} would need a {Marker} of " +
                 $"{claimed.Length.ToString(CultureInfo.InvariantCulture)} bytes to list {first.Count.ToString(CultureInfo.InvariantCulture)} " +
                 $"entries, and the most the tool writes is {MostMarkerBytes.ToString(CultureInfo.InvariantCulture)}. Plan fewer files in one folder."));
+        }
+
+        // The marker is made new at its staged name, first when the first marker differs from the one on the disk and
+        // then when the last differs from the first, as it does when no step fails: anything at that name but a regular
+        // file, which the tool deletes as its own by the name, fails that, whatever the disk does.
+        var expectedLast = MarkerBytes(language, known.Select(file => new MarkerEntry(file.Path, MarkerKind.File, null)).Concat(first.Where(entry => state.IsUnknown(entry.Path))));
+        if ((Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is not null || !expectedLast.AsSpan().SequenceEqual(claimed)) &&
+            state.ByPath.Values.FirstOrDefault(entry => string.Equals(entry.Path, Marker + Staged, StringComparison.OrdinalIgnoreCase) &&
+                !(entry.Path == Marker + Staged && entry.Kind == EntryKind.File)) is { } inTheWay)
+        {
+            diagnostics.Add(Error(NativeRules.PathTaken,
+                $"The {language} output folder {full} cannot have its {Marker} written: {inTheWay.Path}, the name it is written by, is " +
+                $"{(inTheWay.Kind == EntryKind.Link ? "a link" : inTheWay.Kind == EntryKind.Folder ? "a folder" : "a file")} the tool did not make. Move it out of the folder."));
+            return Stop(Result(diagnostics, []));
         }
 
         // What is not the tool's, a write leaves and names in a warning; a check names it so too, and it is no difference.
@@ -577,6 +604,17 @@ internal static class OwnedFolder
             return $"The output folder {full} is a link, which the tool does not follow. Give the output a folder of its own.";
         if (File.Exists(full))
             return $"The output folder {full} is a file. Give the output a folder of its own.";
+
+        // The folders above it that are not there are made with it: one above them that is a file, or a link that leads to
+        // no folder, fails that, whatever the disk does.
+        for (var above = Path.GetDirectoryName(full); above is not null && !Directory.Exists(above); above = Path.GetDirectoryName(above))
+        {
+            if (new FileInfo(above).LinkTarget is not null || File.Exists(above))
+            {
+                return $"The output folder {full} cannot be made: {above} is {(new FileInfo(above).LinkTarget is null ? "a file" : "a link that leads to no folder")}, " +
+                    "not a folder. Give the output a folder of its own.";
+            }
+        }
 
         // The folders around it as resolved are the ones it is in; those as named are looked at first, for the message.
         var parents = new[] { full, resolved }.SelectMany(path => Ancestors(new DirectoryInfo(path)));
@@ -892,6 +930,7 @@ internal static class OwnedFolder
                 spelling.TryAdd(folder, folder);
             var moved = new Dictionary<string, string>(StringComparer.Ordinal);
             var renames = new List<(string From, string To, bool ByStaged)>();
+            var stagedNames = new List<(string From, string To, string Staged)>();
             foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder && clear.Contains(entry.Path)).OrderBy(entry => entry.Path, StringComparer.Ordinal))
             {
                 var slash = folder.Path.LastIndexOf('/');
@@ -917,6 +956,11 @@ internal static class OwnedFolder
                     continue;
                 moved[folder.Path] = target;
                 renames.Add((at, target, byStaged));
+
+                // Where the staged name of the planned folder is before any rename: the parents are renamed whole, so
+                // what is in them keeps its name.
+                if (byStaged)
+                    stagedNames.Add((folder.Path, target, (parent.Length == 0 ? "" : parent + "/") + target[(target.LastIndexOf('/') + 1)..] + Staged));
             }
 
             Renames = renames;
@@ -982,6 +1026,17 @@ internal static class OwnedFolder
                 {
                     taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: {blocked.Path} is {What(blocked, name)}, " +
                         $"and not the {GitAttributes} this tool writes. Move it out of the folder."));
+                }
+            }
+
+            // A folder is re-spelled by way of its planned folder's staged name: anything there that is not going away fails
+            // the rename, whatever the disk does, after the stale files are deleted.
+            foreach (var (from, to, stagedName) in stagedNames)
+            {
+                if (byFold[stagedName].FirstOrDefault(entry => !Gone(entry)) is { } blocked)
+                {
+                    taken.Add((to, $"The {language} output folder {from} in {full} cannot be renamed {to}: {blocked.Path}, the name it is renamed by, " +
+                        $"is {What(blocked, stagedName)}. Move it out of the folder."));
                 }
             }
 

@@ -754,8 +754,8 @@ public sealed class OwnedFolderTests : IDisposable
     }
 
     // A marker that cannot be written stops the run before anything else is touched: a folder must never hold this
-    // tool's files without its marker, which every later run would refuse. Here a folder at the marker's staged name
-    // keeps it from being written.
+    // tool's files without its marker, which every later run would refuse. A folder at the marker's staged name would
+    // keep it from being written, so the write refuses it before it changes anything (review raf:2b23a3e3ff).
     [Fact]
     public void A_marker_that_cannot_be_written_stops_the_run()
     {
@@ -765,9 +765,11 @@ public sealed class OwnedFolderTests : IDisposable
 
         var result = Write(Out, "swift", [Source("New.swift", "n\n")], []);
 
-        var diagnostic = Assert.Single(result.Diagnostics);
-        Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
-        Assert.StartsWith($"The output .oahu-generated in {Out} cannot be written: ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                $"The swift output folder {Out} cannot have its .oahu-generated written: .oahu-generated.oahu-tmp, the name it is written by, " +
+                "is a folder the tool did not make. Move it out of the folder.", null)],
+            result.Diagnostics);
         Assert.Empty(result.Changes);
         Assert.Equal(before, Snapshot(Out));
     }
@@ -1640,6 +1642,42 @@ public sealed class OwnedFolderTests : IDisposable
         }
     }
 
+    // The table of the remarks: for each step a write takes, a state of the disk that fails it whatever the disk does is
+    // refused by the rehearsal and by the write before anything changes, with the same diagnostic; the step itself, taken
+    // on a second build of the case, does fail; and a state the write recovers from, or that is in no step's way, is
+    // not refused, and the write succeeds (reviews raf:5e9c4e2f60, raf:2b23a3e3ff, raf:bc697cb8db).
+    [Theory]
+    [MemberData(nameof(BlockedStep.Names), MemberType = typeof(BlockedStep))]
+    public void Each_step_that_the_disk_would_fail_is_refused_before_any_change(string name)
+    {
+        var step = BlockedStep.Named(name);
+        var root = _directory.CreateSubdirectory("one").FullName;
+        var (folder, plan) = step.Arrange(root);
+        var before = Survey(root);
+
+        var rehearsal = OwnedFolder.Rehearse(folder, "swift", plan, [], TestContext.Current.CancellationToken);
+
+        Assert.Equal(before, Survey(root));
+        if (step.Refusal is { } refusal)
+        {
+            Assert.True(rehearsal.Refused);
+            Assert.Equal([refusal], rehearsal.Diagnostics.Select(diagnostic => diagnostic.Id));
+            Assert.Equal(rehearsal.Diagnostics, Write(folder, "swift", plan, []).Diagnostics);
+            Assert.Equal(before, Survey(root));
+
+            var (other, _) = step.Arrange(_directory.CreateSubdirectory("two").FullName);
+            Assert.True(Record.Exception(() => step.Step!(other)) is IOException or UnauthorizedAccessException, "the step fails on the disk");
+        }
+        else
+        {
+            Assert.False(rehearsal.Refused);
+            Assert.DoesNotContain(rehearsal.Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error);
+            Assert.DoesNotContain(Write(folder, "swift", plan, []).Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error);
+            Assert.All(plan, file => Assert.Equal(file.Text, File.ReadAllText(Path.Combine(folder, file.Path.Relative))));
+            Assert.True(Check(folder, "swift", plan, []).IsCurrent);
+        }
+    }
+
     // A check cannot tell whether a planned file it cannot read is current, and says so; a write needs no read to put the
     // new bytes over it, so a rehearsal does not refuse it (review raf:0cb0c410a5).
     [Fact]
@@ -1766,9 +1804,9 @@ public sealed class OwnedFolderTests : IDisposable
         {
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return "unreadable";
+            return $"unreadable, {new FileInfo(path).LinkTarget}";
         }
     }
 
