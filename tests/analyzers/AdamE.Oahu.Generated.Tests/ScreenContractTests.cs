@@ -10,21 +10,30 @@ public sealed class ScreenContractTests
     // From the states-of-a-record-and-a-row conformance vector, independent of the generated exporter.
     private const ulong ProviderHash = 0xb27d497f8f652532;
 
+    private const string RefusedMessage =
+        "A screen provider's contract check refused this exporter, so it cannot be used for a screen. Create a new " +
+        "exporter.";
+
     [Fact]
     public void Only_the_matching_provider_receives_the_generated_exporter_and_its_replay()
     {
         using var loop = new OahuTestLoop();
-        using var exporter = new ItemViewModelExporter(new ViewModel());
+        var viewModel = new ViewModel();
+        using var refused = new ItemViewModelExporter(viewModel);
         var stale = new Provider(ProviderHash ^ (1UL << 63));
         var current = new Provider(ProviderHash);
 
-        var error = Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(stale));
+        var error = Assert.Throws<InvalidOperationException>(() => refused.CreateScreen(stale));
 
-        Assert.Equal("Contract ItemViewModel has exporter hash b27d497f8f652532 and screen provider hash 327d497f8f652532.", error.Message);
+        Assert.Equal("Contract ItemViewModel has exporter hash b27d497f8f652532 and screen provider hash 327d497f8f652532. " +
+            "Create a new exporter to try another provider.", error.Message);
         Assert.Equal(1, stale.HashReads);
         Assert.Equal(0, stale.Creations);
         Assert.Empty(stale.Sink.Messages);
+        Assert.Equal(RefusedMessage, Assert.Throws<InvalidOperationException>(() => refused.CreateScreen(current)).Message);
+        Assert.Equal(0, current.HashReads);
 
+        using var exporter = new ItemViewModelExporter(viewModel);
         var handle = exporter.CreateScreen(current);
 
         Assert.Same(current.Sink, handle);
@@ -84,6 +93,9 @@ public sealed class ScreenContractTests
         Assert.Equal(0, stale.Creations);
         Assert.Empty(closed);
 
+        // The refused exporter is the caller's, and cannot be used for a screen again.
+        exporter.Dispose();
+        exporter = OahuExporter.Create<IItemViewModel>(model);
         var screen = exporter.CreateOwnedScreen(current, closed.Add);
         var controller = screen.CreateContainer(CreateController, _ => { });
         Assert.Equal(1, presentations);
@@ -127,15 +139,21 @@ public sealed class ScreenContractTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_matching_retry_passes_a_registered_exporter_and_its_resource_to_the_owner_for_one_ordered_close(bool throughOwner)
+    public void After_a_refusal_a_new_registered_exporter_passes_itself_and_the_resource_to_the_owner_for_one_ordered_close(bool throughOwner)
     {
         using var loop = new OahuTestLoop();
         var log = new List<string>();
-        var exporter = OahuExporter.Create<IItemViewModel>(new LoggedViewModel(() => log.Add("exporter")));
+        var viewModel = new LoggedViewModel(() => log.Add("exporter"));
+        var refused = OahuExporter.Create<IItemViewModel>(viewModel);
         var owned = new Cleanup(() => log.Add("owned"));
         Assert.Throws<InvalidOperationException>(() =>
-            exporter.CreateOwnedScreen(new Provider(ProviderHash ^ (1UL << 63)), _ => log.Add("stale"), owned));
+            refused.CreateOwnedScreen(new Provider(ProviderHash ^ (1UL << 63)), _ => log.Add("stale"), owned));
+        Assert.Equal(RefusedMessage, Assert.Throws<InvalidOperationException>(() =>
+            refused.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("stale"), owned)).Message);
+        refused.Dispose();
+        Assert.Empty(log);
 
+        var exporter = OahuExporter.Create<IItemViewModel>(viewModel);
         var screen = exporter.CreateOwnedScreen(new Provider(ProviderHash), _ => log.Add("close"), owned);
         Assert.Empty(log);
 
@@ -190,6 +208,9 @@ public sealed class ScreenContractTests
         Assert.Equal(0, stale.Creations);
         Assert.Empty(closed);
 
+        // The refused exporter is the caller's, and cannot be used for a screen again.
+        second.Dispose();
+        second = OahuExporter.Create<IItemViewModel>(model);
         var screen = second.CreateOwnedScreen(provider, Close);
         var mount = screen.RegisterMount(Register, Unregister);
         Assert.Equal(OahuMountState.Open, mount.State);

@@ -30,7 +30,7 @@
         <KotlinProbeInput Include="../../../src/android/oahu-compose/src/main/**;../../../src/android/oahu-compose/*.gradle.kts;../../../src/android/oahu-compose/*.pro" />
         <KotlinProbeInput Include="../../../src/android/oahu-smoke-screens/src/main/**;../../../src/android/oahu-smoke-screens/*.gradle.kts" />
         <KotlinProbeInput Include="../../../src/android/*.gradle.kts;../../../src/android/*.properties;../../../src/android/gradlew;../../../src/android/gradlew.bat" />
-        <KotlinProbeInput Include="../../../src/android/gradle/*.toml;../../../src/android/gradle/wrapper/*" />
+        <KotlinProbeInput Include="../../../src/android/gradle/*.toml;../../../src/android/gradle/verification-metadata.xml;../../../src/android/gradle/wrapper/*" />
         <KotlinProbeInput Include="$(MSBuildProjectFile)" />
         <KotlinProbeJar Include="$(KotlinProbeJarDir)oahu-runtime-smoke.jar" />
     </ItemGroup>
