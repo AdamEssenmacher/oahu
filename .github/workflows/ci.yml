@@ -370,13 +370,18 @@ jobs:
         run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
       # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
-      # on a hosted runner. It starts when either app was built, and the first launch
-      # waits for its boot, within the script's time limit.
+      # on a hosted runner. The image's own iPhone simulator is used when it has one for the selected Xcode's
+      # runtime, and one is created only when it has none: a created simulator's first boot took from three to more
+      # than five minutes here. It starts when either app was built, and the first launch waits for its boot, within
+      # the script's time limit.
       - name: Start an iOS simulator
         id: simulator
         if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success') }}
         run: |
-          simulator=$(bash tests/ios/run-probe.sh --start-simulator)
+          if ! simulator=$(bash tests/ios/run-probe.sh --find-simulator); then
+            simulator=$(bash tests/ios/run-probe.sh --start-simulator)
+            echo "PROBE_SIMULATOR_CREATED=$simulator" >> "$GITHUB_ENV"
+          fi
           echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
 
       - name: Run the registration probe on an iOS simulator
@@ -393,9 +398,10 @@ jobs:
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 
+      # Only a simulator this job created; the image's own is left.
       - name: Delete the iOS simulator
-        if: ${{ always() && env.PROBE_SIMULATOR != '' }}
-        run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR"
+        if: ${{ always() && env.PROBE_SIMULATOR_CREATED != '' }}
+        run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR_CREATED"
 
   build:
     name: Build and test (${{ matrix.name }})

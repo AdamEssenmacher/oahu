@@ -53,3 +53,4 @@ The job builds every app first, because a build beside a simulator, booting or b
 With that ID in `PROBE_SIMULATOR`, the script runs the app there: it waits for the boot, removes any app with the same bundle ID, with its data, then installs and launches as above, and leaves the simulator as it is.
 The console still carries that launch's output only.
 `run-probe.sh --delete-simulator ID` shuts the simulator down and deletes it, which the job does last, also after a failure.
+`run-probe.sh --find-simulator` prints the ID of an iPhone simulator the machine already has for the selected Xcode's runtime; the job uses that one when there is one, and creates and deletes one only when there is none. Do not use it on your own machine: a launch removes the app with the same bundle ID from the simulator it runs on.
