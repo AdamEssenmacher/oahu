@@ -1,0 +1,94 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        PROJECT = {
+            isa = PBXProject;
+            buildConfigurationList = CONFIGS;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            knownRegions = (en, Base);
+            mainGroup = ROOT;
+            packageReferences = (LOCAL);
+            targets = (APP, TEST);
+        };
+        ROOT = { isa = PBXGroup; children = (SOURCE, UITEST, PRODUCTS); sourceTree = "<group>"; };
+        PRODUCTS = { isa = PBXGroup; children = (PRODUCT, RUNNER); name = Products; sourceTree = "<group>"; };
+        SOURCE = { isa = PBXFileReference; path = Probe.swift; lastKnownFileType = sourcecode.swift; sourceTree = "<group>"; };
+        UITEST = { isa = PBXFileReference; path = Gestures.swift; lastKnownFileType = sourcecode.swift; sourceTree = "<group>"; };
+        PRODUCT = { isa = PBXFileReference; path = Probe.app; explicitFileType = wrapper.application; sourceTree = BUILT_PRODUCTS_DIR; };
+        RUNNER = { isa = PBXFileReference; path = Gestures.xctest; explicitFileType = wrapper.cfbundle; sourceTree = BUILT_PRODUCTS_DIR; };
+
+        APP = {
+            isa = PBXNativeTarget;
+            name = Probe;
+            productName = Probe;
+            productReference = PRODUCT;
+            productType = "com.apple.product-type.application";
+            buildConfigurationList = APPCONFIGS;
+            buildPhases = (APPSOURCES, FRAMEWORKS);
+            packageProductDependencies = (OAHU);
+        };
+        APPSOURCES = { isa = PBXSourcesBuildPhase; files = (APPFILE); };
+        APPFILE = { isa = PBXBuildFile; fileRef = SOURCE; };
+        LOCAL = { isa = XCLocalSwiftPackageReference; relativePath = ../../../src/swift/OahuSwiftUI; };
+        OAHU = { isa = XCSwiftPackageProductDependency; package = LOCAL; productName = OahuSwiftUI; };
+        LIBRARY = { isa = PBXBuildFile; productRef = OAHU; };
+        FRAMEWORKS = { isa = PBXFrameworksBuildPhase; files = (LIBRARY); };
+
+        TEST = {
+            isa = PBXNativeTarget;
+            name = Gestures;
+            productName = Gestures;
+            productReference = RUNNER;
+            productType = "com.apple.product-type.bundle.ui-testing";
+            buildConfigurationList = TESTCONFIGS;
+            buildPhases = (TESTSOURCES);
+            dependencies = (DEPENDENCY);
+        };
+        TESTSOURCES = { isa = PBXSourcesBuildPhase; files = (TESTFILE); };
+        TESTFILE = { isa = PBXBuildFile; fileRef = UITEST; };
+        DEPENDENCY = { isa = PBXTargetDependency; target = APP; };
+
+        CONFIGS = { isa = XCConfigurationList; buildConfigurations = (DEBUG); defaultConfigurationName = Debug; };
+        DEBUG = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                SDKROOT = iphoneos;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                ONLY_ACTIVE_ARCH = YES;
+                COPY_PHASE_STRIP = NO;
+                ALWAYS_SEARCH_USER_PATHS = NO;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                TARGETED_DEVICE_FAMILY = 1;
+                GENERATE_INFOPLIST_FILE = YES;
+                SWIFT_VERSION = 6.0;
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+            };
+        };
+        APPCONFIGS = { isa = XCConfigurationList; buildConfigurations = (APPDEBUG); defaultConfigurationName = Debug; };
+        APPDEBUG = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                PRODUCT_BUNDLE_IDENTIFIER = org.oahu.probe.swiftui;
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            };
+        };
+        TESTCONFIGS = { isa = XCConfigurationList; buildConfigurations = (TESTDEBUG); defaultConfigurationName = Debug; };
+        TESTDEBUG = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                PRODUCT_BUNDLE_IDENTIFIER = org.oahu.probe.swiftui.gestures;
+                TEST_TARGET_NAME = Probe;
+            };
+        };
+    };
+    rootObject = PROJECT;
+}
