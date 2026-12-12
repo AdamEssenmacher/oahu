@@ -164,6 +164,9 @@ jobs:
           # Android Compose workflow does.
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
 
+      - name: Check the versions the Android package accepts
+        run: bash tests/android/package/test-version-rule.sh
+
       - name: Build the ARM64 smoke APK
         id: smoke-arm64-apk
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64

@@ -30,6 +30,19 @@ def check(package_path):
         if package_id != "AdamE.Oahu.Android":
             errors.append(f"The package id is {package_id!r}, not 'AdamE.Oahu.Android'.")
 
+        # The build names the modules with the version the props give, and NuGet writes its normalized form in the
+        # nuspec. The build refuses a version NuGet would rewrite, so the two must be the same string.
+        props = "buildTransitive/AdamE.Oahu.Android.props"
+        if props not in names:
+            return errors + [f"Missing {props}."]
+        props_text = package.read(props).decode()
+        props_version = re.search(r"<OahuAndroidVersion>([^<]*)</OahuAndroidVersion>", props_text)
+        if props_version is None or props_version.group(1) != version:
+            found = props_version.group(1) if props_version else None
+            return errors + [f"{props} gives the version {found!r}, and the nuspec {version!r}."]
+        if "'$(MSBuildThisFileDirectory)', '..', 'maven'" not in props_text:
+            errors.append(f"{props} does not point at the package's maven folder.")
+
         # The core at the same version, and the NuGet packages that carry what the runtime jar needs at run time.
         dependencies = {d.get("id"): d.get("version") for d in nuspec.iter() if d.tag.endswith("dependency")}
         if dependencies.get("AdamE.Oahu") != version:
@@ -62,8 +75,8 @@ def check(package_path):
                 actual = sha256(package.read(stem + f".{extension}"))
                 if recorded != {actual}:
                     errors.append(f"{module}'s module metadata records {sorted(recorded)}, the artifact is {actual}.")
-        unexpected = sorted(name for name in names
-                            if name.startswith("maven/") and not name.startswith(f"{GROUP_PATH}/oahu-"))
+        module_folders = tuple(f"{GROUP_PATH}/{module}/" for module in modules)
+        unexpected = sorted(name for name in names if name.startswith("maven/") and not name.startswith(module_folders))
         if unexpected:
             errors.append(f"Files outside the two modules in maven/: {unexpected}")
 
@@ -84,16 +97,6 @@ def check(package_path):
                 app_jars = {sha256(aar.read(name)) for name in aar.namelist() if name.endswith(".jar")}
             if app_jars != {sha256(package.read(runtime_jar))}:
                 errors.append(f"The jars in {archives[0]} ({sorted(app_jars)}) are not the maven folder's runtime jar.")
-
-        props = "buildTransitive/AdamE.Oahu.Android.props"
-        if props not in names:
-            errors.append(f"Missing {props}.")
-        else:
-            text = package.read(props).decode()
-            if f"<OahuAndroidVersion>{version}</OahuAndroidVersion>" not in text:
-                errors.append(f"{props} does not give the version {version}.")
-            if "'$(MSBuildThisFileDirectory)', '..', 'maven'" not in text:
-                errors.append(f"{props} does not point at the package's maven folder.")
     return errors
 
 

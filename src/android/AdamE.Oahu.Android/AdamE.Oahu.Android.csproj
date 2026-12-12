@@ -71,7 +71,7 @@
          other files is deleted, which reruns Gradle, so neither an overlapping older build nor one that replaced the
          files after another wrote its stamp can mark them as built from the current inputs, and a missing or changed
          repository file is published again. -->
-    <Target Name="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Target Name="WriteKotlinRuntimeInputList" DependsOnTargets="CheckKotlinModuleVersion" Condition="'$(DesignTimeBuild)' != 'true'">
         <GetFileHash Files="@(KotlinRuntimeInput)">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeInputHash" />
         </GetFileHash>
@@ -173,9 +173,26 @@
         <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
+    <!-- The one version the Maven modules, their file names, the props and the package all carry, checked before Gradle
+         starts. Gradle and Maven take the string as it is, while NuGet normalizes it: 1.0 becomes 1.0.0 and 1.2.3.0
+         becomes 1.2.3, and build metadata after + is not part of its identity. Maven gives a -SNAPSHOT publication
+         timestamped file names. So the version must be MAJOR.MINOR.PATCH with an optional pre-release label, in the
+         form NuGet keeps as it is (SemVer 2.0 without build metadata), and not a snapshot; and the package version, if
+         set, must be the same. -->
+    <Target Name="CheckKotlinModuleVersion">
+        <PropertyGroup>
+            <_KotlinModuleVersionNumber>(0|[1-9][0-9]*)</_KotlinModuleVersionNumber>
+            <_KotlinModuleVersionLabel>($(_KotlinModuleVersionNumber)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)</_KotlinModuleVersionLabel>
+            <!-- [.], not a backslash, which MSBuild on macOS and Linux would read as a path separator. -->
+            <_KotlinModuleVersionForm>^$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)(-$(_KotlinModuleVersionLabel)([.]$(_KotlinModuleVersionLabel))*)?$</_KotlinModuleVersionForm>
+        </PropertyGroup>
+        <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '$(_KotlinModuleVersionForm)')) or $(Version.ToUpperInvariant().EndsWith('SNAPSHOT'))" Text="The version '$(Version)' cannot name the Kotlin modules. Use MAJOR.MINOR.PATCH with an optional pre-release label and no build metadata, such as 1.2.4 or 1.2.4-preview.1, and not a -SNAPSHOT version: NuGet would rewrite the others, and Maven gives a snapshot timestamped file names." />
+        <Error Condition="'$(PackageVersion)' != '$(Version)'" Text="The package version $(PackageVersion) differs from the version $(Version) that names the Kotlin modules. Set Version instead." />
+    </Target>
+
     <!-- The published repository as the package's maven folder, and the props that tell a consumer's build where that
          folder is and which version it holds. Read at pack time, after the build has published the repository. -->
-    <Target Name="PackKotlinMavenRepository">
+    <Target Name="PackKotlinMavenRepository" DependsOnTargets="CheckKotlinModuleVersion">
         <PropertyGroup>
             <_KotlinPackageProps>$(IntermediateOutputPath)buildTransitive/AdamE.Oahu.Android.props</_KotlinPackageProps>
         </PropertyGroup>
@@ -190,8 +207,6 @@
             <_KotlinPackagePropsLine Include="&lt;/PropertyGroup&gt;" />
             <_KotlinPackagePropsLine Include="&lt;/Project&gt;" />
         </ItemGroup>
-        <!-- The repository carries $(Version), which Gradle published before the SDK set the package version. -->
-        <Error Condition="'$(PackageVersion)' != '$(Version)'" Text="The package version $(PackageVersion) differs from the version $(Version) the Kotlin modules were published with. Set Version instead." />
         <Error Condition="!Exists('$(KotlinRuntimeMavenJar)')" Text="No published oahu-runtime $(Version) in '$(KotlinRuntimeMavenDir)'. Build the project before packing it." />
         <WriteLinesToFile File="$(_KotlinPackageProps)" Lines="@(_KotlinPackagePropsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
