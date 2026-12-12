@@ -18,7 +18,7 @@ struct ColorTests {
     @available(macOS 14, iOS 17, *)
     @Test func everyByteOfEachComponentIsExactInSRGB() {
         for byte in UInt8.min...UInt8.max {
-            let color = OahuColor(red: byte, green: 255 - byte, blue: byte / 2, alpha: byte ^ 0x5a)
+            let color = OahuColor(red: byte, green: 255 - byte, blue: byte ^ 0x80, alpha: byte ^ 0x5a)
             let (converted, expected) = resolved(color)
             #expect(converted == expected, "\(color)")
             #expect((converted.red * 255).rounded() == Float(color.red), "\(color)")

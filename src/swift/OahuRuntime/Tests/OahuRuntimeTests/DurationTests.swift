@@ -49,8 +49,8 @@ struct DurationTests {
         #expect(rejected?.error.offset == 0)
     }
 
-    // Towards negative infinity, as Kotlin's codec does and as an instant's part of a millisecond is: every duration
-    // goes to the tick at or before it.
+    // Towards negative infinity, as an instant's part of a millisecond is: every duration goes to the tick at or
+    // before it.
     @Test(arguments: [
         (Duration.nanoseconds(99), Int64(0)),
         (.nanoseconds(100), 1),
