@@ -38,9 +38,12 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
 
     public string Language => language;
 
-    public ImmutableArray<EmitterOption> Options { get; } =
+    /// <summary>The name of its required option, which names its module: <c>module</c>, or <c>package</c> as Kotlin's is.</summary>
+    public string NameOption { get; init; } = "module";
+
+    public ImmutableArray<EmitterOption> Options =>
     [
-        new("module", Required: true, Validate: value => value.Length == 0 ? (NativeRules.OptionInvalid, "a module has a name") : null),
+        new(NameOption, Required: true, Validate: value => value.Length == 0 ? (NativeRules.OptionInvalid, "a module has a name") : null),
         new("header", Required: false),
     ];
 
@@ -49,7 +52,7 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
     public void Emit(EmitContext context)
     {
         Kept = context;
-        var module = context.Option("module")!;
+        var module = context.Option(NameOption)!;
         var header = context.Option("header") ?? "fake";
         var scope = $"module {module}";
         context.Names.Open(scope, ["Oahu"], ignoreCase: false);
