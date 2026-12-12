@@ -218,8 +218,11 @@ internal static partial class ContainerChecks
         Exception? failure;
         using (new NSAutoreleasePool())
             failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(new Counter(log), owned));
+        // The core's message starts with the hashes; what it then advises is the core's to word.
         if (failure is not InvalidOperationException ||
-            failure.Message != "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef.")
+            !failure.Message.StartsWith(
+                "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef. ",
+                StringComparison.Ordinal))
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
         if (Screens.MismatchCreateCount() != 0 || Screens.LastPort() is not null)
             throw new InvalidOperationException("A provider whose hash differs was asked for a screen.");
