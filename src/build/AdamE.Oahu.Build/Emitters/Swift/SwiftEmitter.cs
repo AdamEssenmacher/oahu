@@ -72,12 +72,31 @@ internal sealed class SwiftEmitter : INativeEmitter
             }
         }
 
-        // Each type's text is written first, and records the aliases it names; a type's file declares its alias when some
-        // text names it. So an alias is declared exactly where one is used, whatever place in a row names the type.
+        // A model is generated when its names were declared and each of its types is generated.
+        var written = new HashSet<string>(types.Select(each => each.Type.Name), StringComparer.Ordinal);
+        var models = new List<(SwiftModel Model, string Name, ModelRef Origin)>();
+        foreach (var contract in context.Contracts.Contracts)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            var model = contract.Stamp.Model;
+            var origin = new ModelRef(contract);
+            if (SwiftNames.TypeRefusal(model.NativeName) is { } refused)
+            {
+                context.Report(refused.Id, origin, refused.Message);
+                continue;
+            }
+
+            if (context.Names.Declare(ModuleScope, model.NativeName, origin) && DeclareModel(context, contract) && model.Types.All(type => written.Contains(type.Name)))
+                models.Add((new SwiftModel(model), model.NativeName, origin));
+        }
+
+        // Each type's and model's text is written first, and records the aliases it names; a type's file declares its
+        // alias when some text names it. So an alias is declared exactly where one is used, whatever place in a row or a
+        // model names the type.
         var cycleOf = Cycles(types.Select(each => each.Type).ToList());
         var bodies = types.Select(each => new SwiftValueTypes(
             each.Type, held => cycleOf.TryGetValue(held, out var component) && component == cycleOf[each.Type.Name])).ToList();
-        var aliased = new HashSet<string>(bodies.SelectMany(body => body.Aliased), StringComparer.Ordinal);
+        var aliased = new HashSet<string>(bodies.SelectMany(body => body.Aliased).Concat(models.SelectMany(each => each.Model.Aliased)), StringComparer.Ordinal);
         for (var at = 0; at < types.Count; at++)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -85,6 +104,52 @@ internal sealed class SwiftEmitter : INativeEmitter
             var declares = aliased.Contains(type.Name) && context.Names.Declare(ModuleScope, SwiftNames.Alias(type.Name), origin);
             context.AddFile(new OutputPath([], type.Name, NativeLanguage.Swift.Extension), origin, bodies[at].Source(declares));
         }
+
+        foreach (var (model, name, origin) in models)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            context.AddFile(new OutputPath([], name, NativeLanguage.Swift.Extension), origin, model.Source());
+        }
+    }
+
+    // The model's streams and methods, in the scope of the model, and the names of its preview handle, in the scope of
+    // the handle; a name Swift refuses is reported and not declared. An edit has its editable's name, and declares none.
+    private static bool DeclareModel(EmitContext context, SetContract contract)
+    {
+        var model = contract.Stamp.Model;
+        var members = $"model {model.NativeName}";
+        var handle = $"preview {model.NativeName}.Preview";
+        context.Names.Open(members, ["self"], ignoreCase: false);
+        context.Names.Open(handle, [], ignoreCase: false);
+        var declared = true;
+        foreach (var stream in model.Streams)
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(stream.Name));
+            declared &= DeclareMember(context, members, origin, "stream", stream.Name, model.NativeName);
+            switch (stream.Kind)
+            {
+                case StreamKind.Events:
+                    declared &= context.Names.Declare(handle, SwiftNames.Handle("emit", stream.Name), origin);
+                    break;
+                case StreamKind.KeyedList:
+                    declared &= context.Names.Declare(handle, SwiftNames.Handle("set", stream.Name), origin);
+                    declared &= context.Names.Declare(handle, SwiftNames.Handle("update", stream.Name), origin);
+                    break;
+                default:
+                    declared &= context.Names.Declare(handle, SwiftNames.Handle("set", stream.Name), origin);
+                    break;
+            }
+        }
+
+        foreach (var member in model.Members)
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(member.Name));
+            if (member.Kind == MemberKind.Method)
+                declared &= DeclareMember(context, members, origin, "method", member.Name, model.NativeName);
+            declared &= context.Names.Declare(handle, SwiftNames.Handle("on", member.Name), origin);
+        }
+
+        return declared;
     }
 
     // The fields of a record, the members of an enum, and the cases of a union and the fields of each, each in the scope

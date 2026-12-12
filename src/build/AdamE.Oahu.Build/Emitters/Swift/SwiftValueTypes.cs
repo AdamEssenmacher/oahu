@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 
@@ -46,9 +45,10 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
     private const string Reader = "Reader";
     private const string Writer = "Writer";
 
-    private readonly SwiftWriter _w = new();
-    private readonly SortedSet<string> _aliased = new(StringComparer.Ordinal);
+    private readonly SwiftCodec _codec = new(new SwiftWriter(), type.Name, type.IsKeyed ? SwiftNames.HiddenInRows : new HashSet<string>());
     private bool _written;
+
+    private SwiftWriter _w => _codec.Writer;
 
     /// <summary>
     /// The types whose <see cref="SwiftNames.Alias"/> the type's text names, in ordinal order: recorded as the text is
@@ -59,7 +59,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
         get
         {
             Written();
-            return _aliased;
+            return _codec.Aliased;
         }
     }
 
@@ -137,12 +137,12 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
             foreach (var field in type.Fields)
             {
                 var indirect = Inline(field.Type) is { } held && cycle(held) ? $"@{_w.Qualified(SwiftNames.RuntimeModule, "OahuIndirect")} " : "";
-                _w.Line($"{indirect}var {SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {Spell(field.Type)}");
+                _w.Line($"{indirect}var {SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {_codec.Spell(field.Type)}");
             }
 
             if (!type.Fields.IsEmpty)
                 _w.Line();
-            var parameters = string.Join(", ", type.Fields.Select(field => $"{SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {Spell(field.Type)}"));
+            var parameters = string.Join(", ", type.Fields.Select(field => $"{SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {_codec.Spell(field.Type)}"));
             _w.Block($"init({parameters})", () =>
             {
                 foreach (var field in type.Fields)
@@ -156,7 +156,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
             ReadFunction(() =>
             {
                 for (var at = 0; at < type.Fields.Length; at++)
-                    ReadInto(type.Fields[at].Type, Local(at, 0), at, 0);
+                    _codec.ReadInto(type.Fields[at].Type, SwiftCodec.Local(at, 0), at, 0);
                 _w.Line($"return Self({Arguments(type.Fields)})");
             });
 
@@ -164,14 +164,14 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
             WriteFunction(() =>
             {
                 for (var at = 0; at < type.Fields.Length; at++)
-                    Write(type.Fields[at].Type, "value." + SwiftNames.Escaped(SwiftNames.Member(type.Fields[at].Name)), at, 0);
+                    _codec.Write(type.Fields[at].Type, "value." + SwiftNames.Escaped(SwiftNames.Member(type.Fields[at].Name)), at, 0);
             });
         });
     }
 
     private void Union()
     {
-        var count = Number(type.Cases.Length);
+        var count = SwiftCodec.Number(type.Cases.Length);
         _w.Block($"enum {type.Name}: {Conformances(caseIterable: false)}", () =>
         {
             foreach (var @case in type.Cases)
@@ -179,7 +179,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                 var indirect = @case.Fields.Any(field => Inline(field.Type) is { } held && cycle(held)) ? "indirect " : "";
                 var payload = @case.Fields.IsEmpty
                     ? ""
-                    : "(" + string.Join(", ", @case.Fields.Select(field => $"{SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {Spell(field.Type)}")) + ")";
+                    : "(" + string.Join(", ", @case.Fields.Select(field => $"{SwiftNames.Escaped(SwiftNames.Member(field.Name))}: {_codec.Spell(field.Type)}")) + ")";
                 _w.Line($"{indirect}case {SwiftNames.Escaped(SwiftNames.Member(@case.Name))}{payload}");
             }
 
@@ -193,8 +193,8 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                         var key = @case.Fields.Select(field => field.Name).ToList().IndexOf("Key");
                         if (key < 0)
                             throw new InvalidOperationException($"The case {@case.Name} of the keyed union {type.Name} has no field Key.");
-                        var bound = string.Join(", ", @case.Fields.Select((_, at) => at == key ? Local(at, 0) : "_"));
-                        _w.Line($"case let .{SwiftNames.Escaped(SwiftNames.Member(@case.Name))}({bound}): return {Local(key, 0)}");
+                        var bound = string.Join(", ", @case.Fields.Select((_, at) => at == key ? SwiftCodec.Local(at, 0) : "_"));
+                        _w.Line($"case let .{SwiftNames.Escaped(SwiftNames.Member(@case.Name))}({bound}): return {SwiftCodec.Local(key, 0)}");
                     }
                 }));
             }
@@ -205,11 +205,11 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                 for (var index = 0; index < type.Cases.Length; index++)
                 {
                     var @case = type.Cases[index];
-                    _w.Line(index == type.Cases.Length - 1 ? "default:" : $"case {Number(index)}:");
+                    _w.Line(index == type.Cases.Length - 1 ? "default:" : $"case {SwiftCodec.Number(index)}:");
                     _w.In(() =>
                     {
                         for (var at = 0; at < @case.Fields.Length; at++)
-                            ReadInto(@case.Fields[at].Type, Local(at, 0), at, 0);
+                            _codec.ReadInto(@case.Fields[at].Type, SwiftCodec.Local(at, 0), at, 0);
                         var arguments = @case.Fields.IsEmpty ? "" : $"({Arguments(@case.Fields)})";
                         _w.Line($"return .{SwiftNames.Escaped(SwiftNames.Member(@case.Name))}{arguments}");
                     });
@@ -225,12 +225,12 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                     var name = SwiftNames.Escaped(SwiftNames.Member(@case.Name));
                     _w.Line(@case.Fields.IsEmpty
                         ? $"case .{name}:"
-                        : $"case let .{name}({string.Join(", ", @case.Fields.Select((_, at) => Local(at, 0)))}):");
+                        : $"case let .{name}({string.Join(", ", @case.Fields.Select((_, at) => SwiftCodec.Local(at, 0)))}):");
                     _w.In(() =>
                     {
-                        _w.Line($"writer.writeIndex({Number(index)}, count: {count})");
+                        _w.Line($"writer.writeIndex({SwiftCodec.Number(index)}, count: {count})");
                         for (var at = 0; at < @case.Fields.Length; at++)
-                            Write(@case.Fields[at].Type, Local(at, 0), at, 0);
+                            _codec.Write(@case.Fields[at].Type, SwiftCodec.Local(at, 0), at, 0);
                     });
                 }
             }));
@@ -239,7 +239,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
 
     private void Enum()
     {
-        var count = Number(type.Members.Length);
+        var count = SwiftCodec.Number(type.Members.Length);
         _w.Block($"enum {type.Name}: {Conformances(caseIterable: true)}", () =>
         {
             foreach (var member in type.Members)
@@ -251,7 +251,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                 {
                     for (var index = 0; index < type.Members.Length; index++)
                     {
-                        var label = index == type.Members.Length - 1 ? "default:" : $"case {Number(index)}:";
+                        var label = index == type.Members.Length - 1 ? "default:" : $"case {SwiftCodec.Number(index)}:";
                         _w.Line($"{label} return .{SwiftNames.Escaped(SwiftNames.Member(type.Members[index]))}");
                     }
                 }));
@@ -261,7 +261,7 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
                 _w.Switch("switch value", () =>
                 {
                     for (var index = 0; index < type.Members.Length; index++)
-                        _w.Line($"case .{SwiftNames.Escaped(SwiftNames.Member(type.Members[index]))}: writer.writeIndex({Number(index)}, count: {count})");
+                        _w.Line($"case .{SwiftNames.Escaped(SwiftNames.Member(type.Members[index]))}: writer.writeIndex({SwiftCodec.Number(index)}, count: {count})");
                 }));
         });
     }
@@ -284,175 +284,9 @@ internal sealed class SwiftValueTypes(NamedTypeModel type, Func<string, bool> cy
 
     // The labels and the locals of a construction, as `folder: _0, overwrite: _1`: each label bare, as a call writes it.
     private static string Arguments(EquatableArray<FieldModel> fields) =>
-        string.Join(", ", fields.Select((field, at) => $"{SwiftNames.Label(SwiftNames.Member(field.Name))}: {Local(at, 0)}"));
-
-    // The local of the field at a position, and of a list inside it at a depth: `_3`, then `_3_1`, `_3_2`. A list's
-    // cursor adds `l`, and its item, as the write binds it, `i`.
-    private static string Local(int at, int depth) => depth == 0 ? "_" + Number(at) : $"_{Number(at)}_{Number(depth)}";
-
-    private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
+        string.Join(", ", fields.Select((field, at) => $"{SwiftNames.Label(SwiftNames.Member(field.Name))}: {SwiftCodec.Local(at, 0)}"));
 
     // The type a value stores inline: a record's, union's or enum's name, nullable or not; null for a list, which
     // stores its items elsewhere, and for a built-in value.
     internal static string? Inline(ValueTypeModel value) => value.Kind == ValueKind.Named ? value.Name : null;
-
-    // The type as Swift writes it: built-in values with their module, `T?` and `[T]` as sugar, and a generated type
-    // bare, or through its alias where the type's scope hides it.
-    private string Spell(ValueTypeModel value)
-    {
-        var spelled = value.Kind switch
-        {
-            ValueKind.Bool => _w.Qualified(SwiftNames.SwiftModule, "Bool"),
-            ValueKind.Int => _w.Qualified(SwiftNames.SwiftModule, "Int32"),
-            ValueKind.Long => _w.Qualified(SwiftNames.SwiftModule, "Int64"),
-            ValueKind.Double => _w.Qualified(SwiftNames.SwiftModule, "Double"),
-            ValueKind.String => _w.Qualified(SwiftNames.SwiftModule, "String"),
-            ValueKind.Instant => _w.Qualified(SwiftNames.FoundationModule, "Date"),
-            ValueKind.Duration => _w.Qualified(SwiftNames.SwiftModule, "Duration"),
-            ValueKind.Color => _w.Qualified(SwiftNames.RuntimeModule, "OahuColor"),
-            ValueKind.List => "[" + Spell(value.Item!) + "]",
-            ValueKind.Named => Named(value.Name!),
-            _ => throw new InvalidOperationException($"A value of {value.Kind} is not a field's in {type.Name}."),
-        };
-        return value.IsNullable ? spelled + "?" : spelled;
-    }
-
-    // A generated type's name as the type's text writes it: through its alias where the type's scope hides it, which is
-    // then recorded, so that the alias is declared exactly when some text uses it.
-    private string Named(string name)
-    {
-        if (!type.IsKeyed || !SwiftNames.HiddenInRows.Contains(name))
-            return name;
-        _aliased.Add(name);
-        return SwiftNames.Alias(name);
-    }
-
-    // How a value that is not a list and not nullable is read, as an expression.
-    private string ReadExpression(ValueTypeModel value) => value.Kind switch
-    {
-        ValueKind.Bool => "try reader.readBool()",
-        ValueKind.Int => "try reader.readInt()",
-        ValueKind.Long => "try reader.readLong()",
-        ValueKind.Double => "try reader.readDouble()",
-        ValueKind.String => "try reader.readString()",
-        ValueKind.Instant => "try reader.readInstant()",
-        ValueKind.Duration => "try reader.readDuration()",
-        ValueKind.Color => "try reader.readColor()",
-        ValueKind.Named => $"try {Named(value.Name!)}._read(&reader)",
-        _ => throw new InvalidOperationException($"A value of {value.Kind} is not read as an expression in {type.Name}."),
-    };
-
-    // How a value that is not a list is read, as an expression, nullable or not.
-    private string ItemExpression(ValueTypeModel value) =>
-        value.IsNullable ? $"try reader.readPresence() ? {ReadExpression(value)} : nil" : ReadExpression(value);
-
-    // Reads a value into a new local of the name, of the field at a position and at a depth of lists.
-    private void ReadInto(ValueTypeModel value, string name, int at, int depth)
-    {
-        if (value.Kind != ValueKind.List)
-        {
-            _w.Line(value.IsNullable ? $"let {name}: {Spell(value)} = {ItemExpression(value)}" : $"let {name} = {ReadExpression(value)}");
-            return;
-        }
-
-        if (!value.IsNullable)
-        {
-            ReadList(value, name, at, depth);
-            return;
-        }
-
-        _w.Line($"var {name}: {Spell(value)} = nil");
-        _w.Block("if try reader.readPresence()", () =>
-        {
-            ReadList(value with { IsNullable = false }, name + "v", at, depth);
-            _w.Line($"{name} = {name}v");
-        });
-    }
-
-    // Reads a list that is not nullable into a new local of the name: its count, then each item in a loop.
-    private void ReadList(ValueTypeModel list, string name, int at, int depth)
-    {
-        var cursor = Local(at, depth) + "l";
-        _w.Line($"var {name}: {Spell(list)} = []");
-        _w.Line($"var {cursor} = try reader.readListCount()");
-        _w.Line($"{name}.reserveCapacity({cursor}.count)");
-        _w.Block($"while reader.nextItem(&{cursor})", () =>
-        {
-            var item = list.Item!;
-            if (item.Kind != ValueKind.List)
-            {
-                _w.Line($"{name}.append({ItemExpression(item)})");
-                return;
-            }
-
-            var inner = Local(at, depth + 1);
-            ReadInto(item, inner, at, depth + 1);
-            _w.Line($"{name}.append({inner})");
-        });
-    }
-
-    // Writes the value of the expression, of the field at a position and at a depth of lists. A nullable value is bound
-    // to the field's local, or to itself when it is a local already.
-    private void Write(ValueTypeModel value, string expression, int at, int depth)
-    {
-        if (!value.IsNullable)
-        {
-            WritePresent(value, expression, at, depth);
-            return;
-        }
-
-        var local = depth == 0 ? Local(at, 0) : Local(at, depth - 1) + "i";
-        _w.Line(local == expression ? $"if let {local} {{" : $"if let {local} = {expression} {{");
-        _w.In(() =>
-        {
-            _w.Line("writer.writePresence(true)");
-            WritePresent(value with { IsNullable = false }, local, at, depth);
-        });
-        _w.Line("} else {");
-        _w.In(() => _w.Line("writer.writePresence(false)"));
-        _w.Line("}");
-    }
-
-    // Writes a value that is not null: a list as its count, then each item in a loop.
-    private void WritePresent(ValueTypeModel value, string expression, int at, int depth)
-    {
-        switch (value.Kind)
-        {
-            case ValueKind.Bool:
-                _w.Line($"writer.writeBool({expression})");
-                break;
-            case ValueKind.Int:
-                _w.Line($"writer.writeInt({expression})");
-                break;
-            case ValueKind.Long:
-                _w.Line($"writer.writeLong({expression})");
-                break;
-            case ValueKind.Double:
-                _w.Line($"writer.writeDouble({expression})");
-                break;
-            case ValueKind.String:
-                _w.Line($"try writer.writeString({expression})");
-                break;
-            case ValueKind.Instant:
-                _w.Line($"try writer.writeInstant({expression})");
-                break;
-            case ValueKind.Duration:
-                _w.Line($"try writer.writeDuration({expression})");
-                break;
-            case ValueKind.Color:
-                _w.Line($"writer.writeColor({expression})");
-                break;
-            case ValueKind.Named:
-                _w.Line($"try {Named(value.Name!)}._write(&writer, {expression})");
-                break;
-            case ValueKind.List:
-                var cursor = Local(at, depth) + "l";
-                var item = Local(at, depth) + "i";
-                _w.Line($"var {cursor} = try writer.writeListCount({expression})");
-                _w.Block($"while let {item} = writer.nextItem(&{cursor})", () => Write(value.Item!, item, at, depth + 1));
-                break;
-            default:
-                throw new InvalidOperationException($"A value of {value.Kind} is not a field's in {type.Name}.");
-        }
-    }
 }

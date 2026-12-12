@@ -12,7 +12,7 @@ internal static class SwiftRules
     /// <summary>A type named <c>Self</c> or <c>Any</c>, Swift keywords, or <c>View</c>, the protocol every screen names.</summary>
     internal const string TypeNameRefused = "OAHU302";
 
-    /// <summary>A record's field, an enum's member or a union's case whose Swift name is <c>self</c>.</summary>
+    /// <summary>A record's field, an enum's member, a union's case, a stream or a method whose Swift name is <c>self</c>.</summary>
     internal const string MemberNamedSelf = "OAHU303";
 
     /// <summary>A case of a keyed union whose Swift name is <c>key</c>, the name of the row's key.</summary>
@@ -49,6 +49,9 @@ internal static class SwiftNames
     /// <summary>The Oahu runtime's module, of the reader, the writer and the runtime's value types.</summary>
     internal const string RuntimeModule = "OahuRuntime";
 
+    /// <summary>Observation, the module of the model's <c>Observable</c> conformance and its registrar.</summary>
+    internal const string ObservationModule = "Observation";
+
     /// <summary>
     /// The modules generated code names, in ordinal order: a type of one of these names would hide the module, and
     /// <c>Swift.String</c> would then mean a member of the type.
@@ -78,6 +81,21 @@ internal static class SwiftNames
     /// <see cref="Alias"/>, which the type's own file declares.
     /// </summary>
     internal static readonly IReadOnlySet<string> HiddenInRows = new HashSet<string>(StringComparer.Ordinal) { "ID" };
+
+    /// <summary>
+    /// The types a model hides: inside the model's class, <c>Preview</c> is its nested preview handle. Code there names
+    /// a contract type of that name through <see cref="Alias"/>, which the type's own file declares.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> HiddenInModels = new HashSet<string>(StringComparer.Ordinal) { "Preview" };
+
+    /// <summary>
+    /// A name of the model's preview handle: a verb, as <c>set</c>, then the stream's or member's name in the contract
+    /// with its first letter in upper case, ASCII, as <c>setFileName</c>.
+    /// </summary>
+    /// <param name="verb">The verb: <c>set</c>, <c>emit</c>, <c>update</c> or <c>on</c>.</param>
+    /// <param name="name">The stream's or member's name in the contract.</param>
+    internal static string Handle(string verb, string name) =>
+        name[0] is >= 'a' and <= 'z' ? verb + (char)(name[0] - 'a' + 'A') + name[1..] : verb + name;
 
     /// <summary>The name a member, a label or a parameter is declared by, without an escape: the contract's name in lower camel case.</summary>
     /// <param name="name">A field's, an enum member's, a case's or a parameter's name in the contract.</param>
