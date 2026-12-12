@@ -373,9 +373,9 @@ jobs:
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
-      # The iOS host's smoke app checks the main thread's loop, and the port and the sink against a Swift fixture that
-      # its build compiles with the Swift runtime's sources. Its steps run whenever Xcode was selected, also after a
-      # failed probe step, so that neither hides the other.
+      # The iOS host's smoke app checks the main thread's loop, the port and the sink, and containers, against a Swift
+      # fixture and screen providers that its build compiles with the Swift runtime and SwiftUI library's sources. Its
+      # steps run whenever Xcode was selected, also after a failed probe step, so that neither hides the other.
       - name: Build the iOS host smoke app for the simulator
         id: smoke-app
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
