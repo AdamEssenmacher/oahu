@@ -35,7 +35,9 @@ struct StageView: View {
             // place, so only the mount view's own identity makes it a new placement.
             VStack {
                 ForEach(state.ids.indices, id: \.self) { position in
+                    // Reads the counter, so each redraw makes the mount view again, as an app's body may.
                     OahuMountView(id: state.ids[position])
+                        .help("\(state.redraws)")
                 }
                 Text("\(state.redraws)")
             }
