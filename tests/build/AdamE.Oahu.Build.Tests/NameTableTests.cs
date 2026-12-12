@@ -39,21 +39,39 @@ public sealed class NameTableTests
             emitted.Diagnostics);
     }
 
-    // Two contracts that each use a type of one name that are not one type: the set does not refuse them until OAHU043
-    // moves to the kernel, and the emitter's names do.
+    // A name declared twice in one scope, as an emitter that gives two things one generated name does: reported on
+    // the later origin, naming the first.
     [Fact]
     public void A_name_declared_twice_in_a_scope_is_reported_on_the_later_origin()
     {
-        var other = "oahu 1 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Minute: int}";
-
-        var emitted = Run(new FakeEmitter(), Set(("App.IAlarmViewModel", other), ("App.IClockViewModel", Clock)));
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var clock = context.Contracts.Contracts[0];
+                context.Names.Open("module App", [], ignoreCase: false);
+                context.Names.Declare("module App", "ClockTime", new ModelRef(clock));
+                context.Names.Declare("module App", "ClockTime", new ModelRef(clock, "Time"));
+            }),
+            Set(("App.IClockViewModel", Clock)));
 
         Assert.Equal(
             [new NativeDiagnostic(EmitRules.NameClash, NativeSeverity.Error,
-                "[swift] contract App.IClockViewModel, type Time: the generated name Time is, in module App, the name Time too, generated for " +
-                "contract App.IAlarmViewModel, type Time",
+                "[swift] contract App.IClockViewModel, type Time: the generated name ClockTime is, in module App, the name ClockTime too, " +
+                "generated for contract App.IClockViewModel",
                 HandPath)],
             emitted.Diagnostics);
+    }
+
+    // Two contracts that use one type, by one signature line, share it: the set takes them, and the fake declares the
+    // type once, as an emitter declares each thing it generates once in each scope.
+    [Fact]
+    public void A_type_two_contracts_share_is_declared_once()
+    {
+        var alarm = "oahu 1 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Hour: int, Zone: Zone}\ntype Zone = enum {Utc, Local}";
+
+        var emitted = Run(new FakeEmitter(), Set(("App.IAlarmViewModel", alarm), ("App.IClockViewModel", Clock)));
+
+        Assert.Empty(emitted.Diagnostics);
     }
 
     // Two members with one lower-camel spelling are one name, here of two contracts' streams declared in one scope.

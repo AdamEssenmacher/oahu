@@ -68,19 +68,21 @@ internal sealed record EmitterOption(string Name, bool Required, Func<string, (s
 /// was read from the contract's signature, so a fact marked <c>CSharpOnly</c>, such as its namespace, is empty or false.
 /// The signature's grammar holds: every name is ASCII letters, digits and underscores and starts with a letter, and the
 /// name of a contract, a type or a case starts with an upper-case letter. And each contract breaks none of the rules
-/// <see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/> checks again, which its remarks list: at
-/// least the shape's, <c>OAHU009</c>, <c>OAHU018</c>, <c>OAHU021</c>, <c>OAHU030</c>, <c>OAHU032</c>,
-/// <c>OAHU033</c> and <c>OAHU037</c> as far as a model tells them, and the graph's, <c>OAHU034</c>, <c>OAHU035</c>,
-/// <c>OAHU036</c>, <c>OAHU048</c> and <c>OAHU050</c>.
+/// <see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/> checks again, which its remarks list: the
+/// shape's, <c>OAHU009</c>, <c>OAHU018</c>, <c>OAHU021</c>, <c>OAHU030</c>, <c>OAHU032</c>, <c>OAHU033</c> and
+/// <c>OAHU037</c> as far as a model tells them; the graph's, <c>OAHU034</c>, <c>OAHU035</c>, <c>OAHU036</c>,
+/// <c>OAHU048</c> and <c>OAHU050</c>; and the names', <c>OAHU022</c>, no two types of one contract with one name and no
+/// type with the contract's native name, and <c>OAHU042</c>, a case's name. Across the set, <c>OAHU043</c> holds: no two
+/// contracts have one native name, no type has another contract's native name, and two types of one name, compared
+/// ignoring letter case and underscores, are one type, by one signature line, wherever a contract uses them.
 /// </para>
 /// <para>
-/// Whatever rules the set checks, an emitter declares each name it generates in <see cref="EmitContext.Names"/>, which
-/// reports a clash, and never assumes a clash cannot happen; it does not rely on <c>OAHU022</c>, two types of one
-/// contract with one name or a type with the contract's native name, on <c>OAHU042</c>, a case's name, or on
-/// <c>OAHU043</c>, two contracts with one native name or with types of one name that are not one type, unless the
-/// remarks of <see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/> say the set checks them. Nor
-/// does it read anything from <see cref="ContractSet.Diagnostics"/>: the set may have errors, and the contracts they
-/// left out are not in it; the run, and not the emitter, decides what an error stops.
+/// Those rules compare the contract's own names. The names an emitter generates, in its language's casing, with words
+/// of its own and beside its language's keywords and its runtime's names, can still clash, so it declares each name it
+/// generates in <see cref="EmitContext.Names"/>, which reports a clash, once for each thing it generates in each scope:
+/// a type two contracts share is declared once. Nor does it read anything from <see cref="ContractSet.Diagnostics"/>:
+/// the set may have errors, and the contracts they left out are not in it; the run, and not the emitter, decides what
+/// an error stops.
 /// </para>
 /// <para>
 /// <b>What an emitter must not do.</b> It is pure: it reads nothing but its context and its own constants, and touches
