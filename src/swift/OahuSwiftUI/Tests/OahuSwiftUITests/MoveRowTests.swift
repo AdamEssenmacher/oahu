@@ -126,14 +126,16 @@ struct MoveRowTests {
     }
 
     /// A view model that accepts each move, except that it removes the row with key `removed` instead of moving it.
+    /// The handler reads the model weakly: the model owns the connection, which holds the port and its handler.
     @available(macOS 14, iOS 17, *)
     private func removing(_ removed: String, from keys: [String], log: MoveLog) -> OrderModel {
-        var model: OrderModel?
-        model = OrderModel.preview(keys) { from, to in
+        weak var current: OrderModel?
+        let model = OrderModel.preview(keys) { from, to in
             log.record(from, to)
-            return model?.keys[from] == removed ? [.remove(index: from)] : [.move(from: from, to: to)]
+            return current?.keys[from] == removed ? [.remove(index: from)] : [.move(from: from, to: to)]
         }
-        return model!
+        current = model
+        return model
     }
 
     // raf:a1774bf39c: the view model removes b on its move. a then goes before c, the latest row placed that is
@@ -141,10 +143,16 @@ struct MoveRowTests {
     @available(macOS 14, iOS 17, *)
     @Test func aRowPlacedAndThenRemovedHandsOnToTheRowPlacedBeforeIt() {
         let log = MoveLog()
-        let model = removing("b", from: ["a", "b", "c", "d", "e"], log: log)
-        drag([0, 1, 2], to: 5, in: model)
-        #expect(model.keys == ["d", "e", "a", "c"])
+        weak var released: OrderModel?
+        do {
+            let model = removing("b", from: ["a", "b", "c", "d", "e"], log: log)
+            released = model
+            drag([0, 1, 2], to: 5, in: model)
+            #expect(model.keys == ["d", "e", "a", "c"])
+        }
         #expect(log.moves == [[2, 4], [1, 3], [0, 2]])
+        // The fixture holds no cycle: the model is gone with the scope.
+        #expect(released == nil)
     }
 
     // The second reviewer's variant of the same.
