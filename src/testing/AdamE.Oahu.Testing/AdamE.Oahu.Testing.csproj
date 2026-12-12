@@ -22,4 +22,9 @@
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- The rules of a keyed list's batch, one source compiled into the core and here, internal in both. -->
+        <Compile Include="..\..\core\AdamE.Oahu\Sources\KeyedListBatchRules.cs" Link="KeyedListBatchRules.cs" />
+    </ItemGroup>
+
 </Project>
