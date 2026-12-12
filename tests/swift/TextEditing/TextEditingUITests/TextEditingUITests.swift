@@ -61,9 +61,9 @@ final class TextEditingUITests: XCTestCase {
     /// The `keys` label, below the screen: `<count> [<field's text after each edit UIKit made>|…]`.
     private var keysLabel: XCUIElement { app.staticTexts["keys"].firstMatch }
 
-    /// The field's text after each edit UIKit made to a text field, or nil if the label cannot be read.
-    private func edits() -> [String]? {
-        let label = keysLabel.label
+    /// The field's text after each edit UIKit made to a text field, from one reading of the `keys` label, or nil if
+    /// it cannot be read.
+    private static func edits(in label: String) -> [String]? {
         guard let count = Int(label.prefix { $0.isNumber }), let open = label.firstIndex(of: "["),
             label.hasSuffix("]")
         else { return nil }
@@ -71,6 +71,17 @@ final class TextEditingUITests: XCTestCase {
             .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         if count == 0 { return [] }
         return texts.count == count ? texts : nil
+    }
+
+    /// How many of `keys` UIKit received, from one reading of the `keys` label: the number of edits after the first
+    /// `before`, if the field's text after each ends with the key typed for it, in order, and there are no more
+    /// edits than keys; otherwise nil. Every decision of `type` is taken on one reading, so the count it acts on is
+    /// the one it checked.
+    private static func received(_ keys: [String], since before: Int, in label: String) -> Int? {
+        guard let texts = edits(in: label), texts.count >= before else { return nil }
+        let typed = texts.dropFirst(before)
+        guard typed.count <= keys.count, zip(typed, keys).allSatisfy({ $0.hasSuffix($1) }) else { return nil }
+        return typed.count
     }
 
     /// Types `keys` into `element` in one go, as `typeText` does, and waits up to fifteen seconds for UIKit to have
@@ -89,54 +100,61 @@ final class TextEditingUITests: XCTestCase {
     /// SwiftUI lost still fails the test, at the wait for what the field shows.
     private func type(_ keys: String, into element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let keys = keys.map(String.init)
-        guard let before = edits()?.count else {
-            XCTFail("cannot read UIKit's edits from '\(keysLabel.label)'", file: file, line: line)
+        let start = keysLabel.label
+        guard let before = Self.edits(in: start)?.count else {
+            XCTFail("cannot read UIKit's edits from '\(start)'", file: file, line: line)
             return
         }
         element.typeText(keys.joined())
         if !waitForKeys(before + keys.count) {
-            let received = (edits()?.count ?? -1) - before
+            let trace = keysLabel.label
+            guard let received = Self.received(keys, since: before, in: trace) else {
+                XCTFail(
+                    "UIKit's edits for the keys '\(keys.joined())' are not a prefix of them: \(trace)",
+                    file: file, line: line)
+                return
+            }
             if received < keys.count {
-                guard received >= 0, receivedInOrder(keys, since: before) else {
-                    XCTFail(
-                        "UIKit's edits for the keys '\(keys.joined())' are not a prefix of them: \(keysLabel.label)",
-                        file: file, line: line)
-                    return
-                }
                 let missing = keys.dropFirst(received).joined()
                 XCTContext.runActivity(
                     named: "UIKit received \(received) of the keys of '\(keys.joined())'; typing '\(missing)' again"
                 ) { _ in
                     element.typeText(missing)
                 }
-                guard waitForKeys(before + keys.count) else {
+                if !waitForKeys(before + keys.count) {
                     XCTFail(
-                        "UIKit received \((edits()?.count ?? -1) - before) of the keys of '\(keys.joined())', "
-                            + "with '\(missing)' typed again: \(keysLabel.label)",
+                        "UIKit's edits for the keys '\(keys.joined())', with '\(missing)' typed again, are "
+                            + "\(keysLabel.label)",
                         file: file, line: line)
                     return
                 }
             }
         }
-        guard receivedInOrder(keys, since: before) else {
+        let trace = keysLabel.label
+        guard Self.received(keys, since: before, in: trace) == keys.count else {
             XCTFail(
-                "UIKit's edits for the keys '\(keys.joined())' are not them in order: \(keysLabel.label)",
-                file: file, line: line)
+                "UIKit's edits for the keys '\(keys.joined())' are not them in order: \(trace)", file: file, line: line)
             return
         }
-    }
-
-    /// Whether the field's text after each edit UIKit made since the first `before` ends with the key typed for it,
-    /// for as many keys as there are such edits.
-    private func receivedInOrder(_ keys: [String], since before: Int) -> Bool {
-        guard let texts = edits()?.dropFirst(before) else { return false }
-        return zip(texts, keys).allSatisfy { $0.hasSuffix($1) } && texts.count <= keys.count
     }
 
     private func waitForKeys(_ count: Int) -> Bool {
         let received = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label.integerValue >= %d", count), object: keysLabel)
         return XCTWaiter.wait(for: [received], timeout: 15) == .completed
+    }
+
+    /// The retry's decision on one reading of the label, without the app: a trace that has become complete by the
+    /// time it is read is not typed again, a prefix gives the keys still missing, and a gap gives none.
+    func testTheKeysReceivedAreCountedOnTheTraceTheyAreCheckedOn() {
+        let keys = ["a", "b", "c"]
+        XCTAssertEqual(Self.received(keys, since: 0, in: "3 [a|ab|abc]"), 3)
+        XCTAssertEqual(Self.received(keys, since: 0, in: "3 [a|Ab|ABc]"), 3)
+        XCTAssertEqual(Self.received(keys, since: 0, in: "1 [a]"), 1)
+        XCTAssertEqual(Self.received(keys, since: 1, in: "2 [x|a]"), 1)
+        XCTAssertNil(Self.received(keys, since: 0, in: "2 [a|ac]"))
+        XCTAssertNil(Self.received(keys, since: 0, in: "4 [a|ab|abc|abcc]"))
+        XCTAssertNil(Self.received(keys, since: 0, in: "2 [a]"))
     }
 
     // MARK: Promise 1: edits settled as typed
