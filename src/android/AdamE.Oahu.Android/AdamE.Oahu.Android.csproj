@@ -40,6 +40,7 @@
         <AndroidLibrary Include="$(KotlinComposeMavenAar)" Bind="false" JavaArtifact="com.adamessenmacher.oahu:oahu-compose:$(Version)" Manifest="$(KotlinComposeMavenDir)oahu-compose-$(Version).pom" />
     </ItemGroup>
 
+    <!-- Gives the PackageReferences above their central versions for the SDK's Java dependency check. -->
     <Import Project="../CentralPackageVersions.targets" />
 
     <!-- Every file that can change the runtime jars and the published modules, and this project file, which holds the
