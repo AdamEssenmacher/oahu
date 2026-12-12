@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
@@ -148,7 +149,9 @@ internal static partial class ContractChecks
     /// </summary>
     /// <param name="contracts">The contracts, in any order: the findings do not depend on it when no two keys are equal.</param>
     /// <param name="types">The types the contracts use, each once.</param>
-    internal static ImmutableArray<AcrossFinding> NativeNames(IReadOnlyList<AcrossContract> contracts, IReadOnlyList<AcrossType> types)
+    /// <param name="cancellationToken">Cancels the check: it is checked before each contract's findings.</param>
+    internal static ImmutableArray<AcrossFinding> NativeNames(
+        IReadOnlyList<AcrossContract> contracts, IReadOnlyList<AcrossType> types, CancellationToken cancellationToken = default)
     {
         var findings = ImmutableArray.CreateBuilder<AcrossFinding>();
         var ordered = Enumerable.Range(0, contracts.Count).OrderBy(contract => contracts[contract].Key, StringComparer.Ordinal).ToArray();
@@ -173,6 +176,7 @@ internal static partial class ContractChecks
 
         foreach (var contract in ordered)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var ownKey = ContractNames.Key(contracts[contract].NativeName);
             var sameNative = ownKey is null ? [] : natives[ownKey];
             var sameCount = sameNative.Count() - 1;
