@@ -379,6 +379,7 @@ public sealed class OahuKeyedListCheckTests
 
         Assert.Equal("The keyed list's Subscribe returned no subscription.", failure.Message);
         Assert.Null(failure.BatchNumber);
+        Assert.Equal(1, failure.RowCount);
     }
 
     [Fact]
@@ -443,6 +444,22 @@ public sealed class OahuKeyedListCheckTests
         Assert.Equal(3, first.BatchNumber);
         Assert.EndsWith("it is null.", first.Message);
         Assert.Equal([A], check.Rows);
+    }
+
+    [Fact]
+    public void A_valid_batch_checked_while_a_fault_was_recorded_is_not_applied()
+    {
+        // As above, but the outer batch's operation is a valid Clear: the fault recorded while it was checked comes
+        // first, so the check applies nothing after it.
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var outer = new CountedBatch(1) { Reading = list.DeliverSwallowingNull, Operation = new ListOp<Row>.Clear() };
+
+        list.DeliverBatch(outer);
+
+        Assert.Equal(3, check.FirstFault?.BatchNumber);
+        Assert.Equal([A], check.Rows);
+        Assert.Same(check.FirstFault, Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems));
     }
 
     [Fact]
@@ -699,11 +716,13 @@ public sealed class OahuKeyedListCheckTests
 
     /// <summary>
     /// A batch that reports <paramref name="count"/> and, as each operation is read, runs <see cref="Reading"/>
-    /// and gives a null operation.
+    /// and gives <see cref="Operation"/>, null unless set.
     /// </summary>
     private sealed class CountedBatch(int count) : IReadOnlyList<ListOp<Row>>
     {
         public Action? Reading { get; init; }
+
+        public ListOp<Row>? Operation { get; init; }
 
         public int Count => count;
 
@@ -712,7 +731,7 @@ public sealed class OahuKeyedListCheckTests
             get
             {
                 Reading?.Invoke();
-                return null!;
+                return Operation!;
             }
         }
 
