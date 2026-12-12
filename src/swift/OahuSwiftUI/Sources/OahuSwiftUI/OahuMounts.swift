@@ -40,6 +40,12 @@ public final class OahuMounts: NSObject {
         onMainThread("Unregister a mount on the main thread.") { remove(id) }
     }
 
+    /// Whether a new placement can resolve this ID right now. Check again after deferring a placement.
+    /// This does not reserve the registration or tell whether an existing placement is still drawing.
+    @MainActor public static func isRegistered(_ id: Int64) -> Bool {
+        entries[id] != nil
+    }
+
     @MainActor private static func registerOnMain(_ handle: OahuScreenHandle) -> Int64 {
         guard let screen = handle as? OahuScreen else {
             fatalError("The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.")
