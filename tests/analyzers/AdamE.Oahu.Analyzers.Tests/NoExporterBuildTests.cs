@@ -8,9 +8,10 @@ using Xunit;
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// What a command-line build prints for an app whose contract has a problem. Each test is a real <c>dotnet build</c> of
-/// a project written to a temporary folder, with this repository's analyzer and generator as the project's analyzers:
-/// the compiler decides what a build prints, and the generator driver the other tests use does not show it.
+/// What a command-line build prints for an app whose contract has a problem, or that another source generator changes.
+/// Each test is a real <c>dotnet build</c> of a project written to a temporary folder, with this repository's analyzer
+/// and generator as the project's analyzers, and for some the package's props: the compiler decides what a build
+/// prints, and the generator driver the other tests use does not show it.
 /// </summary>
 /// <remarks>
 /// The compiler stops at an error in a declaration before it prints what analyzers found. An app that holds its
@@ -237,6 +238,99 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         Assert.Equal(["CS0101"], build.Errors.Select(error => error.Id).Distinct());
     }
 
+    // Another generator whose ordinary output Oahu's generator does not see, but which changes nothing of the contract:
+    // with the package's props, the generator's record of its inputs and the analyzer's view of the build agree, so
+    // the exporter is written and the build prints nothing of Oahu's.
+    [Fact]
+    public async Task With_another_generators_unrelated_type_the_build_succeeds_and_prints_nothing_of_oahus()
+    {
+        var build = await builds.Of("unrelated generator");
+
+        Assert.True(build.ExitCode == 0, build.Output);
+        Assert.True(build.Errors.Count == 0, build.Output);
+        Assert.DoesNotContain("OAHU", build.Output, StringComparison.Ordinal);
+    }
+
+    // Another generator gives a class of the contract's a base, so a field's type binds to the base's record of the same
+    // name. The exporter, written for the record Oahu's generator read, still compiles through an implicit conversion:
+    // the build prints OAHU047 once, on the stream, with the type of that name on each side.
+    [Fact]
+    public async Task With_another_generators_base_that_rebinds_a_field_the_build_prints_OAHU047_with_both_types()
+    {
+        var build = await builds.Of("rebinding generator");
+
+        Assert.True(build.ExitCode != 0, build.Output);
+        Assert.True(build.Errors.Count == 1, build.Output);
+        var error = build.Errors[0];
+        Assert.Equal(("OAHU047", "Contract.cs", 8, 29), (error.Id, Path.GetFileName(error.File), error.Line, error.Column));
+        Assert.Equal(Rebinding, error.Message);
+        Assert.True(Builds.Printed(build.Output, "OAHU047") == 1, build.Output);
+    }
+
+    // The same build in a project that references the analyzer without the package's props: nothing marks the
+    // project's files, so the generator records each file it reads, and the error is the project's, with no location.
+    [Fact]
+    public async Task Without_the_props_the_rebinding_is_the_projects_error()
+    {
+        var build = await builds.Of("rebinding generator without the props");
+
+        Assert.True(build.ExitCode != 0, build.Output);
+        Assert.True(build.Errors.Count == 1, build.Output);
+        var error = build.Errors[0];
+        Assert.Equal(("OAHU047", "CSC", 0, 0), (error.Id, error.File, error.Line, error.Column));
+        Assert.Equal(Rebinding, error.Message);
+        Assert.True(Builds.Printed(build.Output, "OAHU047") == 1, build.Output);
+    }
+
+    // The errors a build printed before its summary, which repeats them, each line counted: a diagnostic reported twice
+    // is two lines there.
+    [Fact]
+    public void The_count_of_an_error_is_of_the_lines_the_build_printed_before_its_summary()
+    {
+        const string twice = "Contract.cs(8,29): error OAHU047: Exporter. [App.csproj]\nContract.cs(8,29): error OAHU047: Exporter. [App.csproj]\n" +
+            "\nBuild FAILED.\n\nContract.cs(8,29): error OAHU047: Exporter. [App.csproj]\n";
+        Assert.Equal(2, Builds.Printed(twice, "OAHU047"));
+        Assert.Equal(1, Builds.Printed("CSC : error OAHU047: Exporter. [App.csproj]\n\nBuild FAILED.\n\nCSC : error OAHU047: Exporter. [App.csproj]\n", "OAHU047"));
+    }
+
+    // The app names the type the unrelated generator writes, so the build fails if the generator writes nothing.
+    private const string UsesTheUnrelatedType = "\npublic static class Probe\n{\n    public static Type Generated => typeof(Unrelated);\n}\n";
+
+    private const string Rebinding =
+        "Exporter ScreenExporter and the built contract have different wire signatures. The first difference is " +
+        "'type Detail = record {X: int}' in the exporter and 'type Detail = record {X: int, Y: int}' in the built contract. " +
+        "Detail is App.Detail in the exporter and App.Parent.Detail in the built contract. Regenerate after a source edit. " +
+        "If another generator changes the contract, move its declaration to project source or post-initialization output.";
+
+    // A contract whose stream holds a record nested in a partial class, and a record of the same name that a base class
+    // of that class would give it instead, which converts to the first.
+    private const string NestedInAPartialClass = """
+        using AdamE.Oahu;
+
+        namespace App;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Outer.Shape> Value { get; }
+        }
+
+        public sealed record Detail(int X);
+
+        public partial class Outer
+        {
+            public sealed record Shape(Detail Item);
+        }
+
+        public class Parent
+        {
+            public sealed record Detail(int X, int Y)
+            {
+                public static implicit operator global::App.Detail(Detail detail) => new(detail.X);
+            }
+        }
+        """;
+
     /// <summary>One error line of a build's output.</summary>
     public sealed record Error(string File, int Line, int Column, string Id, string Message);
 
@@ -246,24 +340,34 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
     /// <summary>The builds, each started when the first test asks, all at once, and each run once.</summary>
     public sealed partial class Builds : IDisposable
     {
-        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-no-exporter-");
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-no-exporter-R&D'-");
         private readonly Lazy<Dictionary<string, Task<Build>>> _builds;
 
-        public Builds() => _builds = new(() => new()
+        public Builds() => _builds = new(() =>
         {
-            ["field"] = Run("field", Contract, HeldInAField),
-            ["analyzers off"] = Run("analyzers-off", Contract, HeldInAField, "-p:RunAnalyzers=false"),
-            ["rule off"] = Run("rule-off", Contract, HeldInAField, "-p:NoWarn=OAHU012"),
-            ["method only"] = Run("method-only", Contract, NamedInAMethodOnly),
-            ["pragma"] = Run(
-                "pragma",
-                Contract.Replace("[OahuContract]", $"#pragma warning disable {NoExporter.Id}\n[OahuContract]", StringComparison.Ordinal),
-                HeldInAField),
-            ["fixed"] = Run("fixed", Fixed, HeldInAField),
-            ["other generator"] = Run("other-generator", UsesAnotherGeneratorsType, DeclaresTheExporter, OtherGenerator("Detail", Detail), []),
-            ["name taken"] = Run("name-taken", Fixed, HeldInAField + TakesTheName),
-            ["name taken by another generator"] = Run(
-                "name-taken-by-another-generator", Fixed, HeldInAField, OtherGenerator("Taker", "namespace App;\n" + TakesTheName), []),
+            var rebinding = OtherGenerator("Base", "namespace App;\npublic partial class Outer : Parent { }");
+            return new()
+            {
+                ["field"] = Run("field", Contract, HeldInAField),
+                ["analyzers off"] = Run("analyzers-off", Contract, HeldInAField, "-p:RunAnalyzers=false"),
+                ["rule off"] = Run("rule-off", Contract, HeldInAField, "-p:NoWarn=OAHU012"),
+                ["method only"] = Run("method-only", Contract, NamedInAMethodOnly),
+                ["pragma"] = Run(
+                    "pragma",
+                    Contract.Replace("[OahuContract]", $"#pragma warning disable {NoExporter.Id}\n[OahuContract]", StringComparison.Ordinal),
+                    HeldInAField),
+                ["fixed"] = Run("fixed", Fixed, HeldInAField),
+                ["other generator"] = Run("other-generator", UsesAnotherGeneratorsType, DeclaresTheExporter, OtherGenerator("Detail", Detail), []),
+                ["name taken"] = Run("name-taken", Fixed, HeldInAField + TakesTheName),
+                ["name taken by another generator"] = Run(
+                    "name-taken-by-another-generator", Fixed, HeldInAField, OtherGenerator("Taker", "namespace App;\n" + TakesTheName), []),
+                ["unrelated generator"] = Run(
+                    "unrelated-generator", Fixed, HeldInAField + UsesTheUnrelatedType,
+                    OtherGenerator("Unrelated", "namespace App;\npublic sealed record Unrelated(int N);"), [],
+                    props: true),
+                ["rebinding generator"] = Run("rebinding-generator", NestedInAPartialClass, NamedInAMethodOnly, rebinding, [], props: true),
+                ["rebinding generator without the props"] = Run("rebinding-generator-without-props", NestedInAPartialClass, NamedInAMethodOnly, rebinding, []),
+            };
         });
 
         public Task<Build> Of(string name) => _builds.Value[name];
@@ -312,20 +416,23 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
             return path;
         }
 
-        private async Task<Build> Run(string name, string contract, string app, string? generator, string[] properties)
+        // With props, the project imports the package's props, as a package reference does: they mark the project's own
+        // files and turn on the check of the contracts the generator found.
+        private async Task<Build> Run(string name, string contract, string app, string? generator, string[] properties, bool props = false)
         {
             var project = _directory.CreateSubdirectory(name);
             await File.WriteAllTextAsync(Path.Combine(project.FullName, "App.csproj"), $"""
                 <Project Sdk="Microsoft.NET.Sdk">
+                  {(props ? $"<Import Project=\"{Escaped(Path.Combine(AppContext.BaseDirectory, "Props", "AdamE.Oahu.props"))}\" />" : "")}
                   <PropertyGroup>
                     <TargetFramework>net{Environment.Version.Major}.0</TargetFramework>
                     <Nullable>enable</Nullable>
                     <ImplicitUsings>enable</ImplicitUsings>
                   </PropertyGroup>
                   <ItemGroup>
-                    <Reference Include="{typeof(OahuContractAttribute).Assembly.Location}" />
-                    <Analyzer Include="{typeof(ExporterGenerator).Assembly.Location}" />
-                    {(generator is null ? "" : $"<Analyzer Include=\"{generator}\" />")}
+                    <Reference Include="{Escaped(typeof(OahuContractAttribute).Assembly.Location)}" />
+                    <Analyzer Include="{Escaped(typeof(ExporterGenerator).Assembly.Location)}" />
+                    {(generator is null ? "" : $"<Analyzer Include=\"{Escaped(generator)}\" />")}
                   </ItemGroup>
                 </Project>
                 """);
@@ -380,15 +487,31 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                 [
                     .. ErrorLine().Matches(printed).Select(match => new Error(
                         match.Groups["file"].Value.Trim(),
-                        int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture),
-                        int.Parse(match.Groups["column"].Value, System.Globalization.CultureInfo.InvariantCulture),
+                        match.Groups["line"].Success ? int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture) : 0,
+                        match.Groups["column"].Success ? int.Parse(match.Groups["column"].Value, System.Globalization.CultureInfo.InvariantCulture) : 0,
                         match.Groups["id"].Value,
                         match.Groups["message"].Value.Trim())).Distinct(),
                 ]);
         }
 
-        // "path(line,column): error ID: message [project]", as the compiler and MSBuild print an error.
-        [GeneratedRegex(@"^(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): error (?<id>\w+): (?<message>.*?)( \[[^\]]*\])?\r?$", RegexOptions.Multiline)]
+        // A path as a project file's attribute holds it: escaped for MSBuild, which reads %, $, @, ', ;, * and ? in it as
+        // its own syntax, then for XML.
+        private static string Escaped(string path) =>
+            System.Security.SecurityElement.Escape(path.Replace("%", "%25", StringComparison.Ordinal)
+                .Replace("$", "%24", StringComparison.Ordinal).Replace("@", "%40", StringComparison.Ordinal)
+                .Replace("'", "%27", StringComparison.Ordinal).Replace(";", "%3B", StringComparison.Ordinal)
+                .Replace("*", "%2A", StringComparison.Ordinal).Replace("?", "%3F", StringComparison.Ordinal));
+
+        // How many lines of the build's output before its summary, which repeats them, are errors with the ID.
+        internal static int Printed(string output, string id)
+        {
+            var summary = output.IndexOf("Build FAILED.", StringComparison.Ordinal);
+            return ErrorLine().Matches(summary < 0 ? output : output[..summary]).Count(match => match.Groups["id"].Value == id);
+        }
+
+        // "path(line,column): error ID: message [project]", as the compiler and MSBuild print an error, or "origin : error
+        // ID: message [project]" for an error with no location, such as "CSC", "MSBUILD" or the project's path.
+        [GeneratedRegex(@"^(?:(?<file>.+?)\((?<line>\d+),(?<column>\d+)\)|(?<file>.+?) ): error (?<id>\w+): (?<message>.*?)( \[[^\]]*\])?\r?$", RegexOptions.Multiline)]
         private static partial Regex ErrorLine();
     }
 }
