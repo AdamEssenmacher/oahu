@@ -236,7 +236,7 @@ public sealed class ScreenCreationTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    // The getter's own exception leaves unchanged. The next creation reports that the exporter cannot be used.
+    // The getter's own exception reaches the host unchanged. The next creation reports that the exporter cannot be used.
     [Fact]
     public void An_unreadable_hash_after_a_native_call_throws_the_getters_exception_and_the_next_creation_reports_the_spoiled_exporter()
     {
