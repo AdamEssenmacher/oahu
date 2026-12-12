@@ -24,6 +24,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -38,6 +39,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28, 36])
 class OahuPresentationTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun aDeferredPlacementCanCheckRegistrationAgainWithoutDrawingContent() {
+        ui.runOnIdle {
+            val first = OahuComposeScreen(ui.activity, {}) { error("Unexpected composition") }
+            val second = OahuComposeScreen(ui.activity, {}) { error("Unexpected composition") }
+            val a = OahuMounts.register(first)
+            val b = OahuMounts.register(second)
+            try {
+                assertFalse(OahuMounts.isRegistered(0))
+                assertTrue(listOf(a, b).all(OahuMounts::isRegistered))
+                OahuMounts.unregister(b)
+                assertFalse(listOf(a, b).all(OahuMounts::isRegistered))
+                assertTrue(OahuMounts.isRegistered(a))
+                first.close()
+                assertFalse(OahuMounts.isRegistered(a))
+            } finally {
+                first.close()
+                second.close()
+            }
+        }
+    }
 
     @Test
     fun mountInheritsHostEnvironmentAndKeepsOutgoingContentDuringExit() {
@@ -58,6 +81,7 @@ class OahuPresentationTest {
             assertThrows(IllegalStateException::class.java) { handle.view }
             assertThrows(IllegalStateException::class.java) { OahuMounts.register(handle) }
             OahuMounts.unregister(id)
+            assertFalse(OahuMounts.isRegistered(id))
             handle.close()
             handle.close()
             assertEquals(1, closes)
