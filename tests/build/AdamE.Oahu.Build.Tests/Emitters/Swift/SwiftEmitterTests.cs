@@ -357,7 +357,8 @@ public sealed class SwiftEmitterTests
 
     public static TheoryData<string> Keywords => [.. SwiftNames.Keywords.Where(keyword => keyword != "self").Order(StringComparer.Ordinal)];
 
-    // Words that are contextual in Swift, and words generated code uses itself, need nothing.
+    // Words that are contextual in Swift, and words generated code uses itself, need nothing. HashValue is allowed and
+    // emitted as it is: docs/contracts.md, Native keywords, says how a screen reads the field beside Hashable's.
     [Theory]
     [InlineData("Some")]
     [InlineData("Any_")]
@@ -382,6 +383,29 @@ public sealed class SwiftEmitterTests
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains($"    var {NameTable.LowerCamel(name)}: Swift.String\n", File(emitted, "Holder"), StringComparison.Ordinal);
         Assert.DoesNotContain("`", File(emitted, "Holder"), StringComparison.Ordinal);
+    }
+
+    // A member named like one Swift gives every generated type is allowed and emitted as it is, as docs/contracts.md,
+    // Native keywords, says: a field hashValue beside Hashable's, an enum member allCases beside CaseIterable's, and a
+    // field init, which is a keyword and so in backticks. Only a screen's read without a type to choose by is ambiguous.
+    [Fact]
+    public void A_member_named_like_a_conformance_s_member_is_allowed_as_it_is()
+    {
+        var emitted = Run(EmitContextTests.Set(("App.ISame", """
+            oahu 1 contract Same
+            stream 0 state Value: Holder
+            stream 1 state Choice: Choice
+            stream 2 list Rows: Row
+            type Holder = record {HashValue: string, Init: string, Hash: string}
+            type Choice = enum {AllCases, HashValue}
+            type Row = keyed record {Key: string, HashValue: long}
+            """)));
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Contains("    var hashValue: Swift.String\n    var `init`: Swift.String\n    var hash: Swift.String\n", File(emitted, "Holder"), StringComparison.Ordinal);
+        Assert.Contains("            try writer.writeString(value.hashValue)\n            try writer.writeString(value.`init`)\n", File(emitted, "Holder"), StringComparison.Ordinal);
+        Assert.Contains("    case allCases\n    case hashValue\n", File(emitted, "Choice"), StringComparison.Ordinal);
+        Assert.Contains("    var hashValue: Swift.Int64\n", File(emitted, "Row"), StringComparison.Ordinal);
     }
 
     // A type may be named as a name generated code uses from a module, since generated code writes that one with its
