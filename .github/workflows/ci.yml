@@ -13,8 +13,8 @@ permissions:
 
 concurrency:
   # Retrying an older commit must not cancel the current build on the same ref. A push to main is never cancelled
-  # either: the simulator jobs run there alone, each for what its own push changed, so a run cancelled by the next
-  # merge would leave its change untested.
+  # either: the simulator jobs run there alone, and a run cancelled by the next merge would only be run again by
+  # the one after.
   group: ${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
@@ -272,13 +272,19 @@ jobs:
 
   # The simulator jobs, which are this one, the SwiftUI library's and the text-editing UI tests, do not run on pull
   # requests. About five macOS jobs run at once for the whole repository, and with these on every pull request the
-  # pushes of a busy hour asked for several times that, so every check waited. They run on main, each when the push
-  # changed what it builds or runs, and when the workflow is started by hand; a change that breaks one is seen on
-  # main after it merges. The choice is a job of its own, which tests/ci/changed-on-main.sh makes: a job skipped by
-  # its condition reports a skipped check, and a pull request, where the choice itself is skipped, skips the job.
+  # pushes of a busy hour asked for several times that, so every check waited. They run on main, and when the
+  # workflow is started by hand; a change that breaks one is seen on main after it merges. On main each runs when
+  # something it builds or runs changed since the last commit there at which it passed, so one that failed runs on
+  # every push until it passes again. The choice is a job of its own, which tests/ci/changed-on-main.sh makes: a
+  # job skipped by its condition reports a skipped check, and a pull request, where the choice itself is skipped,
+  # skips the job.
   ios-changes:
     name: Decide whether the iOS simulator job runs
     if: github.event_name != 'pull_request'
+    # To read the jobs of earlier runs on main.
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -296,9 +302,11 @@ jobs:
         id: paths
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          REPOSITORY: ${{ github.repository }}
+          JOB: 'Run the iOS host smoke and the registration probe on a simulator'
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bash tests/ci/changed-on-main.sh "$EVENT" "$BEFORE" \
+          bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" \
             src/ios/ \
             src/hosts/ \
             src/swift/ \
@@ -540,11 +548,15 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash tests/swift/check-library-evolution.sh "$RUNNER_TEMP/oahu-library-evolution"
 
-  # The SwiftUI simulator job runs on main when a push changes what it builds or runs, and when started by hand,
-  # as the iOS simulator job does and for the same reason.
+  # The SwiftUI simulator job runs on main when what it builds or runs changed since it last passed there, and when
+  # started by hand, as the iOS simulator job does and for the same reason.
   swiftui-changes:
     name: Decide whether the SwiftUI simulator job runs
     if: github.event_name != 'pull_request'
+    # To read the jobs of earlier runs on main.
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -560,9 +572,11 @@ jobs:
         id: paths
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          REPOSITORY: ${{ github.repository }}
+          JOB: 'Test the SwiftUI library on a simulator'
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bash tests/ci/changed-on-main.sh "$EVENT" "$BEFORE" \
+          bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" \
             src/swift/ \
             .github/workflows/ci.yml \
             tests/ci/ >> "$GITHUB_OUTPUT"
@@ -614,11 +628,15 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
 
-  # The text-editing UI tests run on main when a push changes what they build or run, and when started by hand, as
-  # the iOS simulator job does and for the same reason.
+  # The text-editing UI tests run on main when what they build or run changed since every leg last passed there,
+  # and when started by hand, as the iOS simulator job does and for the same reason.
   text-editing-changes:
     name: Decide whether the text-editing UI tests run
     if: github.event_name != 'pull_request'
+    # To read the jobs of earlier runs on main.
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -634,9 +652,11 @@ jobs:
         id: paths
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          REPOSITORY: ${{ github.repository }}
+          JOB: 'Test text editing on iOS '
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bash tests/ci/changed-on-main.sh "$EVENT" "$BEFORE" \
+          bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" \
             src/swift/ \
             tests/swift/TextEditing/ \
             .github/workflows/ci.yml \
