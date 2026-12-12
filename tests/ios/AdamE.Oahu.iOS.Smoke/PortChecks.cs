@@ -77,10 +77,12 @@ internal static class PortChecks
         Console.WriteLine("FAIL the rejected batch did not end the process");
     }
 
-    // The batch inserts at 1 into one row, then removes at 2 from two. Swift reports the second operation, before
-    // applying any of the batch, while the member that sent it is still on the managed stack: the report reaches
-    // OnFault on the main thread with a stack through the port's reportFault and the sink's delivery. The fixture's
-    // stop returns, so the screen keeps the rows it had and the stop logs Swift's message once.
+    // The batch inserts at 1 into one row, then removes at 2 from two. The member only sets the state the list is
+    // written from and returns; the exporter sends the batch as the outermost native call, the member's run, drains.
+    // Swift reports the second operation, before applying any of the batch, while that delivery is on the stack: the
+    // report reaches OnFault on the main thread with a stack through the port's reportFault and the sink's delivery
+    // to the drain, and without the code that changed the state, which had returned. The fixture's stop returns, so
+    // the screen keeps the rows it had and the stop logs Swift's message once.
     private static void VerifyRejectedBatch()
     {
         using var screen = new Screen();
@@ -97,7 +99,9 @@ internal static class PortChecks
             throw new InvalidOperationException("The rejected batch's report lost its diagnostic.", fault);
         var stack = fault.StackTrace ?? "";
         if (!stack.Contains("IosExporterPort.ReportFault", StringComparison.Ordinal) ||
-            !stack.Contains("NativeSink.Receive", StringComparison.Ordinal))
+            !stack.Contains("NativeSink.Receive", StringComparison.Ordinal) ||
+            !stack.Contains("OahuLoop.ExitNativeCall", StringComparison.Ordinal) ||
+            stack.Contains("StateSource", StringComparison.Ordinal))
             throw new InvalidOperationException("The rejected batch's stack does not show its delivery: " + stack, fault);
         ExpectInOrder(log, "rows 4 = a", "stopped: " + fault.Message, "ran " + ProbeExporter.SendInvalidBatch, "holds a");
         if (log.Count(static line => line.StartsWith("stopped: ", StringComparison.Ordinal)) != 1 ||
