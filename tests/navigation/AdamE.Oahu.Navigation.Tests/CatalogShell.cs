@@ -95,6 +95,11 @@ internal sealed class CatalogShell : IAppShell, IDisposable
             visits.DistinctBy(visit => visit.Key).Count() != visits.Length)
             throw new ArgumentException("Supply a root and distinct nonempty visit keys that round-trip.", nameof(visits));
 
+        var previousVisits = _visits.ToDictionary(visit => visit.Key);
+        if (visits.Any(visit => previousVisits.TryGetValue(visit.Key, out var previousVisit) &&
+            previousVisit.Destination != visit.Destination))
+            throw new ArgumentException("A different destination needs a new visit key.", nameof(visits));
+
         var next = new Dictionary<string, OahuMount>();
         var created = new List<OahuMount>();
         try
@@ -103,8 +108,6 @@ internal sealed class CatalogShell : IAppShell, IDisposable
             {
                 if (!reattach && _screens.TryGetValue(visit.Key, out var retained) && retained.State == OahuMountState.Open)
                 {
-                    if (_visits.Single(item => item.Key == visit.Key).Destination != visit.Destination)
-                        throw new ArgumentException("A different destination needs a new visit key.", nameof(visits));
                     next.Add(visit.Key, retained);
                 }
                 else

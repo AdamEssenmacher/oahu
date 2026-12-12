@@ -217,6 +217,9 @@ public sealed class CatalogShellTests
         app.Show(Catalog, Product);
         var old = app.Current;
         app.Pages[1].Mount.Dispose();
+        Assert.Throws<ArgumentException>(() => app.Shell.Show(Catalog, Product with { Destination = "Different product" }));
+        Assert.Equal(old, app.Current);
+        Assert.Equal(2, app.Pages.Count);
         app.Show(Catalog, Product);
         Assert.Equal(old.Entries[0], app.Current.Entries[0]);
         Assert.Equal(old.Entries[1].Key, app.Current.Entries[1].Key);
