@@ -200,9 +200,13 @@ internal sealed class KotlinEmitter : INativeEmitter
             context.Report(
                 KotlinRules.ClassFileNameTooLong,
                 @case is null ? origin : origin with { Members = ImmutableArray.Create(@case) },
-                $"the class file {name} has a name of {name.Length} characters, and a build writes class files to a folder, " +
-                $"where a file's name has at most {KotlinClassFiles.MaxNameLength}: " +
-                (@case is null ? "shorten the name" : $"shorten the union's or the case's name, which together have at most {KotlinClassFiles.MaxNameLength - 7}"));
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"the class file {name} has a name of {name.Length} characters, and a build writes class files to a folder, " +
+                    $"where a file's name has at most {KotlinClassFiles.MaxNameLength}: ") +
+                (@case is null
+                    ? "shorten the name"
+                    : string.Create(CultureInfo.InvariantCulture, $"shorten the union's or the case's name, which together have at most {KotlinClassFiles.MaxNameLength - 7}")));
         }
 
         return fit;
