@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -115,7 +116,7 @@ public sealed class KotlinConformanceSourcesTests
         type OahuPort = enum {Here}
         """;
 
-    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
+    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => string.Create(CultureInfo.InvariantCulture, $"L{index}: long")).Append("Last: int"));
 
     /// <summary>
     /// Two models named as the nested classes of a model, whose own names those classes hide inside them: the preview
@@ -322,7 +323,7 @@ public sealed class KotlinConformanceSourcesTests
     private static JsonArray VectorTypes() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray();
 
-    private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
     private static string Root { get; } =
         typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
