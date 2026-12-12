@@ -2,7 +2,8 @@
 // test of the build tool (KotlinConformanceSourcesTests): src/oahu/kotlin, for one contract that uses every record,
 // union and enum of the wire format's vector file, whose value vectors the tests here run through the generated codecs;
 // and src/oahu-names/kotlin, for contracts whose names hide what generated code refers to, which the tests name by full
-// names, and a model of every member kind, which the tests drive through the runtime's preview port. On the JVM,
+// names, and a model of every member kind, which the tests drive through the runtime's preview port; and
+// src/oahu-nested/kotlin, for models named as a model's nested classes, Preview and Companion. On the JVM,
 // against the runtime as a module that depends on it sees it, and Compose's runtime, whose snapshot state a model
 // holds. Not shipped.
 plugins {
@@ -25,6 +26,7 @@ kotlin {
     sourceSets.named("main") {
         kotlin.srcDir("src/oahu/kotlin")
         kotlin.srcDir("src/oahu-names/kotlin")
+        kotlin.srcDir("src/oahu-nested/kotlin")
     }
 }
 

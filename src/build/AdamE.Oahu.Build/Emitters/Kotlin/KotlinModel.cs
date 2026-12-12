@@ -44,7 +44,9 @@ internal static class KotlinModel
     /// <param name="model">The contract.</param>
     internal static string Source(string package, IReadOnlySet<string> generated, ContractModel model)
     {
-        var imports = new KotlinImports(package, generated, new HashSet<string>(StringComparer.Ordinal));
+        // The model's nested classes hide a type of the package of their names in the whole class: the file imports one
+        // under an alias, as a union's file does a type named as one of its cases.
+        var imports = new KotlinImports(package, generated, NestedTypes);
         var codec = new KotlinValueTypes.Codec(imports, model.NativeName, reader: "_reader", writer: "_writer", item: "_item", helpers: "_");
         var body = new StringBuilder();
         var name = KotlinNames.Escaped(model.NativeName);
@@ -76,7 +78,30 @@ internal static class KotlinModel
             .Append(Indent).Append("public fun _close() {\n")
             .Append(Indent + Indent).Append("_connection.close()\n")
             .Append(Indent).Append("}\n");
-        codec.Helpers(body);
+        // The preview's codec calls are written first, as they decide which helpers the companion object declares.
+        var preview = new StringBuilder();
+        Preview(preview, imports, codec, model);
+        var previewPort = imports.External(KotlinSymbol.OahuPreviewPort);
+        body.Append('\n')
+            .Append(Indent).Append("public companion object {\n");
+        Doc(
+            body,
+            Indent + Indent,
+            "A model over a new OahuPreviewPort, for a Compose @Preview or a JVM test, on the thread that calls it, which is its " +
+            "UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and keep the " +
+            "Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays nothing, which " +
+            "is a missing replay: the preview port records the fault and the model's construction throws IllegalStateException.");
+        // Inside the class a nested class hides a model of its name, Preview or Companion, so the companion writes the
+        // model as every reference to a package declaration is written there, through KotlinImports.Generated.
+        var self = imports.Generated(model.NativeName);
+        body.Append(Indent + Indent).Append("public fun preview(configure: Preview.() -> ").Append(imports.External(KotlinSymbol.Unit)).Append("): ").Append(self).Append(" {\n")
+            .Append(Indent + Indent + Indent).Append("val _port = ").Append(previewPort).Append("()\n")
+            .Append(Indent + Indent + Indent).Append("Preview(_port).configure()\n")
+            .Append(Indent + Indent + Indent).Append("return ").Append(self).Append("(_port)\n")
+            .Append(Indent + Indent).Append("}\n");
+        codec.Helpers(body, Indent + Indent);
+        body.Append(Indent).Append("}\n")
+            .Append(preview);
         Holders(body, imports, model);
         body.Append("}\n");
 
@@ -93,6 +118,138 @@ internal static class KotlinModel
         foreach (var line in imports.Lines())
             text.Append(line).Append('\n');
         return text.Append('\n').Append(body).ToString();
+    }
+
+    // The simple names the file writes, where, and what could hide them there. Kotlin looks a name up in the classes
+    // around it, innermost first, then in the file's imports, then in its package. One rule: a declaration of the package
+    // is written through KotlinImports.Generated, which imports it under an alias when a nested class of the model has
+    // its name; anything else is imported by name or alias through KotlinImports.External.
+    // - The model's own name, in the companion's preview: hidden by the nested class of its name when the model is named
+    //   Preview or Companion, so written through Generated. The class header declares it and refers to nothing hidden.
+    // - The package's types and codecs, in the model's and the preview's bodies: hidden by Preview and Companion, so
+    //   through Generated; a codec's name ends in Codec, which no nested class's does.
+    // - Runtime, Compose and kotlin names, everywhere: imported through External, aliased past every generated name.
+    // - Preview, in the companion, means the nested class, as it must; Companion is never written.
+    // - The holders _Value, _Editable and _Rows, and the helpers and locals that start with an underscore: a
+    //   contract's names start with a letter, so nothing of the package or the model can hide them, and no model or
+    //   type is named as one.
+    // - T, the holders' type parameter, hides a package type T only in the holders' bodies, which write no package type.
+    /// <summary>The model's nested classes: the companion object, whose class is <c>Companion</c>, and the preview.</summary>
+    internal static readonly IReadOnlySet<string> NestedTypes = new HashSet<string>(StringComparer.Ordinal) { "Companion", "Preview" };
+
+    /// <summary>
+    /// The name a preview's function for a stream or a member has: <c>set</c> for a state, an editable and a keyed
+    /// list, <c>on</c> for an editable's edit and a method, <c>emit</c> for events, then the contract's name with its
+    /// first letter in upper case.
+    /// </summary>
+    internal static IEnumerable<(string Name, string Origin)> PreviewNames(ContractModel model)
+    {
+        foreach (var stream in model.Streams)
+        {
+            yield return ((stream.Kind == StreamKind.Events ? "emit" : "set") + KotlinNames.Capitalized(stream.Name), stream.Name);
+            if (stream.Kind == StreamKind.Editable)
+                yield return ("on" + KotlinNames.Capitalized(stream.Name), stream.Name);
+        }
+
+        foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
+            yield return ("on" + KotlinNames.Capitalized(method.Name), method.Name);
+    }
+
+    // The nested class a preview configures: a function for each stream and method, in stream order, then member order.
+    private static void Preview(StringBuilder body, KotlinImports imports, KotlinValueTypes.Codec codec, ContractModel model)
+    {
+        const string Body = Indent + Indent;
+        const string Inner = Indent + Indent + Indent;
+        var unit = imports.External(KotlinSymbol.Unit);
+        body.Append('\n');
+        Doc(
+            body,
+            Indent,
+            $"Plays the exporter of a preview-built {model.NativeName}: seeds and changes its values, raises its events, and " +
+            "answers its edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is " +
+            "ignored, so an editable keeps its value. An event raised before the model is built, as in configure, reaches " +
+            "no one.");
+        body.Append(Indent).Append("public class Preview internal constructor(private val _port: ").Append(imports.External(KotlinSymbol.OahuPreviewPort)).Append(") {\n");
+        var first = true;
+        foreach (var stream in model.Streams)
+        {
+            var type = KotlinValueTypes.Spell(imports, stream.Type);
+            var number = Number(stream.Number);
+            var capitalized = KotlinNames.Capitalized(stream.Name);
+            if (!first)
+                body.Append('\n');
+            first = false;
+            switch (stream.Kind)
+            {
+                case StreamKind.State or StreamKind.Editable:
+                    Doc(body, Body, $"Seeds the {(stream.Kind == StreamKind.State ? "state" : "editable")} {stream.Name}, or publishes it once the model is built.");
+                    body.Append(Body).Append("public fun set").Append(capitalized).Append("(value: ").Append(type).Append(") {\n")
+                        .Append(Inner).Append("_port.setState(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value", 1)).Append(" }\n")
+                        .Append(Body).Append("}\n");
+                    if (stream.Kind == StreamKind.State)
+                        break;
+                    var edit = model.Members.Single(each => each.Kind == MemberKind.Edit && each.EditedStream == stream.Number);
+                    body.Append('\n');
+                    Doc(body, Body, $"Answers each edit of {stream.Name}: what settle returns for the proposed value is published as the settled value; return the current value to refuse it.");
+                    body.Append(Body).Append("public fun on").Append(capitalized).Append("(settle: (").Append(type).Append(") -> ").Append(type).Append(") {\n")
+                        .Append(Inner).Append("_port.onEdit(").Append(Number(edit.Number)).Append(", ").Append(number)
+                        .Append(", { _reader -> ").Append(codec.Read(stream.Type)).Append(" }, { _writer, _value -> ").Append(codec.Write(stream.Type, "_value", 1)).Append(" }, settle)\n")
+                        .Append(Body).Append("}\n");
+                    break;
+                case StreamKind.Events:
+                    Doc(body, Body, $"Raises an event of {stream.Name}, for the model's collectors; before the model is built it reaches no one.");
+                    if (stream.Type.Kind == ValueKind.Unit)
+                    {
+                        body.Append(Body).Append("public fun emit").Append(capitalized).Append("() {\n")
+                            .Append(Inner).Append("_port.publish(").Append(number).Append(") { }\n");
+                    }
+                    else
+                    {
+                        body.Append(Body).Append("public fun emit").Append(capitalized).Append("(value: ").Append(type).Append(") {\n")
+                            .Append(Inner).Append("_port.publish(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value", 1)).Append(" }\n");
+                    }
+
+                    body.Append(Body).Append("}\n");
+                    break;
+                case StreamKind.KeyedList:
+                    Doc(body, Body, $"Seeds the keyed list {stream.Name} with these rows, or replaces its rows with them, as one batch, once the model is built.");
+                    body.Append(Body).Append("public fun set").Append(capitalized).Append("(rows: ").Append(imports.External(KotlinSymbol.List)).Append('<').Append(type).Append(">) {\n")
+                        .Append(Inner).Append("_port.setList(").Append(number).Append(", rows, { _row -> _row.key }, { _reader -> ").Append(codec.Read(stream.Type))
+                        .Append(" }) { _writer, _row -> ").Append(codec.Write(stream.Type, "_row", 1)).Append(" }\n")
+                        .Append(Body).Append("}\n");
+                    break;
+                default:
+                    throw new InvalidOperationException($"The stream {stream.Name} is of no kind the Kotlin emitter knows.");
+            }
+        }
+
+        foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
+        {
+            if (!first)
+                body.Append('\n');
+            first = false;
+            Doc(body, Body, method.Value is null ? $"Answers each call of {method.Name} with handler." : $"Answers each call of {method.Name} with handler, given the call's value.");
+            body.Append(Body).Append("public fun on").Append(KotlinNames.Capitalized(method.Name));
+            if (method.Value is not { } value)
+            {
+                body.Append("(handler: () -> ").Append(unit).Append(") {\n")
+                    .Append(Inner).Append("_port.onMethod(").Append(Number(method.Number)).Append(") { { handler() } }\n");
+            }
+            else
+            {
+                var type = KotlinValueTypes.Spell(imports, value.Type);
+                body.Append("(handler: (").Append(type).Append(") -> ").Append(unit).Append(") {\n")
+                    .Append(Inner).Append("_port.onMethod(").Append(Number(method.Number)).Append(") { _reader ->\n")
+                    .Append(Inner + Indent).Append("val _value = ").Append(codec.Read(value.Type)).Append('\n')
+                    .Append(Inner + Indent).Append("val _action: () -> ").Append(unit).Append(" = { handler(_value) }\n")
+                    .Append(Inner + Indent).Append("_action\n")
+                    .Append(Inner).Append("}\n");
+            }
+
+            body.Append(Body).Append("}\n");
+        }
+
+        body.Append(Indent).Append("}\n");
     }
 
     private static void Stream(StringBuilder body, KotlinImports imports, KotlinValueTypes.Codec codec, ContractModel model, StreamModel stream)
@@ -236,6 +393,12 @@ internal static class KotlinModel
     // A KDoc comment of paragraphs, wrapped to the line width of the source.
     private static void Doc(StringBuilder body, string indent, params string[] paragraphs)
     {
+        if (paragraphs.Length == 1 && indent.Length + paragraphs[0].Length + 7 <= 120)
+        {
+            body.Append(indent).Append("/** ").Append(paragraphs[0]).Append(" */\n");
+            return;
+        }
+
         body.Append(indent).Append("/**\n");
         for (var index = 0; index < paragraphs.Length; index++)
         {

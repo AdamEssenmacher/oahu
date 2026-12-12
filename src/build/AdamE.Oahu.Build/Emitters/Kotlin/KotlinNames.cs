@@ -60,7 +60,8 @@ internal static class KotlinNames
 
     private static bool IsPrefixed(string name) => name.Length > 2 && name.StartsWith("is", StringComparison.Ordinal) && name[2] is not (>= 'a' and <= 'z');
 
-    private static string Capitalized(string name) => char.IsAsciiLetterLower(name[0]) ? char.ToUpperInvariant(name[0]) + name[1..] : name;
+    /// <summary>The name with its first letter in upper case.</summary>
+    internal static string Capitalized(string name) => char.IsAsciiLetterLower(name[0]) ? char.ToUpperInvariant(name[0]) + name[1..] : name;
 
     /// <summary>
     /// An enum's entry as Kotlin code writes it: in backticks when it is a keyword of any kind, so that no entry depends

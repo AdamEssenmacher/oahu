@@ -33,10 +33,12 @@ import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader
 import kotlin.Any
 import kotlin.Int
 import kotlin.OptIn
+import kotlin.Unit
 import kotlin.reflect.KProperty
 
 /**
@@ -121,6 +123,148 @@ public class WireValues(port: OahuPort) {
     /** Closes the model: every stream ends, and no call reaches the port after it. On the UI thread. */
     public fun _close() {
         _connection.close()
+    }
+
+    public companion object {
+        /**
+         * A model over a new OahuPreviewPort, for a Compose @Preview or a JVM test, on the thread that calls it, which
+         * is its UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and
+         * keep the Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays
+         * nothing, which is a missing replay: the preview port records the fault and the model's construction throws
+         * IllegalStateException.
+         */
+        public fun preview(configure: Preview.() -> Unit): WireValues {
+            val _port = OahuPreviewPort()
+            Preview(_port).configure()
+            return WireValues(_port)
+        }
+    }
+
+    /**
+     * Plays the exporter of a preview-built WireValues: seeds and changes its values, raises its events, and answers
+     * its edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so
+     * an editable keeps its value. An event raised before the model is built, as in configure, reaches no one.
+     */
+    public class Preview internal constructor(private val _port: OahuPreviewPort) {
+        /** Seeds the state OfItem, or publishes it once the model is built. */
+        public fun setOfItem(value: Item) {
+            _port.setState(0) { _writer -> ItemCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfEmpty, or publishes it once the model is built. */
+        public fun setOfEmpty(value: Empty) {
+            _port.setState(1) { _writer -> EmptyCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfTagged, or publishes it once the model is built. */
+        public fun setOfTagged(value: Tagged) {
+            _port.setState(2) { _writer -> TaggedCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfPair, or publishes it once the model is built. */
+        public fun setOfPair(value: Pair) {
+            _port.setState(3) { _writer -> PairCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfSampler, or publishes it once the model is built. */
+        public fun setOfSampler(value: Sampler) {
+            _port.setState(4) { _writer -> SamplerCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfSwatch, or publishes it once the model is built. */
+        public fun setOfSwatch(value: Swatch) {
+            _port.setState(5) { _writer -> SwatchCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfPriority, or publishes it once the model is built. */
+        public fun setOfPriority(value: Priority) {
+            _port.setState(6) { _writer -> PriorityCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfSolo, or publishes it once the model is built. */
+        public fun setOfSolo(value: Solo) {
+            _port.setState(7) { _writer -> SoloCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfWide, or publishes it once the model is built. */
+        public fun setOfWide(value: Wide) {
+            _port.setState(8) { _writer -> WideCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfPoint, or publishes it once the model is built. */
+        public fun setOfPoint(value: Point) {
+            _port.setState(9) { _writer -> PointCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfScreen, or publishes it once the model is built. */
+        public fun setOfScreen(value: Screen) {
+            _port.setState(10) { _writer -> ScreenCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfWrapper, or publishes it once the model is built. */
+        public fun setOfWrapper(value: Wrapper) {
+            _port.setState(11) { _writer -> WrapperCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfPaint, or publishes it once the model is built. */
+        public fun setOfPaint(value: Paint) {
+            _port.setState(12) { _writer -> PaintCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfRow, or publishes it once the model is built. */
+        public fun setOfRow(value: Row) {
+            _port.setState(13) { _writer -> RowCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfTaskRow, or publishes it once the model is built. */
+        public fun setOfTaskRow(value: TaskRow) {
+            _port.setState(14) { _writer -> TaskRowCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfTree, or publishes it once the model is built. */
+        public fun setOfTree(value: Tree) {
+            _port.setState(15) { _writer -> TreeCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfLink, or publishes it once the model is built. */
+        public fun setOfLink(value: Link) {
+            _port.setState(16) { _writer -> LinkCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfMarked, or publishes it once the model is built. */
+        public fun setOfMarked(value: Marked) {
+            _port.setState(17) { _writer -> MarkedCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfDoublePoint, or publishes it once the model is built. */
+        public fun setOfDoublePoint(value: DoublePoint) {
+            _port.setState(18) { _writer -> DoublePointCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfNode, or publishes it once the model is built. */
+        public fun setOfNode(value: Node) {
+            _port.setState(19) { _writer -> NodeCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfFolder, or publishes it once the model is built. */
+        public fun setOfFolder(value: Folder) {
+            _port.setState(20) { _writer -> FolderCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfShape, or publishes it once the model is built. */
+        public fun setOfShape(value: Shape) {
+            _port.setState(21) { _writer -> ShapeCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfSteps, or publishes it once the model is built. */
+        public fun setOfSteps(value: Steps) {
+            _port.setState(22) { _writer -> StepsCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state OfKeyedTree, or publishes it once the model is built. */
+        public fun setOfKeyedTree(value: KeyedTree) {
+            _port.setState(23) { _writer -> KeyedTreeCodec.write(_writer, value) }
+        }
     }
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the
