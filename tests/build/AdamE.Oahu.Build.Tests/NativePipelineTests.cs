@@ -58,12 +58,25 @@ public sealed class NativePipelineTests : IDisposable
             foreach (var entry in Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories))
             {
                 snapshot[entry] = File.Exists(entry)
-                    ? (Convert.ToBase64String(File.ReadAllBytes(entry)), File.GetLastWriteTimeUtc(entry))
+                    ? (Bytes(entry), File.GetLastWriteTimeUtc(entry))
                     : ("folder", Directory.GetLastWriteTimeUtc(entry));
             }
         }
 
         return snapshot;
+    }
+
+    // A file's bytes, or its length where it cannot be read, as one a test made unreadable.
+    private static string Bytes(string path)
+    {
+        try
+        {
+            return Convert.ToBase64String(File.ReadAllBytes(path));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return $"unreadable, {new FileInfo(path).Length} bytes";
+        }
     }
 
     [Fact]
@@ -262,14 +275,15 @@ public sealed class NativePipelineTests : IDisposable
         Assert.StartsWith("// two\n", File.ReadAllText(oahu), StringComparison.Ordinal);
     }
 
-    // An error a write goes on past, about one path, refuses nothing: every folder is written, the error is reported,
-    // and the run is exit 2; here a stale file of the tool's it cannot read, which it leaves.
+    // An error a write would go on past stops the run as a refusal does: here a stale file of the tool's it cannot read
+    // in Swift's folder, which no run can delete until it can be read; neither folder is touched.
     [Fact]
-    public void An_error_the_write_goes_on_past_is_reported_after_every_folder_is_written()
+    public void An_error_a_write_would_go_on_past_touches_neither_folder()
     {
         Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
         var stale = Directory.GetFiles(Path.Combine(Swift, "Contracts"), "*.swift", SearchOption.AllDirectories)[0];
         Unreadable(stale);
+        var before = Snapshot(Swift, Kotlin);
         var emitters = Fakes(swift: () => new DelegateEmitter(context =>
             context.AddFile(new OutputPath([], "Oahu", ".swift"), ModelRef.Run, "// only\n")));
 
@@ -277,8 +291,8 @@ public sealed class NativePipelineTests : IDisposable
 
         Assert.Equal(2, result.ExitCode);
         Assert.Equal([NativeRules.FileSystemFailure], result.Diagnostics.Select(diagnostic => diagnostic.Id));
-        Assert.Equal("// only\n", File.ReadAllText(Path.Combine(Swift, "Oahu.swift")));
-        Assert.StartsWith("// two\n", File.ReadAllText(Path.Combine(Kotlin, "Oahu.kt")), StringComparison.Ordinal);
+        Assert.Empty(result.Lines);
+        Assert.Equal(before, Snapshot(Swift, Kotlin));
     }
 
     // What the tool did not write does not fail a check: it is the write's warning, on no line, and exit 0
@@ -369,10 +383,11 @@ public sealed class NativePipelineTests : IDisposable
         Run(Request(false, SwiftAt(Swift)));
         File.WriteAllText(Path.Combine(Swift, "Notes.txt"), "the user's own");
 
-        var result = Run(Request(false, SwiftAt(Swift)));
+        var result = Run(Request(false, SwiftAt(Swift, header: "two")));
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal([NativeRules.UnexpectedEntries], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.StartsWith("// two\n", File.ReadAllText(Path.Combine(Swift, "Oahu.swift")), StringComparison.Ordinal);
     }
 
     [Fact]

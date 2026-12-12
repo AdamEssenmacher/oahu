@@ -52,16 +52,16 @@ internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnos
 /// write's own steps up to its first change and finds what the write would refuse: a folder the tool will not own, a
 /// planned path taken by a user's file. Two languages' folders that are one folder, or one inside the other, are refused
 /// first, as each write would refuse the other's marker; each is resolved as the file system resolves it, every link
-/// followed, so one folder reached by two paths is one. Any error of the set or an emitter, and any refused write, and
-/// no folder is touched; otherwise each language is written in turn. A check runs <see cref="OwnedFolder.Check"/> in
+/// followed, so one folder reached by two paths is one. Any error of the set, an emitter or a rehearsal, refused or not,
+/// and no folder is touched: an error a write would go on past, as a stale file of the tool's it cannot read, is one
+/// no run can repair, so stopping loses nothing. Warnings stop nothing. Otherwise each language is written in turn. A check runs <see cref="OwnedFolder.Check"/> in
 /// place of the rehearsal, and writes nothing.
 /// </para>
 /// <para>
-/// <b>What can still be half done.</b> A write that is not refused can still report an error for one path, and goes on
-/// with the rest of its folder, and the other languages are written too: a file or folder it cannot tell of, which it
-/// leaves, as <see cref="OwnedFolder"/> says; and whatever fails on the disk as it is done, which no rehearsal can see
-/// before it is tried: a file locked or not writable, a full disk, a read-only mount. Each is
-/// <see cref="NativeRules.FileSystemFailure"/>, exit 2, and the next run repairs what was written. Two folders that are
+/// <b>What can still be half done.</b> Whatever fails on the disk as it is written, which no rehearsal can see before it
+/// is tried: a file locked or not writable, a full disk, a read-only mount. The write reports it and goes on with the
+/// rest of its folder, and the other languages are written too; it is <see cref="NativeRules.FileSystemFailure"/>,
+/// exit 2, and the next run repairs what was written. Two folders that are
 /// one by a way the resolved paths do not show, as a bind mount, or two spellings the file system takes as one, as
 /// Unicode forms on macOS, pass the overlap check: the second write then refuses, as it finds the first's marker, once
 /// the first is written. Another process changing a folder during a run is not guarded against.
@@ -124,7 +124,7 @@ internal static class NativePipeline
             runs.Add((language, emitted, folder));
         }
 
-        var stop = request.Check || diagnostics.Any(IsError) || runs.Any(run => run.Folder is null || run.Folder.Refused);
+        var stop = request.Check || diagnostics.Any(IsError) || runs.Any(run => run.Folder is null || run.Folder.HasErrors);
         if (stop)
         {
             foreach (var run in runs)
