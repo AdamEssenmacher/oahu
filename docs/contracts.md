@@ -632,7 +632,7 @@ Use it when the view model decides a color: a color the user picks, a theme the 
 - **`ToString`** writes `#rrggbbaa`, two lowercase hex digits for each component with the alpha last, as CSS reads it: `#1e88e5ff` for the color above. It is the same in every culture.
 - **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
 
-Native code sees each platform's own color type. How a color converts to it and back is specified with each native runtime, in a later milestone of the [roadmap](roadmap.md).
+In Swift, generated code holds a color as the runtime's `OahuColor`, which compares by its four components as here and needs no SwiftUI. A SwiftUI screen converts it in one call, `Color(category.color)`, with the initializer the `OahuSwiftUI` library adds, exactly in sRGB with the alpha as the opacity. How other native runtimes present a color is specified with each of them, in a later milestone of the [roadmap](roadmap.md).
 
 ## Equality
 
