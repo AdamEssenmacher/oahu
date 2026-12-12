@@ -1357,7 +1357,8 @@ internal static class OwnedFolder
         Same(folder, path) || path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
-    // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it. From the
+    // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it; on
+    // Windows, which reads a link's target as text, a ".." in the target is taken first, from the link's folder. From the
     // first part that is not there, the rest is kept as given. Links that lead in a circle are given up after a number of
     // them, the rest kept as given.
     internal static string Resolve(string path)
@@ -1402,6 +1403,10 @@ internal static class OwnedFolder
             // A Windows junction names its target with the \\?\ prefix, which the rest of the path is not given with.
             if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && !target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
                 target = target[4..];
+            // Windows takes a target's ".." from the link's folder as text, before it follows any link the target goes
+            // through, as Path.GetFullPath does; other systems take it from where the part before it leads, below.
+            if (OperatingSystem.IsWindows())
+                target = Path.GetFullPath(target, current);
             // A target that is not fully qualified is from the link's folder, or, starting at a separator, from its root.
             if (Path.IsPathFullyQualified(target))
             {
