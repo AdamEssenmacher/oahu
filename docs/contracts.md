@@ -14,7 +14,7 @@ A contract has **streams**, which carry values from the view model to the screen
 IOahuState<string> FileName { get; }
 ```
 
-A stream's property returns the same object each time it is read. That holds for every kind of stream: the object the screen subscribed to is the one that the view model changes and the one an edit is made on. A property that builds a new stream at each read breaks the rule. Today only the edit of an [editable value](#editable-values) checks it, as that section says; for the other kinds nothing checks it yet, and the rule holds all the same.
+A stream's property returns the same object each time it is read. That holds for every kind of stream: the object the screen subscribed to is the one that the view model changes and the one an edit is made on. A property that builds a new stream at each read breaks the rule. Only the edit of an [editable value](#editable-values) checks it, as that section says; for the other kinds nothing checks it, and the rule holds all the same.
 
 A member is a [method](#methods) of the contract, or the edit of an [editable value](#editable-values). A contract declares nothing else, as [What is not allowed](#what-is-not-allowed) says.
 
