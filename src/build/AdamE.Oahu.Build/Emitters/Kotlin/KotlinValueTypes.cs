@@ -268,6 +268,7 @@ internal static class KotlinValueTypes
             ValueKind.Instant => imports.External(KotlinSymbol.Instant),
             ValueKind.Duration => imports.External(KotlinSymbol.Duration),
             ValueKind.Color => imports.External(KotlinSymbol.OahuColor),
+            ValueKind.Unit => imports.External(KotlinSymbol.Unit),
             ValueKind.List => $"{imports.External(KotlinSymbol.List)}<{Spell(imports, type.Item!)}>",
             ValueKind.Named => imports.Generated(type.Name!),
             _ => throw new InvalidOperationException($"A value of a record or a union's case is never {type.Kind}."),
@@ -293,10 +294,21 @@ internal static class KotlinValueTypes
 
     private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
 
-    // What one codec object reads and writes its fields with, and the helpers it needs for them.
-    private sealed class Codec(KotlinImports imports, NamedTypeModel type)
+    /// <summary>
+    /// What one codec object, or one model, reads and writes values with, and the private helpers it needs for them. It
+    /// writes the reader, the writer, the items of lists and nullable values and the helpers by the names it is given:
+    /// a codec object's own, or a model's, which start with an underscore so that no contract's name is one of them.
+    /// </summary>
+    internal sealed class Codec(KotlinImports imports, string owner, string reader = "reader", string writer = "writer", string item = "item", string helpers = "")
     {
         private bool _durations;
+
+        internal Codec(KotlinImports imports, NamedTypeModel type)
+            : this(imports, type.Name)
+        {
+        }
+
+        internal KotlinImports Imports => imports;
 
         internal string Reader { get; } = imports.External(KotlinSymbol.OahuReader);
 
@@ -305,24 +317,24 @@ internal static class KotlinValueTypes
         // The spelling of the codec of a type the package generates.
         internal static string Name(string type) => KotlinNames.Escaped(type + "Codec");
 
-        // The expression that reads a value of the type from `reader`.
+        // The expression that reads a value of the type from the reader.
         internal string Read(ValueTypeModel value)
         {
             var single = value.Kind switch
             {
-                ValueKind.Bool => "reader.readBool()",
-                ValueKind.Int => "reader.readInt()",
-                ValueKind.Long => "reader.readLong()",
-                ValueKind.Double => "reader.readDouble()",
-                ValueKind.String => "reader.readString()",
-                ValueKind.Instant => "reader.readInstant()",
-                ValueKind.Duration => Durations("readDuration(reader)"),
-                ValueKind.Color => "reader.readColor()",
-                ValueKind.List => $"reader.readList {{ {Read(value.Item!)} }}",
-                ValueKind.Named => $"{Name(value.Name!)}.read(reader)",
-                _ => throw new InvalidOperationException($"A field of {type.Name} is never {value.Kind}."),
+                ValueKind.Bool => $"{reader}.readBool()",
+                ValueKind.Int => $"{reader}.readInt()",
+                ValueKind.Long => $"{reader}.readLong()",
+                ValueKind.Double => $"{reader}.readDouble()",
+                ValueKind.String => $"{reader}.readString()",
+                ValueKind.Instant => $"{reader}.readInstant()",
+                ValueKind.Duration => Durations($"{helpers}readDuration({reader})"),
+                ValueKind.Color => $"{reader}.readColor()",
+                ValueKind.List => $"{reader}.readList {{ {Read(value.Item!)} }}",
+                ValueKind.Named => $"{Name(value.Name!)}.read({reader})",
+                _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
-            return value.IsNullable ? $"reader.readNullable {{ {single} }}" : single;
+            return value.IsNullable ? $"{reader}.readNullable {{ {single} }}" : single;
         }
 
         // The statement that writes the value of the expression, of the type, with `writer`; `depth` names the item
@@ -332,22 +344,22 @@ internal static class KotlinValueTypes
             if (value.IsNullable)
             {
                 var present = Item(depth);
-                return $"writer.writeNullable({expression}) {{ _, {present} -> {Write(value with { IsNullable = false }, present, depth + 1)} }}";
+                return $"{writer}.writeNullable({expression}) {{ _, {present} -> {Write(value with { IsNullable = false }, present, depth + 1)} }}";
             }
 
             return value.Kind switch
             {
-                ValueKind.Bool => $"writer.writeBool({expression})",
-                ValueKind.Int => $"writer.writeInt({expression})",
-                ValueKind.Long => $"writer.writeLong({expression})",
-                ValueKind.Double => $"writer.writeDouble({expression})",
-                ValueKind.String => $"writer.writeString({expression})",
-                ValueKind.Instant => $"writer.writeInstant({expression})",
-                ValueKind.Duration => Durations($"writeDuration(writer, {expression})"),
-                ValueKind.Color => $"writer.writeColor({expression})",
-                ValueKind.List => $"writer.writeList({expression}) {{ _, {Item(depth)} -> {Write(value.Item!, Item(depth), depth + 1)} }}",
-                ValueKind.Named => $"{Name(value.Name!)}.write(writer, {expression})",
-                _ => throw new InvalidOperationException($"A field of {type.Name} is never {value.Kind}."),
+                ValueKind.Bool => $"{writer}.writeBool({expression})",
+                ValueKind.Int => $"{writer}.writeInt({expression})",
+                ValueKind.Long => $"{writer}.writeLong({expression})",
+                ValueKind.Double => $"{writer}.writeDouble({expression})",
+                ValueKind.String => $"{writer}.writeString({expression})",
+                ValueKind.Instant => $"{writer}.writeInstant({expression})",
+                ValueKind.Duration => Durations($"{helpers}writeDuration({writer}, {expression})"),
+                ValueKind.Color => $"{writer}.writeColor({expression})",
+                ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {Write(value.Item!, Item(depth), depth + 1)} }}",
+                ValueKind.Named => $"{Name(value.Name!)}.write({writer}, {expression})",
+                _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
         }
 
@@ -361,16 +373,16 @@ internal static class KotlinValueTypes
             var math = imports.External(KotlinSymbol.Math);
             body.Append('\n')
                 .Append(Indent).Append("// A duration is a count of 100-nanosecond ticks.\n")
-                .Append(Indent).Append("private fun readDuration(reader: ").Append(Reader).Append("): ").Append(duration).Append(" {\n")
-                .Append(Indent + Indent).Append("val ticks = reader.readDurationTicks()\n")
+                .Append(Indent).Append("private fun ").Append(helpers).Append("readDuration(").Append(reader).Append(": ").Append(Reader).Append("): ").Append(duration).Append(" {\n")
+                .Append(Indent + Indent).Append("val ticks = ").Append(reader).Append(".readDurationTicks()\n")
                 .Append(Indent + Indent).Append("return ").Append(duration).Append(".ofSeconds(").Append(math).Append(".floorDiv(ticks, 10_000_000L), ")
                 .Append(math).Append(".floorMod(ticks, 10_000_000L) * 100L)\n")
                 .Append(Indent).Append("}\n\n")
                 .Append(Indent).Append("// A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.\n")
-                .Append(Indent).Append("private fun writeDuration(writer: ").Append(Writer).Append(", value: ").Append(duration).Append(") {\n")
+                .Append(Indent).Append("private fun ").Append(helpers).Append("writeDuration(").Append(writer).Append(": ").Append(Writer).Append(", value: ").Append(duration).Append(") {\n")
                 .Append(Indent + Indent).Append("val seconds = value.seconds\n")
                 .Append(Indent + Indent).Append("val ticks = (value.nano / 100).toLong()\n")
-                .Append(Indent + Indent).Append("writer.writeDurationTicks(\n")
+                .Append(Indent + Indent).Append(writer).Append(".writeDurationTicks(\n")
                 .Append(Indent + Indent + Indent).Append("if (seconds < 0) ").Append(math).Append(".addExact(").Append(math)
                 .Append(".multiplyExact(seconds + 1, 10_000_000L), ticks - 10_000_000L)\n")
                 .Append(Indent + Indent + Indent).Append("else ").Append(math).Append(".addExact(").Append(math)
@@ -385,6 +397,6 @@ internal static class KotlinValueTypes
             return call;
         }
 
-        private static string Item(int depth) => "item" + depth.ToString(CultureInfo.InvariantCulture);
+        private string Item(int depth) => item + depth.ToString(CultureInfo.InvariantCulture);
     }
 }

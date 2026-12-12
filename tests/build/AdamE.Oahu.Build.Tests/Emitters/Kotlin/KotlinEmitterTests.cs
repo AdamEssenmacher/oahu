@@ -72,7 +72,7 @@ public sealed class KotlinEmitterTests
         var emitted = Run(EmitContextTests.Clock, package);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal([$"{folders}/Time.kt", $"{folders}/Zone.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], emitted.Files.Select(file => file.Path.Relative));
         Assert.All(emitted.Files, file => Assert.Contains($"\npackage {package}\n", file.Text, StringComparison.Ordinal));
     }
 
@@ -484,7 +484,7 @@ public sealed class KotlinEmitterTests
             ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt", "com/example/app/Two.kt"], emitted.Files.Select(file => file.Path.Relative));
     }
 
     // The contracts' rules refuse two types of one name and other lines, and the emitter does not rely on them.
@@ -572,8 +572,8 @@ public sealed class KotlinEmitterTests
         {
             Assert.Empty(record.Emitted.Diagnostics);
             Assert.Empty(union.Emitted.Diagnostics);
-            Assert.Equal(2, record.Emitted.Files.Length);
-            Assert.Equal(2, union.Emitted.Files.Length);
+            Assert.Equal(3, record.Emitted.Files.Length);
+            Assert.Equal(3, union.Emitted.Files.Length);
             return;
         }
 
@@ -601,18 +601,18 @@ public sealed class KotlinEmitterTests
     {
         var emitted = Run("oahu 1 contract Devices\nstream 0 state Port: Aux\ntype Aux = enum {One}");
 
-        var file = Assert.Single(emitted.Files);
+        var file = Assert.Single(emitted.Files, file => file.Path.Stem == "Aux");
         Assert.Equal("com/example/app/Aux_.kt", file.Path.Relative);
         Assert.Contains("\npublic enum class Aux {\n", file.Text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void A_contract_with_no_types_plans_no_file()
+    public void A_contract_with_no_types_plans_its_model_alone()
     {
         var emitted = Run(EmitContextTests.Board);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Empty(emitted.Files);
+        Assert.Equal(["com/example/app/Board.kt"], emitted.Files.Select(file => file.Path.Relative));
     }
 
     private static Emitted Run(string signature, string package = "com.example.app") => Run(package, ("App.I" + Contract(signature) + "ViewModel", signature));
@@ -623,7 +623,7 @@ public sealed class KotlinEmitterTests
         EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
 
     // Contracts given to the emitter as their signatures parse, with none of the rules the set checks.
-    private static Emitted Unchecked(params (string FullName, string Signature)[] contracts)
+    internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts)
     {
         var set = new ContractSet(
             ImmutableArray.Create("App.dll"),

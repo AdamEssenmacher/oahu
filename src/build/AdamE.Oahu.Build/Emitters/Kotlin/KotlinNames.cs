@@ -44,6 +44,25 @@ internal static class KotlinNames
     internal static string Escaped(string name) => HardKeywords.Contains(name) ? $"`{name}`" : name;
 
     /// <summary>
+    /// The JVM name of a property's getter, as Kotlin names it: a name that starts with <c>is</c> and then anything but a
+    /// lower-case ASCII letter is its own getter, as <c>isOpen()</c>; any other is <c>get</c> and the name with its first
+    /// letter in upper case, as <c>getTitle()</c>.
+    /// </summary>
+    /// <param name="name">The property's name, without an escape.</param>
+    internal static string Getter(string name) => IsPrefixed(name) ? name : "get" + Capitalized(name);
+
+    /// <summary>
+    /// The JVM name of a property's setter, as Kotlin names it: <c>set</c> and, for a name that is its own getter, the
+    /// name after <c>is</c>, as <c>setOpen</c>, and for any other the name with its first letter in upper case.
+    /// </summary>
+    /// <param name="name">The property's name, without an escape.</param>
+    internal static string Setter(string name) => "set" + (IsPrefixed(name) ? name[2..] : Capitalized(name));
+
+    private static bool IsPrefixed(string name) => name.Length > 2 && name.StartsWith("is", StringComparison.Ordinal) && name[2] is not (>= 'a' and <= 'z');
+
+    private static string Capitalized(string name) => char.IsAsciiLetterLower(name[0]) ? char.ToUpperInvariant(name[0]) + name[1..] : name;
+
+    /// <summary>
     /// An enum's entry as Kotlin code writes it: in backticks when it is a keyword of any kind, so that no entry depends
     /// on which words the parser of a Kotlin version reads as the start of a declaration in an enum's body.
     /// </summary>

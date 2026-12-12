@@ -68,6 +68,43 @@ public sealed class KotlinConformanceSourcesTests
         $"type Widest = record {{{Widest}}}\n" +
         $"type Wide = union {{Widest {{{Widest}}}, Narrow {{}}}}";
 
+    /// <summary>
+    /// A model with a member of each kind, named to hide what its file refers to: a hard keyword for a state, an
+    /// editable, events, a keyed list and a method's parameter; an editable whose JVM getter is its own name, isOpen;
+    /// a stream named as the constructor's port; streams and methods named as what the model and its nested holders call,
+    /// openSubscription, call, close, subscribeEvents, Compose's mutableStateOf and Kotlin's checkNotNull; and types named as Flow, MutableState, KProperty,
+    /// OahuConnection, OahuPort and T, the holders' type parameter. Every value kind a stream or a method carries is
+    /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
+    /// </summary>
+    internal static readonly string Members = """
+        oahu 1 contract Members
+        stream 0 state Fun: Flow
+        stream 1 editable Is: string
+        stream 2 editable IsOpen: bool
+        stream 3 events Object: MutableState
+        stream 4 events Pinged: unit
+        stream 5 list In: Box
+        stream 6 state Port: T?
+        stream 7 state OpenSubscription: list<OahuConnection>
+        stream 8 editable Lasts: duration?
+        member 0 method Return()
+        member 1 edit Is: stream 1
+        member 2 edit IsOpen: stream 2
+        member 3 method Call(when: KProperty)
+        member 4 edit Lasts: stream 8
+        member 5 method Close(port: OahuPort?)
+        member 6 method SubscribeEvents(value: list<duration?>)
+        member 7 method MutableStateOf(value: int)
+        member 8 method CheckNotNull(value: string?)
+        type Flow = record {Value: int}
+        type MutableState = enum {Set, Unset}
+        type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
+        type T = record {Connection: string}
+        type OahuConnection = record {Reader: int}
+        type KProperty = union {Some {}, None {}}
+        type OahuPort = enum {Here}
+        """;
+
     private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };
@@ -76,7 +113,7 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits)), "conformance.names");
+        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names");
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
