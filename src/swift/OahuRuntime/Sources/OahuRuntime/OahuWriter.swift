@@ -19,76 +19,99 @@ public enum OahuWriteError: Error, Equatable {
     /// The thread had too little stack left to write a record or union value. Not a rule of the format.
     case insufficientStack
     /// A list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end, so the message could
-    /// hold fewer items than the list's count.
+    /// hold fewer items than the list's count; or a list's cursor went on while an inner list was open; or a record
+    /// or union value was left on a writer other than the one that entered it.
     case unfinishedList
     /// A collection iterated more or fewer items than its `count`, which had already been written.
     case listCountMismatch
-    /// The codec put a writer from another `encode` call in place of its own, so its bytes are not this message's.
-    case foreignWriter
-}
-
-/// What the checks of one `encode` call rely on, apart from the bytes. A codec can save a copy of its writer and
-/// restore it, which brings back the copy's bytes. Every copy shares this object, so a restore keeps a caught
-/// refusal and cannot change the depth or the open lists, and `encode` can tell its own writer from another call's
-/// by identity.
-private final class EncodeCall {
-    /// The first refusal, even one the codec caught.
-    var firstRefusal: OahuWriteError?
-    /// The number of record and union values entered and not yet left. Only `nested` changes it, by one each way
-    /// on the same object, so it is never below zero.
-    var depth = 0
-    /// The lists from `writeListCount` whose end `nextItem` has not yet reported. Only those two change it, through
-    /// a cursor of this call, so it is never below zero.
-    var openLists = 0
-    /// The stack of the thread the outermost value was entered on.
-    var stack = StackFloor()
 }
 
 // A cursor's `remaining` once `nextItem` has reported the end.
 private let endedList: Int32 = -1
 
 /// Builds one message by appending values in wire order.
-public struct OahuWriter {
+///
+/// A writer cannot be copied, so a codec cannot save one and restore it: the bytes, the first refusal, the depth and
+/// the open lists always belong together. A codec that puts a different writer in place of its own is outside what
+/// the checks cover.
+public struct OahuWriter: ~Copyable {
     private var bytes: [UInt8] = []
-    private let call = EncodeCall()
-    // The lists that these bytes are inside: opened by writeListCount and not yet ended. A copy that a codec restores
-    // brings it back with its bytes, so it says whether the bytes returned end inside a list. It goes below zero
-    // when a list's count was taken back by a restore and its loop then ended.
-    private var listsInBytes = 0
-
-    private var failure: OahuWriteError? { call.firstRefusal }
+    // The checks on a codec's lists and values rest on the first refusal and two counts.
+    //
+    // `failure` is the first refusal, even one the codec caught. It is the mark of every misuse too: `encode` throws
+    // it whatever the codec does after it.
+    //
+    // `depth` is the record and union values entered and not yet left. Only `nested` changes it: up by one on entry,
+    // and back to the value it found however the value ends, so a writer in its own slot is at depth 0 outside every
+    // value. A value left at another depth was left on another writer: `.unfinishedList`.
+    //
+    // `openLists` is the open list levels: each cursor list from `writeListCount` until `nextItem` reports its end,
+    // each `writeList` while it runs, and each batch row and nullable value written through a closure while its
+    // callback runs.
+    //
+    // A cursor records `openLists + depth` when it is opened, its scope, and goes on only while that is still the
+    // innermost scope: not inside a list item, batch row, nullable value or record begun after it, and not while a
+    // list opened after it is open. Otherwise `nextItem` refuses the message, `.unfinishedList`, and ends the
+    // cursor's list.
+    //
+    // Every scope must exit with the open lists it entered with. A callback scope (list item, batch row, nullable
+    // value) runs at `level + 1`, one list level deeper than it began; a record or union value (`nested`) runs one
+    // depth deeper. Each way out:
+    //
+    //   way out                            callback scope                record or union value
+    //   returns, lists as it found them    back to `level`               back to its depth
+    //   returns with a list still open,    refuses `.unfinishedList`     refuses `.unfinishedList`
+    //     or after an outer cursor went on
+    //   throws, lists as it found them     records the error; back to    records the error; back to its depth
+    //                                      `level`
+    //   throws with a list still open      records the error; back to    records the error; back to its depth
+    //                                      `level`                       and lists
+    //   left on another writer             outside the checks            refuses `.unfinishedList`
+    //
+    // Only the first refusal is kept, so the first cause is the one `encode` throws. A list item or batch row that
+    // returns must also have written a byte, or the process stops, but only when no refusal is recorded: then the
+    // refusal is thrown. A nullable value or record may write nothing.
+    //
+    // So no cursor outlives the scope it was opened in, and `openLists + depth` names one open cursor. Until a refusal
+    // is recorded, the open scopes and cursor lists form a stack whose height is `openLists + depth`: each opens on
+    // top; a cursor goes on or ends only while its scope is `height - 1`, so only from the top; and a scope that exits
+    // with the count it entered with has nothing above it, since nothing below it can end while it is above. A
+    // cursor's scope is its place in that stack, which no other open cursor shares. A codec that puts another writer
+    // in place of its own is outside these checks.
+    private var failure: OahuWriteError?
+    private var depth = 0
+    private var openLists = 0
+    // The stack of the thread the outermost value was entered on.
+    private var stack = StackFloor()
 
     /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
     init() {}
 
+    // Only a codec that put another writer in place of this one inside a value can drop it there: a refusal thrown
+    // inside a value sets the depth back as it passes each `nested`.
+    deinit {
+        precondition(depth == 0, "A writer was dropped inside a record or union value.")
+    }
+
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned. Without one, throws
-    /// `.foreignWriter` if `write` left a writer of another call in place of its own, and then `.unfinishedList`
-    /// if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end, or if the bytes returned
-    /// end inside a list, or hold the items of a list without its count, because the codec restored a copy.
+    /// `.unfinishedList` if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
     public static func encode(
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
         var writer = OahuWriter()
-        // Keep this call's own object, which a codec cannot replace, to read the refusal from and to recognise
-        // the writer it gets back.
-        let call = writer.call
         do throws(OahuWriteError) {
             try write(&writer)
         } catch {
-            throw call.firstRefusal ?? error
+            throw writer.failure ?? error
         }
-        if let failure = call.firstRefusal { throw failure }
-        // A writer swapped in from another call holds that call's bytes and refusal, not this message's.
-        guard writer.call === call else { throw .foreignWriter }
-        // The call's count holds every list opened, whatever was restored since; the writer's own holds the lists
-        // its bytes are in. Both must be closed.
-        guard call.openLists == 0, writer.listsInBytes == 0 else { throw .unfinishedList }
+        if let failure = writer.failure { throw failure }
+        guard writer.openLists == 0 else { throw .unfinishedList }
         return writer.bytes
     }
 
-    private func refuse(_ error: OahuWriteError) -> OahuWriteError {
-        if call.firstRefusal == nil { call.firstRefusal = error }
+    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
+        if failure == nil { failure = error }
         return error
     }
 
@@ -182,30 +205,62 @@ public struct OahuWriter {
     }
 
     /// Writes a presence byte, then the value with `write` when one is present.
+    /// The value is a list level while `write` runs, as a list item is, so a list's cursor cannot go on inside it.
     public mutating func writeNullable<Value>(
         _ value: Value?, _ write: (inout OahuWriter, Value) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         writePresence(value != nil)
         guard let value else { return }
+        let level = beginScope()
         // Record an error the codec throws, which may not have come from this writer. Calling `write`
         // directly, not through another closure, keeps a recursive codec's frames few.
         do throws(OahuWriteError) {
             try write(&self, value)
         } catch {
-            throw refuse(error)
+            throw leaveScope(level: level, after: error)
         }
+        try checkScope(level: level)
+        openLists = level
     }
 
     private mutating func writeItem<Item>(
         _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         let before = bytes.count
+        let level = beginScope()
         do throws(OahuWriteError) {
             try write(&self, item)
         } catch {
-            throw refuse(error)
+            throw leaveScope(level: level, after: error)
         }
+        try checkScope(level: level)
         try checkItemWrote(after: before)
+        openLists = level
+    }
+
+    /// Opens a callback scope, one list level deeper, and returns the level it began at.
+    private mutating func beginScope() -> Int {
+        let level = openLists
+        openLists += 1
+        return level
+    }
+
+    /// After a callback returns: refuses the message, `.unfinishedList`, if it left the lists other than it found
+    /// them. It runs before the check that an item wrote a byte, so that a misuse is thrown, not stopped on.
+    private mutating func checkScope(level: Int) throws(OahuWriteError) {
+        guard openLists == level + 1 else {
+            openLists = level + 1
+            throw refuse(.unfinishedList)
+        }
+    }
+
+    /// After a callback throws: records the error as the refusal, then sets the level back, and returns the refusal
+    /// to throw. Out of line, so the callers' frames keep none of it.
+    @inline(never)
+    private mutating func leaveScope(level: Int, after error: OahuWriteError) -> OahuWriteError {
+        let refusal = refuse(error)
+        openLists = level
+        return refusal
     }
 
     /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
@@ -222,50 +277,52 @@ public struct OahuWriter {
     public mutating func writeList<Items: Collection>(
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
-        // No cursor: the list cannot be left early, and a closure that throws leaves no list open. The items are
-        // counted and checked by calls of their own, which keeps writeList's frame small in an unoptimized build.
+        // No cursor: the list cannot be left early. The list is one callback scope while it runs, checked after each
+        // item and set back on every way out. The items are counted and checked by calls of their own, which keeps
+        // writeList's frame small in an unoptimized build.
         var left = try ItemsLeft(of: items, writtenBy: &self)
         // The item's codec is called here, not through writeItem, to keep a frame out of each level of recursion.
-        while let item = try nextListItem(&left) {
-            do throws(OahuWriteError) {
-                try write(&self, item)
-            } catch {
-                throw refuse(error)
-            }
+        do throws(OahuWriteError) {
+            while let item = try nextListItem(&left) { try write(&self, item) }
+        } catch {
+            throw leaveScope(level: left.level, after: error)
         }
     }
 
     // A call of its own, like the cursor's nextItem, so writeList's loop keeps no temporaries of the check.
     private mutating func nextListItem<Items>(_ left: inout ItemsLeft<Items>) throws(OahuWriteError) -> Items.Element? {
-        try left.next(after: self)
+        try left.next(after: &self)
     }
 
     /// The items `writeList` has still to write, counted against the count it wrote.
     private struct ItemsLeft<Items: Collection> {
         private var iterator: Items.Iterator
         private var left: Int
-        private let call: EncodeCall
         // Where the item handed out last began, or -1 before the first.
         private var itemStart = -1
+        // The writer's open list levels outside the list.
+        let level: Int
 
         init(of items: Items, writtenBy writer: inout OahuWriter) throws(OahuWriteError) {
             left = items.count
             try writer.writeCount(left)
             iterator = items.makeIterator()
-            call = writer.call
+            level = writer.beginScope()
         }
 
-        /// Checks the item before, then returns the next item, or nil after the last. A closure that left another
-        /// call's writer in place of this one refuses the list's own message with `.foreignWriter`, an item that
-        /// wrote nothing is checked as a batch row is, and a collection that disagrees with its count is refused.
-        mutating func next(after writer: borrowing OahuWriter) throws(OahuWriteError) -> Items.Element? {
-            guard writer.call === call else {
-                if call.firstRefusal == nil { call.firstRefusal = .foreignWriter }
-                throw call.firstRefusal!
+        /// Checks the item before, then returns the next item, or nil after the last. An item that wrote nothing
+        /// is checked as a batch row is, and a collection that disagrees with its count is refused.
+        mutating func next(after writer: inout OahuWriter) throws(OahuWriteError) -> Items.Element? {
+            if itemStart >= 0 {
+                try writer.checkScope(level: level)
+                try writer.checkItemWrote(after: itemStart)
             }
-            if itemStart >= 0 { try writer.checkItemWrote(after: itemStart) }
             let item = iterator.next()
             guard (item != nil) == (left > 0) else { throw writer.refuse(.listCountMismatch) }
+            guard item != nil else {
+                writer.openLists = level
+                return nil
+            }
             left -= 1
             itemStart = writer.bytes.count
             return item
@@ -273,16 +330,17 @@ public struct OahuWriter {
     }
 
     /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
-    /// list has one cursor, and it belongs to the `encode` call whose writer made it.
+    /// list has one cursor.
     public struct ListCursor<Items: Collection>: ~Copyable {
         fileprivate var iterator: Items.Iterator
         // Where the item handed out last began, or -1 before the first.
         fileprivate var itemStart = -1
         // The items the count promised and not yet handed out, or below zero once `nextItem` has reported the end.
         fileprivate var remaining: Int32
-        // The call whose writer made the cursor. The cursor holds it, so no other call can have it while the cursor
-        // exists.
-        fileprivate let owner: EncodeCall
+        // The scopes open outside this list when it was opened: the writer's open list levels and its depth. It may
+        // go on only while it is the innermost scope, so not inside a list item, batch row, nullable value or record
+        // or union value begun after it.
+        fileprivate let level: Int32
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -293,42 +351,37 @@ public struct OahuWriter {
     public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
         let count = items.count
         try writeCount(count)
-        let call = call
-        call.openLists += 1
-        listsInBytes += 1
-        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), owner: call)
+        let level = Int32(truncatingIfNeeded: openLists + depth)
+        openLists += 1
+        return ListCursor(iterator: items.makeIterator(), remaining: Int32(count), level: level)
     }
 
     /// Checks that the item before wrote at least one byte, then returns the next item, or nil after the last.
     /// An item that wrote no bytes is a codec fault and stops the process, unless its codec caught a refusal: then
-    /// the list ends there and `encode` throws that refusal. A copy of the writer restored inside the loop is the
-    /// same writer: if it holds no more bytes than when the item began, the item wrote none. A cursor used with
-    /// a writer of another `encode` call, as when a codec put that writer in place of its own, refuses the
-    /// cursor's own message with `.foreignWriter` and ends its list there.
+    /// the list ends there and `encode` throws that refusal. A list goes on only while it is the innermost open
+    /// scope: an outer list's cursor used while an inner list was left early, or inside a list item, batch row,
+    /// nullable value or record or union value begun after it, ends its list there and refuses the message,
+    /// `.unfinishedList`.
     /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
     /// list ends there.
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
-        let call = call
         guard list.remaining >= 0 else { return nil }
-        guard list.owner === call else {
-            // Refuse the cursor's own message, which already holds the list's count.
-            if list.owner.firstRefusal == nil { list.owner.firstRefusal = .foreignWriter }
+        guard Int(list.level) == openLists - 1 + depth else {
+            _ = refuse(.unfinishedList)
             list.remaining = endedList
             return nil
         }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
             guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
             list.remaining = endedList
-            call.openLists -= 1
-            listsInBytes -= 1
+            openLists -= 1
             return nil
         }
         let item = list.iterator.next()
         guard let item, list.remaining > 0 else {
             if item != nil || list.remaining != 0 { _ = refuse(.listCountMismatch) }
             list.remaining = endedList
-            call.openLists -= 1
-            listsInBytes -= 1
+            openLists -= 1
             return nil
         }
         list.remaining -= 1
@@ -381,25 +434,39 @@ public struct OahuWriter {
 
     /// Writes one record or union value with `write`, one nesting level deeper. A record with no fields counts too.
     /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, is refused before
-    /// any of its bytes.
+    /// any of its bytes. A value that `write` leaves on a writer other than this one refuses that writer's message,
+    /// `.unfinishedList`, and so does a value that returns with a list open that was not open when it began.
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
-        // Leave the object entered, even if the codec swaps in another call's writer.
-        let call = try enterNested()
-        defer { call.depth -= 1 }
+        let entry = depth
+        let lists = openLists
+        try enterNested(at: entry)
         do throws(OahuWriteError) {
             try write(&self)
         } catch {
+            depth = entry
+            openLists = lists
             throw refuse(error)
         }
+        try leaveNested(at: entry, lists: lists)
+    }
+
+    // Sets the depth and the lists back to where the value began, after checking that the writer in place is the one
+    // that entered it and that the value left the lists as it found them: a codec that put another writer in place
+    // inside the value, or left a list open in it, refuses the message, `.unfinishedList`.
+    private mutating func leaveNested(at entry: Int, lists: Int) throws(OahuWriteError) {
+        guard depth == entry + 1, openLists == lists else {
+            depth = entry
+            openLists = lists
+            throw refuse(.unfinishedList)
+        }
+        depth = entry
     }
 
     // The checks are a call of their own, which returns before the value is written, to keep `nested` small.
     @inline(never)
-    private mutating func enterNested() throws(OahuWriteError) -> EncodeCall {
-        let call = call
-        guard call.depth < maxNestingDepth else { throw refuse(.tooDeep) }
-        guard call.stack.hasRoom(outermost: call.depth == 0) else { throw refuse(.insufficientStack) }
-        call.depth += 1
-        return call
+    private mutating func enterNested(at entry: Int) throws(OahuWriteError) {
+        guard entry < maxNestingDepth else { throw refuse(.tooDeep) }
+        guard stack.hasRoom(outermost: entry == 0) else { throw refuse(.insufficientStack) }
+        depth = entry + 1
     }
 }

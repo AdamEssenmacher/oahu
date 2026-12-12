@@ -42,6 +42,12 @@ internal sealed record OutputPath(EquatableArray<string> Directories, string Ste
     /// the extension is one of <see cref="Extensions"/>: <see cref="EmitRules.UnusablePath"/>.
     /// </description></item>
     /// <item><description>
+    /// No folder's or file's name ends in <see cref="OwnedFolder.Staged"/>, in any letter case: a name so is the tool's,
+    /// for what it stages in the owned folder, so no planned path is one the tool stages at:
+    /// <see cref="EmitRules.UnusablePath"/>. The owned folder's other names, <see cref="OwnedFolder.Marker"/> and
+    /// <see cref="OwnedFolder.GitAttributes"/>, start with a dot, which neither a folder's name nor a stem can.
+    /// </description></item>
+    /// <item><description>
     /// A file's stem, with its underscore, has at most <see cref="NativeSourceWriter.MaxFileStemLength"/> characters:
     /// <see cref="EmitRules.StemTooLong"/>.
     /// </description></item>
@@ -59,6 +65,16 @@ internal sealed record OutputPath(EquatableArray<string> Directories, string Ste
                     "hyphens and dots, starts and ends with a letter, a digit or an underscore, has at most " +
                     $"{Count(NativeSourceWriter.MaxFileStemLength)} characters, and is not, before its first dot, a name Windows " +
                     "reserves for a device");
+            }
+        }
+
+        foreach (var (name, what) in Directories.Select(directory => (directory, "a folder")).Append((FileName, "a file")))
+        {
+            if (name.EndsWith(OwnedFolder.Staged, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return (EmitRules.UnusablePath,
+                    $"the output path has {what} named \"{name}\", and a name that ends in {OwnedFolder.Staged}, in any letter case, " +
+                    "is the tool's, for what it stages in the output folder");
             }
         }
 

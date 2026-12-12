@@ -1,4 +1,4 @@
-package com.adamessenmacher.oahu.abi
+package com.adamessenmacher.oahu.compose.abi
 
 import androidx.compose.runtime.Composable
 import com.adamessenmacher.oahu.compose.OahuComposeScreen

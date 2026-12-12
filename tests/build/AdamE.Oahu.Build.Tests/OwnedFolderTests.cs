@@ -398,6 +398,93 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.False(Directory.Exists(Out));
     }
 
+    // A name that ends in the staged suffix, in any letter case, is the tool's, for what it stages: no planned folder
+    // or file may have one. The owned folder's other names start with a dot, which no folder or stem may.
+    [Theory]
+    [InlineData("Models.oahu-tmp")]
+    [InlineData("Models.OAHU-TMP")]
+    [InlineData("a.Oahu-Tmp")]
+    public void A_folder_named_as_the_tool_stages_is_refused(string folder)
+    {
+        var problem = Assert.Single(new OutputPath(ImmutableArray.Create(folder), "Board", ".swift").Problems());
+
+        Assert.Equal(EmitRules.UnusablePath, problem.Rule);
+        Assert.Equal($"the output path has a folder named \"{folder}\", and a name that ends in .oahu-tmp, in any letter case, is the tool's, " +
+            "for what it stages in the output folder", problem.Problem);
+    }
+
+    [Theory]
+    [InlineData(".oahu-generated")]
+    [InlineData(".OAHU-GENERATED")]
+    [InlineData(".gitattributes")]
+    [InlineData(".oahu-generated.oahu-tmp")]
+    public void A_name_the_owned_folder_has_is_refused(string name)
+    {
+        Assert.Contains(new OutputPath(ImmutableArray.Create(name), "Board", ".swift").Problems(), problem => problem.Rule == EmitRules.UnusablePath);
+        Assert.Contains(new OutputPath([], name, ".swift").Problems(), problem => problem.Rule == EmitRules.UnusablePath);
+    }
+
+    // The sequences of reviews raf:d2e7827ad6 and raf:2862d5506d: a plan with a folder at a planned folder's or a
+    // planned file's staged name is refused before anything is touched, writing and checking.
+    [Theory]
+    [InlineData("Models/X.swift", "Models.oahu-tmp/Y.swift", "Models.oahu-tmp")]
+    [InlineData("A.swift", "A.swift.oahu-tmp/B.swift", "A.swift.oahu-tmp")]
+    [InlineData("Models/X.swift", "Models.Oahu-Tmp/Y.swift", "Models.Oahu-Tmp")]
+    public void A_plan_with_a_staged_name_is_refused_and_nothing_is_touched(string one, string other, string folder)
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, "Models.oahu-tmp"));
+        var before = Snapshot(Out);
+        OutputFile[] plan = [Source("Board.swift", "b\n"), Source(one, "1\n"), Source(other, "2\n")];
+
+        foreach (var result in new[] { Write(Out, "swift", plan, []), Check(Out, "swift", plan, []) })
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(EmitRules.UnusablePath, diagnostic.Id);
+            Assert.Equal($"[swift] the output path has a folder named \"{folder}\", and a name that ends in .oahu-tmp, in any letter case, is the tool's, " +
+                "for what it stages in the output folder.", diagnostic.Message);
+        }
+
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    // A folder at a planned folder's staged name that holds a file someone put there is not the tool's to rename: it is
+    // left, the file named as unexpected, and the planned folder is made beside it.
+    [Fact]
+    public void A_staged_name_folder_holding_a_users_file_is_left_and_named()
+    {
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        Directory.CreateDirectory(Path.Combine(Out, "Models.oahu-tmp"));
+        File.WriteAllText(Path.Combine(Out, "Models.oahu-tmp", "Notes.txt"), "mine\n");
+        OutputFile[] plan = [Source("Board.swift", "b\n"), Source("Models/X.swift", "x\n")];
+
+        var check = Check(Out, "swift", plan, []);
+        Assert.Empty(check.Diagnostics);
+        Assert.Contains(new FolderChange(FolderChangeKind.Unexpected, "Models.oahu-tmp/Notes.txt"), check.Changes);
+
+        var result = Write(Out, "swift", plan, []);
+        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
+        Assert.Equal("x\n", File.ReadAllText(Path.Combine(Out, "Models", "X.swift")));
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(Out, "Models.oahu-tmp", "Notes.txt")));
+    }
+
+    // A clear folder at a staged name whose planned folder is there, or that no planned folder has, is left, and a
+    // check finds the folder current.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_clear_staged_name_folder_not_wanted_is_left(bool modelsPlanned)
+    {
+        OutputFile[] plan = modelsPlanned ? [Source("Board.swift", "b\n"), Source("Models/X.swift", "x\n")] : [Source("Board.swift", "b\n")];
+        Write(Out, "swift", plan, []);
+        Directory.CreateDirectory(Path.Combine(Out, "Models.oahu-tmp"));
+
+        Assert.Empty(Write(Out, "swift", plan, []).Diagnostics);
+
+        Assert.True(Directory.Exists(Path.Combine(Out, "Models.oahu-tmp")));
+        Assert.True(Check(Out, "swift", plan, []).IsCurrent);
+    }
+
     [Fact]
     public void A_stem_Windows_reserves_takes_an_underscore_and_the_limit_counts_it()
     {

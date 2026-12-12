@@ -2,6 +2,8 @@ name: Native source filenames
 
 on:
   pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - '.github/workflows/native-source-filenames.yml'
       - 'src/build/AdamE.Oahu.Build/**'
@@ -26,9 +28,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Retrying an older commit must not cancel the current build on the same ref.
+  group: ${{ github.workflow }}-${{ github.run_attempt > 1 && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   swift:
     name: Build Swift source filenames
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -64,6 +72,7 @@ jobs:
 
   kotlin:
     name: Build Kotlin source filenames (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:

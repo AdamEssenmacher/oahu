@@ -6,8 +6,9 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 
 /** An in-process exporter for a single screen. Configure on the UI thread before connecting. */
-internal class OahuPreviewPort : OahuPort {
-    data class Call(val member: Int, val arguments: List<Byte>)
+public class OahuPreviewPort : OahuPort {
+    /** One member call, with a copy of its argument bytes. */
+    public data class Call(val member: Int, val arguments: List<Byte>)
 
     // A new identity on every subscribe keeps a pending event from reaching a replacement observer.
     // A list seed replaces the source, codecs included, under the same observer.
@@ -32,12 +33,13 @@ internal class OahuPreviewPort : OahuPort {
     private var deliveries = 0
     private var listOperations = 0L
 
-    val calls: List<Call> get() = history.toList()
-    val reportedFailures: List<Exception> get() = failures.toList()
-    val liveSubscriptions: Int get() = observers.size
-    val reportedFault: String? get() = fault.get()?.message
+    public val calls: List<Call> get() = history.toList()
+    public val reportedFailures: List<Exception> get() = failures.toList()
+    public val liveSubscriptions: Int get() = observers.size
+    public val reportedFault: String? get() = fault.get()?.message
 
-    fun setState(stream: Int, write: (OahuWriter) -> Unit) = turn {
+    @OahuGeneratedApi
+    public fun setState(stream: Int, write: (OahuWriter) -> Unit): Unit = turn {
         val source = seedable(stream) ?: PreviewState()
         require(source is PreviewState) { "Stream $stream is not state." }
         publish(stream, source, write)
@@ -47,13 +49,14 @@ internal class OahuPreviewPort : OahuPort {
      * Supply both row codecs so later encoded deltas also update the rows used for replay. Each
      * successful seed replaces the rows and their codecs. A failed seed leaves both unchanged.
      */
-    fun <T : Any> setList(
+    @OahuGeneratedApi
+    public fun <T : Any> setList(
         stream: Int,
         items: List<T>,
         keyOf: (T) -> String,
         readRow: (OahuReader) -> T,
         writeRow: (OahuWriter, T) -> Unit,
-    ) = turn {
+    ): Unit = turn {
         val previous = seedable(stream)
         require(previous == null || previous is PreviewRows<*>) { "Stream $stream is not a list." }
         val source = PreviewRows(keyOf, readRow, writeRow, previous)
@@ -65,7 +68,8 @@ internal class OahuPreviewPort : OahuPort {
         streams[stream]?.takeUnless { it is PreviewEvents && stream !in observers }
 
     /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
-    fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {
+    @OahuGeneratedApi
+    public fun publish(stream: Int, write: (OahuWriter) -> Unit): Unit = turn {
         val source = streams.getOrPut(stream) { PreviewEvents() }
         publish(stream, source, write)
     }
@@ -93,19 +97,21 @@ internal class OahuPreviewPort : OahuPort {
     }
 
     /** Decode arguments now and return the action to take once the entire message has been checked. */
-    fun onMethod(member: Int, read: (OahuReader) -> () -> Unit) {
+    @OahuGeneratedApi
+    public fun onMethod(member: Int, read: (OahuReader) -> () -> Unit) {
         checkOpen()
         methods[member] = read
     }
 
     /** Accept by default. A handler may normalize the proposal or return the current value to refuse it. */
-    fun <T> onEdit(
+    @OahuGeneratedApi
+    public fun <T> onEdit(
         member: Int,
         stream: Int,
         read: (OahuReader) -> T,
         write: (OahuWriter, T) -> Unit,
         settle: (T) -> T = { it },
-    ) = onMethod(member) { reader ->
+    ): Unit = onMethod(member) { reader ->
         val proposal = read(reader)
         return@onMethod {
             val accepted = settle(proposal)
@@ -119,7 +125,7 @@ internal class OahuPreviewPort : OahuPort {
         this.sink = sink
     }
 
-    override fun subscribe(stream: Int) = turn {
+    override fun subscribe(stream: Int): Unit = turn {
         check(sink != null && stream !in observers) { "Stream $stream cannot subscribe." }
         val source = streams.getOrPut(stream) { PreviewEvents() }
         val observer = Observer(stream, source)
@@ -144,7 +150,7 @@ internal class OahuPreviewPort : OahuPort {
         observer.source.discardPending()
     }
 
-    override fun run(member: Int, argument: ByteBuffer) = turn {
+    override fun run(member: Int, argument: ByteBuffer): Unit = turn {
         check(sink != null) { "Connect the screen before calling a member." }
         val bytes = ByteArray(argument.remaining())
         argument.duplicate().get(bytes)
@@ -249,7 +255,7 @@ internal class OahuPreviewPort : OahuPort {
     }
 
     /** Called by the owning connection, including after a preview fault. */
-    fun disconnect() {
+    internal fun disconnect() {
         checkOwner()
         checkOutsideValueCode()
         closed = true
@@ -269,7 +275,7 @@ internal class OahuPreviewPort : OahuPort {
         checkOutsideValueCode()
     }
 
-    fun checkOutsideValueCode() {
+    internal fun checkOutsideValueCode() {
         readingMember?.let { stop("Cannot enter the preview port while decoding member $it.") }
         publishingStream?.let { stop("Cannot enter the preview port while publishing stream $it.") }
         encodingStream?.let { stop("Cannot enter the preview port while encoding stream $it.") }

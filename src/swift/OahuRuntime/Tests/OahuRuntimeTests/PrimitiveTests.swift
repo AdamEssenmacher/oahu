@@ -90,14 +90,13 @@ struct PrimitiveTests {
             var reader = OahuReader(buffer)
             #expect(try reader.readBool())
             if remaining == 0 {
-                var boolean = reader
                 do throws(OahuFormatError) {
-                    _ = try boolean.readBool()
+                    _ = try reader.readBool()
                     Issue.record("Accepted an absent boolean")
                 } catch {
                     #expect(error.reason == .truncatedBool)
                     #expect(error.offset == 1)
-                    #expect(boolean.remaining == 0)
+                    #expect(reader.remaining == 0)
                 }
             }
             do throws(OahuFormatError) {

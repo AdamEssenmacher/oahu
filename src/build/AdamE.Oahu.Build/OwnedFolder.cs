@@ -80,8 +80,13 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// as on a file system that tells letter case apart, the folder is not in the way, and is left. A folder at a path
 /// planned as a file has to be removed, which loses its permissions: it is, only when it is the tool's to remove;
 /// a clear one that is not is taken, with a message to remove it, as the tool cannot tell one a stopped run made from
-/// one someone else made. Re-spelling a folder does not make it the tool's: it gets no <c>folder</c> entry. Nothing
-/// else is the tool's: not a link, not a
+/// one someone else made. Re-spelling a folder does not make it the tool's: it gets no <c>folder</c> entry. A name that
+/// ends in <see cref="Staged"/>, in any letter case, is the tool's namespace: no planned path has one, as
+/// <see cref="OutputPath"/> refuses it, and what has one is known by its name alone, with no record: a regular file at
+/// the staged name of a <c>pending</c> path, of the marker or of the Git attributes is deleted; a clear folder at the
+/// staged name of a planned folder that is wanted and not there is renamed on to it, which loses nothing, as the folder
+/// and all it holds are kept under the name the plan needs; anything else with such a name is left, and named as
+/// unexpected if it is a file or link. Nothing else is the tool's: not a link, not a
 /// file or folder the marker does not cover so, and not what now stands at a listed path that is no regular file.
 /// .NET does not tell a Unix FIFO, socket or device from a regular file, so the tool takes one as a file, and never
 /// opens an entry whose length is 0, which keeps a FIFO from blocking a read; deleting one loses no stored data.
@@ -104,7 +109,10 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>folder, in any letter case, not clear and not the tool's to remove; any; planned as a file</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>folder; any; planned folder of a file, in its letter case</term><description>kept, and what in it is the tool's to delete deleted / what is in it, as for each path</description></item>
 /// <item><term>folder in other letter case, clear: empty, or holding only the tool's staged files or files of the tool's to delete, and clear folders; any, the tool's or not; planned folder of a file, with no folder of its spelling</term><description>re-spelled: what in it is the tool's to delete deleted, then renamed, by the planned folder's staged name, to the planned spelling, keeping its permissions and the clear folders in it, with no folder entry / Missing for each planned file in it, and Stale for what is in it</description></item>
-/// <item><term>clear folder at a planned folder's staged name; any; planned folder of a file, with no folder of its spelling</term><description>renamed on to the planned spelling, never deleted, as a run that stopped between the renames left it / Missing for each planned file in it</description></item>
+/// <item><term>clear folder at a planned folder's staged name; any; planned folder of a file, with no folder of its spelling</term><description>renamed on to the planned spelling, never deleted, as a run that stopped between the renames left it, by its name alone / Missing for each planned file in it</description></item>
+/// <item><term>folder at a planned folder's staged name, not clear: holding a file not the tool's to delete; any; any</term><description>left, and what in it is not the tool's named in a warning; the planned folder made beside it / Unexpected, for what is in it</description></item>
+/// <item><term>clear folder at a staged name whose planned folder is there, or that no planned folder has; any; any</term><description>left / nothing of its own, and current when empty</description></item>
+/// <item><term>folder at a planned file's staged name; any; planned file</term><description>refused, PathTaken, unless the tool's to remove / the same error</description></item>
 /// <item><term>folder in other letter case beside a folder of the planned spelling, as on a file system that tells letter case apart; any; planned folder of a file</term><description>not in the way: left, or removed when the tool's to remove / nothing of its own</description></item>
 /// <item><term>folder in other letter case, not clear: holding something not the tool's to delete, or a folder that cannot be listed; any; planned folder of a file</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>folder; folder, or a file, stale or matching pending entry in it; not planned</term><description>removed when all it holds is the tool's to delete or remove; else left, and what is in it is named / nothing of its own</description></item>
