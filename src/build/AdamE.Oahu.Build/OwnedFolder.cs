@@ -1221,11 +1221,7 @@ internal static class OwnedFolder
     }
 
     // The folders a relative path is in, outermost first.
-    private static IEnumerable<string> Folders(string path)
-    {
-        for (var slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0; slash = path.IndexOf('/', slash + 1))
-            yield return path[..slash];
-    }
+    private static IEnumerable<string> Folders(string path) => OutputPath.FoldersOf(path);
 
     private static string Native(string full, string path) => Path.Combine(full, path.Replace('/', Path.DirectorySeparatorChar));
 

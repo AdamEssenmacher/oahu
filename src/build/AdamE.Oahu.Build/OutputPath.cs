@@ -137,8 +137,9 @@ internal sealed record OutputPath(EquatableArray<string> Directories, string Ste
         }
     }
 
-    // The folders a relative path is in, outermost first.
-    private static IEnumerable<string> FoldersOf(string path)
+    /// <summary>The folders a relative path is in, outermost first: <c>a</c> and <c>a/b</c> for <c>a/b/C.swift</c>.</summary>
+    /// <param name="path">A relative path, its parts set apart by <c>/</c>.</param>
+    internal static IEnumerable<string> FoldersOf(string path)
     {
         for (var slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0; slash = path.IndexOf('/', slash + 1))
             yield return path[..slash];
