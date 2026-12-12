@@ -26,7 +26,7 @@
         <KotlinRuntimeInput Include="../oahu-runtime/src/main/**" />
         <KotlinRuntimeInput Include="../oahu-runtime/*.gradle.kts;../oahu-runtime/*.properties" />
         <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradlew;../gradlew.bat" />
-        <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/wrapper/*" />
+        <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/verification-metadata.xml;../gradle/wrapper/*" />
         <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
         <KotlinRuntimeJar Include="$(KotlinRuntimeJarDir)oahu-runtime.jar;$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
     </ItemGroup>
