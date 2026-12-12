@@ -73,7 +73,8 @@ public sealed class KotlinConformanceSourcesTests
     /// editable, events, a keyed list and a method's parameter; an editable whose JVM getter is its own name, isOpen;
     /// a stream named as the constructor's port; streams and methods named as what the model and its nested holders call,
     /// openSubscription, call, close, subscribeEvents, Compose's mutableStateOf and Kotlin's checkNotNull; and types named as Flow, MutableState, KProperty,
-    /// OahuConnection, OahuPort and T, the holders' type parameter. Every value kind a stream or a method carries is
+    /// OahuConnection, OahuPort, T, the holders' type parameter, and Preview and Companion, the model's nested classes.
+    /// Its preview's functions are named as what they call on the preview port: setState, setList, onEdit and onMethod. Every value kind a stream or a method carries is
     /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
     /// </summary>
     internal static readonly string Members = """
@@ -87,6 +88,9 @@ public sealed class KotlinConformanceSourcesTests
         stream 6 state Port: T?
         stream 7 state OpenSubscription: list<OahuConnection>
         stream 8 editable Lasts: duration?
+        stream 9 state Preview: Preview
+        stream 10 list List: Box
+        stream 11 events State: Companion?
         member 0 method Return()
         member 1 edit Is: stream 1
         member 2 edit IsOpen: stream 2
@@ -96,11 +100,15 @@ public sealed class KotlinConformanceSourcesTests
         member 6 method SubscribeEvents(value: list<duration?>)
         member 7 method MutableStateOf(value: int)
         member 8 method CheckNotNull(value: string?)
+        member 9 method Edit(value: string)
+        member 10 method Method()
         type Flow = record {Value: int}
         type MutableState = enum {Set, Unset}
         type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
         type T = record {Connection: string}
         type OahuConnection = record {Reader: int}
+        type Preview = record {Configure: int}
+        type Companion = enum {Only}
         type KProperty = union {Some {}, None {}}
         type OahuPort = enum {Here}
         """;

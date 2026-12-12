@@ -42,7 +42,7 @@ import java.time.Duration
  */
 class GeneratedModelTest {
     // An exporter with a replay for every state, editable and keyed list of the contract, and its edits.
-    private fun exporter(seed: Set<Int> = setOf(0, 1, 2, 5, 6, 7, 8)): OahuPreviewPort {
+    private fun exporter(seed: Set<Int> = setOf(0, 1, 2, 5, 6, 7, 8, 9, 10)): OahuPreviewPort {
         val port = OahuPreviewPort()
         if (0 in seed) port.setState(0) { FlowCodec.write(it, Flow(7)) }
         if (1 in seed) port.setState(1) { it.writeString("first") }
@@ -51,6 +51,8 @@ class GeneratedModelTest {
         if (6 in seed) port.setState(6) { writer -> writer.writeNullable(null as T?) { _, value -> TCodec.write(writer, value) } }
         if (7 in seed) port.setState(7) { writer -> writer.writeList(listOf(OahuConnection(3))) { _, item -> OahuConnectionCodec.write(writer, item) } }
         if (8 in seed) port.setState(8) { it.writeNullable(null as Duration?) { _, _ -> } }
+        if (9 in seed) port.setState(9) { it.writeInt(4) }
+        if (10 in seed) port.setList(10, emptyList<Box>(), { it.key }, BoxCodec::read, BoxCodec::write)
         port.onEdit(1, 1, { it.readString() }, { writer, value -> writer.writeString(value) }) { it.uppercase() }
         port.onEdit(2, 2, { it.readBool() }, { writer, value -> writer.writeBool(value) })
         port.onEdit(4, 8, { reader -> reader.readNullable { reader.readDurationTicks() } }, { writer, ticks -> writer.writeNullable(ticks) { _, value -> writer.writeDurationTicks(value) } })
@@ -189,7 +191,7 @@ class GeneratedModelTest {
 
     @Test
     fun a_stream_with_no_replay_is_a_fault_and_closes_the_model() {
-        val port = exporter(seed = setOf(0, 1, 2, 5, 6, 8))
+        val port = exporter(seed = setOf(0, 1, 2, 5, 6, 8, 9, 10))
 
         val failure = assertThrows(IllegalStateException::class.java) { Members(port) }
 

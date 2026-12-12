@@ -9,6 +9,9 @@
 // stream 6 state Port: T?
 // stream 7 state OpenSubscription: list<OahuConnection>
 // stream 8 editable Lasts: duration?
+// stream 9 state Preview: Preview
+// stream 10 list List: Box
+// stream 11 events State: Companion?
 // member 0 method Return()
 // member 1 edit Is: stream 1
 // member 2 edit IsOpen: stream 2
@@ -18,6 +21,8 @@
 // member 6 method SubscribeEvents(value: list<duration?>)
 // member 7 method MutableStateOf(value: int)
 // member 8 method CheckNotNull(value: string?)
+// member 9 method Edit(value: string)
+// member 10 method Method()
 @file:OptIn(RuntimeOahuGeneratedApi::class)
 
 package conformance.names
@@ -27,10 +32,13 @@ import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort as AbiOahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi as RuntimeOahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader as RuntimeOahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
 import com.adamessenmacher.oahu.runtime.subscribeEvents
 import com.adamessenmacher.oahu.runtime.subscribeKeyedList
+import conformance.names.Companion as NamesCompanion
+import conformance.names.Preview as NamesPreview
 import java.lang.Math
 import java.time.Duration as TimeDuration
 import kotlin.Any as KotlinAny
@@ -98,6 +106,15 @@ public class Members(port: AbiOahuPort) {
      */
     public var lasts: TimeDuration? by _Editable<TimeDuration?>(_connection, 8, 4, { _reader -> _reader.readNullable { _readDuration(_reader) } }) { _writer, _value -> _writer.writeNullable(_value) { _, _item1 -> _writeDuration(_writer, _item1) } }
 
+    /** The state Preview: the value the exporter last published. */
+    public val preview: NamesPreview by _Value<NamesPreview>(_connection, 9) { _reader -> PreviewCodec.read(_reader) }
+
+    /** The keyed list List: its rows, which a batch replaces as one change. */
+    public val list: CollectionsList<Box> by _Rows<Box>(_connection, 10, { _row -> _row.key }) { _reader -> BoxCodec.read(_reader) }
+
+    /** The events State: each collector gets the newest 64 it has not taken. */
+    public val state: FlowFlow<NamesCompanion?> = _connection.subscribeEvents(11) { _reader -> _reader.readNullable { CompanionCodec.read(_reader) } }
+
     /** Calls Return on the view model, and returns before its work ends. */
     public fun `return`() {
         _connection.call(0)
@@ -128,25 +145,211 @@ public class Members(port: AbiOahuPort) {
         _connection.call(8) { _writer -> _writer.writeNullable(value) { _, _item1 -> _writer.writeString(_item1) } }
     }
 
+    /** Calls Edit on the view model, and returns before its work ends. */
+    public fun edit(value: KotlinString) {
+        _connection.call(9) { _writer -> _writer.writeString(value) }
+    }
+
+    /** Calls Method on the view model, and returns before its work ends. */
+    public fun method() {
+        _connection.call(10)
+    }
+
     /** Closes the model: every stream ends, and no call reaches the port after it. On the UI thread. */
     public fun _close() {
         _connection.close()
     }
 
-    // A duration is a count of 100-nanosecond ticks.
-    private fun _readDuration(_reader: RuntimeOahuReader): TimeDuration {
-        val ticks = _reader.readDurationTicks()
-        return TimeDuration.ofSeconds(Math.floorDiv(ticks, 10_000_000L), Math.floorMod(ticks, 10_000_000L) * 100L)
+    public companion object {
+        /**
+         * A model over a new OahuPreviewPort, for a Compose @Preview or a JVM test, on the thread that calls it, which
+         * is its UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and
+         * keep the Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays
+         * nothing, which is a missing replay: the preview port records the fault and the model's construction throws
+         * IllegalStateException.
+         */
+        public fun preview(configure: Preview.() -> KotlinUnit): Members {
+            val _port = OahuPreviewPort()
+            Preview(_port).configure()
+            return Members(_port)
+        }
+
+        // A duration is a count of 100-nanosecond ticks.
+        private fun _readDuration(_reader: RuntimeOahuReader): TimeDuration {
+            val ticks = _reader.readDurationTicks()
+            return TimeDuration.ofSeconds(Math.floorDiv(ticks, 10_000_000L), Math.floorMod(ticks, 10_000_000L) * 100L)
+        }
+
+        // A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.
+        private fun _writeDuration(_writer: OahuWriter, value: TimeDuration) {
+            val seconds = value.seconds
+            val ticks = (value.nano / 100).toLong()
+            _writer.writeDurationTicks(
+                if (seconds < 0) Math.addExact(Math.multiplyExact(seconds + 1, 10_000_000L), ticks - 10_000_000L)
+                else Math.addExact(Math.multiplyExact(seconds, 10_000_000L), ticks),
+            )
+        }
     }
 
-    // A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.
-    private fun _writeDuration(_writer: OahuWriter, value: TimeDuration) {
-        val seconds = value.seconds
-        val ticks = (value.nano / 100).toLong()
-        _writer.writeDurationTicks(
-            if (seconds < 0) Math.addExact(Math.multiplyExact(seconds + 1, 10_000_000L), ticks - 10_000_000L)
-            else Math.addExact(Math.multiplyExact(seconds, 10_000_000L), ticks),
-        )
+    /**
+     * Plays the exporter of a preview-built Members: seeds and changes its values, raises its events, and answers its
+     * edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so an
+     * editable keeps its value.
+     */
+    public class Preview internal constructor(private val _port: OahuPreviewPort) {
+        /** Seeds the state Fun, or publishes it once the model is built. */
+        public fun setFun(value: Flow) {
+            _port.setState(0) { _writer -> FlowCodec.write(_writer, value) }
+        }
+
+        /** Seeds the editable Is, or publishes it once the model is built. */
+        public fun setIs(value: KotlinString) {
+            _port.setState(1) { _writer -> _writer.writeString(value) }
+        }
+
+        /**
+         * Answers each edit of Is: what settle returns for the proposed value is published as the settled value; return
+         * the current value to refuse it.
+         */
+        public fun onIs(settle: (KotlinString) -> KotlinString) {
+            _port.onEdit(1, 1, { _reader -> _reader.readString() }, { _writer, _value -> _writer.writeString(_value) }, settle)
+        }
+
+        /** Seeds the editable IsOpen, or publishes it once the model is built. */
+        public fun setIsOpen(value: Boolean) {
+            _port.setState(2) { _writer -> _writer.writeBool(value) }
+        }
+
+        /**
+         * Answers each edit of IsOpen: what settle returns for the proposed value is published as the settled value;
+         * return the current value to refuse it.
+         */
+        public fun onIsOpen(settle: (Boolean) -> Boolean) {
+            _port.onEdit(2, 2, { _reader -> _reader.readBool() }, { _writer, _value -> _writer.writeBool(_value) }, settle)
+        }
+
+        /** Raises an event of Object. */
+        public fun emitObject(value: MutableState) {
+            _port.publish(3) { _writer -> MutableStateCodec.write(_writer, value) }
+        }
+
+        /** Raises an event of Pinged. */
+        public fun emitPinged() {
+            _port.publish(4) { }
+        }
+
+        /**
+         * Seeds the keyed list In with these rows, or replaces its rows with them, as one batch, once the model is
+         * built.
+         */
+        public fun setIn(rows: CollectionsList<Box>) {
+            _port.setList(5, rows, { _row -> _row.key }, { _reader -> BoxCodec.read(_reader) }) { _writer, _row -> BoxCodec.write(_writer, _row) }
+        }
+
+        /** Seeds the state Port, or publishes it once the model is built. */
+        public fun setPort(value: T?) {
+            _port.setState(6) { _writer -> _writer.writeNullable(value) { _, _item1 -> TCodec.write(_writer, _item1) } }
+        }
+
+        /** Seeds the state OpenSubscription, or publishes it once the model is built. */
+        public fun setOpenSubscription(value: CollectionsList<OahuConnection>) {
+            _port.setState(7) { _writer -> _writer.writeList(value) { _, _item1 -> OahuConnectionCodec.write(_writer, _item1) } }
+        }
+
+        /** Seeds the editable Lasts, or publishes it once the model is built. */
+        public fun setLasts(value: TimeDuration?) {
+            _port.setState(8) { _writer -> _writer.writeNullable(value) { _, _item1 -> _writeDuration(_writer, _item1) } }
+        }
+
+        /**
+         * Answers each edit of Lasts: what settle returns for the proposed value is published as the settled value;
+         * return the current value to refuse it.
+         */
+        public fun onLasts(settle: (TimeDuration?) -> TimeDuration?) {
+            _port.onEdit(4, 8, { _reader -> _reader.readNullable { _readDuration(_reader) } }, { _writer, _value -> _writer.writeNullable(_value) { _, _item1 -> _writeDuration(_writer, _item1) } }, settle)
+        }
+
+        /** Seeds the state Preview, or publishes it once the model is built. */
+        public fun setPreview(value: NamesPreview) {
+            _port.setState(9) { _writer -> PreviewCodec.write(_writer, value) }
+        }
+
+        /**
+         * Seeds the keyed list List with these rows, or replaces its rows with them, as one batch, once the model is
+         * built.
+         */
+        public fun setList(rows: CollectionsList<Box>) {
+            _port.setList(10, rows, { _row -> _row.key }, { _reader -> BoxCodec.read(_reader) }) { _writer, _row -> BoxCodec.write(_writer, _row) }
+        }
+
+        /** Raises an event of State. */
+        public fun emitState(value: NamesCompanion?) {
+            _port.publish(11) { _writer -> _writer.writeNullable(value) { _, _item1 -> CompanionCodec.write(_writer, _item1) } }
+        }
+
+        /** Answers each call of Return with handler. */
+        public fun onReturn(handler: () -> KotlinUnit) {
+            _port.onMethod(0) { { handler() } }
+        }
+
+        /** Answers each call of Call with handler, given the call's value. */
+        public fun onCall(handler: (KProperty) -> KotlinUnit) {
+            _port.onMethod(3) { _reader ->
+                val _value = KPropertyCodec.read(_reader)
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of Close with handler, given the call's value. */
+        public fun onClose(handler: (OahuPort?) -> KotlinUnit) {
+            _port.onMethod(5) { _reader ->
+                val _value = _reader.readNullable { OahuPortCodec.read(_reader) }
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of SubscribeEvents with handler, given the call's value. */
+        public fun onSubscribeEvents(handler: (CollectionsList<TimeDuration?>) -> KotlinUnit) {
+            _port.onMethod(6) { _reader ->
+                val _value = _reader.readList { _reader.readNullable { _readDuration(_reader) } }
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of MutableStateOf with handler, given the call's value. */
+        public fun onMutableStateOf(handler: (Int) -> KotlinUnit) {
+            _port.onMethod(7) { _reader ->
+                val _value = _reader.readInt()
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of CheckNotNull with handler, given the call's value. */
+        public fun onCheckNotNull(handler: (KotlinString?) -> KotlinUnit) {
+            _port.onMethod(8) { _reader ->
+                val _value = _reader.readNullable { _reader.readString() }
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of Edit with handler, given the call's value. */
+        public fun onEdit(handler: (KotlinString) -> KotlinUnit) {
+            _port.onMethod(9) { _reader ->
+                val _value = _reader.readString()
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
+        }
+
+        /** Answers each call of Method with handler. */
+        public fun onMethod(handler: () -> KotlinUnit) {
+            _port.onMethod(10) { { handler() } }
+        }
     }
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the

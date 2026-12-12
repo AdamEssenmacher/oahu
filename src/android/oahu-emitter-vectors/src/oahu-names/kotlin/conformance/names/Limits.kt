@@ -11,11 +11,13 @@ import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort as AbiOahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi as RuntimeOahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader as RuntimeOahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
 import kotlin.Any as KotlinAny
 import kotlin.Int
 import kotlin.OptIn
+import kotlin.Unit as KotlinUnit
 import kotlin.reflect.KProperty as ReflectKProperty
 
 /**
@@ -34,6 +36,38 @@ public class Limits(port: AbiOahuPort) {
     /** Closes the model: every stream ends, and no call reaches the port after it. On the UI thread. */
     public fun _close() {
         _connection.close()
+    }
+
+    public companion object {
+        /**
+         * A model over a new OahuPreviewPort, for a Compose @Preview or a JVM test, on the thread that calls it, which
+         * is its UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and
+         * keep the Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays
+         * nothing, which is a missing replay: the preview port records the fault and the model's construction throws
+         * IllegalStateException.
+         */
+        public fun preview(configure: Preview.() -> KotlinUnit): Limits {
+            val _port = OahuPreviewPort()
+            Preview(_port).configure()
+            return Limits(_port)
+        }
+    }
+
+    /**
+     * Plays the exporter of a preview-built Limits: seeds and changes its values, raises its events, and answers its
+     * edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so an
+     * editable keeps its value.
+     */
+    public class Preview internal constructor(private val _port: OahuPreviewPort) {
+        /** Seeds the state Widest, or publishes it once the model is built. */
+        public fun setWidest(value: Widest) {
+            _port.setState(0) { _writer -> WidestCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Cases, or publishes it once the model is built. */
+        public fun setCases(value: Wide) {
+            _port.setState(1) { _writer -> WideCodec.write(_writer, value) }
+        }
     }
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the

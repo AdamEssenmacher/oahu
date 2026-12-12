@@ -19,11 +19,13 @@ import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort as AbiOahuPort
 import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi as RuntimeOahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader as RuntimeOahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
 import kotlin.Any as KotlinAny
 import kotlin.Int
 import kotlin.OptIn
+import kotlin.Unit as KotlinUnit
 import kotlin.reflect.KProperty as ReflectKProperty
 
 /**
@@ -66,6 +68,78 @@ public class Names(port: AbiOahuPort) {
     /** Closes the model: every stream ends, and no call reaches the port after it. On the UI thread. */
     public fun _close() {
         _connection.close()
+    }
+
+    public companion object {
+        /**
+         * A model over a new OahuPreviewPort, for a Compose @Preview or a JVM test, on the thread that calls it, which
+         * is its UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and
+         * keep the Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays
+         * nothing, which is a missing replay: the preview port records the fault and the model's construction throws
+         * IllegalStateException.
+         */
+        public fun preview(configure: Preview.() -> KotlinUnit): Names {
+            val _port = OahuPreviewPort()
+            Preview(_port).configure()
+            return Names(_port)
+        }
+    }
+
+    /**
+     * Plays the exporter of a preview-built Names: seeds and changes its values, raises its events, and answers its
+     * edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so an
+     * editable keeps its value.
+     */
+    public class Preview internal constructor(private val _port: OahuPreviewPort) {
+        /** Seeds the state Text, or publishes it once the model is built. */
+        public fun setText(value: String) {
+            _port.setState(0) { _writer -> StringCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Outcome, or publishes it once the model is built. */
+        public fun setOutcome(value: Results) {
+            _port.setState(1) { _writer -> ResultsCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Boxes, or publishes it once the model is built. */
+        public fun setBoxes(value: Box) {
+            _port.setState(2) { _writer -> BoxCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Kinds, or publishes it once the model is built. */
+        public fun setKinds(value: OahuReader) {
+            _port.setState(3) { _writer -> OahuReaderCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Times, or publishes it once the model is built. */
+        public fun setTimes(value: Instant) {
+            _port.setState(4) { _writer -> InstantCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Modes, or publishes it once the model is built. */
+        public fun setModes(value: Mode) {
+            _port.setState(5) { _writer -> ModeCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Wording, or publishes it once the model is built. */
+        public fun setWording(value: Words) {
+            _port.setState(6) { _writer -> WordsCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Units, or publishes it once the model is built. */
+        public fun setUnits(value: Unit) {
+            _port.setState(7) { _writer -> UnitCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Words, or publishes it once the model is built. */
+        public fun setWords(value: Keyword) {
+            _port.setState(8) { _writer -> KeywordCodec.write(_writer, value) }
+        }
+
+        /** Seeds the state Spellings, or publishes it once the model is built. */
+        public fun setSpellings(value: Keywords) {
+            _port.setState(9) { _writer -> KeywordsCodec.write(_writer, value) }
+        }
     }
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the

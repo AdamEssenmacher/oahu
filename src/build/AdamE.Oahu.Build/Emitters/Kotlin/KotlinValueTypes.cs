@@ -364,7 +364,7 @@ internal static class KotlinValueTypes
         }
 
         // The codec's private helpers, after its read and write: those for a duration when a field holds one.
-        internal void Helpers(StringBuilder body)
+        internal void Helpers(StringBuilder body, string indent = Indent)
         {
             if (!_durations)
                 return;
@@ -372,23 +372,23 @@ internal static class KotlinValueTypes
             var duration = imports.External(KotlinSymbol.Duration);
             var math = imports.External(KotlinSymbol.Math);
             body.Append('\n')
-                .Append(Indent).Append("// A duration is a count of 100-nanosecond ticks.\n")
-                .Append(Indent).Append("private fun ").Append(helpers).Append("readDuration(").Append(reader).Append(": ").Append(Reader).Append("): ").Append(duration).Append(" {\n")
-                .Append(Indent + Indent).Append("val ticks = ").Append(reader).Append(".readDurationTicks()\n")
-                .Append(Indent + Indent).Append("return ").Append(duration).Append(".ofSeconds(").Append(math).Append(".floorDiv(ticks, 10_000_000L), ")
+                .Append(indent).Append("// A duration is a count of 100-nanosecond ticks.\n")
+                .Append(indent).Append("private fun ").Append(helpers).Append("readDuration(").Append(reader).Append(": ").Append(Reader).Append("): ").Append(duration).Append(" {\n")
+                .Append(indent + Indent).Append("val ticks = ").Append(reader).Append(".readDurationTicks()\n")
+                .Append(indent + Indent).Append("return ").Append(duration).Append(".ofSeconds(").Append(math).Append(".floorDiv(ticks, 10_000_000L), ")
                 .Append(math).Append(".floorMod(ticks, 10_000_000L) * 100L)\n")
-                .Append(Indent).Append("}\n\n")
-                .Append(Indent).Append("// A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.\n")
-                .Append(Indent).Append("private fun ").Append(helpers).Append("writeDuration(").Append(writer).Append(": ").Append(Writer).Append(", value: ").Append(duration).Append(") {\n")
-                .Append(Indent + Indent).Append("val seconds = value.seconds\n")
-                .Append(Indent + Indent).Append("val ticks = (value.nano / 100).toLong()\n")
-                .Append(Indent + Indent).Append(writer).Append(".writeDurationTicks(\n")
-                .Append(Indent + Indent + Indent).Append("if (seconds < 0) ").Append(math).Append(".addExact(").Append(math)
+                .Append(indent).Append("}\n\n")
+                .Append(indent).Append("// A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.\n")
+                .Append(indent).Append("private fun ").Append(helpers).Append("writeDuration(").Append(writer).Append(": ").Append(Writer).Append(", value: ").Append(duration).Append(") {\n")
+                .Append(indent + Indent).Append("val seconds = value.seconds\n")
+                .Append(indent + Indent).Append("val ticks = (value.nano / 100).toLong()\n")
+                .Append(indent + Indent).Append(writer).Append(".writeDurationTicks(\n")
+                .Append(indent + Indent + Indent).Append("if (seconds < 0) ").Append(math).Append(".addExact(").Append(math)
                 .Append(".multiplyExact(seconds + 1, 10_000_000L), ticks - 10_000_000L)\n")
-                .Append(Indent + Indent + Indent).Append("else ").Append(math).Append(".addExact(").Append(math)
+                .Append(indent + Indent + Indent).Append("else ").Append(math).Append(".addExact(").Append(math)
                 .Append(".multiplyExact(seconds, 10_000_000L), ticks),\n")
-                .Append(Indent + Indent).Append(")\n")
-                .Append(Indent).Append("}\n");
+                .Append(indent + Indent).Append(")\n")
+                .Append(indent).Append("}\n");
         }
 
         private string Durations(string call)
