@@ -112,7 +112,18 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   provider's file imports the model and the screen from the package, and every other name it refers to, which
         //   takes an alias when a provider of the run has its spelling. A model's member of the screen's name hides
         //   nothing, as the provider calls the screen in a lambda with no receiver. A model whose names fail, or whose
-        //   screen or provider clashes, is not generated, and neither is its provider.
+        //   screen or provider clashes, is not generated, and neither is its provider. A clash of the screen, which the
+        //   app writes, with a type or a model is told as that, by the emitter, as the name table's message would call
+        //   the screen a generated name.
+        //
+        // What an earlier failure skips, so that one problem is one diagnostic and costs no other declaration:
+        // - A type's name clashes: its codec, its members and its JVM limit are not declared, nor its file planned.
+        // - A union case's name clashes: its fields and its JVM limit are not declared, and the union is not generated.
+        // - A model's name clashes, with a type, another model or an app's screen: nothing more of the contract is.
+        // - A model member's name clashes: its getter, setter, JVM method and parameter are not declared.
+        // - A model's members fail: its preview's functions are not declared, and its screen and provider are not, so
+        //   that a contract named as that screen keeps its model.
+        // - A model's screen clashes: its provider is not declared, and the model is not generated.
         // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
         //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
         //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
@@ -122,6 +133,9 @@ internal sealed class KotlinEmitter : INativeEmitter
         // Every name the package generates is declared before any file is made, as each file's imports depend on them all.
         var generated = new HashSet<string>(StringComparer.Ordinal);
         var types = new List<(NamedTypeModel Type, ModelRef Origin)>();
+        // The types and models the package scope holds, as it compares, so that a clash with the app's screen, which the
+        // emitter does not generate, is told as that.
+        var declaredTypes = new Dictionary<string, ModelRef>(StringComparer.OrdinalIgnoreCase);
         var seen = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
         foreach (var contract in context.Contracts.Contracts)
         {
@@ -136,6 +150,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 var origin = new ModelRef(contract, type.Name);
                 if (!Declare(context, packageScope, type.Name, origin, generated))
                     continue;
+                declaredTypes[type.Name] = origin;
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
                 declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
                 declared &= ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case)));
@@ -151,17 +166,50 @@ internal sealed class KotlinEmitter : INativeEmitter
         var screensScope = $"package {KotlinScreenProvider.Package}";
         context.Names.Open(screensScope, [], ignoreCase: true);
         var providers = new HashSet<string>(StringComparer.Ordinal);
+        var declaredModels = new Dictionary<string, ModelRef>(StringComparer.OrdinalIgnoreCase);
+        var appScreens = new Dictionary<string, (string Name, string Model, ModelRef Origin)>(StringComparer.OrdinalIgnoreCase);
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
             var model = contract.Stamp.Model;
             var origin = new ModelRef(contract);
+            if (appScreens.TryGetValue(model.NativeName, out var screen))
+            {
+                context.Report(EmitRules.NameClash, origin,
+                    $"the generated name {model.NativeName} is, in package {package}, the name of the app's screen function too, " +
+                    $"{ScreenSignature(screen.Name, screen.Model)}, which the provider generated for {screen.Origin} calls: rename one of the contracts");
+                continue;
+            }
+
             if (!Declare(context, packageScope, model.NativeName, origin, generated))
                 continue;
-            var declared = DeclareModel(context, $"{package}.{model.NativeName}", contract);
+            declaredModels[model.NativeName] = origin;
+
+            // A model whose names fail is not generated, and declares neither its screen nor its provider, so that one
+            // failure is one diagnostic and no other contract loses its model to it.
+            if (!DeclareModel(context, $"{package}.{model.NativeName}", contract))
+                continue;
+
             // The app's screen, in the package, and the provider, in the fixed package, which OAHU401 keeps apart from
-            // the run's, in any letter case.
-            declared &= Declare(context, packageScope, KotlinScreenProvider.ScreenName(model.NativeName), origin, generated);
+            // the run's, in any letter case. A type or a model of the screen's name is told as a clash with the screen
+            // the provider calls, which the app writes.
+            var screenName = KotlinScreenProvider.ScreenName(model.NativeName);
+            var holder = declaredTypes.TryGetValue(screenName, out var type)
+                ? $"type {type.Type}, generated for {type with { Type = null }}: rename the contract or the type"
+                : declaredModels.TryGetValue(screenName, out var other)
+                    ? $"the model generated for {other}: rename one of the contracts"
+                    : null;
+            if (holder is not null)
+            {
+                context.Report(EmitRules.NameClash, origin,
+                    $"the app's screen function, {ScreenSignature(screenName, model.NativeName)}, which the generated provider calls, " +
+                    $"has, in package {package}, the name of {holder}");
+                continue;
+            }
+
+            var declared = Declare(context, packageScope, screenName, origin, generated);
+            if (declared)
+                appScreens[screenName] = (screenName, model.NativeName, origin);
             declared &= Declare(context, screensScope, KotlinScreenProvider.ClassName(model.NativeName), origin, providers);
 
             declared &= ClassFilesFit(context, directories, origin, model.NativeName, KotlinClassFiles.Of(model).Select(name => (name, (string?)null)));
@@ -273,6 +321,9 @@ internal sealed class KotlinEmitter : INativeEmitter
 
         return declared;
     }
+
+    // The app's screen function as the provider calls it.
+    private static string ScreenSignature(string screen, string model) => $"@Composable fun {screen}(model: {model})";
 
     private static bool Declare(EmitContext context, string scope, string name, ModelRef origin, HashSet<string> generated)
     {
