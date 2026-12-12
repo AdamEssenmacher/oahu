@@ -105,24 +105,25 @@ public static class OahuScreens
     /// last, after the native screen has closed and the exporter is disposed.
     /// </para>
     /// <para>
-    /// If an argument is null or the caller is not on the main thread, this throws and leaves
-    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes
-    /// it in one of two ways. If the screen is not created, because creating the loop, the exporter, the provider
-    /// lookup, the hash check or the provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/>
-    /// before the exception reaches the caller; if that throws, what it threw is reported to
-    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed. If the screen
-    /// was created and reading its view fails, the screen closes in teardown order and disposes <paramref name="owned"/> last.
-    /// That close runs before the exception reaches the caller, unless this is called inside a call from the native
-    /// side, such as a view model method that a screen called: then it runs on a later main-thread pass, after the
-    /// outermost such call has returned, so the caller can catch the exception while <paramref name="owned"/> is still
-    /// live. What the close's steps throw goes to <see cref="OahuHostOptions.OnFailure"/>. Either way the creation's
-    /// exception is the one thrown.
+    /// If an argument is null or the caller is not on the main thread, this throws and leaves <paramref name="owned"/>
+    /// as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes it in one of two ways. If
+    /// the screen is not created, because creating the loop or the exporter, the provider lookup, the hash check or the
+    /// provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/> before the exception reaches
+    /// the caller. If disposing it throws, what it threw is reported to <see cref="OahuHostOptions.OnFailure"/>, or
+    /// written to logcat if creating the loop is what failed. If the screen was created and reading its view fails, the
+    /// screen closes in teardown order and disposes <paramref name="owned"/> last. That close runs before the exception
+    /// reaches the caller, unless this is called inside a call from the native side, such as a view model method that a
+    /// screen called. Then it runs on a later main-thread pass, after the outermost such call has returned, so the
+    /// caller can catch the exception while <paramref name="owned"/> is still live. What the close's steps throw is
+    /// reported to <see cref="OahuHostOptions.OnFailure"/>. Either way, the creation's exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
     /// <param name="context">The context the screen's view is built with, such as the activity that shows it.</param>
     /// <param name="viewModel">The view model.</param>
-    /// <param name="owned">Disposed after the screen closes, or after creating it fails, as the remarks say when.</param>
+    /// <param name="owned">
+    /// Disposed after the screen closes, or after creating it fails, at the time the remarks give.
+    /// </param>
     /// <returns>The container, whose <see cref="OahuContainer.View"/> the app places. Dispose it to close the screen.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="context"/>, <paramref name="viewModel"/> or <paramref name="owned"/> is null.
@@ -153,13 +154,13 @@ public static class OahuScreens
     /// <see cref="CreateContainer{TContract}(Context, TContract)"/> does, and has it connect a screen to the view model
     /// with the application context, since a mounted screen draws in its parent's composition and builds no view of its
     /// own. The Compose library's registry then issues the screen's ID, which the returned mount gives as
-    /// <see cref="OahuMount.Id"/>. The ID is positive and is not issued again in the process, so do not keep it past
-    /// the process: register the screen again and use the new ID.
+    /// <see cref="OahuMount.Id"/>. The ID is positive and is not issued again in this process. Do not keep it past the
+    /// process, where it finds no screen: register the screen again and use the new ID.
     /// </para>
     /// <para>
-    /// Disposing the mount removes the ID from the registry, so no new placement finds the screen, then closes the
-    /// native screen, disposes the exporter, and disposes nothing else. A view model that composes child screens can
-    /// take this method as a <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of Android types.
+    /// Disposing the mount removes the ID from the registry, so that no new placement finds the screen, then closes
+    /// the native screen and disposes the exporter. A view model that composes child screens can take this method as a
+    /// <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of Android types.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
@@ -169,7 +170,8 @@ public static class OahuScreens
     /// <exception cref="InvalidOperationException">
     /// The caller is not on the main thread; the contract has no exporter registration; the app has no usable screen
     /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
-    /// generated from another version of the contract. Another exception is one the native provider or registry threw.
+    /// generated from another version of the contract; or the registry returned an ID that is not positive. Another
+    /// exception is one the native provider or registry threw.
     /// </exception>
     public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
     {
@@ -188,29 +190,34 @@ public static class OahuScreens
     /// the ID is removed, the native screen has closed and the exporter is disposed.
     /// </para>
     /// <para>
-    /// If an argument is null or the caller is not on the main thread, this throws and leaves
-    /// <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes
-    /// it in one of two ways. If the screen is not created, because creating the loop, the exporter, the provider
-    /// lookup, the hash check or the provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/>
-    /// before the exception reaches the caller; if that throws, what it threw is reported to
-    /// <see cref="OahuHostOptions.OnFailure"/>, or written to logcat if creating the loop is what failed. If the screen
-    /// was created and the registry refuses it, or issues an ID that is not positive, fails, the screen closes in teardown order and disposes <paramref name="owned"/> last.
-    /// That close runs before the exception reaches the caller, unless this is called inside a call from the native
-    /// side, such as a view model method that a screen called: then it runs on a later main-thread pass, after the
-    /// outermost such call has returned, so the caller can catch the exception while <paramref name="owned"/> is still
-    /// live. What the close's steps throw goes to <see cref="OahuHostOptions.OnFailure"/>. Either way the creation's
+    /// If an argument is null or the caller is not on the main thread, this throws and leaves <paramref name="owned"/>
+    /// as it was. From then on <paramref name="owned"/> is the host's, and a failure disposes it in one of two ways. If
+    /// the screen is not created, because creating the loop or the exporter, the provider lookup, the hash check or the
+    /// provider's <c>createScreen</c> fails, the host disposes <paramref name="owned"/> before the exception reaches
+    /// the caller. If disposing it throws, what it threw is reported to <see cref="OahuHostOptions.OnFailure"/>, or
+    /// written to logcat if creating the loop is what failed. If the registry rejects the created screen or returns an
+    /// ID that is not positive, the screen closes in teardown order and disposes <paramref name="owned"/> last. That
+    /// close runs before the exception reaches the caller, unless this is called inside a call from the native side,
+    /// such as a view model method that a screen called. Then it runs on a later main-thread pass, after the outermost
+    /// such call has returned, so the caller can catch the exception while <paramref name="owned"/> is still live. What
+    /// the close's steps throw is reported to <see cref="OahuHostOptions.OnFailure"/>. Either way, the creation's
     /// exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
     /// <param name="viewModel">The view model.</param>
-    /// <param name="owned">Disposed after the screen closes, or after creating or registering it fails, as the remarks say when.</param>
+    /// <param name="owned">
+    /// Disposed after the screen closes, or after creating or registering it fails, at the time the remarks give.
+    /// </param>
     /// <returns>The mount. Dispose it to close the screen.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> or <paramref name="owned"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="viewModel"/> or <paramref name="owned"/> is null.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The caller is not on the main thread; the contract has no exporter registration; the app has no usable screen
     /// provider for the contract, as when its Gradle module was not generated or not packaged; or the provider was
-    /// generated from another version of the contract. Another exception is one the native provider or registry threw.
+    /// generated from another version of the contract; or the registry returned an ID that is not positive. Another
+    /// exception is one the native provider or registry threw.
     /// </exception>
     public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel, IDisposable owned)
         where TContract : class
