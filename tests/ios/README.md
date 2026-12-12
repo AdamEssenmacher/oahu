@@ -49,7 +49,7 @@ dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-io
 
 A fresh simulator's first boot takes several minutes on a hosted runner, so the CI job shares one simulator among its launches.
 `run-probe.sh --start-simulator` creates a simulator, starts its boot without waiting, and prints its ID.
-The job builds every app first, because a build beside a simulator, booting or booted, took four to five times as long there; then it starts the simulator and waits for its boot.
+The job builds every app first, because a build beside a simulator, booting or booted, took four to five times as long there; then it starts the simulator, and the first launch waits for its boot.
 With that ID in `PROBE_SIMULATOR`, the script runs the app there: it waits for the boot, removes any app with the same bundle ID, with its data, then installs and launches as above, and leaves the simulator as it is.
 The console still carries that launch's output only.
 `run-probe.sh --delete-simulator ID` shuts the simulator down and deletes it, which the job does last, also after a failure.

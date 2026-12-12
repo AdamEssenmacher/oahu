@@ -370,14 +370,14 @@ jobs:
         run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
       # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
-      # on a hosted runner. It starts when either app was built, and the step waits for its boot.
+      # on a hosted runner. It starts when either app was built, and the first launch
+      # waits for its boot, within the script's time limit.
       - name: Start an iOS simulator
         id: simulator
         if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success') }}
         run: |
           simulator=$(bash tests/ios/run-probe.sh --start-simulator)
           echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$simulator"
 
       - name: Run the registration probe on an iOS simulator
         if: ${{ !cancelled() && steps.simulator-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
