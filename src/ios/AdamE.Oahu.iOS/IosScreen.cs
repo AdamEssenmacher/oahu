@@ -58,10 +58,13 @@ internal sealed class IosScreen
         }
     }
 
-    // The core's teardown calls this, then disposes the exporter. The port goes after the handle has closed, since
-    // closing the model unsubscribes through it, and even if the close throws. Disposing the port disposes the
-    // exporter and then releases the Swift connection, its sink; the core's own dispose of the exporter then does
-    // nothing.
+    // The owner's close calls this inside a native call, after it marked the exporter closing, so the exporter sends
+    // nothing from here on. The port goes after the handle has closed, since closing the model unsubscribes through
+    // it, and even if the close throws. A standalone port's dispose disposes its exporter before it releases the
+    // sink; here the exporter belongs to the owner, which is already closing, so the port's dispose of it only asks
+    // the owner and returns. The port then releases the Swift connection, its sink, and this releases the handle.
+    // The owner disposes the exporter after this returns: that ends the streams and cancels a member still running,
+    // and with the exporter closing and then disposed, nothing it does reaches the released sink.
     private void Close()
     {
         try

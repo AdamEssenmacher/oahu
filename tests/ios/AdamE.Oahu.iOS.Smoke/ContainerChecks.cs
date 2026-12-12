@@ -8,6 +8,7 @@ namespace AdamE.Oahu.iOS.Smoke;
 
 // The test contracts. Each has a Swift screen provider in Fixture/SmokeScreens.swift, found by its Objective-C class
 // name, except SmokeMissing, which has none, and SmokeNotProvider, whose class does not adopt the provider protocol.
+// SmokeInherited's provider adopts it through its base class.
 // The Swift file gives each contract's signature and hash. The first three are the Android smoke app's contracts.
 
 [OahuContract]
@@ -36,6 +37,12 @@ internal interface ISmokeNotProvider
     IOahuState<int> Count { get; }
 }
 
+[OahuContract]
+internal interface ISmokeInherited
+{
+    IOahuState<int> Count { get; }
+}
+
 /// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(TContract, IDisposable)"/>.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after the checks that create it. Each view model and its <c>owned</c>
@@ -48,7 +55,8 @@ internal static partial class ContainerChecks
     internal static async Task<bool> RunAsync(List<(Exception Failure, bool OnMain)> failures)
     {
         var passed = await HostLoopChecks.Check("CreateContainer refuses a null argument or a worker and leaves owned", VerifyArgumentsLeaveOwnedAsync);
-        passed &= await HostLoopChecks.Check("a container shows the provider's screen and closes it, the exporter and owned in order", VerifyContainerAsync);
+        passed &= await HostLoopChecks.Check("a container shows the provider's screen and closes it, the exporter and owned in order", () => VerifyContainerAsync(failures));
+        passed &= await HostLoopChecks.Check("a provider that inherits its conformance is accepted", VerifyInheritedProvider);
         passed &= await HostLoopChecks.Check("a contract without a provider class names the class and disposes owned", VerifyMissingProvider);
         passed &= await HostLoopChecks.Check("a class that is not a provider is refused and owned disposed", VerifyNotProvider);
         passed &= await HostLoopChecks.Check("a provider of another contract version is never asked for a screen", VerifyHashMismatch);
@@ -78,15 +86,21 @@ internal static partial class ContainerChecks
     }
 
     // A screen found by name returns its hosting controller, with the model connected through the exporter's port; a
-    // member call reaches the view model; and disposing closes the native screen, releases the port, disposes the
-    // exporter, then owned, once each.
-    private static async Task VerifyContainerAsync()
+    // member call reaches the view model; and disposing closes the native screen, releases the port and the handle,
+    // disposes the exporter, then owned, once each. The host lets go of the provider once the screen is created.
+    // Hold is still running at the close: the exporter's dispose, after the port released the sink, cancels it, and its
+    // cancellation sets a last greeting, which must reach no sink, nor fault.
+    private static async Task VerifyContainerAsync(List<(Exception Failure, bool OnMain)> failures)
     {
         Screens.Reset();
+        var failuresBefore = failures.Count;
         var log = new List<string>();
         var viewModel = new GreetingModel(log, "Hello");
         var owned = new Owned(log);
-        var container = OahuScreens.CreateContainer<ISmokeGreeting>(viewModel, owned);
+        OahuContainer container;
+        // The pool takes back what the Swift calls returned autoreleased, so only the host's references are left.
+        using (new NSAutoreleasePool())
+            container = OahuScreens.CreateContainer<ISmokeGreeting>(viewModel, owned);
         try
         {
             var controllerClass = container.ViewController.Class.Name ?? "";
@@ -100,6 +114,9 @@ internal static partial class ContainerChecks
                 throw new InvalidOperationException("The host did not create one provider for the screen: " + Screens.ProviderCount());
             if (Screens.LastPort() is not IosExporterPort)
                 throw new InvalidOperationException("The provider was not given the exporter's port.");
+            ExpectNoLiveProvider("once the screen was created");
+            if (!Screens.HasHandle())
+                throw new InvalidOperationException("The screen's handle did not outlive its creation.");
 
             // A later value arrives in a delivery turn the loop posts.
             viewModel.Source.Set("Changed");
@@ -112,12 +129,22 @@ internal static partial class ContainerChecks
             Screens.Hold();
             ExpectLog(log, "subscribe|hold", "before the close");
 
-            container.Dispose();
+            using (new NSAutoreleasePool())
+                container.Dispose();
             ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after the close");
             if (Screens.CloseCount() != 1)
                 throw new InvalidOperationException("The native screen did not close once: " + Screens.CloseCount());
             if (Screens.LastPort() is not null)
                 throw new InvalidOperationException("The port outlived the screen.");
+            if (Screens.HasHandle())
+                throw new InvalidOperationException("The host did not release the screen's handle.");
+
+            // The cancellation's greeting is set; a later turn delivers nothing to the closed screen.
+            if (viewModel.Source.Current != "Cancelled")
+                throw new InvalidOperationException("Hold's cancellation did not set its greeting.");
+            await Task.Delay(100);
+            if (Screens.Greeting() != "Changed" || failures.Count != failuresBefore)
+                throw new InvalidOperationException("Something reached the closed screen, or failed: " + Screens.Greeting());
 
             container.Dispose();
             ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after a second dispose");
@@ -129,6 +156,27 @@ internal static partial class ContainerChecks
             container.Dispose();
             Screens.Reset();
         }
+    }
+
+    // A provider whose class inherits its conformance to OAHUScreenProvider from a base class, as Swift's cast to the
+    // protocol's type allows, creates its screen; disposing releases the provider and the handle and disposes owned.
+    private static void VerifyInheritedProvider()
+    {
+        Screens.Reset();
+        var log = new List<string>();
+        var owned = new Owned(log);
+        OahuContainer container;
+        using (new NSAutoreleasePool())
+            container = OahuScreens.CreateContainer<ISmokeInherited>(new Counter(log), owned);
+        if (Screens.InheritedOpenedCount() != 1)
+            throw new InvalidOperationException("The inherited provider's screen did not open with the count.");
+        ExpectNoLiveProvider("once the inherited provider's screen was created");
+        using (new NSAutoreleasePool())
+            container.Dispose();
+        ExpectLog(log, "subscribe|unsubscribe|owned", "after the inherited provider's screen closed");
+        if (Screens.HasHandle())
+            throw new InvalidOperationException("The host did not release the inherited provider's handle.");
+        Screens.Reset();
     }
 
     // A contract with no provider class in the app: the message names the contract, the class and the likely cause,
@@ -143,6 +191,7 @@ internal static partial class ContainerChecks
             "was not found. The app's Swift package for its native screens was probably not generated, or not built into the app.")
             throw new InvalidOperationException("A missing provider did not throw the lookup's exception.", failure);
         ExpectLog(log, "owned", "after the lookup of a missing provider");
+        ExpectNoLiveProvider("after a missing provider");
     }
 
     // A class of the provider's name that does not adopt the protocol is never created.
@@ -156,6 +205,7 @@ internal static partial class ContainerChecks
             "OAHUSmokeNotProviderScreenProvider is not an OAHUScreenProvider.")
             throw new InvalidOperationException("A class that is not a provider did not throw the lookup's exception.", failure);
         ExpectLog(log, "owned", "after a class that is not a provider");
+        ExpectNoLiveProvider("after a class that is not a provider");
     }
 
     // A provider generated from another version of the contract: the core's exception, with both hashes, read through
@@ -165,13 +215,16 @@ internal static partial class ContainerChecks
         Screens.Reset();
         var log = new List<string>();
         var owned = new Owned(log);
-        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(new Counter(log), owned));
+        Exception? failure;
+        using (new NSAutoreleasePool())
+            failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(new Counter(log), owned));
         if (failure is not InvalidOperationException ||
             failure.Message != "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef.")
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
         if (Screens.MismatchCreateCount() != 0 || Screens.LastPort() is not null)
             throw new InvalidOperationException("A provider whose hash differs was asked for a screen.");
         ExpectLog(log, "owned", "after a hash mismatch");
+        ExpectNoLiveProvider("after a hash mismatch");
     }
 
     // What owned throws as the host disposes it after a failure goes to OnFailure; the caller gets the creation's
@@ -187,6 +240,12 @@ internal static partial class ContainerChecks
         if (failures.Count != before + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw did not reach OnFailure once.");
         ExpectLog(log, "owned", "after owned threw");
+    }
+
+    private static void ExpectNoLiveProvider(string when)
+    {
+        if (Screens.LiveProviderCount() != 0)
+            throw new InvalidOperationException($"The host kept {Screens.LiveProviderCount()} provider(s) {when}.");
     }
 
     private static void ExpectLog(List<string> log, string expected, string when)
@@ -237,13 +296,14 @@ internal static partial class ContainerChecks
             cancellation.Register(() =>
             {
                 _log.Add("cancelled");
+                Source.Set("Cancelled");
                 held.SetCanceled(cancellation);
             });
             return held.Task;
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeMissing, ISmokeNotProvider
+    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeMissing, ISmokeNotProvider, ISmokeInherited
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }
@@ -295,6 +355,12 @@ internal static partial class ContainerChecks
 
         internal static nint ProviderCount() => SendReturnInt(ScreensClass, Selector.GetHandle("providerCount"));
 
+        internal static nint LiveProviderCount() => SendReturnInt(ScreensClass, Selector.GetHandle("liveProviderCount"));
+
+        internal static nint InheritedOpenedCount() => SendReturnInt(ScreensClass, Selector.GetHandle("inheritedOpenedCount"));
+
+        internal static bool HasHandle() => SendReturnBool(ScreensClass, Selector.GetHandle("hasHandle")) != 0;
+
         internal static nint MismatchCreateCount() => SendReturnInt(ScreensClass, Selector.GetHandle("mismatchCreateCount"));
 
         // Swift holds the port weakly; the pool drains the reference its read returned, so a later read sees a
@@ -312,5 +378,8 @@ internal static partial class ContainerChecks
 
         [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
         private static partial nint SendReturnInt(IntPtr receiver, IntPtr selector);
+
+        [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+        private static partial byte SendReturnBool(IntPtr receiver, IntPtr selector);
     }
 }

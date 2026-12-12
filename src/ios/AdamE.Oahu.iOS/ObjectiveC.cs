@@ -35,10 +35,35 @@ internal static partial class ObjectiveC
     [LibraryImport(Library, EntryPoint = "objc_getClass", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial IntPtr Class(string name);
 
-    /// <summary>Whether a class, or one of its superclasses, adopts a protocol.</summary>
+    /// <summary>
+    /// Whether the class itself declares that it adopts a protocol. Its superclasses are not read: see
+    /// <see cref="AdoptsProtocol"/>.
+    /// </summary>
     [LibraryImport(Library, EntryPoint = "class_conformsToProtocol")]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool ConformsToProtocol(IntPtr cls, IntPtr protocol);
+
+    /// <summary>The superclass of a class, or zero for a root class.</summary>
+    [LibraryImport(Library, EntryPoint = "class_getSuperclass")]
+    internal static partial IntPtr Superclass(IntPtr cls);
+
+    /// <summary>
+    /// Whether a class or one of its superclasses adopts a protocol, as Swift's cast to the protocol's type decides.
+    /// </summary>
+    /// <remarks>
+    /// The walk reads the runtime's class data and sends no message, so it runs no <c>+initialize</c> of a class that
+    /// turns out not to be a provider, which <c>+conformsToProtocol:</c> would.
+    /// </remarks>
+    internal static bool AdoptsProtocol(IntPtr cls, IntPtr protocol)
+    {
+        for (var current = cls; current != IntPtr.Zero; current = Superclass(current))
+        {
+            if (ConformsToProtocol(current, protocol))
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>The selector of the name, registered once for the process.</summary>
     [LibraryImport(Library, EntryPoint = "sel_registerName", StringMarshalling = StringMarshalling.Utf8)]

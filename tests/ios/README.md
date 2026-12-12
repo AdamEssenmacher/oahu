@@ -17,9 +17,11 @@ The loop checks then check that `OahuScreens.Initialize` refuses a worker thread
 
 The container checks, last, use the process's loop and test contracts whose Swift providers are in [SmokeScreens.swift](AdamE.Oahu.iOS.Smoke/Fixture/SmokeScreens.swift), with the hashes of the Android smoke app's providers of the same contracts.
 They check that `OahuScreens.CreateContainer` refuses a null argument and a worker thread and leaves `owned` untouched.
-They check that a container's view controller is the provider's `UIHostingController`, that the model gets the view model's state and its later change through the exporter's port, that a member call reaches the view model, and that the host created one provider for the screen.
-They check that disposing the container closes the native screen once, releases the port, ends the subscriptions and the running call, and then disposes `owned`, and that a second dispose does nothing.
-They check that a contract with no provider class, a class of the provider's name that does not adopt `OAHUScreenProvider`, and a provider with another contract's hash each throw the exact message, ask no provider for a screen, and dispose `owned` once.
+They check that a container's view controller is the provider's `UIHostingController`, that the model gets the view model's state and its later change through the exporter's port, that a member call reaches the view model, and that the host created one provider for the screen and let go of it once the screen was created.
+They check that disposing the container closes the native screen once, releases the port and the screen's handle, ends the subscriptions and the running call, and then disposes `owned`, and that a second dispose does nothing.
+The running call's cancellation sets a last state, which reaches neither the closed screen nor a failure handler.
+They check that a provider whose class adopts `OAHUScreenProvider` through its base class is accepted, and its screen created and released.
+They check that a contract with no provider class, a class of the provider's name that does not adopt `OAHUScreenProvider`, and a provider with another contract's hash each throw the exact message, ask no provider for a screen, keep no provider, and dispose `owned` once.
 Last, they check that what `owned` throws as the host disposes it after a failure reaches `OnFailure` on the main thread, and the caller gets the creation's exception.
 
 The app prints a line starting with `PASS` or `FAIL` for each check, then `PASS iOS host smoke` only if all passed, and exits. Launched with the argument `disposed-port`, it instead keeps a port strongly in the fixture, as a native screen must not, disposes it and calls it, which must end the process with the port's fixed message; the runner's `--ends-the-process` option requires that message in place of a PASS line. The app adopts the scene life cycle, without which an app built with the iOS 27 SDK does not launch, and shows nothing.

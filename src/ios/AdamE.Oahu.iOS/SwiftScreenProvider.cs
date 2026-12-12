@@ -18,59 +18,40 @@ internal sealed class SwiftScreenProvider : IDisposable
     // The instance, retained from its init until Dispose.
     private IntPtr _instance;
 
-    private SwiftScreenProvider(string className, IntPtr instance)
+    private SwiftScreenProvider(string contractName, IntPtr instance)
     {
-        ClassName = className;
+        ContractName = contractName;
         _instance = instance;
     }
 
-    /// <summary>The provider's Objective-C class name.</summary>
-    internal string ClassName { get; }
-
-    /// <summary>The class name of the provider generated for a contract's native name.</summary>
-    internal static string ClassNameFor(string contractName) => "OAHU" + contractName + "ScreenProvider";
+    /// <summary>The native name of the contract the provider was looked up for.</summary>
+    internal string ContractName { get; }
 
     /// <summary>A new provider for the contract, created with <c>init</c>.</summary>
     /// <exception cref="InvalidOperationException">
-    /// The app has no class of that name, the Swift library that declares the provider protocol is not in the app, or
-    /// the class does not adopt the protocol.
+    /// The app has no class of that name, the Swift library that declares the provider protocol is not in the app,
+    /// neither the class nor a superclass adopts the protocol, or <c>init</c> returned nil.
     /// </exception>
     internal static SwiftScreenProvider Create(string contractName)
     {
-        var className = ClassNameFor(contractName);
-        var type = ObjectiveC.Class(className);
+        var type = ObjectiveC.Class(ScreenProviderMessages.ClassName(contractName));
         if (type == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(
-                $"Contract {contractName} has no screen provider in the app: the class {className} was not found. " +
-                "The app's Swift package for its native screens was probably not generated, or not built into the app.");
-        }
+            throw new InvalidOperationException(ScreenProviderMessages.Missing(contractName));
 
         var protocol = ObjectiveC.Protocol("OAHUScreenProvider");
         if (protocol == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(
-                $"Contract {contractName} has no usable screen provider: the class {className} could not be checked, " +
-                "because the OAHUScreenProvider protocol is not in the app. Oahu's SwiftUI library may not be built " +
-                "into the app.");
-        }
+            throw new InvalidOperationException(ScreenProviderMessages.NoProtocol(contractName));
 
-        if (!ObjectiveC.ConformsToProtocol(type, protocol))
-        {
-            throw new InvalidOperationException(
-                $"Contract {contractName} has no usable screen provider: the class {className} is not an " +
-                "OAHUScreenProvider.");
-        }
+        // A provider can inherit its conformance, as Swift's cast to the protocol's type allows.
+        if (!ObjectiveC.AdoptsProtocol(type, protocol))
+            throw new InvalidOperationException(ScreenProviderMessages.NotProvider(contractName));
 
         // A Swift initializer cannot throw into the caller: one that fails stops the process.
         var instance = ObjectiveC.Send(ObjectiveC.Send(type, Alloc), Init);
         if (instance == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(
-                $"Contract {contractName} has no usable screen provider: the class {className} returned nil from init.");
-        }
+            throw new InvalidOperationException(ScreenProviderMessages.NilInstance(contractName));
 
-        return new SwiftScreenProvider(className, instance);
+        return new SwiftScreenProvider(contractName, instance);
     }
 
     /// <summary>The contract hash the provider was generated for.</summary>
@@ -83,7 +64,7 @@ internal sealed class SwiftScreenProvider : IDisposable
         var handle = ObjectiveC.SendPointer(Instance, CreateScreenSelector, port.Handle);
         GC.KeepAlive(port);
         if (handle == IntPtr.Zero)
-            throw new InvalidOperationException($"The screen provider {ClassName} returned no screen.");
+            throw new InvalidOperationException(ScreenProviderMessages.NilScreen(ContractName));
         // Returned unowned, as Objective-C returns a method's result: the screen keeps it from here.
         return ObjectiveC.Retain(handle);
     }

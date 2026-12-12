@@ -154,15 +154,21 @@ The iOS host also runs the loop on the app's main thread, with the same `OahuScr
 `OahuScreens.CreateContainer<TContract>(viewModel)`, and its overload that also takes `owned`, shows a screen in a view controller the app presents.
 It takes no context, as nothing on iOS needs one to build a screen.
 On the main thread it calls `Initialize`, creates the exporter registered for the contract, and looks up the class `OAHU` + the contract's native name + `ScreenProvider` with `objc_getClass`, with no binding.
-The class must adopt Swift's `OAHUScreenProvider`, which `class_conformsToProtocol` checks.
+The class must adopt Swift's `OAHUScreenProvider`, itself or through a superclass, as Swift's cast to the protocol's type allows; the host walks the superclasses with `class_conformsToProtocol` and `class_getSuperclass`, which send no message, so no `+initialize` runs for a class that is not a provider.
 The host creates one provider for each screen, with `alloc` and `init`, reads its `contractHash` and releases it once the screen is created or refused, so nothing is kept for the process.
 A Swift initializer cannot throw to the host, so a provider that cannot be created has nothing to report, and no failure is kept for a contract: a class an app loads later is found by the next lookup.
 It then calls `CreateOwnedScreen` with an adapter whose `CreateScreen` wraps the exporter in the port and calls `createScreenWithPort:`, retaining the handle it returns, and `CreateContainer` on the owner, which reads the handle's `viewController`.
 The returned `OahuContainer` holds that `UIViewController`, the same one on every read.
-Disposing it closes the screen in teardown order: the handle's `close`, then the port's disposal, which disposes the exporter and releases the Swift connection, then the release of the handle, then `owned`.
-Unlike Android's, the iOS port owns its exporter, because it must stop delivery before it releases the sink it retains; the core's own dispose of the exporter then does nothing.
+Disposing it closes the screen in the core's teardown order: the handle's `close`, then the exporter's disposal, then `owned`.
+Unlike Android's, the iOS port owns its exporter: a port disposed on its own disposes the exporter first, so delivery stops before the port releases the sink it retains.
+An owned screen differs, because its exporter belongs to the owner.
+The host disposes the port right after the handle's `close`, inside the owner's close, so the port's dispose of the exporter only asks the owner, which is already closing, and returns.
+The port then releases the Swift connection, its sink, and the host releases the handle.
+Only then does the owner dispose the exporter, which ends the streams and cancels a member still running, and then `owned`.
+Nothing reaches the released sink: the owner marks the exporter closing before the handle's `close`, a closing exporter sends nothing, and a disposed one has no sink.
 A missing provider class is an `InvalidOperationException` that names the contract, the class and the likely cause, a Swift package for the app's screens that was not generated or not built into the app, before any native screen exists.
-A class of that name that does not adopt the protocol, an app without the protocol because `OahuSwiftUI` is not built into it, and a class that returns nil from `init` are the same kind of exception, naming both and saying which, and so is a handle of nil from `createScreenWithPort:`.
+A class of that name that does not adopt the protocol, itself or through a superclass, an app without the protocol because `OahuSwiftUI` is not built into it, and a class that returns nil from `init` are the same kind of exception, naming both and saying which, and so is a handle of nil from `createScreenWithPort:`.
+One helper builds every lookup message from the contract's native name, so each names the contract and the class.
 The argument, thread and ownership rules are Android's: a null argument or a call off the main thread throws before anything is taken, and after those checks `owned` is the host's and is disposed on any failure, with what it throws going to `OnFailure`, or to the unified log if creating the loop is what failed.
 
 ### The Swift fixed interface
