@@ -300,15 +300,16 @@ public sealed class OwnedFolderTests : IDisposable
             [
                 new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Stale, "Download.swift"),
-                new FolderChange(FolderChangeKind.Unexpected, "Models/Download/Mine.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Download/Row.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Models/Gone/Old.swift"),
-                new FolderChange(FolderChangeKind.Unexpected, "Notes.txt"),
                 new FolderChange(FolderChangeKind.Missing, "Upload.swift"),
             ],
             Check(Out, "swift", [Source("Upload.swift", "u\n"), Source("Models/Keep.swift", "k\n")], []).Changes);
 
+        var check = Check(Out, "swift", [Source("Upload.swift", "u\n"), Source("Models/Keep.swift", "k\n")], []);
         var result = Write(Out, "swift", [Source("Upload.swift", "u\n"), Source("Models/Keep.swift", "k\n")], []);
+
+        Assert.Equal(result.Diagnostics, check.Diagnostics);
 
         Assert.Equal(
             [
@@ -459,11 +460,11 @@ public sealed class OwnedFolderTests : IDisposable
         OutputFile[] plan = [Source("Board.swift", "b\n"), Source("Models/X.swift", "x\n")];
 
         var check = Check(Out, "swift", plan, []);
-        Assert.Empty(check.Diagnostics);
-        Assert.Contains(new FolderChange(FolderChangeKind.Unexpected, "Models.oahu-tmp/Notes.txt"), check.Changes);
+        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(check.Diagnostics).Id);
+        Assert.Equal([new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Missing, "Models/X.swift")], check.Changes);
 
         var result = Write(Out, "swift", plan, []);
-        Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
+        Assert.Equal(check.Diagnostics, result.Diagnostics);
         Assert.Equal("x\n", File.ReadAllText(Path.Combine(Out, "Models", "X.swift")));
         Assert.Equal("mine\n", File.ReadAllText(Path.Combine(Out, "Models.oahu-tmp", "Notes.txt")));
     }
@@ -536,13 +537,9 @@ public sealed class OwnedFolderTests : IDisposable
             return;
         }
 
-        Assert.Equal(
-            [
-                new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
-                new FolderChange(FolderChangeKind.Unexpected, "Linked"),
-                new FolderChange(FolderChangeKind.Unexpected, "Row.swift"),
-            ],
-            Check(Out, "swift", [Source("Board.swift", "b\n")], []).Changes);
+        var check = Check(Out, "swift", [Source("Board.swift", "b\n")], []);
+        Assert.Equal([new FolderChange(FolderChangeKind.Changed, ".oahu-generated")], check.Changes);
+        Assert.Contains("which it leaves: Linked, Row.swift.", Assert.Single(check.Diagnostics).Message, StringComparison.Ordinal);
 
         var result = Write(Out, "swift", [Source("Board.swift", "b\n")], []);
 
@@ -706,21 +703,27 @@ public sealed class OwnedFolderTests : IDisposable
 
         var result = Check(Out, "swift", [Source("Board.swift", "b, changed\n"), Source("Models/Row.swift", "r\n"), Source("New.swift", "n\n")], []);
 
-        Assert.Empty(result.Diagnostics);
+        Assert.Equal([NativeRules.UnexpectedEntries], result.Diagnostics.Select(diagnostic => diagnostic.Id));
         Assert.False(result.IsCurrent);
         Assert.Equal(
             [
                 new FolderChange(FolderChangeKind.Changed, ".oahu-generated"),
                 new FolderChange(FolderChangeKind.Changed, "Board.swift"),
                 new FolderChange(FolderChangeKind.Stale, "Gone.swift"),
-                new FolderChange(FolderChangeKind.Unexpected, "Models/Extra.swift"),
                 new FolderChange(FolderChangeKind.Missing, "New.swift"),
             ],
             result.Changes);
         Assert.Equal(before, Snapshot(Out));
+
+        // What the tool did not write, a write leaves: it is no difference, and the folder is current with it.
         var unexpected = Check(Out, "swift", [Source("Board.swift", "b\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")], []);
-        Assert.Equal([new FolderChange(FolderChangeKind.Unexpected, "Models/Extra.swift")], unexpected.Changes);
-        Assert.False(unexpected.IsCurrent);
+        Assert.Empty(unexpected.Changes);
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.UnexpectedEntries, NativeSeverity.Warning,
+                $"The swift output folder {Out} holds what the tool did not write, which it leaves: Models/Extra.swift. " +
+                "Move it out of the folder, as a build that takes every source file in it would compile it.", null)],
+            unexpected.Diagnostics);
+        Assert.True(unexpected.IsCurrent);
     }
 
     // What a run that stopped part way can leave: the marker listing the old files and the new, written first; a
@@ -751,8 +754,8 @@ public sealed class OwnedFolderTests : IDisposable
     }
 
     // A marker that cannot be written stops the run before anything else is touched: a folder must never hold this
-    // tool's files without its marker, which every later run would refuse. Here a folder at the marker's staged name
-    // keeps it from being written.
+    // tool's files without its marker, which every later run would refuse. A folder at the marker's staged name would
+    // keep it from being written, so the write refuses it before it changes anything (review raf:2b23a3e3ff).
     [Fact]
     public void A_marker_that_cannot_be_written_stops_the_run()
     {
@@ -762,9 +765,11 @@ public sealed class OwnedFolderTests : IDisposable
 
         var result = Write(Out, "swift", [Source("New.swift", "n\n")], []);
 
-        var diagnostic = Assert.Single(result.Diagnostics);
-        Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
-        Assert.StartsWith($"The output .oahu-generated in {Out} cannot be written: ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error,
+                $"The swift output folder {Out} cannot have its .oahu-generated written: .oahu-generated.oahu-tmp, the name it is written by, " +
+                "is a folder the tool did not make. Move it out of the folder.", null)],
+            result.Diagnostics);
         Assert.Empty(result.Changes);
         Assert.Equal(before, Snapshot(Out));
     }
@@ -955,9 +960,7 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Contains($"pending {Sha("b\n")} B.swift\n", File.ReadAllText(Path.Combine(Out, ".oahu-generated")), StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(Out, "B.swift"), "mine\n");
 
-        Assert.Equal(
-            [new FolderChange(FolderChangeKind.Changed, ".oahu-generated"), new FolderChange(FolderChangeKind.Unexpected, "B.swift")],
-            Check(Out, "swift", [Source("A.swift", "a\n")], []).Changes);
+        Assert.Equal([new FolderChange(FolderChangeKind.Changed, ".oahu-generated")], Check(Out, "swift", [Source("A.swift", "a\n")], []).Changes);
         var result = Write(Out, "swift", [Source("A.swift", "a\n")], []);
 
         Assert.Equal(NativeRules.UnexpectedEntries, Assert.Single(result.Diagnostics).Id);
@@ -1533,6 +1536,282 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.All(Ids(typeof(EmitRules)), id => Assert.InRange(id, 230, 259));
         int[] all = [.. Ids(typeof(NativeRules)), .. Ids(typeof(EmitRules))];
         Assert.Equal(all.Length, all.Distinct().Count());
+    }
+
+    // Each case where a check and a write differ in what they refuse, or might, and the plain ones: what each sets up
+    // in the folder, after a first write of Base, and the plan the run then has.
+    private static readonly OutputFile[] Base = [Source("A.swift", "a\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")];
+
+    public static TheoryData<string> Rehearsals =>
+    [
+        "current", "changed", "a user's file in a folder the tool does not own", "a user's file at a planned path",
+        "a planned file of the tool's that cannot be read", "a stale file of the tool's that cannot be read",
+        "a pending file that cannot be read", "a folder that cannot be listed", "a folder to re-spell",
+        "Git attributes that cannot be read", "a clear folder at a path planned as a file", "a stray file and an empty stray folder",
+        "a marker that cannot be read",
+    ];
+
+    // Sets the case up, and gives the plan; the test is skipped where the system cannot make the case.
+    private OutputFile[] Arrange(string name)
+    {
+        var folder = name == "a user's file in a folder the tool does not own" ? Path.Combine(_directory.FullName, "foreign") : Out;
+        if (folder != Out)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "Mine.swift"), "mine\n");
+            return Base;
+        }
+
+        Write(Out, "swift", Base, []);
+        switch (name)
+        {
+            case "changed":
+                return [Source("A.swift", "a, new\n"), Source("Models/Row.swift", "r\n"), Source("New.swift", "n\n")];
+            case "a user's file at a planned path":
+                File.WriteAllText(Path.Combine(Out, "Mine.swift"), "mine\n");
+                return [.. Base, Source("Mine.swift", "planned\n")];
+            case "a planned file of the tool's that cannot be read":
+                MakeUnreadable(Path.Combine(Out, "A.swift"));
+                return [Source("A.swift", "a, new\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")];
+            case "a stale file of the tool's that cannot be read":
+                MakeUnreadable(Path.Combine(Out, "Gone.swift"));
+                return [Source("A.swift", "a, new\n"), Source("Models/Row.swift", "r\n")];
+            case "a pending file that cannot be read":
+                Stopped([.. Base, Source("B.swift", "b\n")], after: "B.swift");
+                MakeUnreadable(Path.Combine(Out, "B.swift"));
+                return [Source("A.swift", "a, new\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")];
+            case "a folder that cannot be listed":
+                MakeUnreadable(Path.Combine(Out, "Models"));
+                return [Source("A.swift", "a, new\n"), Source("Gone.swift", "g\n")];
+            case "a folder to re-spell":
+                return [Source("A.swift", "a\n"), Source("Gone.swift", "g\n"), Source("models/Row.swift", "r\n")];
+            case "Git attributes that cannot be read":
+                MakeUnreadable(Path.Combine(Out, ".gitattributes"));
+                return [Source("A.swift", "a, new\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")];
+            case "a clear folder at a path planned as a file":
+                Directory.CreateDirectory(Path.Combine(Out, "Clear.swift"));
+                return [.. Base, Source("Clear.swift", "c\n")];
+            case "a stray file and an empty stray folder":
+                File.WriteAllText(Path.Combine(Out, ".DS_Store"), "finder\n");
+                Directory.CreateDirectory(Path.Combine(Out, "Empty"));
+                return [Source("A.swift", "a, new\n"), Source("Gone.swift", "g\n"), Source("Models/Row.swift", "r\n")];
+            case "a marker that cannot be read":
+                MakeUnreadable(Path.Combine(Out, ".oahu-generated"));
+                return Base;
+            default:
+                return Base;
+        }
+    }
+
+    // A rehearsal changes nothing, and refuses exactly what the write refuses: when it refuses, the write writes no
+    // planned file and reports what the rehearsal did; when it does not, the write writes every planned file it can
+    // tell of, and reports at least what the rehearsal did.
+    [Theory]
+    [MemberData(nameof(Rehearsals))]
+    public void A_rehearsal_refuses_exactly_what_the_write_refuses(string name)
+    {
+        var plan = Arrange(name);
+        var folder = name == "a user's file in a folder the tool does not own" ? Path.Combine(_directory.FullName, "foreign") : Out;
+        var before = Survey(folder);
+
+        var rehearsal = OwnedFolder.Rehearse(folder, "swift", plan, [], TestContext.Current.CancellationToken);
+
+        Assert.Equal(before, Survey(folder));
+        var refused = name is "a user's file in a folder the tool does not own" or "a user's file at a planned path" or
+            "Git attributes that cannot be read" or "a clear folder at a path planned as a file" or "a marker that cannot be read";
+        Assert.Equal(refused, rehearsal.Refused);
+
+        var plannedBefore = plan.ToDictionary(file => file.Path.Relative, file => ReadIfAny(Path.Combine(folder, file.Path.Relative)));
+        var written = Write(folder, "swift", plan, []);
+
+        Assert.All(rehearsal.Diagnostics, diagnostic => Assert.Contains(diagnostic, written.Diagnostics));
+        foreach (var file in plan)
+        {
+            var path = Path.Combine(folder, file.Path.Relative);
+            if (refused)
+                Assert.Equal(plannedBefore[file.Path.Relative], ReadIfAny(path));
+            else if (!(name == "a folder that cannot be listed" && file.Path.Relative.StartsWith("Models/", StringComparison.Ordinal)))
+                Assert.Equal(file.Text, ReadIfAny(path));
+        }
+
+        if (refused)
+        {
+            Assert.Equal(rehearsal.Diagnostics, written.Diagnostics);
+            if (name != "Git attributes that cannot be read")
+                Assert.Equal(before, Survey(folder));
+        }
+    }
+
+    // The table of the remarks: for each step a write takes, a state of the disk that fails it whatever the disk does is
+    // refused by the rehearsal and by the write before anything changes, with the same diagnostic; the step itself, taken
+    // on a second build of the case, does fail; and a state the write recovers from, or that is in no step's way, is
+    // not refused, and the write succeeds (reviews raf:5e9c4e2f60, raf:2b23a3e3ff, raf:bc697cb8db).
+    [Theory]
+    [MemberData(nameof(BlockedStep.Names), MemberType = typeof(BlockedStep))]
+    public void Each_step_that_the_disk_would_fail_is_refused_before_any_change(string name)
+    {
+        var step = BlockedStep.Named(name);
+        var root = _directory.CreateSubdirectory("one").FullName;
+        var (folder, plan) = step.Arrange(root);
+        var before = Survey(root);
+
+        var rehearsal = OwnedFolder.Rehearse(folder, "swift", plan, [], TestContext.Current.CancellationToken);
+
+        Assert.Equal(before, Survey(root));
+        if (step.Refusal is { } refusal)
+        {
+            Assert.True(rehearsal.Refused);
+            Assert.Equal([refusal], rehearsal.Diagnostics.Select(diagnostic => diagnostic.Id));
+            Assert.Equal(rehearsal.Diagnostics, Write(folder, "swift", plan, []).Diagnostics);
+            Assert.Equal(before, Survey(root));
+
+            var (other, _) = step.Arrange(_directory.CreateSubdirectory("two").FullName);
+            Assert.True(Record.Exception(() => step.Step!(other)) is IOException or UnauthorizedAccessException, "the step fails on the disk");
+        }
+        else
+        {
+            Assert.False(rehearsal.Refused);
+            Assert.DoesNotContain(rehearsal.Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error);
+            Assert.DoesNotContain(Write(folder, "swift", plan, []).Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error);
+            Assert.All(plan, file => Assert.Equal(file.Text, File.ReadAllText(Path.Combine(folder, file.Path.Relative))));
+            Assert.True(Check(folder, "swift", plan, []).IsCurrent);
+        }
+    }
+
+    // A check cannot tell whether a planned file it cannot read is current, and says so; a write needs no read to put the
+    // new bytes over it, so a rehearsal does not refuse it (review raf:0cb0c410a5).
+    [Fact]
+    public void A_planned_file_that_cannot_be_read_is_an_error_to_a_check_and_not_to_a_rehearsal()
+    {
+        Write(Out, "swift", [Source("A.swift", "a\n")], []);
+        if (!MakeUnreadable(Path.Combine(Out, "A.swift")))
+            return;
+
+        Assert.Equal(NativeRules.FileSystemFailure, Assert.Single(Check(Out, "swift", [Source("A.swift", "a\n")], []).Diagnostics).Id);
+        var rehearsal = OwnedFolder.Rehearse(Out, "swift", [Source("A.swift", "a\n")], [], TestContext.Current.CancellationToken);
+        Assert.Empty(rehearsal.Diagnostics);
+        Assert.False(rehearsal.Refused);
+    }
+
+    public static TheoryData<string> Leftovers =>
+    [
+        "nothing", "a stray file", "an empty stray folder", "a stray file in a generated folder", "a stray link",
+        "a marker with carriage returns", "a stopped run", "a changed file", "a stale file", "a folder to re-spell",
+    ];
+
+    // A check answers whether a write would change anything: after a write with no error, a check of the same plan is
+    // current, with the write's warning, whatever the write left; and a check finds a difference exactly when the next
+    // write changes something on the disk (review raf:19aa405fef).
+    [Theory]
+    [MemberData(nameof(Leftovers))]
+    public void A_check_finds_a_difference_exactly_when_a_write_would_change_something(string name)
+    {
+        OutputFile[] plan = [Source("A.swift", "a\n"), Source("Models/Row.swift", "r\n")];
+        Write(Out, "swift", [.. plan, Source("Gone.swift", "g\n")], []);
+        Write(Out, "swift", plan, []);
+        switch (name)
+        {
+            case "a stray file":
+                File.WriteAllText(Path.Combine(Out, ".DS_Store"), "finder\n");
+                break;
+            case "an empty stray folder":
+                Directory.CreateDirectory(Path.Combine(Out, "Empty"));
+                break;
+            case "a stray file in a generated folder":
+                File.WriteAllText(Path.Combine(Out, "Models", "Notes.txt"), "mine\n");
+                break;
+            case "a stray link":
+                if (!TryLink(() => File.CreateSymbolicLink(Path.Combine(Out, "Linked.swift"), Path.Combine(Out, "A.swift"))))
+                {
+                    Assert.Skip("This system does not let the test make a symbolic link.");
+                    return;
+                }
+
+                break;
+            case "a marker with carriage returns":
+                File.WriteAllText(Path.Combine(Out, ".oahu-generated"), File.ReadAllText(Path.Combine(Out, ".oahu-generated")).Replace("\n", "\r\n", StringComparison.Ordinal));
+                break;
+            case "a stopped run":
+                Stopped([.. plan, Source("B.swift", "b\n")], after: ".oahu-generated");
+                break;
+            case "a changed file":
+                File.WriteAllText(Path.Combine(Out, "A.swift"), "edited\n");
+                break;
+            case "a stale file":
+                Write(Out, "swift", [.. plan, Source("Gone.swift", "g\n")], []);
+                break;
+            case "a folder to re-spell":
+                plan = [Source("A.swift", "a\n"), Source("models/Row.swift", "r\n")];
+                break;
+        }
+
+        var check = Check(Out, "swift", plan, []);
+        var changed = new List<string>();
+        var written = OwnedFolder.Write(Out, "swift", plan, [], TestContext.Current.CancellationToken, changed.Add);
+
+        Assert.DoesNotContain(written.Diagnostics, diagnostic => diagnostic.Severity == NativeSeverity.Error);
+        Assert.Equal(written.Diagnostics, check.Diagnostics);
+        Assert.Equal(check.Changes.IsEmpty, changed.Count == 0);
+        Assert.Equal(name is "nothing" or "a stray file" or "an empty stray folder" or "a stray file in a generated folder" or "a stray link" or "a marker with carriage returns",
+            check.IsCurrent);
+
+        var after = Check(Out, "swift", plan, []);
+        Assert.True(after.IsCurrent);
+        Assert.Equal(written.Diagnostics, after.Diagnostics);
+    }
+
+    // Every entry under the folder with its length and time, and its bytes where they can be read; a folder that cannot
+    // be listed, as such: a snapshot of a folder that holds what cannot be read.
+    private static string Survey(string folder)
+    {
+        var lines = new List<string>();
+        void Walk(DirectoryInfo at, string relative)
+        {
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = at.GetFileSystemInfos();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                lines.Add($"{relative}/ cannot be listed");
+                return;
+            }
+
+            foreach (var info in entries)
+            {
+                // Read from the entry itself, not from its folder's listing: NTFS updates what a listing says of an
+                // entry's time and length lazily, as when a handle to it is next closed, so the listing can say less than
+                // the entry until anything opens the folder, a check that changes nothing included.
+                info.Refresh();
+                var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
+                if (info is DirectoryInfo inner && info.LinkTarget is null)
+                {
+                    lines.Add($"{path}/ {inner.LastWriteTimeUtc.Ticks}");
+                    Walk(inner, path);
+                }
+                else
+                {
+                    lines.Add($"{path} {(info as FileInfo)?.Length} {info.LastWriteTimeUtc.Ticks} {ReadIfAny(info.FullName)}");
+                }
+            }
+        }
+
+        if (Directory.Exists(folder))
+            Walk(new DirectoryInfo(folder), "");
+        return string.Join("\n", lines.Order(StringComparer.Ordinal));
+    }
+
+    private static string? ReadIfAny(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return $"unreadable, {new FileInfo(path).LinkTarget}";
+        }
     }
 
     private static FolderResult Write(string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs) =>

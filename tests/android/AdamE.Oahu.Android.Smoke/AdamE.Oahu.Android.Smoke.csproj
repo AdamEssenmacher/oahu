@@ -17,7 +17,7 @@
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <!-- Packaged, not bound: KotlinProbes calls the probes by JNI name. -->
-        <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-smoke.jar" Bind="false" />
+        <AndroidLibrary Include="$(KotlinProbeJarDir)oahu-runtime-smoke.jar" Bind="false" />
         <ProguardConfiguration Include="KotlinProbes.pro" />
     </ItemGroup>
 
@@ -35,14 +35,19 @@
         <KotlinProbeJar Include="$(KotlinProbeJarDir)oahu-runtime-smoke.jar" />
     </ItemGroup>
 
-    <!-- Each target's own state, shared by every configuration and runtime identifier. -->
+    <!-- Each target's own state, one per configuration, so that a clean of one configuration leaves another's files
+         and record alone. Not one per runtime identifier: the files do not depend on it, and a build for a second
+         runtime identifier reuses the first one's without starting Gradle, as CI checks. The SDK sets
+         IntermediateOutputPath only after the project body, so the folder is built here from what is set before it,
+         and matches the start of that path, obj/<configuration>/. -->
     <PropertyGroup>
         <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
-        <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
-        <KotlinScreenLibraryDir>$(BaseIntermediateOutputPath)kotlin/screens/</KotlinScreenLibraryDir>
-        <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
-        <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
+        <KotlinProbeStateDir>$(BaseIntermediateOutputPath)$(Configuration)/</KotlinProbeStateDir>
+        <KotlinProbeJarDir>$(KotlinProbeStateDir)kotlin/</KotlinProbeJarDir>
+        <KotlinScreenLibraryDir>$(KotlinProbeStateDir)kotlin/screens/</KotlinScreenLibraryDir>
+        <KotlinProbeInputList>$(KotlinProbeStateDir)kotlin-probe-inputs.txt</KotlinProbeInputList>
+        <KotlinProbeStamp>$(KotlinProbeStateDir)kotlin-probe.stamp</KotlinProbeStamp>
         <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
              nothing can delete a directory a running build of any configuration or runtime identifier uses. -->
         <KotlinProbeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinProbeGradleRoot>
@@ -69,9 +74,10 @@
             <_KotlinProbeHeldJar Include="@(_KotlinProbeHeldScreen)" StampName="screens/%(_KotlinProbeHeldScreen.Filename)%(_KotlinProbeHeldScreen.Extension)" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
-             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
-             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <!-- A jar can disappear between the check above and its hash, for example when obj is deleted. The hash then
+             fails, returns no items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a
+             message, not a warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the
+             build. -->
         <GetFileHash Files="@(_KotlinProbeHeldJar)" Condition="'@(_KotlinProbeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_KotlinProbeHeldJarHash" />
         </GetFileHash>
@@ -92,14 +98,14 @@
         <Delete Files="$(KotlinProbeStamp)" Condition="'$(_KotlinProbeHeldHashed)' != 'true' or '@(_KotlinProbeUnmatched)' != ''" />
     </Target>
 
-    <!-- The build consumes a jar in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
-         it look current. Gradle builds into a new directory of this run's own, which no other Gradle command writes:
-         another build, or a Gradle run from the command line, cannot replace the classes, resources or jar between
-         their build and the move into obj/. The stamp is deleted first and written last, with the inputs this build
-         captured and the hash of the jar its own Gradle command produced: a failed or interrupted run leaves no stamp,
-         and a run whose jar another build replaced before the stamp leaves one that no longer matches. Either reruns
-         Gradle in the next build. The jar is touched so that it is newer than the input list whatever time Gradle gave
-         it. -->
+    <!-- The build consumes a jar in obj/<configuration>/kotlin, which only this target writes, so a Gradle run outside
+         MSBuild cannot make it look current. Gradle builds into a new directory of this run's own, which no other
+         Gradle command writes: another build, or a Gradle run from the command line, cannot replace the classes,
+         resources or jar between their build and the move into obj/<configuration>/kotlin. The stamp is deleted first
+         and written last, with the inputs this build captured and the hash of the jar its own Gradle command produced:
+         a failed or interrupted run leaves no stamp, and a run whose jar another build replaced before the stamp leaves
+         one that no longer matches. Either reruns Gradle in the next build. The jar is touched so that it is newer than
+         the input list whatever time Gradle gave it. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
         <!-- A short name keeps Gradle's deepest paths under Windows' limit. The run reserves its directory with mkdir,
              which fails if the directory exists, so two runs can never share one: a run whose name is taken, by a
@@ -165,10 +171,12 @@
         </ItemGroup>
     </Target>
 
-    <!-- Clean leaves obj/kotlin-gradle: it cannot tell a killed run's directory from a running build's. Deleting obj
-         removes what killed runs left. -->
+    <!-- Clean deletes this configuration's stamp and input list only. Without a stamp the next build runs Gradle, and
+         BuildKotlinProbe replaces the jar and the whole screens folder before anything reads them, so a file clean
+         leaves is never used as current. The files stay because a build for another runtime identifier, which shares
+         them, may already have accepted them and read them later. Clean leaves obj/kotlin-gradle too: it cannot tell a
+         killed run's directory from a running build's. Deleting obj removes both. -->
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
-        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
-        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
+        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp)" />
     </Target>
 </Project>

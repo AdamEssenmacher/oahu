@@ -1,27 +1,64 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Runs an iOS simulator app that prints a result line to stdout and exits, on a simulator of its own.
+# Runs an iOS simulator app that prints a result line to stdout and exits.
+# It runs on a simulator of its own, which it creates and deletes, unless PROBE_SIMULATOR names one: then it runs
+# there, after removing any app with the same bundle ID, and leaves the simulator as it is. A fresh simulator's
+# first boot takes minutes on a hosted runner, so a job with several launches starts one simulator and shares it:
+#   run-probe.sh --start-simulator         creates a simulator, starts its boot without waiting, prints its ID
+#   run-probe.sh --delete-simulator ID     shuts that simulator down and deletes it
+#   run-probe.sh --find-simulator          prints the ID of an iPhone simulator the machine already has, or fails
+# --find-simulator is for a hosted runner, whose simulators are nobody's: a launch removes the app from the
+# simulator it runs on. An image's own simulator booted in well under the minutes a fresh one took there.
 # The app prints a line starting with FAIL for a failure. Arguments after the pass line are passed to the app.
 # With --ends-the-process, the pass line is what the app prints as it ends the process on purpose, such as a
 # fail-fast message, so simctl's exit status is not read; the app must still end within the time limit.
-usage='Usage: run-probe.sh [--ends-the-process] APP BUNDLE_ID PASS_LINE [APP_ARGUMENT...]'
+usage='Usage: run-probe.sh [--ends-the-process] APP BUNDLE_ID PASS_LINE [APP_ARGUMENT...]
+       run-probe.sh --start-simulator
+       run-probe.sh --delete-simulator ID
+       run-probe.sh --find-simulator'
 ends_the_process=
-if [[ ${1-} == --ends-the-process ]]; then
-    ends_the_process=1
-    shift
-fi
+mode=run
+case ${1-} in
+    --ends-the-process)
+        ends_the_process=1
+        shift
+        ;;
+    --start-simulator)
+        if (( $# != 1 )); then
+            echo "$usage" >&2
+            exit 2
+        fi
+        mode=start
+        ;;
+    --find-simulator)
+        if (( $# != 1 )); then
+            echo "$usage" >&2
+            exit 2
+        fi
+        mode='find'
+        ;;
+    --delete-simulator)
+        if (( $# != 2 )) || [[ -z $2 ]]; then
+            echo "$usage" >&2
+            exit 2
+        fi
+        mode=delete
+        ;;
+esac
 # An empty pass line, or one with a line break, which grep reads as several patterns, could match output in which
 # the app printed nothing.
-if (( $# < 3 )) || [[ -z $1 || -z $2 || -z $3 || $3 == *$'\n'* ]]; then
-    echo "$usage" >&2
-    exit 2
-fi
-app=$1 bundle_id=$2 pass_line=$3
-shift 3
-if [[ ! -d $app ]]; then
-    echo "No app bundle at $app." >&2
-    exit 2
+if [[ $mode == run ]]; then
+    if (( $# < 3 )) || [[ -z $1 || -z $2 || -z $3 || $3 == *$'\n'* ]]; then
+        echo "$usage" >&2
+        exit 2
+    fi
+    app=$1 bundle_id=$2 pass_line=$3
+    shift 3
+    if [[ ! -d $app ]]; then
+        echo "No app bundle at $app." >&2
+        exit 2
+    fi
 fi
 
 # Runs a command and kills it once the limit passes. simctl forwards the signals it receives to the app, so a
@@ -40,47 +77,130 @@ bounded() {
     ' "$limit" "$@"
 }
 
-# The runtime that came with the selected Xcode: the one whose version is that of its simulator SDK. Another
-# installed runtime may be a beta or a device-specific one, so the choice does not depend on what else is there.
-sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
-if [[ ! $sdk_version =~ ^([0-9]+)\.([0-9]+) ]]; then
-    echo "Unexpected iOS simulator SDK version '$sdk_version'." >&2
-    exit 1
+# simctl reads words such as all and unavailable in place of an ID as every simulator of that kind, so anything
+# that is not one simulator's ID is refused before it reaches simctl.
+is_simulator_id() {
+    [[ $1 =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+}
+delete_simulator() {
+    if ! is_simulator_id "$1"; then
+        echo "'$1' is not a simulator ID." >&2
+        return 2
+    fi
+    bounded 60 xcrun simctl shutdown "$1" > /dev/null 2>&1 || true
+    bounded 60 xcrun simctl delete "$1"
+}
+if [[ $mode == delete ]]; then
+    delete_simulator "$2" || exit
+    exit 0
 fi
-runtime="com.apple.CoreSimulator.SimRuntime.iOS-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-runtimes=$(xcrun simctl list runtimes -j)
-# Xcode lists the device types newest first; the first iPhone is the newest one the runtime supports.
-device_type=$(jq -r --arg id "$runtime" \
-    'first(.runtimes[] | select(.identifier == $id and .isAvailable) | .supportedDeviceTypes[] | select(.productFamily == "iPhone") | .identifier) // empty' \
-    <<< "$runtimes")
-if [[ -z $device_type ]]; then
-    echo "No available iOS $sdk_version simulator runtime ($runtime) with an iPhone device type. Installed runtimes:" >&2
-    jq -r '.runtimes[] | "  \(.identifier) \(.version) available=\(.isAvailable)"' <<< "$runtimes" >&2
-    exit 1
+
+# Creates a simulator and prints its ID. It is called in a command substitution, where a failed command does not
+# end the script, so each step returns its own failure.
+# Prints the runtime that came with the selected Xcode: the one whose version is that of its simulator SDK. Another
+# installed runtime may be a beta or a device-specific one, so the choice does not depend on what else is there.
+selected_runtime() {
+    local sdk_version
+    sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version) || return 1
+    if [[ ! $sdk_version =~ ^([0-9]+)\.([0-9]+) ]]; then
+        echo "Unexpected iOS simulator SDK version '$sdk_version'." >&2
+        return 1
+    fi
+    echo "com.apple.CoreSimulator.SimRuntime.iOS-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+}
+if [[ $mode == find ]]; then
+    runtime=$(selected_runtime) || exit 1
+    devices=$(xcrun simctl list devices available -j) || exit 1
+    found=$(jq -r --arg id "$runtime" 'first(.devices[$id][]? | select(.name | startswith("iPhone")) | .udid) // empty' <<< "$devices") || exit 1
+    if ! is_simulator_id "$found"; then
+        echo "No available iPhone simulator on $runtime." >&2
+        exit 1
+    fi
+    echo "Simulator $found, the machine's own, on $runtime." >&2
+    echo "$found"
+    exit 0
+fi
+
+create_simulator() {
+    local runtime runtimes device_type created
+    runtime=$(selected_runtime) || return 1
+    runtimes=$(xcrun simctl list runtimes -j) || return 1
+    # Xcode lists the device types newest first; the first iPhone is the newest one the runtime supports.
+    device_type=$(jq -r --arg id "$runtime" \
+        'first(.runtimes[] | select(.identifier == $id and .isAvailable) | .supportedDeviceTypes[] | select(.productFamily == "iPhone") | .identifier) // empty' \
+        <<< "$runtimes") || return 1
+    if [[ -z $device_type ]]; then
+        echo "No available simulator runtime $runtime with an iPhone device type. Installed runtimes:" >&2
+        jq -r '.runtimes[] | "  \(.identifier) \(.version) available=\(.isAvailable)"' <<< "$runtimes" >&2
+        return 1
+    fi
+    created=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime") || return 1
+    if ! is_simulator_id "$created"; then
+        echo "simctl create printed '$created', which is not a simulator ID." >&2
+        return 1
+    fi
+    echo "Simulator $created: $device_type on $runtime." >&2
+    echo "$created"
+}
+if [[ $mode == start ]]; then
+    device=$(create_simulator) || exit 1
+    # The boot goes on after this returns; the launch that uses the simulator waits for it. Standard output carries
+    # the ID alone.
+    if ! bounded 120 xcrun simctl boot "$device" >&2; then
+        delete_simulator "$device" || true
+        echo "The simulator did not start to boot." >&2
+        exit 1
+    fi
+    echo "$device"
+    exit
 fi
 
 work=$(mktemp -d)
-device=
+own_device=
 cleanup() {
-    if [[ -n $device ]]; then
-        bounded 60 xcrun simctl shutdown "$device" > /dev/null 2>&1 || true
-        bounded 60 xcrun simctl delete "$device" || echo "Could not delete the simulator $device." >&2
+    if [[ -n $own_device ]]; then
+        delete_simulator "$own_device" || echo "Could not delete the simulator $own_device." >&2
     fi
     rm -rf "$work"
 }
 # Set before the simulator exists, so a failure to create it still removes the work directory.
 trap cleanup EXIT
-# A simulator of this run's own: nothing installed or printed by an earlier run is on it, and it is deleted after.
-device=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime")
-echo "Simulator $device: $device_type on $runtime."
+if [[ -n ${PROBE_SIMULATOR-} ]]; then
+    # A shared simulator: an earlier launch may have left this app on it, with its data, so it is removed first.
+    # The console below carries this launch's output only.
+    if ! is_simulator_id "$PROBE_SIMULATOR"; then
+        echo "PROBE_SIMULATOR is '$PROBE_SIMULATOR', which is not a simulator ID." >&2
+        exit 2
+    fi
+    device=$PROBE_SIMULATOR
+    echo "Simulator $device, shared."
+else
+    # A simulator of this run's own: nothing installed or printed by an earlier run is on it, and it is deleted after.
+    own_device=$(create_simulator) || exit 1
+    device=$own_device
+fi
 
-if ! bounded 300 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; then
+# A fresh simulator's first boot took between three and more than five minutes on a hosted runner.
+if ! bounded 600 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; then
     cat "$work/boot.txt" >&2
     echo "The simulator did not boot." >&2
     exit 1
 fi
-# The first install on a simulator just booted did not finish in two minutes on a hosted runner, so it has
-# longer here and one more try: whether it was slow or stuck there is not known.
+if [[ -z $own_device ]]; then
+    bounded 60 xcrun simctl terminate "$device" "$bundle_id" > /dev/null 2>&1 || true
+    # The first call that reaches a simulator's app installer after its boot is this one, and on a hosted runner
+    # it did not finish in two minutes, though the launches after it took seconds. So it has what the install
+    # below has: longer, and one more try.
+    if ! bounded 300 xcrun simctl uninstall "$device" "$bundle_id"; then
+        echo "Removing $bundle_id again." >&2
+        if ! bounded 300 xcrun simctl uninstall "$device" "$bundle_id"; then
+            echo "Could not remove $bundle_id from the shared simulator." >&2
+            exit 1
+        fi
+    fi
+fi
+# The first install on a simulator of the script's own, just booted, did not finish in two minutes on a hosted
+# runner either, so it has longer here and one more try: whether it was slow or stuck there is not known.
 if ! bounded 300 xcrun simctl install "$device" "$app"; then
     echo "Installing again." >&2
     bounded 300 xcrun simctl install "$device" "$app"

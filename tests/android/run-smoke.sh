@@ -11,26 +11,57 @@ run_adb() {
 # The caller selects a dedicated test emulator with ANDROID_SERIAL if needed.
 # With only the APK, the script runs the JNI smoke app. Another app passes its package, its activity, the log tag
 # it reports under and the exact line that means success. Either app logs a line starting with FAIL for a failure.
-usage='Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
-if (( $# == 1 )); then
+# Arguments after the pass line are added to the am start command, as words of the device shell, such as an extra
+# that selects a mode. With --ends-the-process first, the pass line is one the app's runtime logs, under any tag, as
+# the app ends the process on purpose, such as a fail-fast message: the run passes only once the process has exited
+# with that line in the main log, and fails if the app logs anything under its own tag.
+usage='Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
+ends_the_process=
+if [[ ${1-} == --ends-the-process ]]; then
+    ends_the_process=1
+    shift
+fi
+if (( $# == 1 )) && [[ -z $ends_the_process ]]; then
     set -- "$1" com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke PASS
 fi
 # An empty argument would name no app or tag. An empty pass line, or one with a line break, which grep reads as
 # several patterns, could match an empty log read and pass a run in which the app logged nothing.
-if (( $# != 5 )) || [[ -z $1 || -z $2 || -z $3 || -z $4 || -z $5 || $5 == *$'\n'* ]]; then
+if (( $# < 5 )) || [[ -z $1 || -z $2 || -z $3 || -z $4 || -z $5 || $5 == *$'\n'* ]]; then
     echo "$usage" >&2
     exit 2
 fi
 apk=$1 package=$2 activity=$3 tag=$4 pass_line=$5
+shift 5
 run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
-# Clearing the logs just after boot can fail while logd is busy, so retry it.
-# An uncleared main log could hold an old PASS, and an uncleared event log an old process's start,
-# so the run stops if every attempt fails.
+# Clearing the logs just after boot can fail while logd is busy, so retry it. A clear can also answer success and leave
+# the entries: on API 28 one issued within about three seconds of an earlier run did. So a clear counts only once a read
+# after it finds none of what an earlier run of this app leaves: an entry under its tag, a process start for its
+# package, or, with --ends-the-process, the pass line under any tag. An uncleared main log could hold an old PASS, and
+# an uncleared event log an old process's start, so the run stops if every attempt fails, a scan that fails included.
+# The values reach awk through the environment, as awk -v would rewrite backslash escapes in them.
+log_is_clear() {
+    # Each line is "P/tag: message", the tag padded with spaces. Status 0 only for a scan that read every line and
+    # found nothing stale: 1 for a stale entry, and awk's own status for an error.
+    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk '
+        {
+            at = index($0, ": ")
+            if (at == 0) next
+            entry_tag = substr($0, 3, at - 3)
+            sub(/ +$/, "", entry_tag)
+            message = substr($0, at + 2)
+            if (entry_tag == ENVIRON["SMOKE_TAG"]) stale = 1
+            if (ENVIRON["SMOKE_ANY_TAG"] != "" && message == ENVIRON["SMOKE_PASS_LINE"]) stale = 1
+            if (entry_tag == "am_proc_bound" && split(message, f, /[][,]/) == 5 &&
+                f[4] == ENVIRON["SMOKE_PACKAGE"]) stale = 1
+        }
+        END { exit stale ? 1 : 0 }'
+}
 cleared=
-for _ in 1 2 3 4 5; do
-    if run_adb 10 logcat -b main -b events -c; then
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if run_adb 10 logcat -b main -b events -c && entries=$(run_adb 10 logcat -b main -b events -d -v tag) &&
+        log_is_clear <<< "$entries"; then
         cleared=1
         break
     fi
@@ -43,7 +74,7 @@ fi
 
 # The activity finishes from OnCreate, so waiting for its window with -W can hang.
 # A rejected launch can exit 0 and print an error to stderr.
-if ! launch=$(run_adb 10 shell am start -n "$package/$activity" 2>&1) ||
+if ! launch=$(run_adb 10 shell am start -n "$package/$activity" "$@" 2>&1) ||
     grep -q '^Error' <<< "$launch"; then
     printf '%s\n' "$launch" >&2
     echo "The activity $package/$activity did not start." >&2
@@ -83,6 +114,15 @@ report_result() {
         echo "$1" >&2
         exit 1
     fi
+    if [[ -n $ends_the_process ]]; then
+        # The app ends before it reports, so any line under its tag means it went on.
+        if [[ -n $1 ]]; then
+            echo "$1" >&2
+            echo "$package logged under $tag instead of ending the process." >&2
+            exit 1
+        fi
+        return 0
+    fi
     if grep -qFx -e "$pass_line" <<< "$1"; then
         echo "$package passed."
         exit 0
@@ -108,7 +148,7 @@ saw_process=
 while (( SECONDS < deadline )); do
     # Only an entry whose process name is exactly the package counts, not another process such as "$package:remote".
     if bound=$(poll_optional logcat -b events -d -v raw -s am_proc_bound:I); then
-        for pid in $(awk -F '[][,]' -v name="$package" 'NF == 5 && $4 == name && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
+        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
             [[ " ${pids[*]-} " == *" $pid "* ]] || pids+=("$pid")
         done
     fi
@@ -131,7 +171,19 @@ while (( SECONDS < deadline )); do
     # A failed read is retried until the deadline instead of ending the script.
     if messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
         report_result "$messages"
-        if [[ -n $exited ]]; then
+        if [[ -n $exited && -n $ends_the_process ]]; then
+            # The runtime logs its line before the process ends, so it is in a read that follows the evidence. A
+            # failed read is retried in the next poll, which finds the process gone again.
+            if all=$(poll_adb logcat -b main -d -v raw); then
+                if grep -qFx -e "$pass_line" <<< "$all"; then
+                    echo "$package ended the process with the expected line."
+                    exit 0
+                fi
+                echo "The process of $package exited without logging $pass_line." >&2
+                report_logs
+                exit 1
+            fi
+        elif [[ -n $exited ]]; then
             # A fatal bridge error can end the process before either entry appears.
             echo "The process of $package exited without logging $pass_line or FAIL." >&2
             report_logs
@@ -142,6 +194,10 @@ while (( SECONDS < deadline )); do
     sleep 1
 done
 
-echo "$package did not log $pass_line within $timeout seconds." >&2
+if [[ -n $ends_the_process ]]; then
+    echo "$package did not end the process with $pass_line within $timeout seconds." >&2
+else
+    echo "$package did not log $pass_line within $timeout seconds." >&2
+fi
 report_logs
 exit 1

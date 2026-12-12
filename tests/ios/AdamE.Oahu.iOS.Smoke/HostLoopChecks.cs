@@ -40,6 +40,7 @@ internal static class HostLoopChecks
         passed &= await Check("Initialize refuses a worker thread after initialization", () => VerifyOffThreadInitializeThrowsAsync("after initialization"));
         passed &= await Check("TryPost never runs inline and keeps order", () => VerifyPostsAsync(host));
         passed &= await Check("a failure reaches OnFailure on the main thread, and code after await resumes there", () => VerifyFailuresAsync(failures));
+        passed &= await ContainerChecks.RunAsync(failures);
         return passed;
     }
 

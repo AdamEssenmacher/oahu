@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using AdamE.Oahu.Analyzers.Tests;
+using AdamE.Oahu.Build.Emitters.Kotlin;
+using AdamE.Oahu.Build.Emitters.Swift;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Tests;
@@ -19,12 +21,14 @@ namespace AdamE.Oahu.Build.Tests;
 public sealed class EmitterDeterminismTests
 {
     // Each emitter, by a name, with the options a run gives it.
-    public static TheoryData<string> Emitters => new() { "fake swift", "fake kotlin" };
+    public static TheoryData<string> Emitters => new() { "fake swift", "fake kotlin", "kotlin", "swift" };
 
     private static (INativeEmitter Emitter, IReadOnlyDictionary<string, string> Options) Emitter(string name) => name switch
     {
         "fake swift" => (new FakeEmitter("swift"), EmitContextTests.Module),
         "fake kotlin" => (new FakeEmitter("kotlin"), EmitContextTests.Module),
+        "kotlin" => (new KotlinEmitter(), Tests.Emitters.Kotlin.KotlinEmitterTests.App),
+        "swift" => (new SwiftEmitter(), new Dictionary<string, string>()),
         _ => throw new ArgumentException(name, nameof(name)),
     };
 

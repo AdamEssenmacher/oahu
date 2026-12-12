@@ -26,8 +26,9 @@ internal static class NativeRules
     internal const string FolderRefused = "OAHU204";
 
     /// <summary>
-    /// A run gives an emitter an option it does not take, does not give one it requires, or gives one a value it does
-    /// not take, when the emitter's own range has no ID for that.
+    /// The command line is not one the tool takes, as an unknown option, an option without its value or given twice, or
+    /// a language's folder without its name; or a run gives an emitter an option it does not take, does not give one it
+    /// requires, or gives one a value it does not take, when the emitter's own range has no ID for that.
     /// </summary>
     internal const string OptionInvalid = "OAHU205";
 
@@ -58,4 +59,16 @@ internal static class NativeRules
 
     /// <summary>An owned folder holds files or links the generator did not write, which it leaves. A warning.</summary>
     internal const string UnexpectedEntries = "OAHU210";
+
+    /// <summary>
+    /// A run asks for a language this build of the tool has no emitter for. Each emitter is compiled into the tool; until
+    /// it is, its options are read and its folder is not touched.
+    /// </summary>
+    internal const string NoEmitter = "OAHU212";
+
+    /// <summary>The tool itself failed, with an exception it did not expect: its bug, and not a contract's or an emitter's.</summary>
+    internal const string ToolFailed = "OAHU213";
+
+    /// <summary>The run was cancelled, as by Ctrl+C. What it had begun to write, the next run repairs.</summary>
+    internal const string Cancelled = "OAHU214";
 }
