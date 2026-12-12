@@ -8,8 +8,8 @@ namespace AdamE.Oahu.Build;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Exit codes.</b> 0 when the run succeeded, warnings or not; 1 when it checked, with no error, and a folder is not
-/// current; 2 for any error: of the command line, a contract, an emitter, a folder, the tool itself, or a cancelled
+/// <b>Exit codes.</b> 0 when the run succeeded, warnings or not; 1 when it checked, with no error, and a write would
+/// change a folder; 2 for any error: of the command line, a contract, an emitter, a folder, the tool itself, or a cancelled
 /// run.
 /// </para>
 /// <para>

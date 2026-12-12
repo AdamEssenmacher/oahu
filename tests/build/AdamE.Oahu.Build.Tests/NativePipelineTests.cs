@@ -221,6 +221,135 @@ public sealed class NativePipelineTests : IDisposable
         Assert.Equal(0, result.ExitCode);
     }
 
+    // One folder reached through a linked parent, or a folder inside it so reached, is one folder to the overlap check:
+    // the folders are resolved as the file system resolves them, even before they exist (reviews raf:a6de80533a,
+    // raf:478d7cdfb2).
+    [Theory]
+    [InlineData("Real/Out", "Alias/Out", "one folder")]
+    [InlineData("Real/Out", "Alias/Out/Swift", "one inside the other")]
+    [InlineData("Alias/Out/Kotlin", "Real/Out", "one inside the other")]
+    public void Two_languages_folders_that_overlap_through_a_link_are_refused(string kotlin, string swift, string how)
+    {
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
+        Linked(Path.Combine(_directory.FullName, "Alias"), real);
+        var (kotlinFolder, swiftFolder) = (Path.Combine(_directory.FullName, kotlin), Path.Combine(_directory.FullName, swift));
+
+        var result = Run(Request(false, SwiftAt(swiftFolder), KotlinAt(kotlinFolder)));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains($"are {how}, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(real));
+    }
+
+    // A write run asks whether the write would refuse, and not whether the folder is current: a generated file it
+    // cannot read is written over, and the run succeeds (review raf:0cb0c410a5).
+    [Fact]
+    public void A_write_run_repairs_a_generated_file_it_cannot_read()
+    {
+        Run(Request(false, SwiftAt(Swift)));
+        var oahu = Path.Combine(Swift, "Oahu.swift");
+        Unreadable(oahu);
+
+        var check = Run(Request(true, SwiftAt(Swift, header: "two")));
+        var result = Run(Request(false, SwiftAt(Swift, header: "two")));
+
+        Assert.Equal(2, check.ExitCode);
+        Assert.Equal([NativeRules.FileSystemFailure], check.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Diagnostics);
+        Assert.StartsWith("// two\n", File.ReadAllText(oahu), StringComparison.Ordinal);
+    }
+
+    // An error a write goes on past, about one path, refuses nothing: every folder is written, the error is reported,
+    // and the run is exit 2; here a stale file of the tool's it cannot read, which it leaves.
+    [Fact]
+    public void An_error_the_write_goes_on_past_is_reported_after_every_folder_is_written()
+    {
+        Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)));
+        var stale = Directory.GetFiles(Path.Combine(Swift, "Contracts"), "*.swift", SearchOption.AllDirectories)[0];
+        Unreadable(stale);
+        var emitters = Fakes(swift: () => new DelegateEmitter(context =>
+            context.AddFile(new OutputPath([], "Oahu", ".swift"), ModelRef.Run, "// only\n")));
+
+        var result = Run(Request(false, new LanguageRequest("swift", Swift, Options()), KotlinAt(Kotlin, header: "two")), emitters);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal([NativeRules.FileSystemFailure], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal("// only\n", File.ReadAllText(Path.Combine(Swift, "Oahu.swift")));
+        Assert.StartsWith("// two\n", File.ReadAllText(Path.Combine(Kotlin, "Oahu.kt")), StringComparison.Ordinal);
+    }
+
+    // What the tool did not write does not fail a check: it is the write's warning, on no line, and exit 0
+    // (review raf:19aa405fef).
+    [Fact]
+    public void A_check_of_a_folder_with_a_stray_file_and_folder_is_exit_0_with_the_write_s_warning()
+    {
+        Run(Request(false, SwiftAt(Swift)));
+        File.WriteAllText(Path.Combine(Swift, ".DS_Store"), "finder\n");
+        Directory.CreateDirectory(Path.Combine(Swift, "Empty"));
+
+        var check = Run(Request(true, SwiftAt(Swift)));
+        var write = Run(Request(false, SwiftAt(Swift)));
+
+        Assert.Equal(0, check.ExitCode);
+        Assert.Equal([$"swift: current, 4 files in {Swift}"], check.Lines);
+        Assert.Equal([NativeRules.UnexpectedEntries], check.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(write.Diagnostics, check.Diagnostics);
+    }
+
+    // Each language's diagnostics together, its emitter's and then its folder's, language by language
+    // (reviews raf:8ad3ebdff6, raf:85a410de8d).
+    [Fact]
+    public void Each_language_s_emitter_and_folder_diagnostics_come_together_in_language_order()
+    {
+        Directory.CreateDirectory(Kotlin);
+        File.WriteAllText(Path.Combine(Kotlin, "Mine.kt"), "mine\n");
+        var emitters = Fakes(swift: () => new FakeEmitter { Refuses = "ScreenViewModel" });
+
+        var result = Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)), emitters);
+
+        Assert.Equal([NativeRules.FolderRefused, "OAHU300"], result.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Contains(Kotlin, result.Diagnostics[0].Message, StringComparison.Ordinal);
+    }
+
+    // Makes the file unreadable, where the system has Unix file modes, as Windows does not, and this user is held to
+    // them; else skips the test.
+    private static void Unreadable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("A file is made unreadable by its Unix mode, which Windows does not have.");
+            return;
+        }
+
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            _ = File.ReadAllBytes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        Assert.Skip("This user reads what its mode forbids, as root does.");
+    }
+
+    // Links the path to the folder, or skips the test where the system does not let it.
+    internal static void Linked(string path, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(path, target);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This system does not let the test make a symbolic link.");
+        }
+    }
+
     [Fact]
     public void An_assembly_that_cannot_be_read_is_an_error_and_no_folder_is_touched()
     {

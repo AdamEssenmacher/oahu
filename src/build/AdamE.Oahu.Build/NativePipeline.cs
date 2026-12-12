@@ -31,7 +31,7 @@ internal sealed record PipelineRequest(EquatableArray<string> Assemblies, Equata
 /// <summary>
 /// What a run gives: its exit code, its diagnostics, and the lines it prints, each one line.
 /// </summary>
-/// <param name="ExitCode">0 when it succeeded; 1 when it checked and a folder is not current; 2 for any error.</param>
+/// <param name="ExitCode">0 when it succeeded; 1 when it checked and a write would change a folder; 2 for any error.</param>
 /// <param name="Diagnostics">The diagnostics, in the order <see cref="NativePipeline"/> gives.</param>
 /// <param name="Lines">
 /// When it wrote, one summary line for each language; when it checked, one line for each difference, or one summary
@@ -48,12 +48,23 @@ internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnos
 /// <para>
 /// <b>Nothing is written on an error.</b> A run plans every language before it writes any: it reads the set
 /// (<see cref="ContractSet.Read(IEnumerable{string}, CancellationToken)"/>), runs each emitter
-/// (<see cref="EmitContext.Run"/>), and checks each plan against its folder with <see cref="OwnedFolder.Check"/>, which
-/// changes nothing and finds what would refuse the write: a folder the tool will not own, a planned path taken by a
-/// user's file. Two languages' folders that are one folder, or one inside the other, are refused first, as each write
-/// would refuse the other's marker. Any error so far, of any language, and no folder is touched; otherwise each language
-/// is written in turn. A write can still fail on the disk, as when a file is locked: that is
-/// <see cref="NativeRules.FileSystemFailure"/>, and the next run repairs what was written.
+/// (<see cref="EmitContext.Run"/>), and rehearses each write with <see cref="OwnedFolder.Rehearse"/>, which runs the
+/// write's own steps up to its first change and finds what the write would refuse: a folder the tool will not own, a
+/// planned path taken by a user's file. Two languages' folders that are one folder, or one inside the other, are refused
+/// first, as each write would refuse the other's marker; each is resolved as the file system resolves it, every link
+/// followed, so one folder reached by two paths is one. Any error of the set or an emitter, and any refused write, and
+/// no folder is touched; otherwise each language is written in turn. A check runs <see cref="OwnedFolder.Check"/> in
+/// place of the rehearsal, and writes nothing.
+/// </para>
+/// <para>
+/// <b>What can still be half done.</b> A write that is not refused can still report an error for one path, and goes on
+/// with the rest of its folder, and the other languages are written too: a file or folder it cannot tell of, which it
+/// leaves, as <see cref="OwnedFolder"/> says; and whatever fails on the disk as it is done, which no rehearsal can see
+/// before it is tried: a file locked or not writable, a full disk, a read-only mount. Each is
+/// <see cref="NativeRules.FileSystemFailure"/>, exit 2, and the next run repairs what was written. Two folders that are
+/// one by a way the resolved paths do not show, as a bind mount, or two spellings the file system takes as one, as
+/// Unicode forms on macOS, pass the overlap check: the second write then refuses, as it finds the first's marker, once
+/// the first is written. Another process changing a folder during a run is not guarded against.
 /// </para>
 /// <para>
 /// <b>Diagnostics</b>, in this order: a language with no emitter, by language; two folders that overlap; the set's; then
@@ -99,36 +110,38 @@ internal static class NativePipeline
         var set = ContractSet.Read(request.Assemblies, cancellationToken);
         diagnostics.AddRange(set.Diagnostics);
 
-        var planned = new List<(LanguageRequest Language, Emitted Emitted, FolderResult Checked)>();
+        // Each language's emitter, and then, when it planned with no error, the check or the rehearsal of its folder.
+        var runs = new List<(LanguageRequest Language, Emitted Emitted, FolderResult? Folder)>();
         foreach (var language in languages.Where(language => emitters.ContainsKey(language.Language)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var emitted = EmitContext.Run(emitters[language.Language](), set, language.Options, cancellationToken);
-            diagnostics.AddRange(emitted.Diagnostics);
-            if (emitted.HasErrors)
-                continue;
-
-            var checkedFolder = OwnedFolder.Check(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken);
-            planned.Add((language, emitted, checkedFolder));
+            var folder = emitted.HasErrors
+                ? null
+                : request.Check
+                    ? OwnedFolder.Check(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken)
+                    : OwnedFolder.Rehearse(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken);
+            runs.Add((language, emitted, folder));
         }
 
-        if (request.Check || diagnostics.Any(IsError) || planned.Any(each => each.Checked.HasErrors))
+        var stop = request.Check || diagnostics.Any(IsError) || runs.Any(run => run.Folder is null || run.Folder.Refused);
+        if (stop)
         {
-            foreach (var each in planned)
-                diagnostics.AddRange(each.Checked.Diagnostics);
+            foreach (var run in runs)
+                diagnostics.AddRange(run.Emitted.Diagnostics.Concat(run.Folder?.Diagnostics ?? []));
             if (diagnostics.Any(IsError))
                 return new PipelineResult(2, diagnostics.ToImmutable(), []);
 
-            var differences = planned.SelectMany(each => CheckLines(each.Language, each.Emitted, each.Checked)).ToImmutableArray();
-            return new PipelineResult(planned.Any(each => !each.Checked.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences);
+            var differences = runs.SelectMany(run => CheckLines(run.Language, run.Emitted, run.Folder!)).ToImmutableArray();
+            return new PipelineResult(runs.Any(run => !run.Folder!.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences);
         }
 
         var lines = ImmutableArray.CreateBuilder<string>();
-        foreach (var (language, emitted, _) in planned)
+        foreach (var (language, emitted, _) in runs)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var written = OwnedFolder.Write(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken);
-            diagnostics.AddRange(written.Diagnostics);
+            diagnostics.AddRange(emitted.Diagnostics.Concat(written.Diagnostics));
             lines.Add(WriteLine(language, emitted, written));
         }
 
@@ -147,28 +160,28 @@ internal static class NativePipeline
             throw new ArgumentException($"The language {twice.Key} is asked for twice.", nameof(request));
     }
 
-    // Two languages' folders that are one, or one inside the other, compared ignoring letter case as a file system may:
-    // each write would find the other's marker and refuse, after the first had written.
+    // Two languages' folders that are one, or one inside the other: each write would find the other's marker and refuse,
+    // after the first had written. Each folder is resolved as the owned folder's rails resolve it, every link followed
+    // and a part not there yet kept as given, and compared as they compare, letter case ignored.
     private static IEnumerable<NativeDiagnostic> Overlaps(List<LanguageRequest> languages)
     {
+        var resolved = languages.Select(language => OwnedFolder.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(language.Folder)))).ToList();
         for (var one = 0; one < languages.Count; one++)
         {
             for (var other = one + 1; other < languages.Count; other++)
             {
-                var (a, b) = (Folder(languages[one].Folder), Folder(languages[other].Folder));
-                if (!a.StartsWith(b, StringComparison.OrdinalIgnoreCase) && !b.StartsWith(a, StringComparison.OrdinalIgnoreCase))
+                var (a, b) = (resolved[one], resolved[other]);
+                if (!OwnedFolder.Within(a, b) && !OwnedFolder.Within(b, a))
                     continue;
 
+                var same = OwnedFolder.Within(a, b) && OwnedFolder.Within(b, a);
                 yield return Error(NativeRules.FolderRefused,
                     $"The {languages[one].Language} output folder {languages[one].Folder} and the {languages[other].Language} output " +
-                    $"folder {languages[other].Folder} are {(a.Length == b.Length ? "one folder" : "one inside the other")}, and each " +
+                    $"folder {languages[other].Folder} are {(same ? "one folder" : "one inside the other")}, and each " +
                     "language owns its folder whole. Give each language a folder of its own, beside the other's.");
             }
         }
     }
-
-    // The folder's path with one separator at its end, so that a folder is not taken as inside one whose name it starts with.
-    private static string Folder(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
 
     private static IEnumerable<string> CheckLines(LanguageRequest language, Emitted emitted, FolderResult result)
     {
