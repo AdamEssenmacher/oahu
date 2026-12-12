@@ -1,9 +1,13 @@
 import Foundation
 import Observation
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 /// The state behind `OahuSettled`: what the field is given to show, and when SwiftUI is told to read it again. The
-/// view's type comment states the model; this type is the model, with its clock and its view of the field injected,
-/// so `swift test` can drive it without UIKit.
+/// view's type comment states the model; this type is the model, with its clock and its field injected, so
+/// `swift test` can drive it without UIKit.
 @available(macOS 14, iOS 17, *)
 @MainActor
 @Observable
@@ -16,25 +20,22 @@ final class SettledText {
     /// derived one.
     static let hold: Duration = .milliseconds(50)
 
-    /// How many times a release is made again when the field did not take it, before the view gives up until the
-    /// next edit. The second release has shown the value in every case measured; the bound only stops a loop where
-    /// the field is wrongly counted as this view's.
+    /// How many times a release is made, when the field did not take it, before the view gives up until the next
+    /// set. The second release has shown the value in every case measured; the bound only stops a loop where the
+    /// field shows something the model never will.
     static let releases = 3
 
     /// Read by the binding's getter, so that changing it makes SwiftUI read the binding again.
     private(set) var revision = 0
 
-    /// The text the field shows while the transform holds it, or nil when the field shows the model's value.
+    /// The text the field is given while the transform holds it, or nil when it is given the model's value.
     @ObservationIgnored private(set) var held: String?
-    /// The last text SwiftUI set through the binding, which is the field's text while the user edits it.
-    @ObservationIgnored private(set) var lastSet: String?
+    /// The last text proposed, while the field has been given that text ever since; nil otherwise.
+    @ObservationIgnored private(set) var proposal: String?
     /// The model's value at the last read.
     @ObservationIgnored private var model: String?
-    /// The last text proposed to the model, and the model's value just after that proposal.
-    @ObservationIgnored private var lastProposal: String?
-    @ObservationIgnored private var settledAfterLastProposal: String?
     /// What the next check does, the number of the check that counts (an older one does nothing), and the releases
-    /// made since the last edit.
+    /// made since the last set.
     @ObservationIgnored private(set) var phase = Phase.idle
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var released = 0
@@ -51,9 +52,12 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// The focused field, when it is the one this view wraps: its whole text and whether it has marked text. On iOS
-    /// the view sets it to ask UIKit; on macOS it stays nil, and a hold ends by its timer alone.
-    @ObservationIgnored var field: @MainActor () -> (text: String, composing: Bool)? = { nil }
+    /// Called at each set with the text set: on iOS it takes the first responder as the view's field if its text is
+    /// that text. Does nothing on macOS.
+    @ObservationIgnored var capture: @MainActor (_ typed: String) -> Void
+    /// The view's field while it is the first responder: its whole text, and whether it has marked text. Nil when
+    /// the view has no field or it does not have focus, and always on macOS.
+    @ObservationIgnored var field: @MainActor () -> (text: String, composing: Bool)?
     /// Runs `body` on the main actor after `delay`.
     @ObservationIgnored var schedule: @MainActor (_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Void =
         { delay, body in
@@ -62,33 +66,63 @@ final class SettledText {
             DispatchQueue.main.asyncAfter(deadline: .now() + interval) { MainActor.assumeIsolated(body) }
         }
 
+    init() {
+        #if canImport(UIKit)
+        let field = CapturedField()
+        capture = { field.capture($0) }
+        self.field = { field.state() }
+        #else
+        capture = { _ in }
+        field = { nil }
+        #endif
+    }
+
     /// What the field is given: while it composes, its own text, so that nothing is pushed into a composition; while
-    /// a hold lasts, what was typed; otherwise the model's value.
+    /// a hold lasts, what was typed; otherwise the model's value. Giving it another text than the last proposal ends
+    /// the record of that proposal.
     func read(_ model: String) -> String {
         _ = revision
         self.model = model
+        let given: String
         if let field = field(), field.composing {
             // Something may differ once the composition ends: hold until then, and have SwiftUI read again.
             if field.text != model, phase == .idle { hold() }
-            return field.text
+            given = field.text
+        } else {
+            given = held ?? model
         }
-        return held ?? model
+        if given != proposal { proposal = nil }
+        return given
     }
 
-    /// SwiftUI set the field's text to `typed`. A set equal to the last proposal is not proposed again when the model
-    /// still holds what it settled on after that proposal; otherwise `typed` is proposed. Either way, when the model's
-    /// value differs, the field goes on showing `typed` until a new hold ends: the field has just drawn its own
-    /// edit, so a value given now would not be drawn.
+    /// SwiftUI set the field's text to `typed`. Whether it is proposed:
+    ///
+    /// | Last proposal P | Text set T | Field given since P was set | Result                       |
+    /// |-----------------|------------|-----------------------------|------------------------------|
+    /// | none            | any        | -                           | propose T                    |
+    /// | P               | T == P     | only P                      | drop: the second set of one  |
+    /// |                 |            |                             | keystroke, or a repeat       |
+    /// | P               | T != P     | only P                      | propose T                    |
+    /// | (expired)       | T == P     | another text                | propose T: record is gone    |
+    ///
+    /// The model's value M, and what it settled on R after P, do not enter: SwiftUI repeats a set only while the field
+    /// shows P, and once the field is given another text, whatever M is, a set of P is the user's again. So a
+    /// refusal released to the field ends the record, and a retry is proposed; an edit inside an apply settles to P
+    /// after the apply, the field is given P throughout, and a repeat is dropped; a value changed to B and back to A
+    /// is a new edit of A only if the field was given B in between.
+    ///
+    /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
+    /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
-        lastSet = typed
+        capture(typed)
         released = 0
-        if typed != lastProposal || model() != settledAfterLastProposal {
+        if typed != proposal {
             propose(typed)
-            lastProposal = typed
-            settledAfterLastProposal = model()
+            proposal = typed
         }
-        self.model = model()
-        if model() == typed {
+        let settled = model()
+        self.model = settled
+        if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
         } else {
@@ -103,10 +137,8 @@ final class SettledText {
         phase = .idle
         released = 0
         held = nil
-        lastSet = nil
+        proposal = nil
         model = nil
-        lastProposal = nil
-        settledAfterLastProposal = nil
     }
 
     /// Holds for `hold` from now, in place of any check still due.
@@ -151,3 +183,49 @@ final class SettledText {
         }
     }
 }
+
+#if canImport(UIKit)
+/// The text field a wrapped view was typed into: the first responder at a set of the view's binding whose text was
+/// the text set, held weakly.
+@MainActor
+private final class CapturedField {
+    private weak var field: (UIResponder & UITextInput)?
+
+    /// Takes the first responder as the field when its whole text is `typed`.
+    func capture(_ typed: String) {
+        guard let responder = FirstResponder.find() as? UIResponder & UITextInput,
+            Self.text(of: responder) == typed
+        else { return }
+        field = responder
+    }
+
+    /// The field's text and whether it has marked text, while it is the first responder.
+    func state() -> (text: String, composing: Bool)? {
+        guard let field, field.isFirstResponder else { return nil }
+        return (Self.text(of: field), field.markedTextRange != nil)
+    }
+
+    private static func text(of input: UITextInput) -> String {
+        guard let range = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument) else { return "" }
+        return input.text(in: range) ?? ""
+    }
+}
+
+/// Finds the first responder without taking the focus from it.
+@MainActor
+private enum FirstResponder {
+    static weak var found: UIResponder?
+
+    static func find() -> UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.oahuSettledReportFocus), to: nil, from: nil, for: nil)
+        return found
+    }
+}
+
+extension UIResponder {
+    @objc fileprivate func oahuSettledReportFocus() {
+        MainActor.assumeIsolated { FirstResponder.found = self }
+    }
+}
+#endif

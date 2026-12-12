@@ -224,7 +224,7 @@ A SwiftUI text field bound straight to an editable does not show a settled value
 4. Neither a settled value nor a change from the view model is pushed into a composition: while the field has marked text it keeps its own text, and it shows the model's value when the composition ends, the field loses focus or the view leaves.
 5. The view model receives one edit for each distinct text: SwiftUI's repeated set of the same text is dropped, but the same text proposed again after the value changed in between is an edit.
 
-A key typed during the 50 ms after a refused edit is typed into the refused text, so the view model refuses it too, and it is lost. The wrapper finds the field that composes by its position in the wrapped content; a `.searchable` field, outside the content in the navigation bar, is found by its text instead, which is wrong only when two such fields hold the same text. The type's comment lists the rest.
+A key typed during the 50 ms after a refused edit is typed into the refused text, so the view model refuses it too, and it is lost. A key typed again after the field shows the refusal is a new edit. The wrapper's field is the first responder at a set of its binding whose text is the text set, held weakly, so a `.searchable` field, a field in a sheet and a field in a list row are found the same way, and another field on the screen is never taken for it; a wrapper whose field has never set the binding, or whose set came from code, holds by its timer alone. The type's comment lists the rest.
 
 ### The Kotlin connection
 

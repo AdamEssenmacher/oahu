@@ -328,6 +328,52 @@ final class TextEditingUITests: XCTestCase {
         waitFor(search, toShow: "abcd日")
     }
 
+    /// raf:e38a78ed5a: a row of the searched list has its own `TextField`, not wrapped. While it composes, the view
+    /// model changes the query: the search field shows the new query, and the row keeps its composition.
+    func testARowFieldComposingInASearchedListIsNotTheSearchFields() {
+        launch("accept", ["-search"])
+        let row = app.textFields["row"]
+        row.tap()
+        row.typeText("x")
+        app.buttons["mark"].tap()
+        app.buttons["server"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=xにほん caret=4 marked=true"), app.staticTexts["state"].label)
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "Server")
+    }
+
+    // MARK: A sheet over a wrapped row
+
+    /// raf:5e9af0c40e: a sheet, whose whole form is wrapped, covers a wrapped row of the screen. The sheet's field
+    /// composes and the view model cuts the text: the composition is kept, and the cut shows when it is committed.
+    func testAFieldInASheetOverAWrappedRowKeepsItsComposition() {
+        launch("cutToFive", ["-sheet"])
+        app.buttons["open"].tap()
+        let sheetField = app.textFields["sheetField"]
+        XCTAssertTrue(sheetField.waitForExistence(timeout: 5))
+        sheetField.tap()
+        sheetField.typeText("abcd")
+        app.buttons["mark"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=abcdにほん caret=7 marked=true"), app.staticTexts["state"].label)
+        app.buttons["unmark"].tap()
+        waitFor(sheetField, toShow: "abcdに")
+    }
+
+    // MARK: Promise 5, a retry
+
+    /// raf:37102ad102: "1" is refused, the field shows "ab", and the view model is then told to take digits: typing
+    /// "1" again is a new edit, and shows.
+    func testARetryAfterARefusalReachesTheViewModel() {
+        launch("refuseDigitsOnce")
+        focus()
+        field.typeText("ab1")
+        waitFor(field, toShow: "ab")
+        field.typeText("1")
+        waitFor(field, toShow: "ab1")
+        XCTAssertEqual(state(), "field=ab1 caret=3 marked=false title=ab1")
+    }
+
     // MARK: Controls that are not text
 
     /// A refused edit of a `Toggle` on a plain binding: the switch shows the settled value, off, not the tap.

@@ -8,8 +8,11 @@ import UIKit
 ///   second field, the subtitle's;
 /// - `-plain`: the title's `TextField` has a plain binding to the model's editable, to measure what SwiftUI does
 ///   alone;
-/// - `-search`: the wrapped title is a list's `.searchable` text, whose field is in the navigation bar;
-/// - `-switch`: one wrapped field, which `Switch` binds to the title or the subtitle, to reuse its state.
+/// - `-search`: the wrapped title is a list's `.searchable` text, whose field is in the navigation bar; the list also
+///   has a row with a `TextField` of its own, not wrapped, on a plain `@State` string;
+/// - `-switch`: one wrapped field, which `Switch` binds to the title or the subtitle, to reuse its state;
+/// - `-sheet`: the wrapped title is a row of the screen, and `Open` presents a sheet whose whole form is wrapped, on
+///   the subtitle, with the controls in it; the sheet covers the title row.
 /// A `Toggle` on a plain binding to an editable whose every edit is refused checks a control that is not text.
 ///
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's focused field holds into
@@ -26,6 +29,8 @@ struct NoteScreen: View {
     @State private var insideApply = ""
     @State private var subtitleState = ""
     @State private var editsSubtitle = false
+    @State private var rowText = ""
+    @State private var showsSheet = false
 
     var body: some View {
         // The revisions are read so that a settled value that differs from the proposal draws the screen again.
@@ -36,6 +41,10 @@ struct NoteScreen: View {
             NavigationStack {
                 OahuSettled($model.title) { text in
                     List {
+                        TextField("Row", text: $rowText)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("row")
                         controls
                     }
                     // Always shown: before iOS 18 the drawer hides the field until the list scrolls.
@@ -43,6 +52,23 @@ struct NoteScreen: View {
                 }
                 .buttonStyle(.borderless)
                 .navigationTitle("Search")
+            }
+        } else if form.contains("-sheet") {
+            Form {
+                OahuSettled($model.title) { titleField(text: $0) }
+                Button("Open") { showsSheet = true }.accessibilityIdentifier("open")
+            }
+            .sheet(isPresented: $showsSheet) {
+                OahuSettled($model.subtitle) { text in
+                    Form {
+                        TextField("Sheet field", text: text)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("sheetField")
+                        controls
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
         } else {
             Form {

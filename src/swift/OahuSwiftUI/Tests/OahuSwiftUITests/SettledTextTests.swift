@@ -24,6 +24,7 @@ struct SettledTextTests {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
+            settled.capture = { _ in }
             settled.field = { [unowned self] in
                 if let composing { return (composing, true) }
                 return fieldText.map { ($0, false) }
@@ -36,6 +37,14 @@ struct SettledTextTests {
                 proposals.append(proposed)
                 value = answer(proposed)
             }
+        }
+
+        /// One keystroke as SwiftUI reports it: a set, a read, the same set again and a read.
+        func keystroke(_ text: String) {
+            type(text)
+            _ = shown
+            type(text)
+            _ = shown
         }
 
         /// What SwiftUI would show.
@@ -239,6 +248,58 @@ struct SettledTextTests {
         #expect(harness.settled.held == nil)
     }
 
+    // raf:37102ad102: the refusal of "ab1" is released to the field, which ends the record of "ab1"; once the view
+    // model takes digits, typing "1" again reaches it. The two sets of each keystroke still make one edit.
+    @available(macOS 14, *)
+    @Test func aRetryAfterARefusalIsProposedAgain() {
+        let harness = Harness()
+        var digits = false
+        harness.answer = { proposed in !digits && proposed.contains(where: \.isNumber) ? harness.value : proposed }
+        harness.keystroke("ab")
+        harness.keystroke("ab1")
+        #expect(harness.proposals == ["ab", "ab1"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ab")
+        harness.advance(milliseconds: 200)
+        #expect(!harness.settled.checking)
+        digits = true
+        harness.keystroke("ab1")
+        #expect(harness.proposals == ["ab", "ab1", "ab1"])
+        #expect(harness.shown == "ab1")
+    }
+
+    // raf:36c7d7a517: an edit inside an apply reads the old value at the set, and settles to the text after the
+    // apply. The field was given the text throughout, so SwiftUI's later sets of it are not edits.
+    @available(macOS 14, *)
+    @Test func anEditInsideAnApplyIsNotProposedAgainOnARepeatedSet() {
+        let harness = Harness()
+        harness.keystroke("old")
+        harness.answer = { _ in harness.value }
+        harness.keystroke("Auto")
+        harness.value = "Auto"
+        harness.advance(milliseconds: 100)
+        #expect(harness.shown == "Auto")
+        harness.keystroke("Auto")
+        #expect(harness.proposals == ["old", "Auto"])
+    }
+
+    // The value changes elsewhere to B and back to A. Given B in between, the field's next set of A is an edit; not
+    // given B (no read between), it is a repeat.
+    @available(macOS 14, *)
+    @Test func aValueChangedAwayAndBackIsANewEditOnlyIfTheFieldWasGivenTheOther() {
+        let harness = Harness()
+        harness.keystroke("a")
+        harness.value = "b"
+        harness.value = "a"
+        harness.type("a")
+        #expect(harness.proposals == ["a"])
+        harness.value = "b"
+        #expect(harness.shown == "b")
+        harness.value = "a"
+        harness.type("a")
+        #expect(harness.proposals == ["a", "a"])
+    }
+
     @available(macOS 14, *)
     @Test func resetForgetsTheHoldAndTheLastProposal() {
         let harness = Harness()
@@ -258,8 +319,9 @@ struct SettledTextTests {
     @Test func aTextProposedForAnotherBindingIsProposedToTheNewOne() {
         let harness = Harness()
         harness.type("a")
-        // The view now shows another model's value: the same view state, another binding.
+        // The view now shows another model's value: the same view state, another binding, which SwiftUI reads.
         harness.value = ""
+        #expect(harness.shown == "")
         harness.type("a")
         #expect(harness.proposals == ["a", "a"])
     }

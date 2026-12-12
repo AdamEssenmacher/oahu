@@ -85,10 +85,14 @@ enum Answer: String, CaseIterable {
     case uppercase
     /// Refuses any text with a digit: the title stays what it was.
     case refuseDigits
+    /// Refuses the first text with a digit, as `refuseDigits` does, and then takes digits, as a view model that
+    /// changed its mind would.
+    case refuseDigitsOnce
     /// Cuts the text to five characters.
     case cutToFive
 
-    func settle(_ proposed: String, current: String) -> String {
+    /// The settled value for `proposed`, when the value is `current` and the answer has refused `refusals` times.
+    func settle(_ proposed: String, current: String, refusals: Int) -> String {
         switch self {
         case .accept: proposed
         case .slowAccept:
@@ -98,6 +102,7 @@ enum Answer: String, CaseIterable {
             }()
         case .uppercase: proposed.uppercased()
         case .refuseDigits: proposed.contains(where: \.isNumber) ? current : proposed
+        case .refuseDigitsOnce: refusals == 0 && proposed.contains(where: \.isNumber) ? current : proposed
         case .cutToFive: String(proposed.prefix(5))
         }
     }
@@ -114,6 +119,7 @@ final class Exporter {
     private var counter: Int32 = 0
     private(set) var proposals: [String] = []
     private(set) var subtitleProposals: [String] = []
+    private var refusals = 0
 
     init(answer: Answer, title: String) {
         setTitle(title)
@@ -124,14 +130,15 @@ final class Exporter {
         port.on(0, read: { reader throws(OahuFormatError) in try reader.readString() }) { [weak self] port, proposed in
             guard let self else { return }
             proposals.append(proposed)
-            let settled = answer.settle(proposed, current: self.title)
+            let settled = answer.settle(proposed, current: self.title, refusals: refusals)
+            if settled == self.title, settled != proposed { refusals += 1 }
             setTitle(settled)
         }
         setSubtitle("")
         port.on(2, read: { reader throws(OahuFormatError) in try reader.readString() }) { [weak self] _, proposed in
             guard let self else { return }
             subtitleProposals.append(proposed)
-            setSubtitle(answer.settle(proposed, current: subtitle))
+            setSubtitle(answer.settle(proposed, current: subtitle, refusals: 0))
         }
     }
 
