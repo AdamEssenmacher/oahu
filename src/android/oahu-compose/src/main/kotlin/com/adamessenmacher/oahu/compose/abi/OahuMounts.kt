@@ -8,7 +8,7 @@ import kotlin.random.Random
 
 /** Process-wide mount IDs for the Android host. Registration and removal run on the UI thread. */
 public object OahuMounts {
-    // Start each process at a random point so an ID kept from an earlier process resolves to no screen.
+    // Start each process at a random point so an ID kept from an earlier process rarely resolves to a screen.
     private var lastId = Random.nextLong(1L shl 62)
     private val entries = mutableMapOf<Long, Entry>()
 

@@ -31,6 +31,22 @@ internal sealed class AndroidScreen
         }
     }
 
+    /// <summary>Registers the handle with the Compose library's mount registry, and returns the ID it issued. Main thread.</summary>
+    internal unsafe long Register()
+    {
+        var arguments = stackalloc JniArgumentValue[1];
+        arguments[0] = new JniArgumentValue(_handle);
+        return JniEnvironment.StaticMethods.CallStaticLongMethod(Mounts.Type.PeerReference, Mounts.Register, arguments);
+    }
+
+    /// <summary>Removes a mount ID from the Compose library's registry. Main thread.</summary>
+    internal static unsafe void Unregister(long id)
+    {
+        var arguments = stackalloc JniArgumentValue[1];
+        arguments[0] = new JniArgumentValue(id);
+        JniEnvironment.StaticMethods.CallStaticVoidMethod(Mounts.Type.PeerReference, Mounts.Unregister, arguments);
+    }
+
     /// <summary>
     /// Connects the view model to a screen of its contract's Kotlin provider, and hands both, with
     /// <paramref name="owned"/>, to one owner.
@@ -41,7 +57,9 @@ internal sealed class AndroidScreen
     /// disposes the exporter it created and rethrows; <paramref name="owned"/> is then still the caller's, as the core
     /// leaves it. On return the owner holds all of them.
     /// </remarks>
-    /// <param name="context">The context the provider builds the screen with: the activity for a container.</param>
+    /// <param name="context">
+    /// The context the provider builds the screen with: the activity for a container, the application for a mount.
+    /// </param>
     /// <param name="viewModel">The view model.</param>
     /// <param name="owned">What the owner disposes last, or null.</param>
     internal static OahuScreen<AndroidScreen> Open<[OahuContractLookup] TContract>(Context context, TContract viewModel,
@@ -97,6 +115,15 @@ internal sealed class AndroidScreen
                 throw;
             }
         }
+    }
+
+    // Loaded on the first mount, so an app that only creates containers never touches the registry.
+    private static class Mounts
+    {
+        internal static readonly JniType Type = new("com/adamessenmacher/oahu/compose/abi/OahuMounts");
+        internal static readonly JniMethodInfo Register = Type.GetStaticMethod(
+            "register", "(Lcom/adamessenmacher/oahu/compose/abi/OahuScreenHandle;)J");
+        internal static readonly JniMethodInfo Unregister = Type.GetStaticMethod("unregister", "(J)V");
     }
 
     private static class Abi

@@ -46,6 +46,12 @@ internal interface ISmokeConstructorThrows
 }
 
 [OahuContract]
+internal interface ISmokeUnmountable
+{
+    IOahuState<int> Count { get; }
+}
+
+[OahuContract]
 internal interface ISmokeStaticInitFails
 {
     IOahuState<int> Count { get; }
@@ -287,7 +293,7 @@ internal static class ContainerChecks
         ExpectLog(log, "owned", "after owned threw");
     }
 
-    private static void ExpectLog(List<string> log, string expected, string when)
+    internal static void ExpectLog(List<string> log, string expected, string when)
     {
         if (string.Join('|', log) != expected)
             throw new InvalidOperationException($"Expected {expected} {when}, saw {string.Join('|', log)}.");
@@ -306,11 +312,11 @@ internal static class ContainerChecks
         }
     }
 
-    private static void Expect<TException>(Action call, string what)
+    internal static void Expect<TException>(Action call, string what)
         where TException : Exception
     {
         if (Catch(call) is not TException)
-            throw new InvalidOperationException("CreateContainer did not throw " + typeof(TException).Name + " for " + what + ".");
+            throw new InvalidOperationException("The call did not throw " + typeof(TException).Name + " for " + what + ".");
     }
 
     internal sealed class GreetingModel : ISmokeGreeting
@@ -328,9 +334,13 @@ internal static class ContainerChecks
 
         public IOahuState<string> Greeting { get; }
 
+        /// <summary>Runs inside Hold, so inside the native call that made it, if set. It must not throw.</summary>
+        internal Action? OnHold { get; set; }
+
         public Task Hold(CancellationToken cancellation)
         {
             _log.Add("hold");
+            OnHold?.Invoke();
             var held = new TaskCompletionSource();
             cancellation.Register(() =>
             {
@@ -341,8 +351,8 @@ internal static class ContainerChecks
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
-        ISmokeConstructorThrows, ISmokeStaticInitFails
+    internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
+        ISmokeConstructorThrows, ISmokeStaticInitFails, ISmokeUnmountable
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }

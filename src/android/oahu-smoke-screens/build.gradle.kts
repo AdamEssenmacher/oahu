@@ -33,6 +33,10 @@ kotlin {
 
 dependencies {
     implementation(project(":oahu-compose"))
+    // For the mount placement. The Compose library runs on these already, so nothing more is packaged.
+    implementation(libs.compose.ui)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.savedstate.compose)
 }
 
 // What the smoke app has already, from AdamE.Oahu.Android: the Kotlin runtime JAR, and these modules, from the NuGet
