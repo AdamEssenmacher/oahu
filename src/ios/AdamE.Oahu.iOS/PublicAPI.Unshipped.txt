@@ -8,3 +8,8 @@ AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
+AdamE.Oahu.OahuContainer
+AdamE.Oahu.OahuContainer.Dispose() -> void
+AdamE.Oahu.OahuContainer.ViewController.get -> UIKit.UIViewController!
+static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuContainer!
+static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuContainer!

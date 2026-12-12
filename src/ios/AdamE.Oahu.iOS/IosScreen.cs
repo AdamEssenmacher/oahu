@@ -1,0 +1,104 @@
+using AdamE.Oahu.Hosting;
+using ObjCRuntime;
+using UIKit;
+
+namespace AdamE.Oahu.iOS;
+
+/// <summary>
+/// One native screen: a retained Swift <c>OAHUScreenHandle</c>, called by selector, and the port its model was
+/// connected through. The core's <see cref="OahuScreen{TScreen}"/> owns it.
+/// </summary>
+internal sealed class IosScreen
+{
+    private static readonly IntPtr ViewControllerSelector = ObjectiveC.Selector("viewController");
+    private static readonly IntPtr CloseSelector = ObjectiveC.Selector("close");
+
+    private IntPtr _handle;
+    private readonly IosExporterPort _port;
+
+    private IosScreen(IntPtr handle, IosExporterPort port)
+    {
+        _handle = handle;
+        _port = port;
+    }
+
+    /// <summary>The handle's view controller, built on first read, for a container. Main thread.</summary>
+    internal UIViewController ViewController =>
+        Runtime.GetNSObject<UIViewController>(ObjectiveC.Send(_handle, ViewControllerSelector))
+            ?? throw new InvalidOperationException("The native screen returned no view controller.");
+
+    /// <summary>
+    /// Connects the view model to a screen of its contract's Swift provider, and hands both, with
+    /// <paramref name="owned"/>, to one owner.
+    /// </summary>
+    /// <remarks>
+    /// Main thread, with the process's loop. The exporter is created first, for its contract's name, then the provider
+    /// is found and created, then the core checks the hashes and the provider creates the screen. If anything throws,
+    /// this disposes the exporter it created and rethrows; <paramref name="owned"/> is then still the caller's, as the
+    /// core leaves it. On return the owner holds all of them. The provider is let go either way.
+    /// </remarks>
+    /// <param name="viewModel">The view model.</param>
+    /// <param name="owned">What the owner disposes last, or null.</param>
+    internal static OahuScreen<IosScreen> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned)
+        where TContract : class
+    {
+        OahuExporter? exporter = null;
+        try
+        {
+            exporter = OahuExporter.Create<TContract>(viewModel);
+            using var native = SwiftScreenProvider.Create(exporter.ContractName);
+            return exporter.CreateOwnedScreen(new Provider(native), static screen => screen.Close(), owned);
+        }
+        catch
+        {
+            // The core leaves the exporter to its creator when creation throws. If the exporter was disposed during
+            // creation, this second dispose does nothing.
+            exporter?.Dispose();
+            throw;
+        }
+    }
+
+    // The owner's close calls this inside a native call, after it marked the exporter closing, so the exporter sends
+    // nothing from here on. The port goes after the handle has closed, since closing the model unsubscribes through
+    // it, and even if the close throws. A standalone port's dispose disposes its exporter before it releases the
+    // sink; here the exporter belongs to the owner, which is already closing, so the port's dispose of it only asks
+    // the owner and returns. The port then releases the Swift connection, its sink, and this releases the handle.
+    // The owner disposes the exporter after this returns: that ends the streams and cancels a member still running,
+    // and with the exporter closing and then disposed, nothing it does reaches the released sink.
+    private void Close()
+    {
+        try
+        {
+            ObjectiveC.Send(_handle, CloseSelector);
+        }
+        finally
+        {
+            _port.Dispose();
+            var handle = _handle;
+            _handle = IntPtr.Zero;
+            ObjectiveC.Release(handle);
+        }
+    }
+
+    // The core reads the hash, and calls CreateScreen only if it matches.
+    private sealed class Provider(SwiftScreenProvider native) : IOahuScreenProvider<IosScreen>
+    {
+        public ulong ContractHash => native.ContractHash;
+
+        IosScreen IOahuScreenProvider<IosScreen>.CreateScreen(OahuExporter exporter)
+        {
+            var port = new IosExporterPort(exporter);
+            try
+            {
+                return new IosScreen(native.CreateScreen(port), port);
+            }
+            catch
+            {
+                // No handle came back, so nothing will close through this port. Disposing it disposes the exporter,
+                // which is the caller's to dispose too; a second dispose does nothing.
+                port.Dispose();
+                throw;
+            }
+        }
+    }
+}
