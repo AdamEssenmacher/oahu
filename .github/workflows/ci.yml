@@ -209,6 +209,25 @@ jobs:
           grep -F './gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar' "$RUNNER_TEMP/runtime-changed.log"
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
+      # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
+      # accepted the jars and screen libraries, which it reads later. The clean targets run alone, so the Debug APKs
+      # stay; after the step above the Debug stamps are stale anyway.
+      - name: Verify a clean keeps the Kotlin jars
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:CleanKotlinRuntime -nologo
+          dotnet msbuild "$SMOKE_PROJECT" -t:CleanKotlinProbe -nologo
+          runtime=src/android/AdamE.Oahu.Android/obj/Debug smoke=tests/android/AdamE.Oahu.Android.Smoke/obj/Debug
+          # One test per line: bash -e does not stop at a failure before the last command of a && list.
+          test ! -e "$runtime/kotlin-runtime.stamp"
+          test ! -e "$runtime/kotlin-runtime-inputs.txt"
+          test ! -e "$smoke/kotlin-probe.stamp"
+          test ! -e "$smoke/kotlin-probe-inputs.txt"
+          test -s "$runtime/kotlin/oahu-runtime.jar"
+          test -s "$runtime/kotlin/oahu-runtime-abi.jar"
+          test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
+          ls "$smoke/kotlin/screens/"*.aar > /dev/null
+
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
       - name: Publish the x86-64 registration probe with full trimming
@@ -417,6 +436,13 @@ jobs:
       - name: Check that a call to a disposed iOS port ends the app
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
+
+      # A launch of its own, because it ends the app: Swift rejects a keyed-list batch under a host with the default
+      # handlers, and the loop must end the process with Swift's report before Swift's own stop.
+      - name: Check that a rejected batch ends the iOS app with Swift's report
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: |
+          bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
       # Only a simulator this job created; the image's own is left.
       - name: Delete the iOS simulator

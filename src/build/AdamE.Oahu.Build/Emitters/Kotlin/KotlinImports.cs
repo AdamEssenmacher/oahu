@@ -22,6 +22,16 @@ internal sealed record KotlinSymbol(string Package, string Name)
     internal static readonly KotlinSymbol OahuGeneratedApi = new(Runtime, "OahuGeneratedApi");
     internal static readonly KotlinSymbol OahuReader = new(Runtime, "OahuReader");
     internal static readonly KotlinSymbol OahuWriter = new(Runtime, "OahuWriter");
+    internal static readonly KotlinSymbol OahuConnection = new(Runtime, "OahuConnection");
+    internal static readonly KotlinSymbol SubscribeEvents = new(Runtime, "subscribeEvents");
+    internal static readonly KotlinSymbol SubscribeKeyedList = new(Runtime, "subscribeKeyedList");
+    internal static readonly KotlinSymbol OahuPort = new("com.adamessenmacher.oahu.abi", "OahuPort");
+    internal static readonly KotlinSymbol Unit = new("kotlin", "Unit");
+    internal static readonly KotlinSymbol Any = new("kotlin", "Any");
+    internal static readonly KotlinSymbol KProperty = new("kotlin.reflect", "KProperty");
+    internal static readonly KotlinSymbol Flow = new("kotlinx.coroutines.flow", "Flow");
+    internal static readonly KotlinSymbol MutableState = new("androidx.compose.runtime", "MutableState");
+    internal static readonly KotlinSymbol MutableStateOf = new("androidx.compose.runtime", "mutableStateOf");
 }
 
 /// <summary>

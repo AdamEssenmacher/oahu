@@ -64,9 +64,10 @@
             <_KotlinRuntimeHeldJar Include="@(KotlinRuntimeJar)" Condition="Exists('%(FullPath)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
-             items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a message, not a
-             warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the build. -->
+        <!-- A jar can disappear between the check above and its hash, for example when obj is deleted. The hash then
+             fails, returns no items and is only a cache miss: the stamp is deleted and Gradle runs. Its MSB3954 is a
+             message, not a warning, below; the hash of a run's own new jars has no ContinueOnError and still fails the
+             build. -->
         <GetFileHash Files="@(_KotlinRuntimeHeldJar)" Condition="'@(_KotlinRuntimeHeldJar)' != ''" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeHeldJarHash" />
         </GetFileHash>
@@ -137,9 +138,12 @@
         <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
-    <!-- Clean deletes this configuration's jars and record only. It leaves obj/kotlin-gradle: it cannot tell a killed
-         run's directory from a running build's. Deleting obj removes what killed runs left. -->
+    <!-- Clean deletes this configuration's stamp and input list only. Without a stamp the next build runs Gradle, and
+         BuildKotlinRuntime replaces the jars before anything reads them, so a jar clean leaves is never used as
+         current. The jars stay because a build for another runtime identifier, which shares them, may already have
+         accepted them and read them later. Clean leaves obj/kotlin-gradle too: it cannot tell a killed run's directory
+         from a running build's. Deleting obj removes both. -->
     <Target Name="CleanKotlinRuntime" AfterTargets="Clean">
-        <Delete Files="$(KotlinRuntimeInputList);$(KotlinRuntimeStamp);@(KotlinRuntimeJar)" />
+        <Delete Files="$(KotlinRuntimeInputList);$(KotlinRuntimeStamp)" />
     </Target>
 </Project>

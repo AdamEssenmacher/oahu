@@ -577,6 +577,7 @@ extension OahuWriteError {
         case .countTooLarge: "count-too-large"
         case .intOverflow: "int-overflow"
         case .instantOutOfRange: "instant-range"
+        case .durationOutOfRange: "duration-range"
         }
     }
 }

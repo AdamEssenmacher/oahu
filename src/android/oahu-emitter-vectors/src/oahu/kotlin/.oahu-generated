@@ -24,4 +24,5 @@ file conformance/values/Tagged.kt
 file conformance/values/TaskRow.kt
 file conformance/values/Tree.kt
 file conformance/values/Wide.kt
+file conformance/values/WireValues.kt
 file conformance/values/Wrapper.kt

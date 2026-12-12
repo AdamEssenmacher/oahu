@@ -76,6 +76,12 @@ internal sealed partial class Fixture : IDisposable
 
     internal void CallKeptPort() => SendVoid(_handle, Selector.GetHandle("callKeptPort"));
 
+    internal void ConnectStoppingProcess() => SendVoid(_handle, Selector.GetHandle("connectStoppingProcess"));
+
+    internal void OpenRows(int stream) => SendInt(_handle, Selector.GetHandle("openRows:"), stream);
+
+    internal void LogRows() => SendVoid(_handle, Selector.GetHandle("logRows"));
+
     public void Dispose()
     {
         var handle = _handle;
