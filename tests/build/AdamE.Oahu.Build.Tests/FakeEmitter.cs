@@ -13,6 +13,8 @@ namespace AdamE.Oahu.Build.Tests;
 /// <item><description>for each contract, <c>Contracts/&lt;native name&gt;/&lt;native name&gt;</c>, with its full name and hash;</description></item>
 /// <item><description>for each record, union and enum of it, <c>Contracts/&lt;native name&gt;/Types/&lt;name&gt;</c>.</description></item>
 /// </list>
+/// Each contract's file has a negative and a fractional number in it, written as an emitter writes numbers, with the
+/// invariant culture, so that the determinism test fails an emitter that writes them with the current culture.
 /// It declares each contract's native name, and each type's name, in the scope of the module, which reserves
 /// <c>Oahu</c>, so two contracts with one native name are a clash of names as well as of paths. The knobs below make
 /// it report, plan a path twice, plan in reverse, or throw.
@@ -70,7 +72,8 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
 
             context.Names.Declare(scope, model.NativeName, origin);
             planned.Add((Path(["Contracts", model.NativeName], model.NativeName), origin,
-                $"// {header}\n// {contract.Stamp.FullName} {model.Hash.ToString("x16", CultureInfo.InvariantCulture)}\n"));
+                $"// {header}\n// {contract.Stamp.FullName} {model.Hash.ToString("x16", CultureInfo.InvariantCulture)}\n" +
+                string.Create(CultureInfo.InvariantCulture, $"// {-model.Streams.Length} streams, {model.Types.Length + 0.5} types and a half\n")));
             foreach (var type in model.Types)
             {
                 var typeOrigin = new ModelRef(contract, type.Name);

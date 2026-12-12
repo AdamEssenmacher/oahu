@@ -88,6 +88,9 @@ internal sealed record EmitterOption(string Name, bool Required, Func<string, (s
 /// on equal sets and options plan the same files with the same text and report the same diagnostics in the same order,
 /// as a test runs each emitter to show. So it never depends on the order of a hash set or a dictionary it did not sort,
 /// nor on threads finishing in an order, and it formats and compares text with the invariant culture or ordinally.
+/// An interpolated string formats its numbers with the current culture, and no analyzer flags it: text with a number
+/// in it is built with <c>string.Create(CultureInfo.InvariantCulture, $"…")</c>. The determinism test runs each
+/// emitter under a culture with another minus sign and decimal separator, so that one written otherwise fails it.
 /// </para>
 /// <para>
 /// It does not keep its context after <see cref="Emit"/> returns: the context then refuses every call. It reports what

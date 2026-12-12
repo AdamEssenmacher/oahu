@@ -7,9 +7,9 @@ namespace AdamE.Oahu.Build.Tests;
 
 /// <summary>
 /// The property an emitter keeps, checked by behaviour: what it plans depends only on its context. Each emitter runs
-/// twice over one set of contracts, the second time under another culture, time zone and working folder, and more than
-/// a second later; both runs plan the same files, byte for byte, and report the same diagnostics. A new emitter joins
-/// <see cref="Emitters"/> with the options a run gives it.
+/// over one set of contracts, then again more than a second later under each of two other cultures, in another time
+/// zone and working folder; every run plans the same files, byte for byte, and reports the same diagnostics. A new
+/// emitter joins <see cref="Emitters"/> with the options a run gives it.
 /// </summary>
 /// <remarks>
 /// The tests change the process's working folder and time zone, so they run alone, not beside other tests.
@@ -34,33 +34,55 @@ public sealed class EmitterDeterminismTests
     {
         var set = Vectors();
         var first = Run(name, set);
+        Assert.NotEmpty(first.Files);
 
         await Task.Delay(TimeSpan.FromSeconds(1.1), TestContext.Current.CancellationToken);
-        var (culture, uiCulture, folder, zone) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable("TZ"));
+
+        // sv-SE writes a minus as U+2212 and a decimal comma, so a number formatted with the current culture differs;
+        // tr-TR upper-cases i as İ, so a name cased with the current culture differs. Each is checked to do so here,
+        // so that other culture data cannot leave the test checking nothing.
+        var swedish = CultureInfo.GetCultureInfo("sv-SE");
+        var turkish = CultureInfo.GetCultureInfo("tr-TR");
+        Assert.NotEqual((-5).ToString(CultureInfo.InvariantCulture), (-5).ToString(swedish));
+        Assert.NotEqual(1234.5.ToString(CultureInfo.InvariantCulture), 1234.5.ToString(swedish));
+        Assert.NotEqual("i".ToUpperInvariant(), "i".ToUpper(turkish));
+
+        foreach (var culture in new[] { swedish, turkish })
+        {
+            var again = Elsewhere(name, set, culture);
+            Assert.Equal(first, again);
+            Assert.Equal(Bytes(first), Bytes(again));
+        }
+    }
+
+    // The emitter run under the culture, with Arabic for the UI's, in another working folder and in another time zone.
+    // .NET reads TZ for the local time zone only on Unix, and Windows has no other way to change it for one process:
+    // there the time zone stays, and only the rest changes. On Unix the test checks the local time zone did change.
+    private static Emitted Elsewhere(string name, ContractSet set, CultureInfo culture)
+    {
+        var (before, uiCulture, folder, zone) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable("TZ"));
+        var local = TimeZoneInfo.Local;
         var elsewhere = Directory.CreateTempSubdirectory("oahu-determinism-");
-        Emitted second;
         try
         {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+            CultureInfo.CurrentCulture = culture;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ar-SA");
             Directory.SetCurrentDirectory(elsewhere.FullName);
-            Environment.SetEnvironmentVariable("TZ", "Asia/Kathmandu");
+            Environment.SetEnvironmentVariable("TZ", local.BaseUtcOffset == new TimeSpan(5, 45, 0) ? "Pacific/Chatham" : "Asia/Kathmandu");
             TimeZoneInfo.ClearCachedData();
-            second = Run(name, set);
+            if (!OperatingSystem.IsWindows())
+                Assert.NotEqual(local.BaseUtcOffset, TimeZoneInfo.Local.BaseUtcOffset);
+            return Run(name, set);
         }
         finally
         {
-            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentCulture = before;
             CultureInfo.CurrentUICulture = uiCulture;
             Directory.SetCurrentDirectory(folder);
             Environment.SetEnvironmentVariable("TZ", zone);
             TimeZoneInfo.ClearCachedData();
             elsewhere.Delete(recursive: true);
         }
-
-        Assert.NotEmpty(first.Files);
-        Assert.Equal(first, second);
-        Assert.Equal(Bytes(first), Bytes(second));
     }
 
     private static Emitted Run(string name, ContractSet set)
