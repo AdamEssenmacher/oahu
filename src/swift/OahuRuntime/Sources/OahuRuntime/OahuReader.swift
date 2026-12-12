@@ -284,6 +284,12 @@ public struct OahuReader: ~Copyable {
         try readLong()
     }
 
+    /// Reads a signed duration in 100-nanosecond ticks as a `Duration`. Every count of ticks is a `Duration` exactly,
+    /// so only a malformed `long` is refused.
+    public mutating func readDuration() throws(OahuFormatError) -> Duration {
+        WireDuration.duration(try readLong())
+    }
+
     /// Reads four straight-alpha sRGB bytes in red, green, blue, alpha order.
     @inlinable
     public mutating func readColor() throws(OahuFormatError) -> OahuColor {

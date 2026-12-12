@@ -4,6 +4,11 @@
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
+        <!-- DerivedStateTests, and the tests that compare Wire/Allocations.Smallest with an exact number, compare the
+             bytes the runtime counts as allocated on their thread with an exact number. While a background collection
+             runs, which other tests' allocations can start at any time, that count can rise by kilobytes even for a
+             thread that allocates nothing. So no collection here runs in the background; Allocations checks that. -->
+        <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>
