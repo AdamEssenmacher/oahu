@@ -78,6 +78,8 @@
         </GetFileHash>
         <ItemGroup>
             <_KotlinProbeCaptured Include="@(_KotlinProbeInputHash->'%(Identity)|%(FileHash)')" />
+            <!-- The providers' POM names the Compose library at this version. -->
+            <_KotlinProbeCaptured Include="version|$(Version)" />
             <_KotlinProbeHeldScreen Include="$(KotlinScreenLibraryDir)*" />
             <_KotlinProbeHeldJar Include="@(KotlinProbeJar)" Condition="Exists('%(FullPath)')" />
             <_KotlinProbeHeldJar StampName="%(Filename)%(Extension)" />
@@ -138,9 +140,10 @@
             <_KotlinProbeGradleJar Include="$(_KotlinProbeGradleDir)/libs/oahu-runtime-smoke.jar" StampName="oahu-runtime-smoke.jar" />
         </ItemGroup>
         <Delete Files="$(KotlinProbeStamp)" />
-        <!-- Gradle reads the directory from the environment, so no shell or cmd.exe quoting applies to its path. -->
-        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' != 'Windows_NT'" />
-        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' == 'Windows_NT'" />
+        <!-- Gradle reads the directory and the version from the environment, so no shell or cmd.exe quoting applies to
+             them. -->
+        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'));ORG_GRADLE_PROJECT_oahuVersion=$([MSBuild]::Escape('$(Version)'))" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'));ORG_GRADLE_PROJECT_oahuVersion=$([MSBuild]::Escape('$(Version)'))" Condition="'$(OS)' == 'Windows_NT'" />
         <!-- The providers' module builds in its own folder of the run's directory. The folder of screen libraries is
              replaced whole, since their names are Gradle's to choose. -->
         <ItemGroup>
