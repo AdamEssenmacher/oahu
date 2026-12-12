@@ -5,22 +5,27 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 
 /// <summary>
 /// The Kotlin emitter: it generates, into one package that a run names, a source file for each record, union and enum
-/// the run's contracts use, each with its codec, as <see cref="KotlinValueTypes"/> says.
+/// the run's contracts use, each with its codec, as <see cref="KotlinValueTypes"/> says, and for each contract its
+/// model, as <see cref="KotlinModel"/> says.
 /// </summary>
 /// <remarks>
 /// <para>
 /// It takes one option, <see cref="PackageOption"/>, which a run must give: the package of every file it generates. A
 /// file is in its package's folders, as Kotlin tools expect, and is named after its type: <c>a/b/c/Point.kt</c> for a
-/// type <c>Point</c> and the package <c>a.b.c</c>.
+/// type <c>Point</c> and the package <c>a.b.c</c>; a model's file after the contract's native name,
+/// <c>a/b/c/Download.kt</c> for a contract <c>Download</c>.
 /// </para>
 /// <para>
 /// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope Kotlin
 /// declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a union's
 /// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
 /// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
-/// every enum. A name is written with <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type
-/// that two contracts both use, with one signature line, is one declaration and one file. A file is generated only for
-/// a type whose names were all declared.
+/// every enum. A model's name is in the package, beside the types; its members, the properties of its streams and the
+/// functions of its methods, in a scope of the model; their JVM getters, setters and methods in another, which reserves
+/// what every JVM object has; and each method's parameter in a scope of its method. A name is written with
+/// <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with
+/// one signature line, is one declaration and one file. A file is generated only for a type whose names were all
+/// declared, and a model only when its names were and every type its contract uses was generated.
 /// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
@@ -72,6 +77,24 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   copy$default, takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them.
         // - A codec object: only its own read and write, and private helpers, never a contract's name, and a value's
         //   fields are read through it as value.field. So no scope.
+        // - A model: its class, N.class, in the package, beside the types. Its Kotlin members, the properties of its
+        //   streams and the functions of its methods, compared with letter case: a hard keyword is in backticks, and every
+        //   other word is an identifier there, as a property, a function and a parameter alike. Its JVM methods: each
+        //   property's getter and an editable's setter, as Kotlin names them (KotlinNames.Getter and Setter), and each
+        //   method, compared by name whatever their parameters and results. The compiler refuses only two of one name,
+        //   parameters and result: an editable Title's setTitle(String) beside a method SetTitle(string), and a method
+        //   Wait, Notify or NotifyAll beside Object's final wait(), notify() and notifyAll(); toString() and hashCode()
+        //   need override. It compiles a state Title beside a method GetTitle, getTitle() of another result, and a state
+        //   Class beside Object's getClass(), but a Java caller, and the next change of a type, would meet them, so the
+        //   scope compares names alone and reserves every method of Object. Each method's parameter in a scope of its own.
+        //   The model's own members, _connection and _close, its helpers and nested classes, and the locals of what it
+        //   generates start with an underscore, which no contract's name does; a property's backing field is the
+        //   compiler's x$delegate. What the model calls on the runtime and Compose it calls in its nested classes, where
+        //   no member of the model is in scope, or on an explicit receiver: a method named mutableStateOf or checkNotNull
+        //   hides nothing.
+        // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
+        //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
+        //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
         var packageScope = $"package {package}";
         context.Names.Open(packageScope, [], ignoreCase: true);
 
@@ -99,8 +122,77 @@ internal sealed class KotlinEmitter : INativeEmitter
             }
         }
 
+        // A model is generated only when every type its contract uses is, as its file names them: the type itself, not
+        // another of its name, which a clash generated in its place.
+        var written = types.Select(each => each.Type).ToHashSet();
+        var models = new List<(ContractModel Model, ModelRef Origin)>();
+        foreach (var contract in context.Contracts.Contracts)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            var model = contract.Stamp.Model;
+            var origin = new ModelRef(contract);
+            if (!Declare(context, packageScope, model.NativeName, origin, generated))
+                continue;
+            if (DeclareModel(context, $"{package}.{model.NativeName}", contract) && model.Types.All(written.Contains))
+                models.Add((model, origin));
+        }
+
         foreach (var (type, origin) in types)
             context.AddFile(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension), origin, KotlinValueTypes.Source(package, generated, type));
+        foreach (var (model, origin) in models)
+            context.AddFile(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension), origin, KotlinModel.Source(package, generated, model));
+    }
+
+    // What every JVM object has, which no method or accessor of a model can be.
+    private static readonly ImmutableArray<string> ObjectMethods =
+        ["clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"];
+
+    // The Kotlin members of a model, its JVM methods and each method's parameter, as Emit says. A member whose own name
+    // clashes declares nothing more, its getter, setter, JVM method or parameter, so that one clash is one diagnostic,
+    // as a type's does.
+    private static bool DeclareModel(EmitContext context, string qualified, SetContract contract)
+    {
+        var model = contract.Stamp.Model;
+        var members = $"model {qualified}";
+        var jvm = $"the JVM methods of {qualified}";
+        context.Names.Open(members, [], ignoreCase: false);
+        context.Names.Open(jvm, ObjectMethods, ignoreCase: false);
+        var declared = true;
+        foreach (var stream in model.Streams)
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(stream.Name));
+            var name = KotlinNames.Member(stream.Name);
+            if (!context.Names.Declare(members, name, origin))
+            {
+                declared = false;
+                continue;
+            }
+
+            declared &= context.Names.Declare(jvm, KotlinNames.Getter(name), origin);
+            if (stream.Kind == StreamKind.Editable)
+                declared &= context.Names.Declare(jvm, KotlinNames.Setter(name), origin);
+        }
+
+        foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
+            var name = KotlinNames.Member(method.Name);
+            if (!context.Names.Declare(members, name, origin))
+            {
+                declared = false;
+                continue;
+            }
+
+            declared &= context.Names.Declare(jvm, name, origin);
+            if (method.Value is { } value)
+            {
+                var parameters = $"method {qualified}.{name}";
+                context.Names.Open(parameters, [], ignoreCase: false);
+                declared &= context.Names.Declare(parameters, KotlinNames.Member(value.Name), new ModelRef(contract, Members: ImmutableArray.Create(method.Name, value.Name)));
+            }
+        }
+
+        return declared;
     }
 
     private static bool Declare(EmitContext context, string scope, string name, ModelRef origin, HashSet<string> generated)
