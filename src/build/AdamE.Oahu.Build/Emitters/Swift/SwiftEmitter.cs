@@ -72,25 +72,18 @@ internal sealed class SwiftEmitter : INativeEmitter
             }
         }
 
-        var cycles = Cycles(types.Select(each => each.Type).ToList());
-        var aliased = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (type, _) in types.Where(each => each.Type.IsKeyed))
-        {
-            foreach (var hidden in Values(type).Select(SwiftValueTypes.Inline).OfType<string>().Where(SwiftNames.HiddenInRows.Contains))
-                aliased.Add(hidden);
-        }
-
-        foreach (var (type, origin) in types)
-        {
-            if (aliased.Contains(type.Name) && !context.Names.Declare(ModuleScope, SwiftNames.Alias(type.Name), origin))
-                aliased.Remove(type.Name);
-        }
-
-        foreach (var (type, origin) in types)
+        // Each type's text is written first, and records the aliases it names; a type's file declares its alias when some
+        // text names it. So an alias is declared exactly where one is used, whatever place in a row names the type.
+        var cycleOf = Cycles(types.Select(each => each.Type).ToList());
+        var bodies = types.Select(each => new SwiftValueTypes(
+            each.Type, held => cycleOf.TryGetValue(held, out var component) && component == cycleOf[each.Type.Name])).ToList();
+        var aliased = new HashSet<string>(bodies.SelectMany(body => body.Aliased), StringComparer.Ordinal);
+        for (var at = 0; at < types.Count; at++)
         {
             context.Cancellation.ThrowIfCancellationRequested();
-            var text = SwiftValueTypes.Source(type, held => cycles.TryGetValue(held, out var component) && component == cycles[type.Name], aliased.Contains(type.Name));
-            context.AddFile(new OutputPath([], type.Name, NativeLanguage.Swift.Extension), origin, text);
+            var (type, origin) = types[at];
+            var declares = aliased.Contains(type.Name) && context.Names.Declare(ModuleScope, SwiftNames.Alias(type.Name), origin);
+            context.AddFile(new OutputPath([], type.Name, NativeLanguage.Swift.Extension), origin, bodies[at].Source(declares));
         }
     }
 
