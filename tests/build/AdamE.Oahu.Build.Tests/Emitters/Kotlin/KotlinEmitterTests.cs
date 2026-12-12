@@ -60,6 +60,42 @@ public sealed class KotlinEmitterTests
         Assert.EndsWith("are the Kotlin standard library's and the JVM's own.", refused.Message, StringComparison.Ordinal);
     }
 
+    // Oahu's package and every package inside it, in any letter case, are Oahu's own: OAHU401. A sibling and a package
+    // around Oahu's are other packages, whose files sit beside the providers' folders without clashing.
+    [Theory]
+    [InlineData("com.adamessenmacher.oahu", false)]
+    [InlineData("com.adamessenmacher.oahu.runtime", false)]
+    [InlineData("com.adamessenmacher.oahu.compose.abi", false)]
+    [InlineData("com.adamessenmacher.oahu.screens", false)]
+    [InlineData("com.adamessenmacher.oahu.app", false)]
+    [InlineData("Com.AdamEssenmacher.Oahu", false)]
+    [InlineData("COM.ADAMESSENMACHER.OAHU.SCREENS", false)]
+    [InlineData("com.adamessenmacher.oahux", true)]
+    [InlineData("com.adamessenmacher.oahu_app", true)]
+    [InlineData("com.adamessenmacher", true)]
+    [InlineData("com", true)]
+    [InlineData("oahu.com.adamessenmacher", true)]
+    public void A_package_that_is_or_is_inside_Oahu_s_is_refused(string package, bool accepted)
+    {
+        var emitted = Run(EmitContextTests.Clock, package);
+
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Equal(4, emitted.Files.Length);
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.PackageInsideOahu, NativeSeverity.Error), (refused.Id, refused.Severity));
+        Assert.Equal(
+            $"[kotlin] the option package cannot be \"{package}\": the package com.adamessenmacher.oahu and the packages inside it, " +
+            "in any letter case, are Oahu's own, of its runtime, its Compose library and the screen providers it generates: " +
+            "choose a package of the app's own, such as its application ID, com.example.app.",
+            refused.Message);
+    }
+
     [Theory]
     [InlineData("app", "app")]
     [InlineData("com.example.app", "com/example/app")]
@@ -544,6 +580,34 @@ public sealed class KotlinEmitterTests
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Equal(
             "[kotlin] contract App.IStepsViewModel, type Step, DONE: the generated name DONE is, in union com.example.app.Step, the name Done too, generated for contract App.IStepsViewModel, type Step, Done",
+            clash.Message);
+    }
+
+    // A case whose name clashes declares nothing more, neither its fields nor its JVM limit, so one clash is one
+    // diagnostic, as a type's and a model member's is.
+    [Fact]
+    public void A_case_whose_name_clashes_declares_nothing_more()
+    {
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 1 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Contains("the generated name DONE is, in union com.example.app.Step, the name Done too", clash.Message, StringComparison.Ordinal);
+    }
+
+    // Two fields of one Kotlin name, which the contracts' rules refuse and the emitter does not rely on, are a clash in
+    // the record's scope, which compares with letter case, as its JVM fields are of one class.
+    [Fact]
+    public void Two_fields_of_one_Kotlin_name_are_a_clash_of_names()
+    {
+        var emitted = Unchecked(("App.IShapesViewModel", "oahu 1 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IShapesViewModel, type Shape, fun: the generated name fun is, in record com.example.app.Shape, the name fun too, generated for contract App.IShapesViewModel, type Shape, Fun",
             clash.Message);
     }
 

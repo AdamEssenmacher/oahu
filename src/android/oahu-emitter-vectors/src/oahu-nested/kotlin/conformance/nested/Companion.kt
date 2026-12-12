@@ -9,7 +9,7 @@ package conformance.nested
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort
-import com.adamessenmacher.oahu.runtime.OahuConnection
+import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader
@@ -27,7 +27,7 @@ import kotlin.reflect.KProperty
  * close it with _close(). Its states, editables and keyed lists are Compose snapshot state.
  */
 public class Companion(port: OahuPort) {
-    private val _connection: OahuConnection = OahuConnection(port)
+    private val _connection: RuntimeOahuConnection = RuntimeOahuConnection(port)
 
     /**
      * The editable Title: the value the exporter last settled on. Setting it proposes the value through its edit and
@@ -81,7 +81,7 @@ public class Companion(port: OahuPort) {
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the
     // replay is accepted, so it holds the value even when the replay is applied after a message being applied now.
-    private class _Value<T>(connection: OahuConnection, stream: Int, read: (OahuReader) -> T) {
+    private class _Value<T>(connection: RuntimeOahuConnection, stream: Int, read: (OahuReader) -> T) {
         lateinit var state: MutableState<T>
 
         init {
@@ -94,7 +94,7 @@ public class Companion(port: OahuPort) {
 
     // An editable: its settled value, and its edit, which proposes a value and stores nothing.
     private class _Editable<T>(
-        connection: OahuConnection,
+        connection: RuntimeOahuConnection,
         stream: Int,
         member: Int,
         read: (OahuReader) -> T,

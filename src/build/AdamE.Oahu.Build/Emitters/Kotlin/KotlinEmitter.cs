@@ -45,7 +45,7 @@ internal sealed class KotlinEmitter : INativeEmitter
     /// <inheritdoc />
     public ImmutableArray<EmitterOption> Options { get; } =
     [
-        new(PackageOption, Required: true, Validate: value => KotlinNames.PackageProblem(value) is { } problem ? (NativeRules.OptionInvalid, problem) : null),
+        new(PackageOption, Required: true, Validate: KotlinNames.PackageProblem),
     ];
 
     /// <inheritdoc />
@@ -104,8 +104,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   nested classes Preview and Companion hide a type of the package of their names in the model's class, so the
         //   model's file imports such a type under an alias, as KotlinModel.NestedTypes says.
         // - A model's screen provider: the class NScreenProvider in the fixed package com.adamessenmacher.oahu.screens, a
-        //   scope of its own that ignores letter case, as its class files are in one folder, and the run's package scope
-        //   when the run names that package, as the scopes' keys are then one. And the app's screen, NScreen, a function
+        //   scope of its own that ignores letter case, as its class files are in one folder; the run's package is never
+        //   that package or inside Oahu's, in any letter case, OAHU401. And the app's screen, NScreen, a function
         //   the app writes in the package, declared in the package scope so that no type or model takes its name, nor a
         //   name of other case, which is a function's file facade apart but is refused as a class's would be. The
         //   provider's file imports the model and the screen from the package, and every other name it refers to, which
@@ -157,19 +157,10 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!Declare(context, packageScope, model.NativeName, origin, generated))
                 continue;
             var declared = DeclareModel(context, $"{package}.{model.NativeName}", contract);
-            // The app's screen, in the package, and the provider, in the fixed package, which is the run's own when the
-            // run names it, as the scopes' keys are then one.
+            // The app's screen, in the package, and the provider, in the fixed package, which OAHU401 keeps apart from
+            // the run's, in any letter case.
             declared &= Declare(context, packageScope, KotlinScreenProvider.ScreenName(model.NativeName), origin, generated);
-            var provider = KotlinScreenProvider.ClassName(model.NativeName);
-            if (Declare(context, screensScope, provider, origin, providers))
-            {
-                if (screensScope == packageScope)
-                    generated.Add(provider);
-            }
-            else
-            {
-                declared = false;
-            }
+            declared &= Declare(context, screensScope, KotlinScreenProvider.ClassName(model.NativeName), origin, providers);
 
             if (declared && model.Types.All(written.Contains))
                 models.Add((model, origin));
@@ -184,7 +175,7 @@ internal sealed class KotlinEmitter : INativeEmitter
             context.AddFile(
                 new OutputPath(screens, KotlinScreenProvider.ClassName(model.NativeName), NativeLanguage.Kotlin.Extension),
                 origin,
-                KotlinScreenProvider.Source(package, screensScope == packageScope ? generated : providers, model));
+                KotlinScreenProvider.Source(package, providers, model));
         }
     }
 
@@ -274,7 +265,13 @@ internal sealed class KotlinEmitter : INativeEmitter
                 context.Names.Open(scope, [], ignoreCase: true);
                 foreach (var @case in type.Cases)
                 {
-                    declared &= context.Names.Declare(scope, @case.Name, new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)));
+                    // A case whose name clashes declares nothing more, as a type and a member do.
+                    if (!context.Names.Declare(scope, @case.Name, new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name))))
+                    {
+                        declared = false;
+                        continue;
+                    }
+
                     declared &= DeclareFields(context, $"case {qualified}.{@case.Name}", contract, type.Name, [@case.Name], @case.Fields);
                     declared &= FitsTheJvm(
                         context, $"case {@case.Name} of union {type.Name}", new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)), @case.Fields);

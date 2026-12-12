@@ -154,19 +154,6 @@ public sealed class KotlinScreenProviderTests
         Assert.Contains("override fun createScreen(context: ContentContext, port: OahuPort): OahuScreenHandle {", text, StringComparison.Ordinal);
     }
 
-    // A run whose package is the providers' own declares both in one scope: a type named as a provider is a clash.
-    [Fact]
-    public void In_the_providers_package_a_type_named_as_a_provider_is_a_clash()
-    {
-        var emitted = KotlinEmitterTests.Unchecked(
-            KotlinScreenProvider.Package,
-            ("App.IHomeViewModel", "oahu 1 contract Home\nstream 0 state Shown: HomeScreenProvider\ntype HomeScreenProvider = record {Size: int}"));
-
-        var clash = Assert.Single(emitted.Diagnostics);
-        Assert.Equal(EmitRules.NameClash, clash.Id);
-        Assert.Contains("the generated name HomeScreenProvider is, in package com.adamessenmacher.oahu.screens", clash.Message, StringComparison.Ordinal);
-    }
-
     private static string Root { get; } =
         typeof(KotlinScreenProviderTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
 }
