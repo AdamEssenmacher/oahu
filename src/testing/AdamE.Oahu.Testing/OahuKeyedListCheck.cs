@@ -146,11 +146,14 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
     /// </summary>
     /// <remarks>
     /// Call it on the thread that attached the check, once the batches for the changes so far have been delivered,
-    /// such as after the run that made the changes.
+    /// such as after the run that made the changes. A batch the list delivers while it is read, from the
+    /// <see cref="IOahuKeyedList{T}.Items"/> getter or the list's count or indexer, is in the copy it compares, and a
+    /// fault recorded during the call, as of a batch the list delivered and swallowed then, is the one it throws.
     /// </remarks>
     /// <exception cref="OahuKeyedListCheckException">
-    /// The rows differ, or the check recorded a fault earlier, which is thrown again: so a fault that the list caught or
-    /// delivered on another thread still fails the test.
+    /// The rows differ; or the check recorded a fault, earlier or during the call, which is thrown again, so a fault
+    /// that the list caught or delivered on another thread still fails the test; or a row's own Key or Equals delivered
+    /// a batch while the rows were compared.
     /// </exception>
     /// <exception cref="InvalidOperationException">Called on another thread than the one that attached the check.</exception>
     public void VerifyMatchesItems()
@@ -159,18 +162,51 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
         if (FirstFault is { } fault)
             ExceptionDispatchInfo.Throw(fault);
 
-        // Items first: a list may deliver a batch from its getter, and the copy then includes it.
+        // The list's own code runs at every read: the Items getter, its Count and indexer, and a row's Key and Equals.
+        // It may deliver a batch, or a faulty one it swallows. So the list is read into a snapshot first, and the copy
+        // is taken after the last read of the list. The verdict is then worked out, and the fault and the copy are
+        // checked once more after the last read of a row, before anything is thrown, so no read comes after them.
         var items = _list.Items;
+        var count = 0;
+        T[]? snapshot = null;
+        if (items is not null)
+        {
+            count = items.Count;
+            if (count == Rows.Count)
+            {
+                snapshot = new T[count];
+                for (var index = 0; index < count; index++)
+                    snapshot[index] = items[index];
+            }
+        }
+
         var copy = _rows;
-        if (items is null)
-            throw ItemsDiffer(copy.Count, "Items is null");
+        var why = items is null
+            ? "Items is null"
+            : count != copy.Count
+                ? Invariant($"Items has {count} rows, and the copy has {copy.Count}")
+                : Differ(snapshot!, copy);
 
-        var count = items.Count;
-        if (count != copy.Count)
-            throw ItemsDiffer(copy.Count, Invariant($"Items has {count} rows, and the copy has {copy.Count}"));
+        if (FirstFault is { } later)
+            ExceptionDispatchInfo.Throw(later);
 
+        if (!ReferenceEquals(copy, _rows))
+        {
+            throw new OahuKeyedListCheckException(
+                Invariant($"The keyed list delivered batch {_batches} while VerifyMatchesItems compared its rows, from ") +
+                "a row's own Key or Equals: call it again once the list has delivered its batches.",
+                batchNumber: null, position: null, Rows.Count);
+        }
+
+        if (why is not null)
+            throw ItemsDiffer(copy.Count, why);
+    }
+
+    // What differs between the snapshot of Items and the copy, which have one count, or null.
+    private static string? Differ(T[] items, ImmutableList<T> copy)
+    {
         var equality = EqualityComparer<T>.Default;
-        for (var index = 0; index < count; index++)
+        for (var index = 0; index < items.Length; index++)
         {
             var item = items[index];
             if (equality.Equals(item, copy[index]))
@@ -179,14 +215,15 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             // Items comes from the list under test, so a key read from it may be null.
             var key = copy[index].Key;
             var itemKey = item?.Key;
-            var why = item is null
+            return item is null
                 ? Invariant($"the row at index {index} of Items is null, and the copy's has ") + KeyWords(key)
                 : string.Equals(itemKey, key, StringComparison.Ordinal)
                     ? Invariant($"the rows at index {index} both have ") + KeyWords(key) + ", and are not equal"
                     : Invariant($"the row at index {index} of Items has ") + KeyWords(itemKey) + ", and the copy's has " +
                         (key is null ? "a null key" : Printable(key));
-            throw ItemsDiffer(copy.Count, why);
         }
+
+        return null;
     }
 
     /// <summary>Disposes the check's subscription, on the thread that attached the check. A second call does nothing.</summary>

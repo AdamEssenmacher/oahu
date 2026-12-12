@@ -617,6 +617,88 @@ public sealed class OahuKeyedListCheckTests
         Assert.Null(check.FirstFault);
     }
 
+    [Fact]
+    public void A_faulty_batch_the_Items_getter_delivers_and_swallows_is_thrown_by_VerifyMatchesItems()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        list.ReadingItems = list.DeliverSwallowingNull;
+
+        var thrown = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+
+        Assert.Same(check.FirstFault, thrown);
+        Assert.EndsWith("it is null.", thrown.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_faulty_batch_delivered_from_the_count_or_indexer_of_Items_is_thrown_by_VerifyMatchesItems(bool indexer)
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        list.Items = indexer
+            ? new HookedRows([A]) { Reading = list.DeliverSwallowingNull }
+            : new HookedRows([A]) { Counting = list.DeliverSwallowingNull };
+
+        var thrown = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+
+        Assert.Same(check.FirstFault, thrown);
+        Assert.EndsWith("it is null.", thrown.Message);
+    }
+
+    [Fact]
+    public void A_valid_batch_delivered_from_the_indexer_of_Items_is_in_the_copy_VerifyMatchesItems_compares()
+    {
+        var list = new ScriptedList(A);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var changed = new Row("a", "changed");
+        HookedRows? rows = null;
+        rows = new HookedRows([changed])
+        {
+            Reading = () =>
+            {
+                rows!.Reading = null;
+                list.Deliver(new ListOp<Row>.Replace(0, changed));
+            },
+        };
+        list.Items = rows;
+
+        check.VerifyMatchesItems();
+
+        Assert.Null(check.FirstFault);
+        Assert.Equal([changed], check.Rows);
+    }
+
+    [Fact]
+    public void A_batch_a_row_s_Equals_delivers_while_VerifyMatchesItems_compares_fails_the_call()
+    {
+        var list = new HookList();
+        using var check = OahuKeyedListCheck<HookRow>.Attach(list);
+        HookRow.Comparing = () =>
+        {
+            HookRow.Comparing = null;
+            list.Observer!.OnNext([new ListOp<HookRow>.Insert(1, new HookRow("b"))]);
+            list.Items = [new HookRow("a"), new HookRow("b")];
+        };
+
+        try
+        {
+            var thrown = Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems);
+
+            Assert.Equal(
+                "The keyed list delivered batch 2 while VerifyMatchesItems compared its rows, from a row's own Key or " +
+                "Equals: call it again once the list has delivered its batches.",
+                thrown.Message);
+            Assert.Null(check.FirstFault);
+            check.VerifyMatchesItems();
+        }
+        finally
+        {
+            HookRow.Comparing = null;
+        }
+    }
+
     // Under the test loop.
 
     [Fact]
@@ -821,6 +903,79 @@ public sealed class OahuKeyedListCheckTests
         public IEnumerator<ListOp<Row>> GetEnumerator() => throw new NotSupportedException();
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>Rows whose count and indexer run <see cref="Counting"/> and <see cref="Reading"/>.</summary>
+    private sealed class HookedRows(Row[] rows) : IReadOnlyList<Row>
+    {
+        public Action? Counting { get; set; }
+
+        public Action? Reading { get; set; }
+
+        public int Count
+        {
+            get
+            {
+                Counting?.Invoke();
+                return rows.Length;
+            }
+        }
+
+        public Row this[int index]
+        {
+            get
+            {
+                Reading?.Invoke();
+                return rows[index];
+            }
+        }
+
+        public IEnumerator<Row> GetEnumerator() => ((IEnumerable<Row>)rows).GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A row whose Equals runs <see cref="Comparing"/>.</summary>
+    public sealed record HookRow(string Key) : IOahuKeyed
+    {
+        [ThreadStatic]
+        private static Action? _comparing;
+
+        public static Action? Comparing
+        {
+            get => _comparing;
+            set => _comparing = value;
+        }
+
+        public bool Equals(HookRow? other)
+        {
+            Comparing?.Invoke();
+            return other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
+        }
+
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
+    }
+
+    /// <summary>A list of <see cref="HookRow"/> that replays one row, "a", and is changed by the test.</summary>
+    private sealed class HookList : IOahuKeyedList<HookRow>
+    {
+        public IReadOnlyList<HookRow> Items { get; set; } = [new HookRow("a")];
+
+        public IObserver<IReadOnlyList<ListOp<HookRow>>>? Observer { get; private set; }
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<HookRow>>> observer)
+        {
+            Observer = observer;
+            observer.OnNext([new ListOp<HookRow>.Clear(), new ListOp<HookRow>.Insert(0, new HookRow("a"))]);
+            return new Nothing();
+        }
+
+        private sealed class Nothing : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
     }
 
     /// <summary>
