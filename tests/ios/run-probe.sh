@@ -66,44 +66,59 @@ bounded() {
     ' "$limit" "$@"
 }
 
+# simctl reads words such as all and unavailable in place of an ID as every simulator of that kind, so anything
+# that is not one simulator's ID is refused before it reaches simctl.
+is_simulator_id() {
+    [[ $1 =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+}
 delete_simulator() {
+    if ! is_simulator_id "$1"; then
+        echo "'$1' is not a simulator ID." >&2
+        return 2
+    fi
     bounded 60 xcrun simctl shutdown "$1" > /dev/null 2>&1 || true
     bounded 60 xcrun simctl delete "$1"
 }
 if [[ $mode == delete ]]; then
-    delete_simulator "$2"
-    exit
+    delete_simulator "$2" || exit
+    exit 0
 fi
 
-# Creates a simulator and prints its ID.
+# Creates a simulator and prints its ID. It is called in a command substitution, where a failed command does not
+# end the script, so each step returns its own failure.
 create_simulator() {
     # The runtime that came with the selected Xcode: the one whose version is that of its simulator SDK. Another
     # installed runtime may be a beta or a device-specific one, so the choice does not depend on what else is there.
-    sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+    local sdk_version runtime runtimes device_type created
+    sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version) || return 1
     if [[ ! $sdk_version =~ ^([0-9]+)\.([0-9]+) ]]; then
         echo "Unexpected iOS simulator SDK version '$sdk_version'." >&2
         return 1
     fi
     runtime="com.apple.CoreSimulator.SimRuntime.iOS-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-    runtimes=$(xcrun simctl list runtimes -j)
+    runtimes=$(xcrun simctl list runtimes -j) || return 1
     # Xcode lists the device types newest first; the first iPhone is the newest one the runtime supports.
     device_type=$(jq -r --arg id "$runtime" \
         'first(.runtimes[] | select(.identifier == $id and .isAvailable) | .supportedDeviceTypes[] | select(.productFamily == "iPhone") | .identifier) // empty' \
-        <<< "$runtimes")
+        <<< "$runtimes") || return 1
     if [[ -z $device_type ]]; then
         echo "No available iOS $sdk_version simulator runtime ($runtime) with an iPhone device type. Installed runtimes:" >&2
         jq -r '.runtimes[] | "  \(.identifier) \(.version) available=\(.isAvailable)"' <<< "$runtimes" >&2
         return 1
     fi
-    local created
-    created=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime")
+    created=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime") || return 1
+    if ! is_simulator_id "$created"; then
+        echo "simctl create printed '$created', which is not a simulator ID." >&2
+        return 1
+    fi
     echo "Simulator $created: $device_type on $runtime." >&2
     echo "$created"
 }
 if [[ $mode == start ]]; then
-    device=$(create_simulator)
-    # The boot goes on after this returns; the launch that uses the simulator waits for it.
-    if ! bounded 120 xcrun simctl boot "$device"; then
+    device=$(create_simulator) || exit 1
+    # The boot goes on after this returns; the launch that uses the simulator waits for it. Standard output carries
+    # the ID alone.
+    if ! bounded 120 xcrun simctl boot "$device" >&2; then
         delete_simulator "$device" || true
         echo "The simulator did not start to boot." >&2
         exit 1
@@ -125,11 +140,15 @@ trap cleanup EXIT
 if [[ -n ${PROBE_SIMULATOR-} ]]; then
     # A shared simulator: an earlier launch may have left this app on it, with its data, so it is removed first.
     # The console below carries this launch's output only.
+    if ! is_simulator_id "$PROBE_SIMULATOR"; then
+        echo "PROBE_SIMULATOR is '$PROBE_SIMULATOR', which is not a simulator ID." >&2
+        exit 2
+    fi
     device=$PROBE_SIMULATOR
     echo "Simulator $device, shared."
 else
     # A simulator of this run's own: nothing installed or printed by an earlier run is on it, and it is deleted after.
-    own_device=$(create_simulator)
+    own_device=$(create_simulator) || exit 1
     device=$own_device
 fi
 

@@ -368,12 +368,15 @@ jobs:
           echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
 
       # Full trimming, as the probe's Release configuration sets it.
+      # The build runs whenever Xcode was selected, also when the simulator did not start, so that a simulator's
+      # failure does not hide a break in the build.
       - name: Build the registration probe for the iOS simulator
         id: simulator-app
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
 
       - name: Run the registration probe on an iOS simulator
-        if: ${{ steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.simulator-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
 
       # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
