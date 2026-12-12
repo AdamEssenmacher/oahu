@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,6 +23,7 @@ env:
 jobs:
   kotlin:
     name: Build and test the Kotlin runtime
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -120,6 +123,7 @@ jobs:
 
   android:
     name: Run the Android JNI smoke APK
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -252,6 +256,7 @@ jobs:
   # filter never starts leaves its checks pending.
   ios-changes:
     name: Decide whether the iOS simulator job runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -364,6 +369,7 @@ jobs:
 
   build:
     name: Build and test (${{ matrix.name }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -489,6 +495,7 @@ jobs:
 
   swiftui:
     name: Test the SwiftUI library on a simulator
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -534,6 +541,7 @@ jobs:
 
   format-and-pack:
     name: Format and pack
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
