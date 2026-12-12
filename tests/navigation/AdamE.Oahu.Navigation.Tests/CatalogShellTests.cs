@@ -171,12 +171,82 @@ public sealed class CatalogShellTests
     }
 
     [Fact]
+    public void A_menu_bypass_reasserts_the_guarded_visit_without_destroying_the_edit()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product with { HasEdits = true }, Reviews);
+        var prior = app.Current;
+        app.Pop(prior.Revision, "a");
+        Assert.Equal(prior with { Revision = prior.Revision + 1 }, app.Current);
+        Assert.All(app.Pages, page => Assert.Equal(0, page.Disposals));
+
+        app.Back();
+        Assert.Equal(["a", "b"], app.Current.Entries.Select(entry => entry.Key));
+        var guarded = app.Current;
+        app.Back();
+        Assert.Equal(guarded, app.Current);
+        Assert.Equal(0, app.Pages[1].Disposals);
+    }
+
+    [Fact]
+    public void A_returning_visit_after_two_replacements_needs_a_fresh_registration()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product, Reviews);
+        var applied = app.Current;
+        var checkout = new Visit("y", "Checkout");
+        app.Show(Catalog, new Visit("x", "Cart"), checkout);
+        var pending = app.Current;
+        app.Show(Catalog, Product, checkout);
+        var latest = app.Current;
+        Assert.NotEqual(applied.Entries[1].MountId, latest.Entries[1].MountId);
+        Assert.Equal(pending.Entries[2], latest.Entries[2]);
+        Assert.Equal([0, 1, 1, 1, 0, 0], app.Pages.Select(page => page.Disposals));
+        app.Back(applied.Revision);
+        app.Back(pending.Revision);
+        Assert.Equal(latest, app.Current);
+        app.Back();
+        Assert.Equal(latest.Entries[1], app.Current.Entries[1]);
+        Assert.Equal(OahuMountState.Open, app.Pages[^1].Mount.State);
+    }
+
+    [Fact]
+    public void A_lost_registration_is_replaced_without_changing_the_visit()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var old = app.Current;
+        app.Pages[1].Mount.Dispose();
+        app.Show(Catalog, Product);
+        Assert.Equal(old.Entries[0], app.Current.Entries[0]);
+        Assert.Equal(old.Entries[1].Key, app.Current.Entries[1].Key);
+        Assert.NotEqual(old.Entries[1].MountId, app.Current.Entries[1].MountId);
+        Assert.Equal(OahuMountState.Open, app.Pages[^1].Mount.State);
+    }
+
+    [Fact]
+    public void A_registration_lost_while_assembling_a_path_prevents_publication()
+    {
+        using var app = new App();
+        var original = app.Current;
+        app.OnMounted = () =>
+        {
+            if (app.Pages.Count == 3)
+                app.Pages[1].Mount.Dispose();
+        };
+        Assert.Throws<InvalidOperationException>(() => app.Shell.Show(Catalog, Product, Reviews));
+        app.Loop.RunPosted();
+        Assert.Equal(original, app.Current);
+        Assert.Equal([0, 1, 1], app.Pages.Select(page => page.Disposals));
+    }
+
+    [Fact]
     public void Failed_creation_retires_only_newly_acquired_mounts()
     {
         using var app = new App();
         app.Show(Catalog, Product);
         var prior = app.Current;
-        app.FailKey = "y";
+        app.FailDestination = "Checkout";
         Assert.Throws<InvalidOperationException>(() =>
             app.Shell.Show(Catalog, new Visit("x", "Cart"), new Visit("y", "Checkout")));
         app.Loop.RunPosted();
@@ -228,11 +298,12 @@ public sealed class CatalogShellTests
         private readonly OahuExporter _exporter;
         public OahuTestLoop Loop { get; } = new();
         public CatalogShell Shell { get; }
-        public List<Page> Pages { get; } = [];
+        public List<Registration> Pages { get; } = [];
         public List<PathSnapshot> Messages { get; } = [];
         public List<string> Trace { get; } = [];
         public PathSnapshot Current => Messages[^1];
-        public string? FailKey { get; set; }
+        public string? FailDestination { get; set; }
+        public Action? OnMounted { get; set; }
 
         public App(params Visit[] restored)
         {
@@ -242,13 +313,14 @@ public sealed class CatalogShellTests
             _exporter.Subscribe(0);
         }
 
-        private OahuMount Mount(Visit visit)
+        private OahuMount Mount(ICatalogPage page)
         {
-            if (visit.Key == FailKey)
+            if (page.Title.Current == FailDestination)
                 throw new InvalidOperationException("Simulated screen creation failure.");
-            var page = new Page(visit.Destination);
-            Pages.Add(page);
-            return Loop.Mount<ICatalogPage>(page, page);
+            var registration = new Registration(Loop, page);
+            Pages.Add(registration);
+            OnMounted?.Invoke();
+            return registration.Mount;
         }
 
         public void Show(params Visit[] visits) => Loop.Run(() => Shell.Show(visits));
@@ -294,9 +366,16 @@ public sealed class CatalogShellTests
         }
     }
 
-    private sealed class Page(string title) : ICatalogPage, IDisposable
+    private sealed class Registration : IDisposable
     {
-        public IOahuState<string> Title { get; } = new StateSource<string>(title);
+        public Registration(OahuTestLoop loop, ICatalogPage page)
+        {
+            Title = page.Title;
+            Mount = loop.Mount<ICatalogPage>(page, this);
+        }
+
+        public OahuMount Mount { get; }
+        public IOahuState<string> Title { get; }
         public int Disposals { get; private set; }
         public void Dispose() => Disposals++;
     }

@@ -10,11 +10,15 @@ This is an investigation fixture. The app owns [the shell and its contract](Cata
 
 [The tests](CatalogShellTests.cs) use the public test loop to supply stand-in mounts. They connect an in-memory sink to the generated shell exporter and send it encoded calls. In the multiple-pop case the trace is `call → receive → return`. The posted queue runs afterwards. This establishes model delivery within the call. Native layout and gestures require separate platform probes.
 
+The constructor accepts `Func<ICatalogPage, OahuMount>`. An Android app with the generated page provider can pass `OahuScreens.Mount<ICatalogPage>` directly. The [Android smoke app](../../android/AdamE.Oahu.Android.Smoke/MountChecks.cs) uses this form with its greeting contract. The test loop supplies the same shape without a platform reference. No shared factory interface is required here.
+
+The shell checks mount state before publishing. In `abc → axy → aby`, the returning visit `b` gets a fresh registration. A native consumer may only see the first and last paths, so it must compare the IDs even for a retained key. The earlier state check cannot guarantee registration when a delayed placement actually runs.
+
 ## What the surface must do
 
 - Compare visit keys ordinally, including composed and decomposed Unicode. Swift consumers can use the existing hashable [`OahuKey`](../../../src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift). The shell rejects malformed UTF-16 and embedded nulls before acquiring mounts.
 - Render entries by key and look up their current mount IDs. Persist application visits separately from process-local IDs.
-- Distinguish a request before Back from an observed pop. The sample refuses a request over unsaved edits. A surface that has already popped cannot protect the editor this way.
+- Distinguish a request before Back from an observed pop. The sample refuses a request over unsaved edits. If an unexpected menu pop crosses an editor, the shell keeps its mount and reasserts the path. This can protect application data but cannot undo a visible dismissal or recover view-local state.
 - Keep successive user actions separate. One observation with the remaining keys removes two visits in one delivery. Reporting two pops exposes the intermediate visit.
 - Send the revision actually applied to the surface. An obsolete request is ignored. An obsolete or incompatible observation causes a fresh delivery of the desired path, even if the entries are unchanged.
 

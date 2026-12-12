@@ -26,12 +26,17 @@ internal sealed record Visit(string Key, string Destination, bool HasEdits = fal
 
 internal sealed class CatalogShell : IAppShell, IDisposable
 {
-    private readonly Func<Visit, OahuMount> _mount;
+    private sealed class Page(string title) : ICatalogPage
+    {
+        public IOahuState<string> Title { get; } = new StateSource<string>(title);
+    }
+
+    private readonly Func<ICatalogPage, OahuMount> _mount;
     private readonly StateSource<PathSnapshot> _path;
     private Visit[] _visits = [];
     private Dictionary<string, OahuMount> _screens = [];
 
-    public CatalogShell(Func<Visit, OahuMount> mount, params Visit[] restored)
+    public CatalogShell(Func<ICatalogPage, OahuMount> mount, params Visit[] restored)
     {
         _mount = mount;
         _path = new StateSource<PathSnapshot>(new PathSnapshot(0, [], []));
@@ -52,14 +57,16 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         var keys = observation.RemainingKeys;
         if (observation.Revision == Path.Current.Revision &&
             keys.Count > 0 && keys.Count < _visits.Length &&
-            keys.SequenceEqual(_visits.Take(keys.Count).Select(visit => visit.Key)))
+            keys.SequenceEqual(_visits.Take(keys.Count).Select(visit => visit.Key)) &&
+            !_visits.Skip(keys.Count).Any(visit => visit.HasEdits))
         {
             // Observation is after the fact. A host must enforce any guard before letting the pop happen.
             Show(_visits[..keys.Count]);
             return;
         }
 
-        // A stale or incompatible observation requires a new delivery even if all the entries are unchanged.
+        // Preserve unsaved work even if a native shortcut bypassed a guard. Reassertion can be visible
+        // and cannot prevent the original dismissal. Stale or incompatible observations also need repair.
         Publish();
     }
 
@@ -94,7 +101,7 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         {
             foreach (var visit in visits)
             {
-                if (!reattach && _screens.TryGetValue(visit.Key, out var retained))
+                if (!reattach && _screens.TryGetValue(visit.Key, out var retained) && retained.State == OahuMountState.Open)
                 {
                     if (_visits.Single(item => item.Key == visit.Key).Destination != visit.Destination)
                         throw new ArgumentException("A different destination needs a new visit key.", nameof(visits));
@@ -102,11 +109,15 @@ internal sealed class CatalogShell : IAppShell, IDisposable
                 }
                 else
                 {
-                    var screen = _mount(visit);
+                    var screen = _mount(new Page(visit.Destination));
                     created.Add(screen);
                     next.Add(visit.Key, screen);
                 }
             }
+
+            // A later factory call could have retired an earlier registration.
+            if (next.Values.Any(screen => screen.State != OahuMountState.Open))
+                throw new InvalidOperationException("A screen closed while preparing the path.");
         }
         catch
         {
