@@ -201,7 +201,7 @@ public struct OahuReader: ~Copyable {
     /// A count below one is a codec fault and stops the process.
     @inlinable
     public mutating func readIndex(count: Int) throws(OahuFormatError) -> Int {
-        precondition(count > 0, "An enum or union has at least one value or case.")
+        if count <= 0 { stopOnNoValues() }
         return try readBounded(UInt64(count - 1), .indexOutOfRange)
     }
 
@@ -403,7 +403,7 @@ public struct OahuReader: ~Copyable {
             openLists = misusedList
             return
         }
-        precondition(input.count - offset < before, "A list item must consume at least one byte.")
+        if input.count - offset >= before { stopOnItemReadNothing() }
     }
 
     /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one
@@ -453,7 +453,7 @@ public struct OahuReader: ~Copyable {
             openLists = misusedList
             return false
         }
-        precondition(list.started == 0 || remaining < list.leftAtItem, "A list item must consume at least one byte.")
+        if list.started != 0 && remaining >= list.leftAtItem { stopOnItemReadNothing() }
         guard Int(list.started) < list.count else {
             list.started += 1
             openLists -= 1

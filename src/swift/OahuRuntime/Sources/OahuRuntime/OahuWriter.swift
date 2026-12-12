@@ -155,7 +155,7 @@ public struct OahuWriter: ~Copyable {
     /// Writes the index of an enum's value or a union's case. An index outside `0..<count` is a codec fault and stops the process.
     @inlinable
     public mutating func writeIndex(_ index: Int, count: Int) {
-        precondition((0..<count).contains(index), "An index must be below the number of values or cases.")
+        if index < 0 || index >= count { stopOnIndexOutOfRange() }
         writeVarUInt(UInt64(index))
     }
 
@@ -299,7 +299,7 @@ public struct OahuWriter: ~Copyable {
     func checkItemWrote(after before: Int) throws(OahuWriteError) {
         guard bytes.count > before else {
             if let failure { throw failure }
-            preconditionFailure("A list item must occupy at least one byte.")
+            stopOnItemWroteNothing()
         }
     }
 
@@ -418,7 +418,7 @@ public struct OahuWriter: ~Copyable {
             return nil
         }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
-            guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
+            if failure == nil { stopOnItemWroteNothing() }
             list.remaining = endedList
             openLists -= 1
             return nil
