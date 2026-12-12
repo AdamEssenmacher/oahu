@@ -359,12 +359,21 @@ jobs:
           xcodebuild -version
           xcodebuild -version | grep -E "^Xcode ${version//./\\.}(\.[0-9]+)?$"
 
+      # One simulator for every launch of the job. A fresh simulator's first boot takes about five minutes on a hosted
+      # runner, so it starts here and boots while the apps build; the first launch waits for what is left of it.
+      - name: Start an iOS simulator
+        id: simulator
+        run: |
+          simulator=$(bash tests/ios/run-probe.sh --start-simulator)
+          echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
+
       # Full trimming, as the probe's Release configuration sets it.
       - name: Build the registration probe for the iOS simulator
         id: simulator-app
         run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
 
       - name: Run the registration probe on an iOS simulator
+        if: ${{ steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
 
       # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
@@ -382,18 +391,22 @@ jobs:
         run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
 
       - name: Run the iOS host smoke app on an iOS simulator
-        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.
       - name: Check that a call to a disposed iOS port ends the app
-        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 
       - name: Compile the iOS host smoke app for an iOS device with NativeAOT
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
+      - name: Delete the iOS simulator
+        if: ${{ always() && env.PROBE_SIMULATOR != '' }}
+        run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR"
 
   build:
     name: Build and test (${{ matrix.name }})

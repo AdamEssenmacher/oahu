@@ -46,3 +46,9 @@ dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-io
 ## The runner
 
 `run-probe.sh` takes the app bundle, its bundle ID and the exact line that means success, and passes any further arguments to the app. It creates a simulator of its own on the iOS runtime that matches the selected Xcode's simulator SDK, with the newest iPhone that runtime supports, and fails if that runtime is not installed. It boots the simulator, installs the app and launches it with `xcrun simctl launch --console-pty`, which returns the app's own output for that launch and ends when the app exits. The script removes the prefix that .NET for iOS adds to each console line through NSLog, then fails at a line starting with `FAIL`, and passes only on the exact success line. It also fails if the app exits without either line or does not exit within 300 seconds, and if `simctl` reports a failure after the success line. With `--ends-the-process` first, the line is one the app prints as it ends the process on purpose, so `simctl`'s status is not read, though the app must still end within the time limit. Last, it shuts the simulator down and deletes it, also after a failure, so nothing from one run is seen by the next.
+
+A fresh simulator's first boot takes about five minutes on a hosted runner, so the CI job shares one simulator among its launches.
+`run-probe.sh --start-simulator` creates a simulator, starts its boot without waiting, and prints its ID; the job does this before it builds the apps, so the boot runs beside the builds.
+With that ID in `PROBE_SIMULATOR`, the script runs the app there: it waits for the boot, removes any app with the same bundle ID, with its data, then installs and launches as above, and leaves the simulator as it is.
+The console still carries that launch's output only.
+`run-probe.sh --delete-simulator ID` shuts the simulator down and deletes it, which the job does last, also after a failure.
