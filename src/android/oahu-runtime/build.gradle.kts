@@ -14,11 +14,15 @@ plugins {
 // cannot be replaced by another Gradle run between their build and the .NET build moving the JARs out.
 providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it)) }
 
+// Google's copy of Maven Central first, as in settings.gradle.kts, which says why. R8 is published only to Google's
+// Maven repository, so it is asked for there alone.
 repositories {
-    mavenCentral()
-    google {
-        content { includeModule("com.android.tools", "r8") }
+    exclusiveContent {
+        forRepository { google() }
+        filter { includeModule("com.android.tools", "r8") }
     }
+    maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
+    mavenCentral()
 }
 
 java {

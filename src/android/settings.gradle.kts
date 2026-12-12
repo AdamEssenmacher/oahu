@@ -1,3 +1,6 @@
+// Maven Central rate-limits the shared addresses of CI runners and answers 429 Too Many Requests, so every repository
+// block in this build asks Google's copy of Maven Central first. Maven Central stays after it for anything the copy
+// lacks or has not copied yet. The runtime's own block in oahu-runtime/build.gradle.kts does the same.
 pluginManagement {
     repositories {
         google {
@@ -7,6 +10,7 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -16,6 +20,7 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
     }
     // Not the default gradle/libs.versions.toml: the CI Gradle cache key hashes the files whose names contain ".gradle",
