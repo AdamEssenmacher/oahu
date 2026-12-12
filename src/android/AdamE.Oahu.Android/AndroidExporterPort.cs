@@ -10,6 +10,8 @@ namespace AdamE.Oahu.Android;
 
 /// <summary>The Java peer for one screen. The host owns it until the native screen closes.</summary>
 /// <remarks>
+/// The port does not own its exporter: disposing the port releases its Java peer only. The screen's owner closes the
+/// native screen, then disposes the port, then the exporter, in the core's teardown order.
 /// The exporter reports a broken rule, such as a null sink, through its loop and returns. A failure that reaches a
 /// catch here is the bridge's own, such as a JNI call that threw: <see cref="Fail"/> reports it through the same loop
 /// and then ends the process, because the ABI lets nothing escape to the JVM.
@@ -143,19 +145,6 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         catch (Exception failure)
         {
             OahuLoop.EndProcess(failure);
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        try
-        {
-            if (disposing)
-                _exporter?.Dispose();
-        }
-        finally
-        {
-            base.Dispose(disposing);
         }
     }
 

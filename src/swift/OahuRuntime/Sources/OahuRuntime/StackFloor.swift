@@ -8,21 +8,26 @@ import Darwin
 /// thread in every build.
 let stackReserve = 64 << 10
 
-/// Where a thread's stack would leave less than `stackReserve`.
+/// Where a thread's stack would leave less than `stackReserve`. Frozen, so that a reader or writer has a fixed size
+/// in a codec's module; only the runtime's own code reads it.
+@usableFromInline @frozen
 struct StackFloor {
     // The thread the outermost value was entered on, and its stack's top and bottom. That value's own frame stays on
     // the thread until the value ends, so the thread cannot end, and its identity cannot pass to a new thread, before
     // then. A reader or writer moved out of a value outlives that frame, and a new thread can have the ended
     // thread's identity, with its stack elsewhere: for it, the kept bounds are used only when they hold the position.
-    private var outerThread: pthread_t?
+    // The thread is kept as its address, since `pthread_t` names a module of the SDK that a frozen type's interface
+    // cannot show.
+    private var outerThread: UInt = 0
     private var outerTop: UInt = 0
     private var outerBottom: UInt = 0
 
+    @usableFromInline
     init() {}
 
     /// A floor kept as if the outermost value had been entered on `thread` with its stack from `bottom` up to `top`.
     init(keeping thread: pthread_t, top: UInt, bottom: UInt) {
-        (outerThread, outerTop, outerBottom) = (thread, top, bottom)
+        (outerThread, outerTop, outerBottom) = (UInt(bitPattern: thread), top, bottom)
     }
 
     /// Whether the current thread has more than `stackReserve` left. `outermost` means that no value of the reader
@@ -36,8 +41,8 @@ struct StackFloor {
         let current = pthread_self()
         if outermost {
             (outerTop, outerBottom) = Self.bounds(of: current)
-            outerThread = current
-        } else if current != outerThread || position >= outerTop || position < outerBottom {
+            outerThread = UInt(bitPattern: current)
+        } else if UInt(bitPattern: current) != outerThread || position >= outerTop || position < outerBottom {
             return position > Self.bounds(of: current).bottom &+ UInt(stackReserve)
         }
         // A stack no larger than the reserve has no room at all, since the position is below its top.

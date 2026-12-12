@@ -18,6 +18,16 @@ internal static class NativeRules
     /// <summary>An assembly, or the signature it records for a contract, cannot be read.</summary>
     internal const string UnreadableAssembly = "OAHU203";
 
+    /// <summary>
+    /// An output folder the generator will not own: one that holds files and no marker of its own, or another
+    /// language's marker, or a marker of a format it does not read, or that a rail keeps it from, as the file system's
+    /// root is.
+    /// </summary>
+    internal const string FolderRefused = "OAHU204";
+
+    /// <summary>The file system refuses to write, replace or delete a file or folder of an owned folder.</summary>
+    internal const string FileSystemFailure = "OAHU206";
+
     /// <summary>One assembly registers a contract more than once.</summary>
     internal const string RegisteredTwice = "OAHU207";
 
@@ -27,4 +37,13 @@ internal static class NativeRules
     /// changed after its build.
     /// </summary>
     internal const string SignaturesDiffer = "OAHU208";
+
+    /// <summary>
+    /// A planned file's path in an owned folder, or a folder on it, holds something the generator did not write: a
+    /// user's file or folder, or a link. An error, and nothing is written.
+    /// </summary>
+    internal const string PathTaken = "OAHU209";
+
+    /// <summary>An owned folder holds files or links the generator did not write, which it leaves. A warning.</summary>
+    internal const string UnexpectedEntries = "OAHU210";
 }

@@ -76,6 +76,22 @@ internal sealed class AndroidMainThreadHost : IOahuDispatcher, IOahuFaultSink, I
     // What the handler throws is a fault, as the core says.
     public void ReportFailure(Exception exception) => _onFailure(exception);
 
+    /// <summary>
+    /// Reports a failure of a cleanup the host runs outside the loop, as the loop reports one: what the failure
+    /// handler throws is a fault, and if the fault handler throws too, the process ends with a fail-fast.
+    /// </summary>
+    internal void ReportCleanupFailure(Exception failure)
+    {
+        try
+        {
+            ReportFailure(failure);
+        }
+        catch (Exception fault)
+        {
+            EndAfterThrow(fault);
+        }
+    }
+
     // If the handler throws, the loop ends the process itself, naming what it threw.
     public void HandleFatalFault(Exception cause)
     {

@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <PropertyGroup>
         <TargetFramework>net11.0-android</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -11,17 +13,22 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" />
+        <!-- The generator writes the exporters of the test contracts in ContainerChecks.cs. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <!-- Packaged, not bound: KotlinProbes calls the probes by JNI name. -->
         <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-smoke.jar" Bind="false" />
         <ProguardConfiguration Include="KotlinProbes.pro" />
     </ItemGroup>
 
-    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, and this
-         project file, which holds the Gradle command. -->
+    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, or the
+         screen providers' libraries, and this project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/main/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/test/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/*.gradle.kts;../../../src/android/oahu-runtime/*.properties" />
+        <KotlinProbeInput Include="../../../src/android/oahu-compose/src/main/**;../../../src/android/oahu-compose/*.gradle.kts;../../../src/android/oahu-compose/*.pro" />
+        <KotlinProbeInput Include="../../../src/android/oahu-smoke-screens/src/main/**;../../../src/android/oahu-smoke-screens/*.gradle.kts" />
         <KotlinProbeInput Include="../../../src/android/*.gradle.kts;../../../src/android/*.properties;../../../src/android/gradlew;../../../src/android/gradlew.bat" />
         <KotlinProbeInput Include="../../../src/android/gradle/*.toml;../../../src/android/gradle/wrapper/*" />
         <KotlinProbeInput Include="$(MSBuildProjectFile)" />
@@ -33,6 +40,7 @@
         <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
         <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
+        <KotlinScreenLibraryDir>$(BaseIntermediateOutputPath)kotlin/screens/</KotlinScreenLibraryDir>
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
         <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
         <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
@@ -44,16 +52,21 @@
          target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
          and not for a file that was only touched.
          The stamp holds the list as the build that wrote it captured it, and the name and content hash of the jar
-         that build's Gradle command produced. A stamp for other inputs or another jar is deleted, which reruns Gradle,
-         so neither an overlapping older build nor one that replaced the jar after another wrote its stamp can mark
-         the jar as built from the current inputs. -->
+         and of each screen library that build's Gradle command produced. A stamp for other inputs or other files is
+         deleted, which reruns Gradle, so neither an overlapping older build nor one that replaced a file after another
+         wrote its stamp can mark the files as built from the current inputs, and a missing or emptied screens folder
+         is built again. The libraries' names are Gradle's to choose and their order is the file system's, so the
+         stamp is compared with what is held as a set of lines. -->
     <Target Name="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
         <GetFileHash Files="@(KotlinProbeInput)">
             <Output TaskParameter="Items" ItemName="_KotlinProbeInputHash" />
         </GetFileHash>
         <ItemGroup>
             <_KotlinProbeCaptured Include="@(_KotlinProbeInputHash->'%(Identity)|%(FileHash)')" />
+            <_KotlinProbeHeldScreen Include="$(KotlinScreenLibraryDir)*" />
             <_KotlinProbeHeldJar Include="@(KotlinProbeJar)" Condition="Exists('%(FullPath)')" />
+            <_KotlinProbeHeldJar StampName="%(Filename)%(Extension)" />
+            <_KotlinProbeHeldJar Include="@(_KotlinProbeHeldScreen)" StampName="screens/%(_KotlinProbeHeldScreen.Filename)%(_KotlinProbeHeldScreen.Extension)" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeInputList)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <!-- Another build's clean can delete a jar between the check above and its hash. The hash then fails, returns no
@@ -67,12 +80,16 @@
         </PropertyGroup>
         <ItemGroup>
             <_KotlinProbeHeld Include="@(_KotlinProbeCaptured)" />
-            <_KotlinProbeHeld Include="@(_KotlinProbeHeldJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+            <_KotlinProbeHeld Include="@(_KotlinProbeHeldJarHash->'%(StampName)|%(FileHash)')" />
         </ItemGroup>
         <ReadLinesFromFile File="$(KotlinProbeStamp)" Condition="Exists('$(KotlinProbeStamp)')">
             <Output TaskParameter="Lines" ItemName="_KotlinProbeBuilt" />
         </ReadLinesFromFile>
-        <Delete Files="$(KotlinProbeStamp)" Condition="'$(_KotlinProbeHeldHashed)' != 'true' or '@(_KotlinProbeBuilt)' != '@(_KotlinProbeHeld)'" />
+        <ItemGroup>
+            <_KotlinProbeUnmatched Include="@(_KotlinProbeBuilt)" Exclude="@(_KotlinProbeHeld)" />
+            <_KotlinProbeUnmatched Include="@(_KotlinProbeHeld)" Exclude="@(_KotlinProbeBuilt)" />
+        </ItemGroup>
+        <Delete Files="$(KotlinProbeStamp)" Condition="'$(_KotlinProbeHeldHashed)' != 'true' or '@(_KotlinProbeUnmatched)' != ''" />
     </Target>
 
     <!-- The build consumes a jar in obj/, which only this target writes, so a Gradle run outside MSBuild cannot make
@@ -102,20 +119,29 @@
             <_KotlinProbeGradleDir>$(_KotlinProbeGradleCandidate)</_KotlinProbeGradleDir>
         </PropertyGroup>
         <ItemGroup>
-            <_KotlinProbeGradleJar Include="$(_KotlinProbeGradleDir)/libs/oahu-runtime-smoke.jar" />
+            <_KotlinProbeGradleJar Include="$(_KotlinProbeGradleDir)/libs/oahu-runtime-smoke.jar" StampName="oahu-runtime-smoke.jar" />
         </ItemGroup>
         <Delete Files="$(KotlinProbeStamp)" />
         <!-- Gradle reads the directory from the environment, so no shell or cmd.exe quoting applies to its path. -->
-        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' != 'Windows_NT'" />
-        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' == 'Windows_NT'" />
-        <GetFileHash Files="@(_KotlinProbeGradleJar)">
+        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinProbeGradleDir)'))" Condition="'$(OS)' == 'Windows_NT'" />
+        <!-- The providers' module builds in its own folder of the run's directory. The folder of screen libraries is
+             replaced whole, since their names are Gradle's to choose. -->
+        <ItemGroup>
+            <_KotlinProbeGradleScreenFile Include="$(_KotlinProbeGradleDir)/oahu-smoke-screens/dotnet-smoke-libraries/*" />
+            <_KotlinProbeGradleScreen Include="@(_KotlinProbeGradleScreenFile)" StampName="screens/%(_KotlinProbeGradleScreenFile.Filename)%(_KotlinProbeGradleScreenFile.Extension)" />
+        </ItemGroup>
+        <Error Condition="'@(_KotlinProbeGradleScreen)' == ''" Text="Gradle produced no screen libraries in '$(_KotlinProbeGradleDir)/oahu-smoke-screens/dotnet-smoke-libraries'." />
+        <GetFileHash Files="@(_KotlinProbeGradleJar);@(_KotlinProbeGradleScreen)">
             <Output TaskParameter="Items" ItemName="_KotlinProbeProducedJarHash" />
         </GetFileHash>
         <Move SourceFiles="@(_KotlinProbeGradleJar)" DestinationFolder="$(KotlinProbeJarDir)" OverwriteReadOnlyFiles="true" />
         <Touch Files="@(KotlinProbeJar)" />
+        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
+        <Move SourceFiles="@(_KotlinProbeGradleScreen)" DestinationFolder="$(KotlinScreenLibraryDir)" OverwriteReadOnlyFiles="true" />
         <ItemGroup>
             <_KotlinProbeProduced Include="@(_KotlinProbeCaptured)" />
-            <_KotlinProbeProduced Include="@(_KotlinProbeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+            <_KotlinProbeProduced Include="@(_KotlinProbeProducedJarHash->'%(StampName)|%(FileHash)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinProbeStamp)" Lines="@(_KotlinProbeProduced)" Overwrite="true" />
         <!-- The stamp is already written. A directory Gradle's daemon still holds open is left, as a killed run's is. -->
@@ -129,9 +155,20 @@
         <RemoveDir Directories="$(_KotlinProbeGradleDir)" Condition="'$(_KotlinProbeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
     </Target>
 
+    <!-- The screen providers for the test contracts, the Compose library and the libraries they run on, packaged
+         without bindings: the host finds a provider by its class name. Listed after Gradle has written them, since
+         their names are only known then, and before the Android build sorts its libraries, which it does after
+         AndroidPrepareForBuild and before PrepareForBuild. -->
+    <Target Name="IncludeKotlinScreenLibraries" AfterTargets="AndroidPrepareForBuild" DependsOnTargets="BuildKotlinProbe" Condition="'$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <AndroidLibrary Include="$(KotlinScreenLibraryDir)*.aar;$(KotlinScreenLibraryDir)*.jar" Bind="false" />
+        </ItemGroup>
+    </Target>
+
     <!-- Clean leaves obj/kotlin-gradle: it cannot tell a killed run's directory from a running build's. Deleting obj
          removes what killed runs left. -->
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
         <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
+        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
     </Target>
 </Project>
