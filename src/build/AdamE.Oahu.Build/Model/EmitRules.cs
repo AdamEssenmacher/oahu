@@ -6,6 +6,12 @@ namespace AdamE.Oahu.Build;
 /// </summary>
 internal static class EmitRules
 {
+    /// <summary>A name an emitter generates is one the scope it is declared in reserves, as a keyword or a name of its own.</summary>
+    internal const string ReservedName = "OAHU230";
+
+    /// <summary>Two names an emitter generates in one scope are one name, as the scope compares names.</summary>
+    internal const string NameClash = "OAHU231";
+
     /// <summary>A source file's name, with the underscore a reserved name takes, has a stem of more than 200 characters.</summary>
     internal const string StemTooLong = "OAHU232";
 

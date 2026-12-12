@@ -25,6 +25,12 @@ internal static class NativeRules
     /// </summary>
     internal const string FolderRefused = "OAHU204";
 
+    /// <summary>
+    /// A run gives an emitter an option it does not take, does not give one it requires, or gives one a value it does
+    /// not take, when the emitter's own range has no ID for that.
+    /// </summary>
+    internal const string OptionInvalid = "OAHU205";
+
     /// <summary>The file system refuses to write, replace or delete a file or folder of an owned folder.</summary>
     internal const string FileSystemFailure = "OAHU206";
 
@@ -43,6 +49,12 @@ internal static class NativeRules
     /// user's file or folder, or a link. An error, and nothing is written.
     /// </summary>
     internal const string PathTaken = "OAHU209";
+
+    /// <summary>
+    /// An emitter failed: it threw, or misused the seam, which is a bug of the emitter and not of a contract. Its files
+    /// are dropped.
+    /// </summary>
+    internal const string EmitterFailed = "OAHU211";
 
     /// <summary>An owned folder holds files or links the generator did not write, which it leaves. A warning.</summary>
     internal const string UnexpectedEntries = "OAHU210";
