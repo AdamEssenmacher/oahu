@@ -9,8 +9,9 @@ set -euo pipefail
 # the commit of the latest run on main that ran the job, when every leg of it there passed or has not finished: an
 # unfinished run answers for its own commit, so pushes that follow one another closely do not each start the job.
 # When a leg of that run failed or was cancelled, the job runs whatever this push changes: so a job that failed
-# runs on every push until it passes, also one that failed in a run started by hand with nothing changed, and one
-# that fails after a later push was compared with it. And it runs whenever this cannot be told: another event,
+# runs again on the next push, also one that failed in a run started by hand with nothing changed, and one that
+# fails after a later push was compared with it. While that run is waiting or running, it is the latest, and a
+# further push starts the job only for a change of its own. And it runs whenever this cannot be told: another event,
 # such as a run started by hand, no such run among the latest, or a failed call. Only a comparison that found
 # nothing says no. It reads runs with gh, which needs GH_TOKEN, and leaves out the run it is part of,
 # GITHUB_RUN_ID, whose legs have not started.
@@ -39,7 +40,6 @@ while read -r id commit; do
     [[ -n $id && $id != "${GITHUB_RUN_ID-}" ]] || continue
     jobs=$(gh api --paginate "repos/$repository/actions/runs/$id/jobs?per_page=100" \
         --jq '.jobs[] | "\(.conclusion) \(.name)"') || runs "Could not list the jobs of run $id"
-    # A skipped leg says nothing: the job was not asked for in that run.
     # A skipped leg says nothing: the job was not asked for in that run. A leg with no conclusion has not finished.
     legs=0 stopped=0 unfinished=0
     while read -r conclusion name; do

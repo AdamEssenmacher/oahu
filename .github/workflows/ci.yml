@@ -274,9 +274,10 @@ jobs:
   # requests. About five macOS jobs run at once for the whole repository, and with these on every pull request the
   # pushes of a busy hour asked for several times that, so every check waited. They run on main, and when the
   # workflow is started by hand; a change that breaks one is seen on main after it merges. On main each runs when
-  # something it builds or runs changed since the last commit there at which it passed, so one that failed runs on
-  # every push until it passes again. The choice is a job of its own, which tests/ci/changed-on-main.sh makes: a
-  # job skipped by its condition reports a skipped check, and a pull request, where the choice itself is skipped,
+  # something it builds or runs changed since the latest run there that ran it, and, whatever changed, when it
+  # failed or was cancelled in that run; while a run of it is waiting or running, a further push starts it only
+  # for a change of its own. The choice is a job of its own, which tests/ci/changed-on-main.sh makes: a job
+  # skipped by its condition reports a skipped check, and a pull request, where the choice itself is skipped,
   # skips the job.
   ios-changes:
     name: Decide whether the iOS simulator job runs
