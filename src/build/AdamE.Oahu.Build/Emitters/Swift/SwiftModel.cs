@@ -47,7 +47,8 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// </para>
 /// <para>
 /// <b>Names.</b> The model's own members start with an underscore, its storage with two, so no contract name meets
-/// them. Each name from outside the module is written with its module, and each generated type bare, but
+/// them, as a contract name starts with a letter. The registrar is <c>_registrar</c>, with one: <c>__registrar</c> is the
+/// storage of a stream named <c>Registrar</c>. Each name from outside the module is written with its module, and each generated type bare, but
 /// <c>Preview</c>, which the model's handle hides, as <see cref="SwiftNames.HiddenInModels"/> says.
 /// </para>
 /// </remarks>
@@ -93,7 +94,10 @@ internal sealed class SwiftModel(ContractModel model)
         file.Append('\n');
         foreach (var module in W.Imports)
             file.Append("import ").Append(module).Append('\n');
-        return file.Append('\n').Append(W).ToString();
+        file.Append('\n').Append(W);
+        if (NamesItself)
+            file.Append('\n').Append("typealias ").Append(SwiftNames.Alias(Name)).Append(" = ").Append(Name).Append('\n');
+        return file.ToString();
     }
 
     private void Written()
@@ -105,6 +109,16 @@ internal sealed class SwiftModel(ContractModel model)
     }
 
     private string Name => model.NativeName;
+
+    // The model as code inside its class names it: by its name, or, for a model named Preview, which its handle hides
+    // there, through its alias.
+    private string Model => _codec.Named(Name);
+
+    /// <summary>
+    /// Whether the model's own text names it through its alias, which its file then declares: for a model named like
+    /// the handle it holds.
+    /// </summary>
+    internal bool NamesItself => Aliased.Contains(Name);
 
     // A stream's or a method's name as Swift declares it and writes it after a dot.
     private static string Member(string name) => SwiftNames.Escaped(SwiftNames.Member(name));
@@ -178,7 +192,7 @@ internal sealed class SwiftModel(ContractModel model)
                 W.Block($"private(set) var {name}: {type}", () =>
                 {
                     Getter(name, storage);
-                    W.Block("set(_value)", () => W.Line($"__registrar.withMutation(of: self, keyPath: \\.{name}) {{ {storage} = _value }}"));
+                    W.Block("set(_value)", () => W.Line($"_registrar.withMutation(of: self, keyPath: \\.{name}) {{ {storage} = _value }}"));
                 });
                 break;
             case StreamKind.Editable:
@@ -194,7 +208,7 @@ internal sealed class SwiftModel(ContractModel model)
                     {
                         W.Braced($"_connection.run({Number(EditOf(stream).Number)}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
                             W.Line($"try Self._writeStream{Number(stream.Number)}(&_writer, _value)"));
-                        W.Block($"if {storage} != _value", () => W.Line($"__registrar.withMutation(of: self, keyPath: \\.{name}) {{}}"));
+                        W.Block($"if {storage} != _value", () => W.Line($"_registrar.withMutation(of: self, keyPath: \\.{name}) {{}}"));
                     });
                 });
                 break;
@@ -210,7 +224,7 @@ internal sealed class SwiftModel(ContractModel model)
     private void Getter(string name, string storage) =>
         W.Block("get", () =>
         {
-            W.Line($"__registrar.access(self, keyPath: \\.{name})");
+            W.Line($"_registrar.access(self, keyPath: \\.{name})");
             W.Line($"return {storage}");
         });
 
@@ -243,7 +257,7 @@ internal sealed class SwiftModel(ContractModel model)
     private void Storage()
     {
         W.Line($"let _connection: {W.Qualified(SwiftNames.RuntimeModule, "OahuConnection")}");
-        W.Line($"private let __registrar = {W.Qualified(SwiftNames.ObservationModule, "ObservationRegistrar")}()");
+        W.Line($"private let _registrar = {W.Qualified(SwiftNames.ObservationModule, "ObservationRegistrar")}()");
         foreach (var stream in model.Streams.Where(stream => stream.Kind != StreamKind.Events))
             W.Line($"private var __{SwiftNames.Member(stream.Name)}: {PropertyType(stream)}");
     }
@@ -281,7 +295,7 @@ internal sealed class SwiftModel(ContractModel model)
                 W.Braced($"{opened}.onChange {{ [weak self] _value in", () =>
                 {
                     W.Line("guard let self else { return }");
-                    W.Line($"self.__registrar.withMutation(of: self, keyPath: \\.{name}) {{ self.__{SwiftNames.Member(stream.Name)} = _value }}");
+                    W.Line($"self._registrar.withMutation(of: self, keyPath: \\.{name}) {{ self.__{SwiftNames.Member(stream.Name)} = _value }}");
                 });
             }
         });
@@ -327,7 +341,7 @@ internal sealed class SwiftModel(ContractModel model)
 
             W.Line($"_ _configure: (Preview) -> {Void} = {{ _ in }}");
         });
-        W.Block($") -> {Name}", () =>
+        W.Block($") -> {Model}", () =>
         {
             W.Line($"let _port = {W.Qualified(SwiftNames.RuntimeModule, "OahuPreviewPort")}()");
             W.Line("let _preview = Preview(_port)");
@@ -336,7 +350,7 @@ internal sealed class SwiftModel(ContractModel model)
             foreach (var stream in model.Streams.Where(stream => stream.Kind == StreamKind.Editable))
                 W.Line($"_preview.{SwiftNames.Handle("on", stream.Name)} {{ _preview, _value in _preview.{SwiftNames.Handle("set", stream.Name)}(_value) }}");
             W.Line("_configure(_preview)");
-            W.Line($"return {Name}(connection: {W.Qualified(SwiftNames.RuntimeModule, "OahuConnection")}(previewPort: _port))");
+            W.Line($"return {Model}(connection: {W.Qualified(SwiftNames.RuntimeModule, "OahuConnection")}(previewPort: _port))");
         });
     }
 
@@ -362,7 +376,7 @@ internal sealed class SwiftModel(ContractModel model)
                     case StreamKind.Editable:
                         W.Block($"func {SwiftNames.Handle("set", stream.Name)}(_ value: {_codec.Spell(stream.Type)})", () =>
                             W.Braced($"_port?.setState({number}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
-                                W.Line($"try {Name}._writeStream{number}(&_writer, value)")));
+                                W.Line($"try {Model}._writeStream{number}(&_writer, value)")));
                         break;
                     case StreamKind.Events when stream.Type.Kind == ValueKind.Unit:
                         W.Block($"func {SwiftNames.Handle("emit", stream.Name)}()", () =>
@@ -371,7 +385,7 @@ internal sealed class SwiftModel(ContractModel model)
                     case StreamKind.Events:
                         W.Block($"func {SwiftNames.Handle("emit", stream.Name)}(_ value: {_codec.Spell(stream.Type)})", () =>
                             W.Braced($"_port?.emit({number}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
-                                W.Line($"try {Name}._writeStream{number}(&_writer, value)")));
+                                W.Line($"try {Model}._writeStream{number}(&_writer, value)")));
                         break;
                     case StreamKind.KeyedList:
                         var row = _codec.Spell(stream.Type);
@@ -414,6 +428,6 @@ internal sealed class SwiftModel(ContractModel model)
         }
 
         W.Block($"func {handler}(_ perform: @escaping @{MainActor} (Preview, {_codec.Spell(value)}) -> {Void})", () =>
-            W.Line($"_port?.on({number}, read: {Name}.{read}) {{ _port, _value in perform(Preview(_port), _value) }}"));
+            W.Line($"_port?.on({number}, read: {Model}.{read}) {{ _port, _value in perform(Preview(_port), _value) }}"));
     }
 }
