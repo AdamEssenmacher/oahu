@@ -63,7 +63,7 @@ swift run --package-path tests/swift/OneRuntime
 
 The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The last command builds a small app that links both libraries and checks that it has one runtime.
 
-The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. On a pull request the job runs only when the pull request changes `src/swift/` or the CI workflow; it always runs on `main` and when the workflow is started by hand. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
 ```sh
 xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"

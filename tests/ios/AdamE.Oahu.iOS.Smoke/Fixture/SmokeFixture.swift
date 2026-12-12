@@ -1,9 +1,13 @@
 import Foundation
 import ObjectiveC
+@testable import OahuRuntime
+import OahuSwiftUI
+import SwiftUI
 
-// A test-only fixture for the iOS host's smoke app. It is compiled into one module with the Swift runtime's sources,
-// so it can open streams through the connection's internal `open`, which no public opener wraps yet. The smoke finds
-// its classes by their Objective-C names and reads back what happened from its log.
+// A test-only fixture for the iOS host's smoke app. It is a framework of its own over the Swift runtime and Oahu's
+// SwiftUI library, as an app's Swift is, and the runtime is built for testing, so the fixture can open streams through
+// the connection's internal `open`, which no public opener wraps yet. The smoke finds its classes by their
+// Objective-C names and reads back what happened from its log.
 
 /// What the fixture saw, in order. Any thread.
 final class FixtureLog: @unchecked Sendable {
