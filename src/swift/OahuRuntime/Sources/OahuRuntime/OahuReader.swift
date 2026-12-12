@@ -4,8 +4,11 @@ import Foundation
 let maxNestingDepth = 64
 
 /// A malformed value or bytes left over after a complete message.
+@frozen
 public struct OahuFormatError: Error, Equatable {
-    /// The rule the input broke.
+    /// The rule the input broke. Frozen, so a codec's `switch` over it needs no `@unknown default`; a new reason
+    /// is a change of the runtime's interface.
+    @frozen
     public enum Reason: Sendable {
         /// The input ended before the integer did.
         case truncatedVarUInt
@@ -60,20 +63,28 @@ public struct OahuFormatError: Error, Equatable {
     public let reason: Reason
     /// The start of the malformed value, or the first leftover byte, counted from zero.
     public let offset: Int
+
+    @usableFromInline
+    init(reason: Reason, offset: Int) {
+        self.reason = reason
+        self.offset = offset
+    }
 }
 
 // openLists once a list was misused: far enough below zero that no scope opened or left after it brings the count
-// back to zero or above.
-private let misusedList = Int.min / 2
+// back to zero or above. Computed, so that a codec's module needs no call to read it.
+@inlinable
+var misusedList: Int { Int.min / 2 }
 
 /// Reads a message in order. A failed read leaves the cursor at the offset its error reports.
 ///
 /// A reader cannot be copied, so a codec cannot save one and restore it: the depth, the open lists and the offset
 /// always belong together. A codec that puts a different reader in place of its own is outside what the checks
 /// cover.
+@frozen
 public struct OahuReader: ~Copyable {
-    private let input: [UInt8]
-    private var offset = 0
+    @usableFromInline let input: [UInt8]
+    @usableFromInline var offset = 0
     // The checks on a codec's lists and values rest on two counts.
     //
     // `depth` is the record and union values entered and not yet left. Only `nested` changes it: up by one on entry,
@@ -112,8 +123,13 @@ public struct OahuReader: ~Copyable {
     // the count it entered with has nothing above it, since nothing below it can end while it is above. A cursor's
     // scope is its place in that stack, which no other open cursor shares. A codec that puts another reader in place
     // of its own is outside these checks.
-    private var depth = 0
-    private var openLists = 0
+    //
+    // The methods a codec calls for each value are `@inlinable`, so they are compiled into the codec's module, and
+    // the checks on entering a value and on an item's progress stay in the runtime; `nested`'s check on exit, a
+    // compare of two counts, is inlined. Both read and change these same counts, and an app is built against the
+    // runtime it ships with, so the one model holds across the two.
+    @usableFromInline var depth = 0
+    @usableFromInline var openLists = 0
     private var stack = StackFloor()
 
     /// Reads from a snapshot of the array, sharing its copy-on-write storage.
@@ -133,9 +149,11 @@ public struct OahuReader: ~Copyable {
     }
 
     /// The number of bytes still available to read.
+    @inlinable
     public var remaining: Int { input.count - offset }
 
     /// Reads an unsigned LEB128 integer, accepting longer encodings up to ten bytes.
+    @inlinable
     public mutating func readVarUInt() throws(OahuFormatError) -> UInt64 {
         var cursor = offset
         var value: UInt64 = 0
@@ -160,7 +178,8 @@ public struct OahuReader: ~Copyable {
         throw OahuFormatError(reason: .truncatedVarUInt, offset: offset)
     }
 
-    private mutating func readBounded(
+    @inlinable
+    mutating func readBounded(
         _ max: UInt64, _ reason: OahuFormatError.Reason
     ) throws(OahuFormatError) -> Int {
         let start = offset
@@ -173,18 +192,21 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a length or item count in the range 0 through 2,147,483,647.
+    @inlinable
     public mutating func readCount() throws(OahuFormatError) -> Int {
         try readBounded(UInt64(Int32.max), .countTooLarge)
     }
 
     /// Reads the index of an enum's value or a union's case, which must be below `count`.
     /// A count below one is a codec fault and stops the process.
+    @inlinable
     public mutating func readIndex(count: Int) throws(OahuFormatError) -> Int {
-        precondition(count > 0, "An enum or union has at least one value or case.")
+        if count <= 0 { stopOnNoValues() }
         return try readBounded(UInt64(count - 1), .indexOutOfRange)
     }
 
     /// Reads one byte, accepting only zero for false and one for true.
+    @inlinable
     public mutating func readBool() throws(OahuFormatError) -> Bool {
         guard remaining > 0 else { throw OahuFormatError(reason: .truncatedBool, offset: offset) }
         let byte = input[offset]
@@ -194,6 +216,7 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a signed 32-bit integer. Only the value determines whether it fits, even in a longer encoding.
+    @inlinable
     public mutating func readInt() throws(OahuFormatError) -> Int32 {
         let start = offset
         let value = try readLong()
@@ -205,6 +228,7 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a signed 64-bit integer by undoing zigzag encoding.
+    @inlinable
     public mutating func readLong() throws(OahuFormatError) -> Int64 {
         let encoded = try readVarUInt()
         // An odd encoding complements the high 63 bits. Both conversions fit even for UInt64.max.
@@ -212,6 +236,7 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a little-endian IEEE 754 binary64 value at any byte offset.
+    @inlinable
     public mutating func readDouble() throws(OahuFormatError) -> Double {
         guard remaining >= 8 else { throw OahuFormatError(reason: .truncatedDouble, offset: offset) }
         let bits = input.withUnsafeBytes { bytes in
@@ -254,11 +279,13 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads a signed duration in 100-nanosecond ticks.
+    @inlinable
     public mutating func readDurationTicks() throws(OahuFormatError) -> Int64 {
         try readLong()
     }
 
     /// Reads four straight-alpha sRGB bytes in red, green, blue, alpha order.
+    @inlinable
     public mutating func readColor() throws(OahuFormatError) -> OahuColor {
         guard remaining >= 4 else { throw OahuFormatError(reason: .truncatedColor, offset: offset) }
         let color = OahuColor(
@@ -268,6 +295,7 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Reads one nullable presence byte. When true, read the payload with its usual codec.
+    @inlinable
     public mutating func readPresence() throws(OahuFormatError) -> Bool {
         guard remaining > 0, input[offset] <= 1 else {
             throw OahuFormatError(reason: .invalidPresence, offset: offset)
@@ -293,7 +321,7 @@ public struct OahuReader: ~Copyable {
     }
 
     /// Opens a callback scope, one list level deeper, and returns the level it began at.
-    @usableFromInline
+    @inlinable
     mutating func beginScope() -> Int {
         let level = openLists
         openLists += 1
@@ -302,13 +330,14 @@ public struct OahuReader: ~Copyable {
 
     /// Closes a callback scope on any way out: back to `level` if the callback left the lists as it found them, and
     /// otherwise the misuse mark.
-    @usableFromInline
+    @inlinable
     mutating func endScope(level: Int) {
         openLists = openLists == level + 1 ? level : misusedList
     }
 
     // Every item and operation takes at least one byte, so check the count before allocating.
-    private mutating func readSequenceCount(isBatch: Bool) throws(OahuFormatError) -> Int {
+    @inlinable
+    mutating func readSequenceCount(isBatch: Bool) throws(OahuFormatError) -> Int {
         let start = offset
         let count = try readCount()
         let reason: OahuFormatError.Reason
@@ -323,7 +352,8 @@ public struct OahuReader: ~Copyable {
         throw OahuFormatError(reason: reason, offset: start)
     }
 
-    private mutating func readItem<Item>(
+    @inlinable
+    mutating func readItem<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> Item {
         let level = beginScope()
@@ -336,6 +366,7 @@ public struct OahuReader: ~Copyable {
 
     /// Reads a count, then that many items with `read`. An item that reads no bytes is a codec fault and stops the process.
     /// After a malformed item, the items before it have been read.
+    @inlinable
     public mutating func readList<Item>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Item
     ) throws(OahuFormatError) -> [Item] {
@@ -357,43 +388,51 @@ public struct OahuReader: ~Copyable {
     }
 
     // Calls of their own, mutating and out of line, which keeps their temporaries out of readList's frame in either
-    // build.
-    @inline(never)
-    private mutating func bytesLeft() -> Int {
+    // build. They stay in the runtime.
+    @usableFromInline @inline(never)
+    mutating func bytesLeft() -> Int {
         input.count - offset
     }
 
     /// After a list item or batch row returns: sets the misuse mark if the callback left the lists other than it
     /// found them, and otherwise stops the process if the item read nothing. The mark comes first, so a callback that
     /// gave up after misusing an outer cursor is reported by `ensureEnd`, not stopped on.
-    @inline(never)
-    private mutating func checkItem(before: Int, level: Int) {
+    @usableFromInline @inline(never)
+    mutating func checkItem(before: Int, level: Int) {
         guard openLists >= 0, openLists == level + 1 else {
             openLists = misusedList
             return
         }
-        precondition(input.count - offset < before, "A list item must consume at least one byte.")
+        if input.count - offset >= before { stopOnItemReadNothing() }
     }
 
     /// The items of a list that a codec reads in its own loop, from `readListCount()`. It cannot be copied, so one
     /// list has one cursor.
+    @frozen
     public struct ListCursor: ~Copyable {
         /// The number of items, at most the number of bytes after the count.
         public let count: Int
         // The items begun, or one more than `count` once `nextItem` has reported the end. A count fits in 31 bits.
-        fileprivate var started: UInt32 = 0
+        @usableFromInline var started: UInt32 = 0
         // The scopes open outside this list when it was opened: the reader's open list levels and its depth. It may
         // go on only while it is the innermost scope, so not inside a list item, batch row, nullable value or record
         // or union value begun after it.
-        fileprivate let level: UInt32
+        @usableFromInline let level: UInt32
         // The bytes left when the item handed out last began.
-        fileprivate var leftAtItem = 0
+        @usableFromInline var leftAtItem = 0
+
+        @inlinable
+        init(count: Int, level: UInt32) {
+            self.count = count
+            self.level = level
+        }
     }
 
     /// Reads a list's count, checked as `readList` checks it, for a codec that reads the items in its own loop
     /// instead of through a closure. Read each item after `nextItem(_:)` returns true:
     /// `while reader.nextItem(&list) { items.append(try readItem(&reader)) }`. Run the loop until `nextItem(_:)`
     /// returns false: `ensureEnd()` rejects a message with a list left before then, `.unfinishedList`.
+    @inlinable
     public mutating func readListCount() throws(OahuFormatError) -> ListCursor {
         let count = try readSequenceCount(isBatch: false)
         let level = UInt32(truncatingIfNeeded: openLists + depth)
@@ -406,6 +445,7 @@ public struct OahuReader: ~Copyable {
     /// A list goes on only while it is the innermost open scope. An outer list's cursor used while an inner list was
     /// left early, or inside a list item, batch row, nullable value or record or union value begun after it, ends
     /// its list there, and `ensureEnd()` then rejects the message with `.unfinishedList`.
+    @inlinable
     public mutating func nextItem(_ list: inout ListCursor) -> Bool {
         guard Int(list.started) <= list.count else { return false }
         guard openLists >= 0, Int(list.level) == openLists - 1 + depth else {
@@ -413,7 +453,7 @@ public struct OahuReader: ~Copyable {
             openLists = misusedList
             return false
         }
-        precondition(list.started == 0 || remaining < list.leftAtItem, "A list item must consume at least one byte.")
+        if list.started != 0 && remaining >= list.leftAtItem { stopOnItemReadNothing() }
         guard Int(list.started) < list.count else {
             list.started += 1
             openLists -= 1
@@ -426,6 +466,7 @@ public struct OahuReader: ~Copyable {
 
     /// Reads a keyed list's batch, reading each inserted or replacing row with `readRow`.
     /// Indexes and keys are not checked against any list. After a malformed operation, the operations before it have been read.
+    @inlinable
     public mutating func readBatch<Row>(
         _ readRow: (inout OahuReader) throws(OahuFormatError) -> Row
     ) throws(OahuFormatError) -> [ListOp<Row>] {
@@ -451,6 +492,7 @@ public struct OahuReader: ~Copyable {
     /// byte before `read` runs. A value that `read` leaves on a reader other than this one throws `.unfinishedList`.
     /// A value left with a list open that was not open when it began, by a return or a throw, is a misuse that
     /// `ensureEnd()` rejects with `.unfinishedList`.
+    @inlinable
     public mutating func nested<Value>(
         _ read: (inout OahuReader) throws(OahuFormatError) -> Value
     ) throws(OahuFormatError) -> Value {
@@ -473,7 +515,8 @@ public struct OahuReader: ~Copyable {
     // Sets the depth back to where the value began, after checking that the reader in place is the one that entered
     // it: a value left on another reader is rejected with `.unfinishedList`, as is that reader's message at
     // `ensureEnd()`.
-    private mutating func leaveNested(at entry: Int) throws(OahuFormatError) {
+    @inlinable
+    mutating func leaveNested(at entry: Int) throws(OahuFormatError) {
         guard depth == entry + 1 else {
             depth = entry
             openLists = misusedList
@@ -482,9 +525,10 @@ public struct OahuReader: ~Copyable {
         depth = entry
     }
 
-    // The checks are a call of their own, which returns before the value is read, to keep `nested` small.
-    @inline(never)
-    private mutating func enterNested(at entry: Int) throws(OahuFormatError) {
+    // The checks are a call of their own, which returns before the value is read, to keep `nested` small. It stays in
+    // the runtime, with the stack's bounds.
+    @usableFromInline @inline(never)
+    mutating func enterNested(at entry: Int) throws(OahuFormatError) {
         guard entry < maxNestingDepth else { throw OahuFormatError(reason: .tooDeep, offset: offset) }
         guard stack.hasRoom(outermost: entry == 0) else {
             throw OahuFormatError(reason: .insufficientStack, offset: offset)

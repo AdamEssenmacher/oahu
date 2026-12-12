@@ -198,23 +198,26 @@ private enum Codec: CaseIterable, Sendable {
 
 // The codecs recurse on the call stack. The deepest point of the thread's stack reached, from its top, found by filling
 // the unused stack with a pattern: for chain(64), the closure codec reaches 378 KiB to write and 367 KiB to read
-// unoptimized, and 201 KiB and 123 KiB optimized; the inline codec 147 KiB and 143 KiB unoptimized, and 39 KiB and
-// 35 KiB optimized. For wrappedChain(64), the closure codec reaches 523 KiB and 513 KiB unoptimized, and 297 KiB and
-// 142 KiB optimized; the inline codec 261 KiB and 202 KiB unoptimized, and 39 KiB and 34 KiB optimized. 512 KiB,
+// unoptimized, and 68 KiB and 67 KiB optimized; the inline codec 147 KiB and 143 KiB unoptimized, and 27 KiB and
+// 30 KiB optimized. For wrappedChain(64), the closure codec reaches 523 KiB and 513 KiB unoptimized, and 47 KiB and
+// 38 KiB optimized; the inline codec 261 KiB and 202 KiB unoptimized, and 30 KiB and 29 KiB optimized. 512 KiB,
 // the default stack of a secondary thread on Apple platforms, holds each of them, with 134 KiB to spare at least,
 // except the unoptimized closure codec of Wrapped: its last records start within the reader's and writer's 64 KiB
 // reserve, so the floor refuses them. The tests of the deepest values run on a thread asked for that size and check
-// what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here.
+// what they found on the test's own thread. A Thread reports 12 KiB more than it asked for, 524 KiB here. The runtime
+// and these codecs are built together, both unoptimized or both optimized; an unoptimized codec against the optimized
+// runtime, as an app's debug build against the prebuilt one, takes less, and fits.
 private let guaranteedStack = 512 << 10
 
 private func onGuaranteedStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) throws -> T {
     try onThread(stackSize: guaranteedStack, body)
 }
 
-// A Thread asked for 68 KiB reports 80 KiB, 16 KiB above the reserve: too little for 64 levels of either codec in
-// either build, which take at least 29 KiB. The tests check the size the thread reports against that.
-private let smallStack = 68 << 10
-private let smallestNeed = 29 << 10
+// A Thread asked for 64 KiB reports 76 KiB, 12 KiB above the reserve: too little for 64 levels of either codec in
+// either build, which take at least 27 KiB, writing the inline codec optimized. The tests check the size the thread
+// reports against 24 KiB, below that.
+private let smallStack = 64 << 10
+private let smallestNeed = 24 << 10
 private let reserve = 64 << 10
 
 /// The stack the current thread reports.

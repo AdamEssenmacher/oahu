@@ -214,6 +214,23 @@ Both libraries are dynamic, and the SwiftUI library links the runtime library ra
 - The `AdamE.Oahu.iOS` package, which [milestone 11](roadmap.md#ios) packs with the Swift runtime, will ship the Swift sources as `swift/OahuRuntime` and `swift/OahuSwiftUI`, side by side, so the path will still hold. Nothing packs them yet. An app's package that refers to both by path will resolve one runtime package, because SwiftPM names a path package by its folder; it must refer to the shipped folder, as a second folder named `OahuRuntime` is a conflicting package.
 - The XCFrameworks that [milestone 8](roadmap.md#ios) lists, which are not built yet, will build from the same packages: the SwiftUI framework will record a load command for the runtime framework, by `@rpath`, and the app will embed both.
 
+### Building the Swift runtime for distribution
+
+The Swift runtime is built with library evolution, so that an app can link it as a prebuilt framework, made by a compiler other than the app's. The framework carries a module interface, from which the app's compiler builds the module. Two kinds of annotation keep a codec as fast against it as against the runtime's source:
+
+- `@frozen` on a public enum, `ListOp`, `OahuFormatError.Reason` and `OahuWriteError`, promises that it gains no cases, so a codec's exhaustive `switch` over it needs no `@unknown default`. On `OahuReader`, `OahuWriter`, their list cursors, `OahuFormatError` and `OahuColor`, it promises a fixed layout, so a codec holds them in its own frames at a size known when it is compiled.
+- `@inlinable` on the methods a codec calls for each value publishes their bodies in the interface, so they are compiled into the app and specialized for its types. The stored properties and helpers those bodies use are `@usableFromInline`. The checks on entering a record or union value, with the stack's bounds, stay in the framework, and so does every stop for a fault in a codec, such as a list item that reads or writes no bytes or an index of a type with no values: the inlined method compares, and calls the framework to stop. Both halves keep the same counts, by the one model that the [reader](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuReader.swift) and the [writer](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuWriter.swift) describe.
+
+The cost is that a frozen layout and an inlinable body are compiled into each app that uses them. The runtime ships in the iOS host package, and an app is built against the runtime it embeds, so an app never runs one version's inlined code against another version's framework. The rules for contributors:
+
+- A new public enum is `@frozen`.
+- A change to an `@inlinable` body, or to a frozen type's stored properties, changes code that is compiled into apps.
+- An `@inlinable` body holds no check whose failure the runtime relies on. It is compiled with the app's settings, and under `-Ounchecked` a `precondition` there is dropped, as is the overflow check of its arithmetic and the bounds check of an array subscript. Such a check is an `if` that calls a non-inlinable function of the runtime to stop, as in [`CodecFaults.swift`](../src/swift/OahuRuntime/Sources/OahuRuntime/CodecFaults.swift), and arithmetic and subscripts in an inlinable body are bounded by an earlier `if` or `guard`.
+
+[`check-library-evolution.sh`](../tests/swift/check-library-evolution.sh), which CI runs, builds the runtime this way, optimized, and checks its interface: it names no private module of the SDK, and every public enum in it is `@frozen`. It then compiles a codec module from the interface alone with `-Ounchecked`, runs it against the runtime's library, and checks that each fault in a codec still stops the process.
+
+Measured on an Apple silicon Mac in a release build, a codec reads and writes as fast against the prebuilt framework as in one module with the runtime: writing a record of two integers in a list takes 9 to 10 nanoseconds in each, and reading it 7 to 8. Before these annotations, the same codec in a module of its own, built from the runtime's source, took about 80 nanoseconds to write it, since each of the writer's methods was a call and none was specialized.
+
 ### The Kotlin connection
 
 The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.

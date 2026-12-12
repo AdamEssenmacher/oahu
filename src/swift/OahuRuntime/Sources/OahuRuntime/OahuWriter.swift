@@ -1,6 +1,8 @@
 import Foundation
 
-/// A value the wire format cannot represent.
+/// A value the wire format cannot represent. Frozen, so a codec's `switch` over it needs no `@unknown default`; a new
+/// error is a change of the runtime's interface.
+@frozen
 public enum OahuWriteError: Error, Equatable {
     /// A count was below zero.
     case negativeCount
@@ -26,16 +28,19 @@ public enum OahuWriteError: Error, Equatable {
     case listCountMismatch
 }
 
-// A cursor's `remaining` once `nextItem` has reported the end.
-private let endedList: Int32 = -1
+// A cursor's `remaining` once `nextItem` has reported the end. Computed, so that a codec's module needs no call to
+// read it.
+@inlinable
+var endedList: Int32 { -1 }
 
 /// Builds one message by appending values in wire order.
 ///
 /// A writer cannot be copied, so a codec cannot save one and restore it: the bytes, the first refusal, the depth and
 /// the open lists always belong together. A codec that puts a different writer in place of its own is outside what
 /// the checks cover.
+@frozen
 public struct OahuWriter: ~Copyable {
-    private var bytes: [UInt8] = []
+    @usableFromInline var bytes: [UInt8] = []
     // The checks on a codec's lists and values rest on the first refusal and two counts.
     //
     // `failure` is the first refusal, even one the codec caught. It is the mark of every misuse too: `encode` throws
@@ -78,13 +83,19 @@ public struct OahuWriter: ~Copyable {
     // with the count it entered with has nothing above it, since nothing below it can end while it is above. A
     // cursor's scope is its place in that stack, which no other open cursor shares. A codec that puts another writer
     // in place of its own is outside these checks.
-    private var failure: OahuWriteError?
-    private var depth = 0
-    private var openLists = 0
+    //
+    // The methods a codec calls for each value are `@inlinable`, so they are compiled into the codec's module, and
+    // the checks on entering a value and the setting back after a throw stay in the runtime; `nested`'s check on
+    // exit, a compare of two counts, is inlined. Both read and change these same counts, and an app is built against
+    // the runtime it ships with, so the one model holds across the two.
+    @usableFromInline var failure: OahuWriteError?
+    @usableFromInline var depth = 0
+    @usableFromInline var openLists = 0
     // The stack of the thread the outermost value was entered on.
     private var stack = StackFloor()
 
     /// Starts an empty message. Only `encode` makes a writer, since only it can return the bytes or the refusal.
+    @usableFromInline
     init() {}
 
     // Only a codec that put another writer in place of this one inside a value can drop it there: a refusal thrown
@@ -96,6 +107,7 @@ public struct OahuWriter: ~Copyable {
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,
     /// even one that `write` caught, so a partly written value is never returned. Without one, throws
     /// `.unfinishedList` if a list from `writeListCount(_:)` was left before `nextItem(_:)` reported its end.
+    @inlinable
     public static func encode(
         _ write: (inout OahuWriter) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) -> [UInt8] {
@@ -110,12 +122,14 @@ public struct OahuWriter: ~Copyable {
         return writer.bytes
     }
 
-    private mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
+    @inlinable
+    mutating func refuse(_ error: OahuWriteError) -> OahuWriteError {
         if failure == nil { failure = error }
         return error
     }
 
     /// Writes the shortest unsigned LEB128 encoding of the value.
+    @inlinable
     public mutating func writeVarUInt(_ value: UInt64) {
         var rest = value
         repeat {
@@ -126,50 +140,59 @@ public struct OahuWriter: ~Copyable {
     }
 
     /// Writes a length or item count. An invalid count is refused before any of its bytes.
+    @inlinable
     public mutating func writeCount(_ count: Int) throws(OahuWriteError) {
         try checkCount(count)
         writeVarUInt(UInt64(count))
     }
 
-    private mutating func checkCount(_ count: Int) throws(OahuWriteError) {
+    @inlinable
+    mutating func checkCount(_ count: Int) throws(OahuWriteError) {
         guard count >= 0 else { throw refuse(.negativeCount) }
         guard count <= Int32.max else { throw refuse(.countTooLarge) }
     }
 
     /// Writes the index of an enum's value or a union's case. An index outside `0..<count` is a codec fault and stops the process.
+    @inlinable
     public mutating func writeIndex(_ index: Int, count: Int) {
-        precondition((0..<count).contains(index), "An index must be below the number of values or cases.")
+        if index < 0 || index >= count { stopOnIndexOutOfRange() }
         writeVarUInt(UInt64(index))
     }
 
     /// Writes one byte, zero for false or one for true.
+    @inlinable
     public mutating func writeBool(_ value: Bool) {
         bytes.append(value ? 1 : 0)
     }
 
     /// Writes a signed 32-bit integer using the same encoding as a long of equal value.
+    @inlinable
     public mutating func writeInt(_ value: Int32) {
         writeLong(Int64(value))
     }
 
     /// Writes a Swift Int as a contract int, throwing before writing if it cannot fit in 32 bits.
+    @inlinable
     public mutating func writeInt(exactly value: Int) throws(OahuWriteError) {
         guard let number = Int32(exactly: value) else { throw refuse(.intOverflow) }
         writeInt(number)
     }
 
     /// Writes a signed 64-bit integer using zigzag and the shortest unsigned encoding.
+    @inlinable
     public mutating func writeLong(_ value: Int64) {
         let zigzag = (value << 1) ^ (value >> 63)
         writeVarUInt(UInt64(bitPattern: zigzag))
     }
 
     /// Writes the eight bytes of the double's bit pattern in little-endian order.
+    @inlinable
     public mutating func writeDouble(_ value: Double) {
         Swift.withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the UTF-8 byte count and payload. An oversized count is refused before any of its bytes.
+    @inlinable
     public mutating func writeString(_ value: String) throws(OahuWriteError) {
         let utf8 = value.utf8
         try writeCount(utf8.count)
@@ -187,11 +210,13 @@ public struct OahuWriter: ~Copyable {
     }
 
     /// Writes a signed duration in 100-nanosecond ticks.
+    @inlinable
     public mutating func writeDurationTicks(_ ticks: Int64) {
         writeLong(ticks)
     }
 
     /// Writes four straight-alpha sRGB bytes in red, green, blue, alpha order.
+    @inlinable
     public mutating func writeColor(_ color: OahuColor) {
         bytes.append(color.red)
         bytes.append(color.green)
@@ -200,12 +225,14 @@ public struct OahuWriter: ~Copyable {
     }
 
     /// Writes one nullable presence byte. When true, follow it with the payload.
+    @inlinable
     public mutating func writePresence(_ present: Bool) {
         writeBool(present)
     }
 
     /// Writes a presence byte, then the value with `write` when one is present.
     /// The value is a list level while `write` runs, as a list item is, so a list's cursor cannot go on inside it.
+    @inlinable
     public mutating func writeNullable<Value>(
         _ value: Value?, _ write: (inout OahuWriter, Value) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
@@ -223,7 +250,8 @@ public struct OahuWriter: ~Copyable {
         openLists = level
     }
 
-    private mutating func writeItem<Item>(
+    @inlinable
+    mutating func writeItem<Item>(
         _ item: Item, _ write: (inout OahuWriter, Item) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
         let before = bytes.count
@@ -239,7 +267,8 @@ public struct OahuWriter: ~Copyable {
     }
 
     /// Opens a callback scope, one list level deeper, and returns the level it began at.
-    private mutating func beginScope() -> Int {
+    @inlinable
+    mutating func beginScope() -> Int {
         let level = openLists
         openLists += 1
         return level
@@ -247,7 +276,8 @@ public struct OahuWriter: ~Copyable {
 
     /// After a callback returns: refuses the message, `.unfinishedList`, if it left the lists other than it found
     /// them. It runs before the check that an item wrote a byte, so that a misuse is thrown, not stopped on.
-    private mutating func checkScope(level: Int) throws(OahuWriteError) {
+    @inlinable
+    mutating func checkScope(level: Int) throws(OahuWriteError) {
         guard openLists == level + 1 else {
             openLists = level + 1
             throw refuse(.unfinishedList)
@@ -256,8 +286,8 @@ public struct OahuWriter: ~Copyable {
 
     /// After a callback throws: records the error as the refusal, then sets the level back, and returns the refusal
     /// to throw. Out of line, so the callers' frames keep none of it.
-    @inline(never)
-    private mutating func leaveScope(level: Int, after error: OahuWriteError) -> OahuWriteError {
+    @usableFromInline @inline(never)
+    mutating func leaveScope(level: Int, after error: OahuWriteError) -> OahuWriteError {
         let refusal = refuse(error)
         openLists = level
         return refusal
@@ -265,15 +295,17 @@ public struct OahuWriter: ~Copyable {
 
     /// After an item that wrote no bytes, throws the first refusal if its codec caught one, and otherwise stops the
     /// process. It runs after the item's codec returns, so it adds no frame to a recursive codec's stack.
-    private func checkItemWrote(after before: Int) throws(OahuWriteError) {
+    @inlinable
+    func checkItemWrote(after before: Int) throws(OahuWriteError) {
         guard bytes.count > before else {
             if let failure { throw failure }
-            preconditionFailure("A list item must occupy at least one byte.")
+            stopOnItemWroteNothing()
         }
     }
 
     /// Writes the count, then each item with `write`. An item that writes no bytes is a codec fault and stops the process.
     /// A collection that iterates more or fewer items than its count is refused with `.listCountMismatch`.
+    @inlinable
     public mutating func writeList<Items: Collection>(
         _ items: Items, _ write: (inout OahuWriter, Items.Element) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
@@ -290,19 +322,22 @@ public struct OahuWriter: ~Copyable {
     }
 
     // A call of its own, like the cursor's nextItem, so writeList's loop keeps no temporaries of the check.
-    private mutating func nextListItem<Items>(_ left: inout ItemsLeft<Items>) throws(OahuWriteError) -> Items.Element? {
+    @inlinable
+    mutating func nextListItem<Items>(_ left: inout ItemsLeft<Items>) throws(OahuWriteError) -> Items.Element? {
         try left.next(after: &self)
     }
 
     /// The items `writeList` has still to write, counted against the count it wrote.
-    private struct ItemsLeft<Items: Collection> {
-        private var iterator: Items.Iterator
-        private var left: Int
+    @usableFromInline @frozen
+    struct ItemsLeft<Items: Collection> {
+        @usableFromInline var iterator: Items.Iterator
+        @usableFromInline var left: Int
         // Where the item handed out last began, or -1 before the first.
-        private var itemStart = -1
+        @usableFromInline var itemStart = -1
         // The writer's open list levels outside the list.
-        let level: Int
+        @usableFromInline let level: Int
 
+        @inlinable
         init(of items: Items, writtenBy writer: inout OahuWriter) throws(OahuWriteError) {
             left = items.count
             try writer.writeCount(left)
@@ -312,6 +347,7 @@ public struct OahuWriter: ~Copyable {
 
         /// Checks the item before, then returns the next item, or nil after the last. An item that wrote nothing
         /// is checked as a batch row is, and a collection that disagrees with its count is refused.
+        @inlinable
         mutating func next(after writer: inout OahuWriter) throws(OahuWriteError) -> Items.Element? {
             if itemStart >= 0 {
                 try writer.checkScope(level: level)
@@ -331,16 +367,24 @@ public struct OahuWriter: ~Copyable {
 
     /// The items of a list that a codec writes in its own loop, from `writeListCount(_:)`. It cannot be copied, so one
     /// list has one cursor.
+    @frozen
     public struct ListCursor<Items: Collection>: ~Copyable {
-        fileprivate var iterator: Items.Iterator
+        @usableFromInline var iterator: Items.Iterator
         // Where the item handed out last began, or -1 before the first.
-        fileprivate var itemStart = -1
+        @usableFromInline var itemStart = -1
         // The items the count promised and not yet handed out, or below zero once `nextItem` has reported the end.
-        fileprivate var remaining: Int32
+        @usableFromInline var remaining: Int32
         // The scopes open outside this list when it was opened: the writer's open list levels and its depth. It may
         // go on only while it is the innermost scope, so not inside a list item, batch row, nullable value or record
         // or union value begun after it.
-        fileprivate let level: Int32
+        @usableFromInline let level: Int32
+
+        @inlinable
+        init(iterator: Items.Iterator, remaining: Int32, level: Int32) {
+            self.iterator = iterator
+            self.remaining = remaining
+            self.level = level
+        }
     }
 
     /// Writes the count of `items`, refused as `writeList` refuses it, for a codec that writes the items in its own
@@ -348,6 +392,7 @@ public struct OahuWriter: ~Copyable {
     /// `while let item = writer.nextItem(&list) { try writeItem(&writer, item) }`. The writer's own methods record
     /// what they refuse, so the loop needs no `do`/`catch` for `encode` to refuse the message. Run the loop until
     /// `nextItem(_:)` returns nil: `encode` refuses a message with a list left before then, `.unfinishedList`.
+    @inlinable
     public mutating func writeListCount<Items: Collection>(_ items: Items) throws(OahuWriteError) -> ListCursor<Items> {
         let count = items.count
         try writeCount(count)
@@ -364,6 +409,7 @@ public struct OahuWriter: ~Copyable {
     /// `.unfinishedList`.
     /// A collection that iterates more or fewer items than its count is refused, `.listCountMismatch`, and its
     /// list ends there.
+    @inlinable
     public mutating func nextItem<Items>(_ list: inout ListCursor<Items>) -> Items.Element? {
         guard list.remaining >= 0 else { return nil }
         guard Int(list.level) == openLists - 1 + depth else {
@@ -372,7 +418,7 @@ public struct OahuWriter: ~Copyable {
             return nil
         }
         guard list.itemStart < 0 || bytes.count > list.itemStart else {
-            guard failure != nil else { preconditionFailure("A list item must occupy at least one byte.") }
+            if failure == nil { stopOnItemWroteNothing() }
             list.remaining = endedList
             openLists -= 1
             return nil
@@ -392,6 +438,7 @@ public struct OahuWriter: ~Copyable {
     /// Writes a keyed list's batch, writing each inserted or replacing row with `writeRow`.
     /// Each operation is checked before any of its bytes: an empty batch, a negative index and a key that
     /// `key` returns with U+0000 are refused.
+    @inlinable
     public mutating func writeBatch<Operations: Collection, Row>(
         _ operations: Operations,
         key: (Row) -> String,
@@ -421,7 +468,8 @@ public struct OahuWriter: ~Copyable {
         }
     }
 
-    private mutating func writeBatchRow<Row>(
+    @inlinable
+    mutating func writeBatchRow<Row>(
         tag: UInt64, index: Int, item: Row, key: (Row) -> String,
         _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) {
@@ -436,6 +484,7 @@ public struct OahuWriter: ~Copyable {
     /// A value at depth 65, or one that starts with less than 64 KiB of the thread's stack left, is refused before
     /// any of its bytes. A value that `write` leaves on a writer other than this one refuses that writer's message,
     /// `.unfinishedList`, and so does a value that returns with a list open that was not open when it began.
+    @inlinable
     public mutating func nested(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) throws(OahuWriteError) {
         let entry = depth
         let lists = openLists
@@ -453,7 +502,8 @@ public struct OahuWriter: ~Copyable {
     // Sets the depth and the lists back to where the value began, after checking that the writer in place is the one
     // that entered it and that the value left the lists as it found them: a codec that put another writer in place
     // inside the value, or left a list open in it, refuses the message, `.unfinishedList`.
-    private mutating func leaveNested(at entry: Int, lists: Int) throws(OahuWriteError) {
+    @inlinable
+    mutating func leaveNested(at entry: Int, lists: Int) throws(OahuWriteError) {
         guard depth == entry + 1, openLists == lists else {
             depth = entry
             openLists = lists
@@ -462,9 +512,10 @@ public struct OahuWriter: ~Copyable {
         depth = entry
     }
 
-    // The checks are a call of their own, which returns before the value is written, to keep `nested` small.
-    @inline(never)
-    private mutating func enterNested(at entry: Int) throws(OahuWriteError) {
+    // The checks are a call of their own, which returns before the value is written, to keep `nested` small. It stays
+    // in the runtime, with the stack's bounds.
+    @usableFromInline @inline(never)
+    mutating func enterNested(at entry: Int) throws(OahuWriteError) {
         guard entry < maxNestingDepth else { throw refuse(.tooDeep) }
         guard stack.hasRoom(outermost: entry == 0) else { throw refuse(.insufficientStack) }
         depth = entry + 1
