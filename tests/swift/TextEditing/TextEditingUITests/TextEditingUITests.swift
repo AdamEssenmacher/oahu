@@ -274,6 +274,20 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertTrue(state().hasPrefix("field=xy caret=2 marked=true"), app.staticTexts["state"].label)
     }
 
+    /// raf:d98462cb06, raf:875da02d0b: the title's Clear button writes "" through the title's binding while the empty
+    /// subtitle field has focus. The subtitle field holds the text set but did not change, so it does not become the
+    /// title's field: when it composes and the title changes, the title field shows the change at once.
+    func testAClearFromCodeDoesNotTakeTheFocusedEmptyFieldOfAnotherWrapper() {
+        launch()
+        let subtitle = app.textFields["subtitle"]
+        subtitle.tap()
+        app.buttons["clear"].tap()
+        app.buttons["mark"].tap()
+        app.buttons["server"].tap()
+        waitFor(field, toShow: "Server")
+        XCTAssertTrue(state().hasPrefix("field=にほん caret=3 marked=true"), app.staticTexts["state"].label)
+    }
+
     // MARK: Promise 5: one edit per distinct proposal
 
     /// SwiftUI sets the binding twice for each keystroke; the view model receives one edit per keystroke, plus one

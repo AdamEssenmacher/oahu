@@ -4,8 +4,9 @@ import SwiftUI
 import UIKit
 
 /// The screen under test. Launch arguments pick its form:
-/// - none: the title's `TextField` is wrapped in `OahuSettled`, the library's settled-value transform, and so is a
-///   second field, the subtitle's;
+/// - none: the title's `TextField` is wrapped in `OahuSettled`, the library's settled-value transform, with a
+///   `Clear` button in the wrapped row that writes "" through the wrapper's binding, and so is a second field, the
+///   subtitle's;
 /// - `-plain`: the title's `TextField` has a plain binding to the model's editable, to measure what SwiftUI does
 ///   alone;
 /// - `-search`: the wrapped title is a list's `.searchable` text, whose field is in the navigation bar; the list also
@@ -78,7 +79,13 @@ struct NoteScreen: View {
                     OahuSettled(editsSubtitle ? $model.subtitle : $model.title) { titleField(text: $0) }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
                 } else {
-                    OahuSettled($model.title) { titleField(text: $0) }
+                    OahuSettled($model.title) { text in
+                        HStack {
+                            titleField(text: text)
+                            // Writes through the wrapper's binding by code, as an app's clear button would.
+                            Button("Clear") { text.wrappedValue = "" }.accessibilityIdentifier("clear")
+                        }
+                    }
                     OahuSettled($model.subtitle) { text in
                         TextField("Subtitle", text: text)
                             .autocorrectionDisabled()

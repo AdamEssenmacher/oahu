@@ -64,15 +64,22 @@ import SwiftUI
 /// composition ends by the user, by focus or with the view, and a release the field did not take is made again.
 ///
 /// Which field is this view's. A binding does not know its field, but when SwiftUI sets the binding because the user
-/// changed the text, the field being edited is UIKit's first responder at that moment. So at each set, the view
-/// takes the first responder, held weakly, as its field, if it is a text input whose whole text is the text being
-/// set; that check is made at the set only, to confirm the set came from it. From then on the view asks that field,
-/// while it is still the first responder, whether it has marked text and what text it shows. Nothing else counts: a
-/// field elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is never this
-/// view's unless it set this view's binding.
-/// - A set with no matching first responder (a set made by code, such as from `onSubmit`, or text put in a way that
-///   makes the first responder's text differ from the text set): the view keeps no field, and holds by its timer
-///   alone, as on macOS. The set after it from a matching field takes that field again.
+/// changed the text, the field being edited is UIKit's first responder at that moment, and UIKit reports the change:
+/// a text field or view posts its text-did-change notification after SwiftUI's sets for that edit and before the
+/// next main-queue turn, for typing and for marked text alike (measured on iOS 17.5, 18.6 and 27.2, for `TextField`,
+/// `TextField(axis: .vertical)` and `.searchable`). A text put by code posts none. So at each set the first
+/// responder, if its whole text is the text set, becomes a candidate, and becomes the view's field, held weakly, when
+/// it posts that notification in the same turn; otherwise it is dropped at the next turn. It is asked nothing before
+/// then, and the notification comes in the same call as the edit, before any read or check. From then on the view
+/// asks its field, while it is still the first responder, whether it has marked text and what text it shows. A field
+/// elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this view's
+/// unless its own edit made a set of this view's binding; the one exception is a set of this view's binding by code,
+/// of the very text that field's edit gave it, during the call that reports that edit.
+/// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
+///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
+///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like
+///   any other, and the view keeps the field it had, if it is still focused.
+/// - A set whose text the first responder does not hold: no field is taken, as above.
 /// - The field loses focus or is freed: the view forgets it at its next look, and has no field until the next set
 ///   from one. Focused again, the field is the view's again only once it sets the binding.
 /// - The view leaves the hierarchy: it forgets its field with the rest of its state.

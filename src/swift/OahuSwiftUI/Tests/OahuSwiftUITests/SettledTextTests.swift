@@ -10,10 +10,25 @@ struct SettledTextTests {
         var text = ""
         var composing = false
 
+        private var watchers: [Int: @MainActor () -> Void] = [:]
+        private var next = 0
+
         init(isFocused: Bool = false, text: String = "", composing: Bool = false) {
             self.isFocused = isFocused
             self.text = text
             self.composing = composing
+        }
+
+        func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+            let id = next
+            next += 1
+            watchers[id] = body
+            return { [weak self] in self?.watchers[id] = nil }
+        }
+
+        /// Reports a change of the text made by the user, as UIKit's text-did-change notification does.
+        func reportChange() {
+            for body in watchers.values { body() }
         }
     }
 
@@ -36,13 +51,18 @@ struct SettledTextTests {
         var fieldText: String? { didSet { sync() } }
         private var due: [(Int, @MainActor () -> Void)] = []
         private var now = 0
+        private var turnEnd: [@MainActor () -> Void] = []
 
         init() {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
-            settled.focusedInput = { [unowned self] in other ?? (input.isFocused ? input : nil) }
+            settled.focusedInput = { [unowned self] in focused }
+            settled.nextTurn = { [unowned self] body in turnEnd.append(body) }
         }
+
+        /// The input with focus.
+        var focused: FakeInput? { other ?? (input.isFocused ? input : nil) }
 
         private func sync() {
             input.isFocused = composing != nil || fieldText != nil
@@ -50,12 +70,31 @@ struct SettledTextTests {
             input.composing = composing != nil
         }
 
-        /// SwiftUI sets the field's text.
+        /// SwiftUI sets the field's text after the user changed it: then the focused input, if it holds that text,
+        /// reports the change, and the main-queue turn ends.
         func type(_ text: String) {
+            set(text)
+            if let focused, focused.text == text { focused.reportChange() }
+            endTurn()
+        }
+
+        /// Code sets the binding, as a Clear button does: no input reports a change.
+        func setFromCode(_ text: String) {
+            set(text)
+            endTurn()
+        }
+
+        private func set(_ text: String) {
             settled.set(text, read: { value }) { proposed in
                 proposals.append(proposed)
                 value = answer(proposed)
             }
+        }
+
+        private func endTurn() {
+            let bodies = turnEnd
+            turnEnd = []
+            for body in bodies { body() }
         }
 
         /// One keystroke as SwiftUI reports it: a set, a read, the same set again and a read.
@@ -355,6 +394,48 @@ struct SettledTextTests {
         let harness = Harness()
         harness.type("x")
         harness.other = FakeInput(isFocused: true, text: "x", composing: true)
+        harness.value = "Server"
+        #expect(harness.shown == "Server")
+    }
+
+    // raf:d98462cb06, raf:875da02d0b: a Clear button writes "" through this view's binding while another, empty
+    // input has focus. That input holds the text set but reported no change, so it is not taken; when it then
+    // composes and this view's model changes, the view shows the model's value at once.
+    @available(macOS 14, *)
+    @Test func aSetFromCodeTakesNoFieldEvenWhenTheFocusedInputHoldsItsText() {
+        let harness = Harness()
+        harness.value = "draft"
+        let other = FakeInput(isFocused: true, text: "")
+        harness.other = other
+        harness.setFromCode("")
+        other.text = "にほん"
+        other.composing = true
+        harness.value = "Server"
+        #expect(harness.shown == "Server")
+        #expect(!harness.settled.checking)
+    }
+
+    // The same input, reporting its change at the set, is taken: its composition then holds a change back.
+    @available(macOS 14, *)
+    @Test func anInputThatReportsItsChangeAtTheSetIsTaken() {
+        let harness = Harness()
+        let other = FakeInput(isFocused: true, text: "にほん", composing: true)
+        harness.other = other
+        harness.type("にほん")
+        harness.value = "Server"
+        #expect(harness.shown == "にほん")
+        #expect(harness.settled.checking)
+    }
+
+    // A change reported in a later turn does not take the input.
+    @available(macOS 14, *)
+    @Test func aChangeReportedAfterTheTurnDoesNotTakeTheInput() {
+        let harness = Harness()
+        let other = FakeInput(isFocused: true, text: "x")
+        harness.other = other
+        harness.setFromCode("x")
+        other.reportChange()
+        other.composing = true
         harness.value = "Server"
         #expect(harness.shown == "Server")
     }

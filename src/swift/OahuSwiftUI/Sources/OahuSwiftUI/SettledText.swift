@@ -54,9 +54,16 @@ final class SettledText {
 
     /// The text input that has focus now, if any: on iOS, UIKit's first responder; nil on macOS.
     @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
-    /// The view's field: the focused input at the last set whose text was the text set. It is forgotten when it
-    /// loses focus or is freed, and at reset; the next set from it takes it again.
+    /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
+    /// or is freed, and at reset; the next set from it takes it again.
     @ObservationIgnored private var captured: (any SettledInput)?
+    /// The focused input at the last set, when its text was the text set, until it confirms the set came from it by
+    /// reporting its own text change in the same main-queue turn; with the means to stop watching it.
+    @ObservationIgnored private var candidate: (input: any SettledInput, stop: @MainActor () -> Void)?
+    /// Runs `body` on the main actor in a later main-queue turn.
+    @ObservationIgnored var nextTurn: @MainActor (_ body: @escaping @MainActor () -> Void) -> Void = { body in
+        DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+    }
     /// Runs `body` on the main actor after `delay`.
     @ObservationIgnored var schedule: @MainActor (_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Void =
         { delay, body in
@@ -121,7 +128,7 @@ final class SettledText {
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
-        if let input = focusedInput(), input.text == typed { captured = input }
+        watchForTheTextChange(of: typed)
         released = 0
         if typed != proposal {
             propose(typed)
@@ -147,6 +154,34 @@ final class SettledText {
         proposal = nil
         model = nil
         captured = nil
+        candidate?.stop()
+        candidate = nil
+    }
+
+    /// Makes the focused input the view's field if the set of `typed` came from its own text change. UIKit reports
+    /// an edit of a text field or view, marked text included, with a text-did-change notification, which comes after
+    /// SwiftUI's sets for that edit and before the next main-queue turn (measured on iOS 17.5, 18.6 and 27.2, for
+    /// `TextField`, `TextField(axis: .vertical)` and `.searchable`); a text put by code, such as a set of the binding
+    /// from a button or a value SwiftUI gives the field, reports none. So the focused input whose text is `typed`
+    /// becomes a candidate, is taken as the field when it reports a change in this turn, and is dropped at the next.
+    /// Until then it is not asked about anything: the report comes in the same call as the edit, before any read or
+    /// check runs.
+    private func watchForTheTextChange(of typed: String) {
+        guard let input = focusedInput(), input.text == typed else { return }
+        if let candidate, candidate.input === input { return }
+        candidate?.stop()
+        let stop = input.watchTextChange { [weak self, weak input] in
+            guard let self, let input, let candidate = self.candidate, candidate.input === input else { return }
+            candidate.stop()
+            self.candidate = nil
+            captured = input
+        }
+        candidate = (input, stop)
+        nextTurn { [weak self, weak input] in
+            guard let self, let candidate = self.candidate, candidate.input === input else { return }
+            candidate.stop()
+            self.candidate = nil
+        }
     }
 
     /// Holds for `hold` from now, in place of any check still due.
@@ -201,6 +236,9 @@ protocol SettledInput: AnyObject {
     var text: String { get }
     /// Whether it has marked text.
     var composing: Bool { get }
+    /// Calls `body` each time the input reports a change of its text made by the user or an input method, until the
+    /// returned closure is called.
+    func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void
 }
 
 #if canImport(UIKit)
@@ -223,6 +261,16 @@ private final class UIKitInput: SettledInput {
     }
 
     var composing: Bool { input?.markedTextRange != nil }
+
+    func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        guard let input else { return {} }
+        let center = NotificationCenter.default
+        // `UISearchTextField`, the field of `.searchable`, is a `UITextField` and posts its notification.
+        let tokens = [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification].map { name in
+            center.addObserver(forName: name, object: input, queue: nil) { _ in MainActor.assumeIsolated(body) }
+        }
+        return { tokens.forEach(center.removeObserver) }
+    }
 }
 
 /// Finds the first responder without taking the focus from it.
