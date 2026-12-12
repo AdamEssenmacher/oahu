@@ -25,23 +25,7 @@ CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `B
 
 ### Exporter registration after publishing
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. CI does not build the iOS variant: check it by hand with the commands below until the iOS host milestone adds a simulator job.
-
-On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`.
-
-```sh
-probe=tests/analyzers/RegistrationProbe
-dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64 &&
-    xcrun simctl install booted "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" &&
-    xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 2>&1 |
-        grep -F 'PASS registered ItemViewModel'
-```
-
-To compile the NativeAOT build for an iOS device without signing or packaging an IPA, run this separately.
-
-```sh
-dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
-```
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Run the Android JNI smoke APK` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. The `Run the iOS host smoke and the registration probe on a simulator` job builds the fully trimmed iOS simulator variant, runs it on a simulator of its own, and compiles the NativeAOT build for an iOS device without signing; it does the same for the iOS host's smoke app. It runs on `main` and on a pull request that changes what it builds or runs, and is not one of the required checks; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
 
 For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. The log wait ends when the probe reports success, when Android reports an uncaught exception in the probe's process, or after 30 seconds. The check succeeds only when it sees the success marker.
 
@@ -72,9 +56,18 @@ On macOS with Xcode and Swift 6, run the Swift tests from the repository root, i
 ```sh
 swift test --package-path src/swift/OahuRuntime
 swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+swift test --package-path src/swift/OahuSwiftUI
+swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+swift run --package-path tests/swift/OneRuntime
 ```
 
-The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
+The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The last command builds a small app that links both libraries and checks that it has one runtime.
+
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
+
+```sh
+xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
+```
 
 The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
@@ -107,7 +100,7 @@ A pull request must:
 - Add any new package version to `Directory.Packages.props`. Project files reference packages without a version.
 - Keep the wire format's specification, test vectors and code in step. A change to the format changes [`docs/wire-format.md`](docs/wire-format.md), the vectors in [`tests/conformance/wire-format`](tests/conformance/wire-format/README.md) and the code together, in the same pull request.
 
-Add new library projects to `Oahu.slnx`, except for Android projects covered by the dedicated Android build. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
+Add new library projects to `Oahu.slnx`, except for Android and iOS projects covered by the dedicated Android and iOS builds. Their platform-free parts can still be tested in the solution, as the iOS host's are by `tests/ios/AdamE.Oahu.iOS.Tests`, which links the files it tests. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
 
 ## License
 

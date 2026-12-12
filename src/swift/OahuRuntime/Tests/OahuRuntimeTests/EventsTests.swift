@@ -616,7 +616,7 @@ struct EventsTests {
         #expect(log.faults.isEmpty)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func oneIteratorUsedByTwoTasksAtOnceTraps() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             let events = OahuEvents<Int32>()

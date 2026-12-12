@@ -76,11 +76,8 @@ public sealed partial class ContractModelTests
         // as such a reference gives it.
         model = model with
         {
-            GlobalAliases = "Double",
             InputFiles = "1234",
             ExternAliases = ImmutableArray.Create("Models"),
-            ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
-            ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
         };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
@@ -153,7 +150,6 @@ public sealed partial class ContractModelTests
         bool => false,
         int => 0,
         EquatableArray<string> => default(EquatableArray<string>),
-        EquatableArray<InterfaceParts> => default(EquatableArray<InterfaceParts>),
         _ => throw new InvalidOperationException($"Say what a signature leaves of a {value.GetType()}."),
     };
 
@@ -507,7 +503,6 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
-        [ContractRules.ConvertedField] = "the conversion used by a generated field writer",
         [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
         [ContractRules.ExporterName] = "the other types and namespaces of the contract's assembly",
@@ -599,7 +594,7 @@ public sealed partial class ContractModelTests
             "Kinds",
             streams,
             streams.Where(stream => stream.Kind == StreamKind.Editable)
-                .Select((stream, index) => new MemberModel(index, MemberKind.Edit, stream.Name, null, stream.Number, false, false))
+                .Select((stream, index) => new MemberModel(index, MemberKind.Edit, stream.Name, null, stream.Number, false))
                 .ToImmutableArray(),
             types.ToImmutableArray(),
             "",
