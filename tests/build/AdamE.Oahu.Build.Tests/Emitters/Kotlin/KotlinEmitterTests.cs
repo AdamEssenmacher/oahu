@@ -72,8 +72,11 @@ public sealed class KotlinEmitterTests
         var emitted = Run(EmitContextTests.Clock, package);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], emitted.Files.Select(file => file.Path.Relative));
-        Assert.All(emitted.Files, file => Assert.Contains($"\npackage {package}\n", file.Text, StringComparison.Ordinal));
+        var (providers, files) = Split(emitted);
+        Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], files.Select(file => file.Path.Relative));
+        Assert.All(files, file => Assert.Contains($"\npackage {package}\n", file.Text, StringComparison.Ordinal));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/ClockScreenProvider.kt"], providers.Select(file => file.Path.Relative));
+        Assert.Contains($"\nimport {package}.Clock\n", Assert.Single(providers).Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -484,7 +487,9 @@ public sealed class KotlinEmitterTests
             ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt", "com/example/app/Two.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(
+            ["com/adamessenmacher/oahu/screens/OneScreenProvider.kt", "com/adamessenmacher/oahu/screens/TwoScreenProvider.kt", "com/example/app/One.kt", "com/example/app/Point.kt", "com/example/app/Two.kt"],
+            emitted.Files.Select(file => file.Path.Relative));
     }
 
     // The contracts' rules refuse two types of one name and other lines, and the emitter does not rely on them.
@@ -572,8 +577,8 @@ public sealed class KotlinEmitterTests
         {
             Assert.Empty(record.Emitted.Diagnostics);
             Assert.Empty(union.Emitted.Diagnostics);
-            Assert.Equal(3, record.Emitted.Files.Length);
-            Assert.Equal(3, union.Emitted.Files.Length);
+            Assert.Equal(4, record.Emitted.Files.Length);
+            Assert.Equal(4, union.Emitted.Files.Length);
             return;
         }
 
@@ -612,7 +617,14 @@ public sealed class KotlinEmitterTests
         var emitted = Run(EmitContextTests.Board);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["com/example/app/Board.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/BoardScreenProvider.kt", "com/example/app/Board.kt"], emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    /// <summary>The screen providers a run emits, in the fixed package, and the rest of its files.</summary>
+    internal static (List<OutputFile> Providers, List<OutputFile> Others) Split(Emitted emitted)
+    {
+        var providers = emitted.Files.Where(file => file.Path.Relative.StartsWith("com/adamessenmacher/oahu/screens/", StringComparison.Ordinal)).ToList();
+        return (providers, emitted.Files.Except(providers).ToList());
     }
 
     private static Emitted Run(string signature, string package = "com.example.app") => Run(package, ("App.I" + Contract(signature) + "ViewModel", signature));
@@ -623,7 +635,9 @@ public sealed class KotlinEmitterTests
         EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
 
     // Contracts given to the emitter as their signatures parse, with none of the rules the set checks.
-    internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts)
+    internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts) => Unchecked("com.example.app", contracts);
+
+    internal static Emitted Unchecked(string package, params (string FullName, string Signature)[] contracts)
     {
         var set = new ContractSet(
             ImmutableArray.Create("App.dll"),
@@ -631,7 +645,7 @@ public sealed class KotlinEmitterTests
                 new StampedContract(contract.FullName, "App", contract.Signature, ContractSignature.Parse(contract.Signature).Model!),
                 ImmutableArray.Create("App.dll"))).ToImmutableArray(),
             ImmutableArray<NativeDiagnostic>.Empty);
-        return EmitContext.Run(new KotlinEmitter(), set, App, TestContext.Current.CancellationToken);
+        return EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
     }
 
     private static string Contract(string signature) => signature.Split('\n')[0]["oahu 1 contract ".Length..];

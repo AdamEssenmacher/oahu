@@ -125,7 +125,21 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Companion = "oahu 1 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested" };
+    /// <summary>
+    /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
+    /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
+    /// </summary>
+    internal static readonly string Welcome = "oahu 1 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
+
+    internal static readonly string Context = "oahu 1 contract Context\nstream 0 state Shown: int";
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens" };
+
+    // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
+    // Android and Compose, so the JVM module's folders hold what the emitter writes in the run's package alone.
+    private static (string Folder, bool Providers) FolderOf(string root) => root == "oahu-screens"
+        ? (Path.Combine(Root, "src", "android", "oahu-compose", "src", root, "kotlin"), true)
+        : (Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin"), false);
 
     [Theory]
     [MemberData(nameof(Folders))]
@@ -135,20 +149,24 @@ public sealed class KotlinConformanceSourcesTests
         {
             "oahu" => (Set(), "conformance.values"),
             "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            _ => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
         };
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
-        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        var (folder, providers) = FolderOf(root);
+        var files = emitted.Files
+            .Where(file => providers || !file.Path.Relative.StartsWith("com/adamessenmacher/oahu/screens/", StringComparison.Ordinal))
+            .ToList();
         if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
         {
-            var written = OwnedFolder.Write(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+            var written = OwnedFolder.Write(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
             Assert.Empty(written.Diagnostics);
             return;
         }
 
-        var result = OwnedFolder.Check(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+        var result = OwnedFolder.Check(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
         Assert.True(
             result.IsCurrent,
             $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
@@ -161,8 +179,7 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
     {
-        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
-        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
+        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
 
         Assert.NotEmpty(files);
         Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
