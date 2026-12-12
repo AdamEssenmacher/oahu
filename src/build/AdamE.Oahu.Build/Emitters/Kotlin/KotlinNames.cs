@@ -1,0 +1,55 @@
+namespace AdamE.Oahu.Build.Emitters.Kotlin;
+
+/// <summary>
+/// How the Kotlin emitter spells a name: a member, a parameter or a field in lower camel case, as every emitter spells
+/// one, and in backticks when that spelling is a Kotlin hard keyword; and what a package name may be.
+/// </summary>
+internal static class KotlinNames
+{
+    /// <summary>
+    /// Kotlin's hard keywords: the words that are never an identifier unless written in backticks. A soft or modifier
+    /// keyword, such as <c>value</c>, <c>data</c> or <c>open</c>, is an identifier where generated code writes one.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> HardKeywords = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is", "null",
+        "object", "package", "return", "super", "this", "throw", "true", "try", "typealias", "typeof", "val", "var",
+        "when", "while",
+    };
+
+    /// <summary>
+    /// The member's name as generated code declares it, without an escape: the contract's name in lower camel case. Its
+    /// spelling in code is <see cref="Escaped"/> of it.
+    /// </summary>
+    /// <param name="name">A field's, stream's, method's or parameter's name in the contract.</param>
+    internal static string Member(string name) => NameTable.LowerCamel(name);
+
+    /// <summary>The name as Kotlin code writes it: in backticks when it is a hard keyword, and as it is otherwise.</summary>
+    /// <param name="name">A name in its logical spelling, such as <see cref="Member"/> gives.</param>
+    internal static string Escaped(string name) => HardKeywords.Contains(name) ? $"`{name}`" : name;
+
+    /// <summary>
+    /// Why the text is not a package the generated files can be in, or null when it is one: names set apart by dots,
+    /// each an ASCII letter or underscore and then ASCII letters, digits and underscores, not made only of underscores,
+    /// which Kotlin reserves, and not a hard keyword; and not <c>kotlin</c> or <c>java</c> or inside either, which the
+    /// Kotlin compiler and the JVM keep for their own classes.
+    /// </summary>
+    /// <param name="package">The package, as a run gives it.</param>
+    internal static string? PackageProblem(string package)
+    {
+        var segments = package.Split('.');
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0 || !(char.IsAsciiLetter(segment[0]) || segment[0] == '_') ||
+                segment.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_') || segment.All(c => c == '_') || HardKeywords.Contains(segment))
+            {
+                return "a Kotlin package is names set apart by dots, each an ASCII letter or an underscore and then ASCII " +
+                    "letters, digits and underscores, not made only of underscores, and not a Kotlin keyword";
+            }
+        }
+
+        return segments[0] is "kotlin" or "java"
+            ? $"the package {segments[0]} and the packages inside it are the Kotlin standard library's and the JVM's own"
+            : null;
+    }
+}

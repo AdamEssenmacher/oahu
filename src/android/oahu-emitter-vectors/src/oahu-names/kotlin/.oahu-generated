@@ -1,0 +1,13 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language kotlin
+file conformance/names/Box.kt
+file conformance/names/Destination.kt
+file conformance/names/Duration.kt
+file conformance/names/Instant.kt
+file conformance/names/JvmField.kt
+file conformance/names/List.kt
+file conformance/names/OahuGeneratedApi.kt
+file conformance/names/OahuReader.kt
+file conformance/names/Results.kt
+file conformance/names/String.kt

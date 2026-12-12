@@ -1,0 +1,153 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json.Nodes;
+using AdamE.Oahu.Build.Emitters.Kotlin;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests.Emitters.Kotlin;
+
+/// <summary>
+/// The Kotlin sources that the JVM conformance module <c>src/android/oahu-emitter-vectors</c> compiles and tests, each
+/// the emitter's output for one contract, kept in an owned folder of the repository: <c>src/oahu/kotlin</c>, the value
+/// types and codecs of one contract that uses every record, union and enum of
+/// <c>tests/conformance/wire-format/vectors.json</c>, which the module runs that file's vectors through; and
+/// <c>src/oahu-names/kotlin</c>, the types of a contract whose names hide what generated code refers to, which the
+/// module's own code names by their full names. This test checks that each folder is what the emitter writes now. Run
+/// it with <c>OAHU_WRITE_KOTLIN_VECTORS=1</c> to write the folders instead, then review the change.
+/// </summary>
+public sealed class KotlinConformanceSourcesTests
+{
+    private const string WriteVariable = "OAHU_WRITE_KOTLIN_VECTORS";
+
+    /// <summary>
+    /// Types named as what generated code refers to: Kotlin's <c>String</c> and <c>List</c>, the runtime's
+    /// <c>OahuReader</c> and <c>OahuGeneratedApi</c>, <c>java.time.Duration</c> and <c>Instant</c>, <c>JvmField</c>; fields
+    /// named for hard keywords and for packages; a union with a case named as a record another case holds; and a
+    /// union with a case named as the union.
+    /// </summary>
+    internal const string Names = """
+        oahu 1 contract Names
+        stream 0 state Text: String
+        stream 1 state Outcome: Results
+        stream 2 state Box: Box
+        stream 3 state Kinds: OahuReader
+        stream 4 state Times: Instant
+        type String = record {Value: string, In: int, Fun: list<string>, When: list<String>?}
+        type Results = union {Destination {Where: Destination, Kotlin: string}, Error {Message: string, Java: Duration?}}
+        type Destination = record {Folder: string, Com: List}
+        type List = record {Items: list<int>}
+        type Duration = enum {Short, Long}
+        type Box = union {Box {Size: int, Is: bool}, Empty {}}
+        type OahuReader = enum {Some, Other}
+        type Instant = record {At: instant, Took: duration, Mark: JvmField, Api: OahuGeneratedApi}
+        type JvmField = record {Object: color}
+        type OahuGeneratedApi = union {Val {Var: double}}
+        """;
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };
+
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
+    {
+        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names)), "conformance.names");
+        var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        Assert.Empty(emitted.Diagnostics);
+
+        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
+        {
+            var written = OwnedFolder.Write(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+            Assert.Empty(written.Diagnostics);
+            return;
+        }
+
+        var result = OwnedFolder.Check(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+        Assert.True(
+            result.IsCurrent,
+            $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
+            $"then review the change. {string.Join("; ", result.Changes.Select(change => $"{change.Kind} {change.Path}").Concat(result.Diagnostics.Select(diagnostic => diagnostic.ToString())))}");
+    }
+
+    // The contract plans a file for each type of the vector file and nothing else, so every type is one the suite runs.
+    [Fact]
+    public void The_contract_uses_every_type_of_the_vector_file()
+    {
+        var set = Set();
+        var types = Assert.Single(set.Contracts).Stamp.Model.Types.Select(type => type.Name).Order(StringComparer.Ordinal);
+
+        Assert.Equal(VectorTypes().Select(type => (string)type!["name"]!).Order(StringComparer.Ordinal), types);
+    }
+
+    /// <summary>
+    /// One contract with a state of each type of the vector file, in the file's order, so that it reaches every type. A
+    /// record whose fields include <c>Key: string</c>, and a union each of whose cases' do, is a row.
+    /// </summary>
+    internal static ContractSet Set() => EmitContextTests.Set(("Conformance.IWireValues", Signature()));
+
+    private static string Signature()
+    {
+        var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
+        var text = new StringBuilder("oahu 1 contract WireValues");
+        var stream = 0;
+        foreach (var name in types.Keys)
+            text.Append('\n').Append($"stream {Count(stream++)} state Of{name}: {name}");
+
+        var reached = new List<string>();
+        void Reach(string name)
+        {
+            if (reached.Contains(name))
+                return;
+            reached.Add(name);
+            foreach (var field in Fields(types[name]))
+            {
+                foreach (var used in Named((string)field["type"]!, types))
+                    Reach(used);
+            }
+        }
+
+        foreach (var name in types.Keys)
+            Reach(name);
+        foreach (var name in reached)
+            text.Append('\n').Append(Line(types[name]));
+        return text.ToString();
+    }
+
+    private static string Line(JsonObject type)
+    {
+        static string FieldsOf(IEnumerable<JsonNode?> fields) =>
+            "{" + string.Join(", ", fields.Select(field => $"{field!["name"]}: {field["type"]}")) + "}";
+        static bool HasKey(JsonArray fields) => fields.Any(field => (string)field!["name"]! == "Key" && (string)field["type"]! == "string");
+
+        var name = (string)type["name"]!;
+        if (type["record"] is JsonArray record)
+            return $"type {name} = {(HasKey(record) ? "keyed " : "")}record {FieldsOf(record)}";
+        if (type["union"] is JsonArray union)
+        {
+            var keyed = union.All(@case => HasKey(@case!["fields"]!.AsArray()));
+            return $"type {name} = {(keyed ? "keyed " : "")}union {{{string.Join(", ", union.Select(@case => $"{@case!["name"]} {FieldsOf(@case["fields"]!.AsArray())}"))}}}";
+        }
+
+        return $"type {name} = enum {{{string.Join(", ", type["enum"]!.AsArray().Select(member => (string)member!))}}}";
+    }
+
+    private static IEnumerable<JsonObject> Fields(JsonObject type) =>
+        type["record"] is JsonArray record
+            ? record.Select(field => field!.AsObject())
+            : type["union"] is JsonArray union
+                ? union.SelectMany(@case => @case!["fields"]!.AsArray().Select(field => field!.AsObject()))
+                : [];
+
+    // The declared names a type expression uses, in order.
+    private static IEnumerable<string> Named(string expression, IReadOnlyDictionary<string, JsonObject> types) =>
+        expression.Split('<', '>', '?').Where(types.ContainsKey);
+
+    // The file's values nest up to 256 levels deep.
+    private static JsonArray VectorTypes() =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray();
+
+    private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string Root { get; } =
+        typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
+}

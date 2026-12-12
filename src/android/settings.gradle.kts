@@ -31,3 +31,4 @@ rootProject.name = "oahu-android"
 include(":oahu-runtime")
 include(":oahu-compose")
 include(":oahu-smoke-screens")
+include(":oahu-emitter-vectors")
