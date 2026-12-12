@@ -622,7 +622,8 @@ jobs:
       # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
       # simulator, so this creates an iPhone on it. Right after the Xcode switch the download can fail with "Unable
       # to connect to simulator", as CoreSimulatorService is not up yet: simctl starts it, and a failed download is
-      # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows.
+      # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows. iOS 17 runtimes exist
+      # only as universal images: asking for the arm64 variant gets "iOS 17.5 (arm64Only) is not available".
       - name: Download the iOS ${{ matrix.download }} simulator runtime
         if: matrix.download != ''
         env:
@@ -632,8 +633,7 @@ jobs:
           start=$SECONDS
           downloaded=false
           for attempt in 1 2 3; do
-            if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" -architectureVariant arm64 \
-              > "$RUNNER_TEMP/download.log" 2>&1; then
+            if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" > "$RUNNER_TEMP/download.log" 2>&1; then
               downloaded=true
               break
             fi
@@ -695,7 +695,9 @@ jobs:
           fi
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
-      # The summary must report at least one passed test, so a run that finds none fails.
+      # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count at least
+      # one test, so a run that finds none fails. Expected failures (XCTExpectFailure, the plain field before iOS 18)
+      # do not fail the run, and the summary's failure count leaves them out.
       - name: Run the text-editing UI tests
         working-directory: tests/swift/TextEditing
         env:
@@ -704,7 +706,8 @@ jobs:
           set -o pipefail
           xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
             | tee "$RUNNER_TEMP/text-editing.log"
-          grep -Eq "Executed [1-9][0-9]* tests?, with 0 failures" "$RUNNER_TEMP/text-editing.log"
+          grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
+          grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
 
   format-and-pack:
     name: Format and pack
