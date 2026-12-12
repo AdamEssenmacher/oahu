@@ -40,12 +40,20 @@ final class TextEditingUITests: XCTestCase {
         field.tap()
     }
 
-    /// Waits up to two seconds for `element` to show `value`, the hold being 50 ms.
-    private func waitFor(_ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// Waits up to two seconds for `element` to show `value`, the hold being 50 ms. A failure also gives the title's
+    /// proposals and the focused field's state, which tell a proposal the wrapper dropped from a key that never
+    /// reached the field.
+    private func waitFor(
+        _ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
         let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [shown], timeout: 2), .completed,
-            "shows \(element.value as? String ?? "nil"), not \(value)", file: file, line: line)
+        guard XCTWaiter.wait(for: [shown], timeout: 2) != .completed else { return }
+        let actual = element.value as? String ?? "nil"
+        if app.buttons["read"].isHittable { app.buttons["read"].tap() }
+        XCTFail(
+            "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
+                + app.staticTexts["state"].label,
+            file: file, line: line)
     }
 
     // MARK: Promise 1: edits settled as typed
