@@ -188,13 +188,19 @@ if ! bounded 600 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; t
 fi
 if [[ -z $own_device ]]; then
     bounded 60 xcrun simctl terminate "$device" "$bundle_id" > /dev/null 2>&1 || true
-    if ! bounded 120 xcrun simctl uninstall "$device" "$bundle_id"; then
-        echo "Could not remove $bundle_id from the shared simulator." >&2
-        exit 1
+    # The first call that reaches a simulator's app installer after its boot is this one, and on a hosted runner
+    # it did not finish in two minutes, though the launches after it took seconds. So it has what the install
+    # below has: longer, and one more try.
+    if ! bounded 300 xcrun simctl uninstall "$device" "$bundle_id"; then
+        echo "Removing $bundle_id again." >&2
+        if ! bounded 300 xcrun simctl uninstall "$device" "$bundle_id"; then
+            echo "Could not remove $bundle_id from the shared simulator." >&2
+            exit 1
+        fi
     fi
 fi
-# The first install on a simulator just booted did not finish in two minutes on a hosted runner, so it has
-# longer here and one more try: whether it was slow or stuck there is not known.
+# The first install on a simulator of the script's own, just booted, did not finish in two minutes on a hosted
+# runner either, so it has longer here and one more try: whether it was slow or stuck there is not known.
 if ! bounded 300 xcrun simctl install "$device" "$app"; then
     echo "Installing again." >&2
     bounded 300 xcrun simctl install "$device" "$app"
