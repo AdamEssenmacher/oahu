@@ -113,7 +113,10 @@ internal sealed class EmitContext
     /// <summary>Reports an error that keeps what it is about from being generated.</summary>
     /// <param name="id">One of <see cref="EmitRules"/>, or one of the language's own range.</param>
     /// <param name="on">What it is about.</param>
-    /// <param name="message">The emitter's words, which the message ends with.</param>
+    /// <param name="message">
+    /// The emitter's words, which the message ends with: cut to their first 1,000 characters, and written on one line, as
+    /// <see cref="NativeDiagnostic"/> says.
+    /// </param>
     /// <exception cref="ArgumentException">
     /// An ID of neither range, or a reference to no contract of the set: an emitter's bug, which <see cref="Run"/> gives
     /// as <see cref="NativeRules.EmitterFailed"/>.
@@ -130,7 +133,7 @@ internal sealed class EmitContext
         }
 
         Check(on, nameof(on));
-        _diagnostics.Add(Diagnostic(id, on, message));
+        _diagnostics.Add(Diagnostic(id, on, Cut(message, MostReport)));
     }
 
     /// <summary>Plans a source file.</summary>
@@ -235,6 +238,10 @@ internal sealed class EmitContext
     // The most characters of an exception's message a diagnostic gives.
     private const int MostMessage = 300;
 
+    // The most characters of an emitter's own words a diagnostic gives: room for a sentence that names a few
+    // generated names, and no more, so that a runaway message cannot fill a build's log.
+    private const int MostReport = 1000;
+
     // Whether the exception is the run's own cancellation, which leaves the run: an OperationCanceledException of the
     // run's token, once that is cancelled. Any other, one of another token included, is the emitter's failure.
     private static bool IsRunCancelled(Exception exception, CancellationToken cancellationToken) =>
@@ -261,27 +268,25 @@ internal sealed class EmitContext
             null)));
     }
 
-    // The first line of a text, made one line of a diagnostic: cut at its first line break, a carriage return, a line
-    // feed, U+0085, U+2028 or U+2029; every other control character, such as a tab or an escape, made a space; then cut
-    // to its first MostMessage characters, one fewer when the cut would split a surrogate pair, with an ellipsis when
-    // cut.
+    // The first line of an exception's message: cut at its first line break, a carriage return, a line feed, U+0085,
+    // U+2028 or U+2029, and to its first MostMessage characters. A diagnostic writes any other control character in it
+    // as an escape.
     private static string Bounded(string? text)
     {
         var line = (text ?? "").AsSpan();
         var end = line.IndexOfAny("\r\n\u0085\u2028\u2029");
-        if (end >= 0)
-            line = line[..end];
+        return Cut((end >= 0 ? line[..end] : line).ToString(), MostMessage);
+    }
 
-        var one = string.Create(line.Length, line.ToString(), static (span, source) =>
-        {
-            for (var at = 0; at < source.Length; at++)
-                span[at] = char.IsControl(source[at]) ? ' ' : source[at];
-        });
-        if (one.Length <= MostMessage)
-            return one;
+    // The text cut to its first most characters, one fewer when the cut would split a surrogate pair, with an ellipsis
+    // when cut.
+    private static string Cut(string text, int most)
+    {
+        if (text.Length <= most)
+            return text;
 
-        var cut = char.IsHighSurrogate(one[MostMessage - 1]) ? MostMessage - 1 : MostMessage;
-        return string.Concat(one.AsSpan(0, cut), "\u2026");
+        var cut = char.IsHighSurrogate(text[most - 1]) ? most - 1 : most;
+        return string.Concat(text.AsSpan(0, cut), "\u2026");
     }
 
     // The options given that are none of the emitter's, a required option not given, and each value a validator

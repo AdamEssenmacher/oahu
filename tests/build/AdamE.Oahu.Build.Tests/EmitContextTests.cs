@@ -439,13 +439,78 @@ public sealed class EmitContextTests
         Assert.Equal("[swift] the emitter failed: System.FormatException: first", Assert.Single(lines.Diagnostics).Message);
     }
 
-    // Any other control character, as a tab, an escape or a null, is a space in the one line a diagnostic gives.
+    // Any other control character, as a tab, an escape or a null, is written as an escape in the one line a
+    // diagnostic gives.
     [Fact]
-    public void A_failure_message_s_other_control_characters_are_spaces()
+    public void A_failure_message_s_other_control_characters_are_escaped()
     {
         var lines = RunFailing(new DelegateEmitter(_ => throw new FormatException("a\tb\u001B[31mc\0d\u0090e")), Set());
 
-        Assert.Equal("[swift] the emitter failed: System.FormatException: a b [31mc d e", Assert.Single(lines.Diagnostics).Message);
+        Assert.Equal("[swift] the emitter failed: System.FormatException: a\\tb\\u001B[31mc\\u0000d\\u0090e", Assert.Single(lines.Diagnostics).Message);
+    }
+
+    // A value the run gives, an option's name, a validator's words and an emitter's own words keep the whole message
+    // on one line: each line break or control character in them is written as an escape, and the rest is kept.
+    [Theory]
+    [InlineData("App\n", "[swift] the option module cannot be \"App\\n\": a module's name is one line.")]
+    [InlineData("App\rIos", "[swift] the option module cannot be \"App\\rIos\": a module's name is one line.")]
+    [InlineData("App\u2028Ios", "[swift] the option module cannot be \"App\\u2028Ios\": a module's name is one line.")]
+    public void An_option_value_with_a_line_break_gives_one_line(string value, string message)
+    {
+        var emitter = new DelegateEmitter(_ => { }, "swift", new EmitterOption("module", true, given => given.Any(NativeDiagnostic.IsBreaking) ? (NativeRules.OptionInvalid, "a module's name is one line") : null));
+
+        var emitted = EmitContext.Run(emitter, Set(), new Dictionary<string, string> { ["module"] = value }, TestContext.Current.CancellationToken);
+
+        Assert.Equal([message], emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+
+    [Fact]
+    public void An_unknown_option_s_name_and_a_validator_s_words_with_line_breaks_give_one_line()
+    {
+        var emitter = new DelegateEmitter(_ => { }, "swift", new EmitterOption("module", true, _ => (NativeRules.OptionInvalid, "first\nsecond")));
+
+        var emitted = EmitContext.Run(emitter, Set(), new Dictionary<string, string> { ["module"] = "App", ["mo\ndule"] = "x" }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [
+                "[swift] the option mo\\ndule is not one the swift emitter takes, which takes module.",
+                "[swift] the option module cannot be \"App\": first\\nsecond.",
+            ],
+            emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+
+    [Fact]
+    public void An_emitter_s_words_with_a_line_break_and_a_tab_give_one_line()
+    {
+        var emitted = Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, ModelRef.Run, "one\n\ttwo")), Set());
+
+        Assert.Equal("[swift] one\\n\\ttwo", Assert.Single(emitted.Diagnostics).Message);
+    }
+
+    // An emitter's own words are cut to 1,000 characters, without splitting a surrogate pair.
+    [Theory]
+    [InlineData(5000, "", "")]
+    [InlineData(999, "\U0001F600", "")]
+    [InlineData(998, "\U0001F600", "\U0001F600")]
+    public void An_emitter_s_words_are_cut_to_a_thousand_characters(int letters, string after, string kept)
+    {
+        var emitted = Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, ModelRef.Run, new string('w', letters) + after + "zz")), Set());
+
+        Assert.Equal($"[swift] {new string('w', Math.Min(letters, 1000))}{kept}\u2026", Assert.Single(emitted.Diagnostics).Message);
+    }
+
+    // The rule holds where a diagnostic is made, for every part of the tool: the message, made or copied, is one line,
+    // and so is the whole diagnostic as MSBuild reads it, its assembly's path included.
+    [Fact]
+    public void Every_diagnostic_is_one_line_by_construction()
+    {
+        var made = new NativeDiagnostic("OAHU206", NativeSeverity.Error, "cannot write:\r\nAccess denied.\u0085", "/tmp/a\nb/App.dll");
+
+        Assert.Equal("cannot write:\\r\\nAccess denied.\\u0085", made.Message);
+        Assert.Equal("one\\ntwo", (made with { Message = "one\ntwo" }).Message);
+        Assert.Equal("/tmp/a\\nb/App.dll : error OAHU206: cannot write:\\r\\nAccess denied.\\u0085", made.ToString());
+        Assert.Equal("/tmp/a\nb/App.dll", made.Assembly);
+        Assert.Equal(made, new NativeDiagnostic("OAHU206", NativeSeverity.Error, "cannot write:\\r\\nAccess denied.\\u0085", "/tmp/a\nb/App.dll"));
     }
 
     // Each member of the emitter the run reads, its language included, fails the emitter when it throws, and so does
@@ -679,9 +744,14 @@ public sealed class EmitContextTests
         return emitted;
     }
 
-    // Runs the emitter as Run does, for a test that expects it to fail.
-    internal static Emitted RunFailing(INativeEmitter emitter, ContractSet set) =>
-        EmitContext.Run(emitter, set, emitter.Options.Any(option => option.Name == "module") ? Module : new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+    // Runs the emitter as Run does, for a test that expects it to fail. Every diagnostic of every run is one line, as
+    // NativeDiagnostic makes it: its message, and the whole of it as MSBuild reads it.
+    internal static Emitted RunFailing(INativeEmitter emitter, ContractSet set)
+    {
+        var emitted = EmitContext.Run(emitter, set, emitter.Options.Any(option => option.Name == "module") ? Module : new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+        Assert.All(emitted.Diagnostics, diagnostic => Assert.DoesNotContain(diagnostic.ToString(), NativeDiagnostic.IsBreaking));
+        return emitted;
+    }
 
     // The contracts read from one assembly, App, whose signatures are written by hand.
     internal static ContractSet Set(params (string FullName, string Signature)[] contracts)
