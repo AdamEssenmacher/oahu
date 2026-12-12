@@ -14,18 +14,22 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// type <c>Point</c> and the package <c>a.b.c</c>.
 /// </para>
 /// <para>
-/// <b>Names.</b> It declares in <see cref="NameTable"/>, compared with letter case, as Kotlin and the JVM do: each type
-/// and its codec, <c>TCodec</c>, in the scope of the package, which holds the names of every contract; a union's cases
-/// in the union's scope; and the fields of a record or a case, and an enum's members, each in a scope of its own, in
-/// the spelling generated code gives them. A type that two contracts both use, with one signature line, is one
-/// declaration and one file; two types of one name and other lines are a clash of names, and so is a type named as
-/// another's codec. A file is generated only for a type whose names were all declared.
+/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope Kotlin
+/// declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a union's
+/// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
+/// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
+/// every enum. A name is written with <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type
+/// that two contracts both use, with one signature line, is one declaration and one file. A file is generated only for
+/// a type whose names were all declared.
 /// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
 {
     /// <summary>The option that names the package of the generated files, such as <c>com.example.app</c>.</summary>
     internal const string PackageOption = "package";
+
+    // The names Kotlin gives every enum class, which no entry can have, as Emit says.
+    private static readonly ImmutableArray<string> EnumReserved = ["entries", "name", "ordinal"];
 
     /// <inheritdoc />
     public string Language => NativeLanguage.Kotlin.Name;
@@ -41,8 +45,30 @@ internal sealed class KotlinEmitter : INativeEmitter
     {
         var package = context.Option(PackageOption)!;
         var directories = package.Split('.').ToImmutableArray();
+        // The scopes the emitter declares names in. What a contract lets through is in the remarks of EmitContext's
+        // contracts: every name is ASCII letters, digits and underscores and starts with a letter; a type's and a case's
+        // name starts with an upper-case one, so it is never a Kotlin keyword, which are all lower-case; a field or an
+        // enum member may start with either, so it may be a hard keyword, a soft one or any other word.
+        //
+        // - The package: every type, and each type's codec object, top-level classes. Their class files, T.class and
+        //   TCodec.class, are in one folder, and so are those nested in them, T$C.class, so the scope compares ignoring
+        //   letter case: Order beside Ordercodec is a clash with OrderCodec. Nothing reserved: a name the package
+        //   generates that is also one generated code refers to, such as String or OahuReader, is imported under an
+        //   alias, as KotlinImports says.
+        // - A union: its cases, classes nested in it, T$C.class, so ignoring letter case too. Nothing reserved: Kotlin
+        //   takes a nested class of any upper-case name, Companion and Key beside a row's key property included, and a
+        //   case named as a type that another case holds hides that type only in the union's body, where it is aliased.
+        // - A record or a case: its fields, JVM fields of one class, compared with letter case. Nothing reserved: a data
+        //   class takes a property named as its own members, such as copy, component1, equals, hashCode or toString,
+        //   and a hard keyword in backticks.
+        // - An enum: its entries, static fields of one class, compared with letter case. Kotlin refuses an entry named
+        //   entries, name or ordinal, the enum's own properties, even in backticks, and the codec reads E.entries, so
+        //   the scope reserves them. Every other spelling compiles, a hard keyword in backticks and values, valueOf,
+        //   compareTo or Companion as they are.
+        // - A codec object: only its own read and write, and private helpers, never a contract's name, and a value's
+        //   fields are read through it as value.field. So no scope.
         var packageScope = $"package {package}";
-        context.Names.Open(packageScope, [], ignoreCase: false);
+        context.Names.Open(packageScope, [], ignoreCase: true);
 
         // Every name the package generates is declared before any file is made, as each file's imports depend on them all.
         var generated = new HashSet<string>(StringComparer.Ordinal);
@@ -92,7 +118,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 break;
             case NamedKind.Union:
                 var scope = $"union {qualified}";
-                context.Names.Open(scope, [], ignoreCase: false);
+                context.Names.Open(scope, [], ignoreCase: true);
                 foreach (var @case in type.Cases)
                 {
                     declared &= context.Names.Declare(scope, @case.Name, new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)));
@@ -102,7 +128,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 break;
             case NamedKind.Enum:
                 var entries = $"enum {qualified}";
-                context.Names.Open(entries, [], ignoreCase: false);
+                context.Names.Open(entries, EnumReserved, ignoreCase: false);
                 foreach (var member in type.Members)
                     declared &= context.Names.Declare(entries, member, new ModelRef(contract, type.Name, ImmutableArray.Create(member)));
                 break;

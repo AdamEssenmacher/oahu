@@ -83,7 +83,7 @@ internal sealed class KotlinImports
     /// alias that imports it from the package.
     /// </summary>
     /// <param name="name">The type's name.</param>
-    internal string Generated(string name) => _cases.Contains(name) ? External(new KotlinSymbol(_package, name)) : name;
+    internal string Generated(string name) => _cases.Contains(name) ? External(new KotlinSymbol(_package, name)) : KotlinNames.Escaped(name);
 
     /// <summary>The import lines, in ordinal order.</summary>
     internal IEnumerable<string> Lines() =>

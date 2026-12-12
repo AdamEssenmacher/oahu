@@ -83,18 +83,19 @@ internal static class KotlinValueTypes
 
     private static void Record(StringBuilder body, KotlinImports imports, NamedTypeModel type)
     {
+        var name = KotlinNames.Escaped(type.Name);
         if (type.Fields.IsEmpty)
-            body.Append("public data object ").Append(type.Name).Append('\n');
+            body.Append("public data object ").Append(name).Append('\n');
         else
-            DataClass(body, imports, "", type.Name, type.Fields, keyed: false, supertype: null);
+            DataClass(body, imports, "", name, type.Fields, keyed: false, supertype: null);
 
         body.Append('\n');
         var codec = new Codec(imports, type);
-        body.Append("internal object ").Append(type.Name).Append("Codec {\n");
-        body.Append(Indent).Append("fun read(reader: ").Append(codec.Reader).Append("): ").Append(type.Name).Append(" = reader.nested {\n");
-        Construct(body, codec, Indent + Indent, type.Name, type.Fields);
+        body.Append("internal object ").Append(Codec.Name(type.Name)).Append(" {\n");
+        body.Append(Indent).Append("fun read(reader: ").Append(codec.Reader).Append("): ").Append(name).Append(" = reader.nested {\n");
+        Construct(body, codec, Indent + Indent, name, type.Fields);
         body.Append(Indent).Append("}\n\n");
-        body.Append(Indent).Append("fun write(writer: ").Append(codec.Writer).Append(", value: ").Append(type.Name).Append(") {\n");
+        body.Append(Indent).Append("fun write(writer: ").Append(codec.Writer).Append(", value: ").Append(name).Append(") {\n");
         if (type.Fields.IsEmpty)
         {
             body.Append(Indent + Indent).Append("writer.nested {}\n");
@@ -116,28 +117,29 @@ internal static class KotlinValueTypes
     {
         var count = Number(type.Cases.Length);
         var self = imports.Generated(type.Name);
-        body.Append("public sealed interface ").Append(type.Name).Append(" {\n");
+        body.Append("public sealed interface ").Append(KotlinNames.Escaped(type.Name)).Append(" {\n");
         if (type.IsKeyed)
             body.Append(Indent).Append("public val key: ").Append(imports.External(KotlinSymbol.String)).Append('\n');
         for (var index = 0; index < type.Cases.Length; index++)
         {
             var @case = type.Cases[index];
+            var caseName = KotlinNames.Escaped(@case.Name);
             if (type.IsKeyed || index > 0)
                 body.Append('\n');
             if (@case.Fields.IsEmpty)
-                body.Append(Indent).Append("public data object ").Append(@case.Name).Append(" : ").Append(self).Append('\n');
+                body.Append(Indent).Append("public data object ").Append(caseName).Append(" : ").Append(self).Append('\n');
             else
-                DataClass(body, imports, Indent, @case.Name, @case.Fields, type.IsKeyed, self);
+                DataClass(body, imports, Indent, caseName, @case.Fields, type.IsKeyed, self);
         }
 
         body.Append("}\n\n");
         var codec = new Codec(imports, type);
-        body.Append("internal object ").Append(type.Name).Append("Codec {\n");
+        body.Append("internal object ").Append(Codec.Name(type.Name)).Append(" {\n");
         body.Append(Indent).Append("fun read(reader: ").Append(codec.Reader).Append("): ").Append(self).Append(" = reader.nested {\n");
         if (type.Cases.Length == 1)
         {
             body.Append(Indent + Indent).Append("reader.readIndex(1)\n");
-            Construct(body, codec, Indent + Indent, self + "." + type.Cases[0].Name, type.Cases[0].Fields);
+            Construct(body, codec, Indent + Indent, self + "." + KotlinNames.Escaped(type.Cases[0].Name), type.Cases[0].Fields);
         }
         else
         {
@@ -147,7 +149,7 @@ internal static class KotlinValueTypes
                 var @case = type.Cases[index];
                 var label = index == type.Cases.Length - 1 ? "else" : Number(index);
                 body.Append(Indent + Indent + Indent).Append(label).Append(" -> ");
-                ConstructInline(body, codec, Indent + Indent + Indent, self + "." + @case.Name, @case.Fields);
+                ConstructInline(body, codec, Indent + Indent + Indent, self + "." + KotlinNames.Escaped(@case.Name), @case.Fields);
             }
 
             body.Append(Indent + Indent).Append("}\n");
@@ -162,7 +164,7 @@ internal static class KotlinValueTypes
         {
             var @case = type.Cases[index];
             var writeIndex = $"writer.writeIndex({Number(index)}, {count})";
-            body.Append(arm).Append("is ").Append(self).Append('.').Append(@case.Name).Append(" -> ");
+            body.Append(arm).Append("is ").Append(self).Append('.').Append(KotlinNames.Escaped(@case.Name)).Append(" -> ");
             if (@case.Fields.IsEmpty)
             {
                 body.Append(writeIndex).Append('\n');
@@ -184,16 +186,17 @@ internal static class KotlinValueTypes
 
     private static void Enum(StringBuilder body, KotlinImports imports, NamedTypeModel type)
     {
-        body.Append("public enum class ").Append(type.Name).Append(" {\n");
+        var name = KotlinNames.Escaped(type.Name);
+        body.Append("public enum class ").Append(name).Append(" {\n");
         foreach (var member in type.Members)
-            body.Append(Indent).Append(member).Append(",\n");
+            body.Append(Indent).Append(KotlinNames.Escaped(member)).Append(",\n");
         body.Append("}\n\n");
         var codec = new Codec(imports, type);
-        body.Append("internal object ").Append(type.Name).Append("Codec {\n");
-        body.Append(Indent).Append("fun read(reader: ").Append(codec.Reader).Append("): ").Append(type.Name)
-            .Append(" = ").Append(type.Name).Append(".entries[reader.readIndex(").Append(type.Name).Append(".entries.size)]\n\n");
-        body.Append(Indent).Append("fun write(writer: ").Append(codec.Writer).Append(", value: ").Append(type.Name).Append(") {\n");
-        body.Append(Indent + Indent).Append("writer.writeIndex(value.ordinal, ").Append(type.Name).Append(".entries.size)\n");
+        body.Append("internal object ").Append(Codec.Name(type.Name)).Append(" {\n");
+        body.Append(Indent).Append("fun read(reader: ").Append(codec.Reader).Append("): ").Append(name)
+            .Append(" = ").Append(name).Append(".entries[reader.readIndex(").Append(name).Append(".entries.size)]\n\n");
+        body.Append(Indent).Append("fun write(writer: ").Append(codec.Writer).Append(", value: ").Append(name).Append(") {\n");
+        body.Append(Indent + Indent).Append("writer.writeIndex(value.ordinal, ").Append(name).Append(".entries.size)\n");
         body.Append(Indent).Append("}\n");
         body.Append("}\n");
     }
@@ -280,6 +283,9 @@ internal static class KotlinValueTypes
 
         internal string Writer { get; } = imports.External(KotlinSymbol.OahuWriter);
 
+        // The spelling of the codec of a type the package generates.
+        internal static string Name(string type) => KotlinNames.Escaped(type + "Codec");
+
         // The expression that reads a value of the type from `reader`.
         internal string Read(ValueTypeModel value)
         {
@@ -294,7 +300,7 @@ internal static class KotlinValueTypes
                 ValueKind.Duration => Durations("readDuration(reader)"),
                 ValueKind.Color => "reader.readColor()",
                 ValueKind.List => $"reader.readList {{ {Read(value.Item!)} }}",
-                ValueKind.Named => $"{value.Name}Codec.read(reader)",
+                ValueKind.Named => $"{Name(value.Name!)}.read(reader)",
                 _ => throw new InvalidOperationException($"A field of {type.Name} is never {value.Kind}."),
             };
             return value.IsNullable ? $"reader.readNullable {{ {single} }}" : single;
@@ -321,7 +327,7 @@ internal static class KotlinValueTypes
                 ValueKind.Duration => Durations($"writeDuration(writer, {expression})"),
                 ValueKind.Color => $"writer.writeColor({expression})",
                 ValueKind.List => $"writer.writeList({expression}) {{ _, {Item(depth)} -> {Write(value.Item!, Item(depth), depth + 1)} }}",
-                ValueKind.Named => $"{value.Name}Codec.write(writer, {expression})",
+                ValueKind.Named => $"{Name(value.Name!)}.write(writer, {expression})",
                 _ => throw new InvalidOperationException($"A field of {type.Name} is never {value.Kind}."),
             };
         }

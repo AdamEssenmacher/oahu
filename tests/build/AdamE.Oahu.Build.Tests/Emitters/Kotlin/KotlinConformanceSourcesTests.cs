@@ -20,28 +20,38 @@ public sealed class KotlinConformanceSourcesTests
     private const string WriteVariable = "OAHU_WRITE_KOTLIN_VECTORS";
 
     /// <summary>
-    /// Types named as what generated code refers to: Kotlin's <c>String</c> and <c>List</c>, the runtime's
-    /// <c>OahuReader</c> and <c>OahuGeneratedApi</c>, <c>java.time.Duration</c> and <c>Instant</c>, <c>JvmField</c>; fields
-    /// named for hard keywords and for packages; a union with a case named as a record another case holds; and a
-    /// union with a case named as the union.
+    /// Names Kotlin takes only as the emitter writes them. Types named as what generated code refers to: Kotlin's
+    /// <c>String</c>, <c>List</c>, <c>Unit</c>, <c>Any</c> and <c>Nothing</c>, the runtime's <c>OahuReader</c> and
+    /// <c>OahuGeneratedApi</c>, <c>java.time.Duration</c> and <c>Instant</c>, <c>JvmField</c>. Fields named for hard
+    /// keywords, for packages and for a data class's own members. A union with a case named as a record another case
+    /// holds; a row's union with a case named <c>Companion</c>. An enum whose entries are hard keywords, soft ones, the
+    /// enum's own functions, <c>Companion</c> and the enum's name.
     /// </summary>
     internal const string Names = """
         oahu 1 contract Names
         stream 0 state Text: String
         stream 1 state Outcome: Results
-        stream 2 state Box: Box
+        stream 2 state Boxes: Box
         stream 3 state Kinds: OahuReader
         stream 4 state Times: Instant
+        stream 5 state Modes: Mode
+        stream 6 state Wording: Words
+        stream 7 state Units: Unit
         type String = record {Value: string, In: int, Fun: list<string>, When: list<String>?}
         type Results = union {Destination {Where: Destination, Kotlin: string}, Error {Message: string, Java: Duration?}}
         type Destination = record {Folder: string, Com: List}
         type List = record {Items: list<int>}
         type Duration = enum {Short, Long}
-        type Box = union {Box {Size: int, Is: bool}, Empty {}}
+        type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
         type OahuReader = enum {Some, Other}
         type Instant = record {At: instant, Took: duration, Mark: JvmField, Api: OahuGeneratedApi}
         type JvmField = record {Object: color}
         type OahuGeneratedApi = union {Val {Var: double}}
+        type Mode = enum {when, fun, in, is, object, values, valueOf, compareTo, Companion, Mode, value, data}
+        type Words = record {Copy: int, Component1: int, HashCode: int, ToString: int, Equals: int, Class: int, This: string, Super: bool}
+        type Unit = record {Any: Any, Nothing: Nothing?}
+        type Any = enum {One}
+        type Nothing = record {}
         """;
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };

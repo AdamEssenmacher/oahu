@@ -43,13 +43,53 @@ class NameResolutionTest {
         }
     }
 
-    // A case named as its union is still a case of it.
+    // A row's case named Companion, beside the row's key.
     @Test
-    fun aCaseNamedAsItsUnionIsACaseOfIt() {
-        val boxes: kotlin.collections.List<conformance.names.Box> = listOf(conformance.names.Box.Box(3, true), conformance.names.Box.Empty)
-        val size: kotlin.Int = (boxes[0] as conformance.names.Box.Box).size
-        assertEquals(3, size)
+    fun aRowsCaseNamedCompanionIsACaseWithItsKey() {
+        val boxes: kotlin.collections.List<conformance.names.Box> = listOf(conformance.names.Box.Companion("k", 3, true), conformance.names.Box.Empty("e"))
+        val size: kotlin.Int = (boxes[0] as conformance.names.Box.Companion).size
+        val isSet: kotlin.Boolean = (boxes[0] as conformance.names.Box.Companion).`is`
+        assertEquals(listOf<Any>(3, true, "k", "e"), listOf(size, isSet, boxes[0].key, boxes[1].key))
         for (box in boxes) assertEquals(box, roundTrip(box, conformance.names.BoxCodec::read, conformance.names.BoxCodec::write))
+    }
+
+    // Entries named as hard keywords, soft ones, the enum's own functions, Companion and the enum itself, each at its index.
+    @Test
+    fun anEnumsOddlyNamedEntriesAreItsEntriesInOrder() {
+        val entries: kotlin.collections.List<conformance.names.Mode> = listOf(
+            conformance.names.Mode.`when`, conformance.names.Mode.`fun`, conformance.names.Mode.`in`, conformance.names.Mode.`is`,
+            conformance.names.Mode.`object`, conformance.names.Mode.values, conformance.names.Mode.valueOf,
+            conformance.names.Mode.compareTo, conformance.names.Mode.Companion, conformance.names.Mode.Mode,
+            conformance.names.Mode.value, conformance.names.Mode.data,
+        )
+        assertEquals(conformance.names.Mode.entries, entries)
+        assertEquals(listOf("when", "fun", "in", "is", "object", "values", "valueOf", "compareTo", "Companion", "Mode", "value", "data"), entries.map { it.name })
+        for ((index, entry) in entries.withIndex()) {
+            val bytes = VectorPort.write { conformance.names.ModeCodec.write(it, entry) }.getOrThrow()
+            assertEquals(index, bytes.single().toInt())
+            assertEquals(entry, (VectorPort.read(bytes, conformance.names.ModeCodec::read) as VectorPort.Read.Value).value)
+        }
+    }
+
+    // Fields named as a data class's own members and as hard keywords keep both: the field, and the member.
+    @Test
+    fun fieldsNamedAsADataClasssMembersKeepTheMembers() {
+        val words = conformance.names.Words(1, 2, 3, 4, 5, 6, "t", true)
+        val fields: kotlin.collections.List<Any> = listOf(words.copy, words.component1, words.hashCode, words.toString, words.equals, words.`class`, words.`this`, words.`super`)
+        assertEquals(listOf<Any>(1, 2, 3, 4, 5, 6, "t", true), fields)
+        assertEquals(words.copy(copy = 9).copy, 9)
+        assertEquals(1, words.component1())
+        assertEquals(conformance.names.Words(1, 2, 3, 4, 5, 6, "t", true).hashCode(), words.hashCode())
+        assertEquals(words, roundTrip(words, conformance.names.WordsCodec::read, conformance.names.WordsCodec::write))
+    }
+
+    // Types named Unit, Any and Nothing beside Kotlin's.
+    @Test
+    fun typesNamedAsKotlinsOwnAreThePackages() {
+        val units = listOf(conformance.names.Unit(conformance.names.Any.One, conformance.names.Nothing), conformance.names.Unit(conformance.names.Any.One, null))
+        val nothing: conformance.names.Nothing? = units[0].nothing
+        assertEquals(conformance.names.Nothing, nothing)
+        for (unit in units) assertEquals(unit, roundTrip(unit, conformance.names.UnitCodec::read, conformance.names.UnitCodec::write))
     }
 
     // Types named as the runtime's, java.time's and Kotlin's own declarations, side by side with them.

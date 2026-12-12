@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using AdamE.Oahu.Build.Emitters.Kotlin;
 using Xunit;
@@ -340,16 +342,20 @@ public sealed class KotlinEmitterTests
         Assert.Contains("\nimport conformance.names.Destination as NamesDestination\n", results, StringComparison.Ordinal);
         Assert.Contains("        @JvmJvmField public val where: NamesDestination,\n", results, StringComparison.Ordinal);
         Assert.Contains("            0 -> Results.Destination(\n                DestinationCodec.read(reader),\n", results, StringComparison.Ordinal);
+    }
 
-        var box = File(emitted, "Box");
-        Assert.Contains("\nimport conformance.names.Box as NamesBox\n", box, StringComparison.Ordinal);
-        Assert.Contains("public sealed interface Box {\n    public data class Box(\n", box, StringComparison.Ordinal);
-        Assert.Contains("    ) : NamesBox\n\n    public data object Empty : NamesBox\n", box, StringComparison.Ordinal);
-        Assert.Contains("    fun read(reader: RuntimeOahuReader): NamesBox = reader.nested {\n", box, StringComparison.Ordinal);
-        Assert.Contains("            0 -> NamesBox.Box(\n", box, StringComparison.Ordinal);
-        Assert.Contains("    fun write(writer: OahuWriter, value: NamesBox) {\n", box, StringComparison.Ordinal);
-        Assert.Contains("                is NamesBox.Empty -> writer.writeIndex(1, 2)\n", box, StringComparison.Ordinal);
-        Assert.DoesNotContain(" Box.", box, StringComparison.Ordinal);
+    // The contract's rules refuse a case named as its union, but Kotlin takes it, and the emitter writes it so: the
+    // union is aliased in its own file, as for any type a case hides.
+    [Fact]
+    public void A_case_named_as_its_union_is_a_case_of_it()
+    {
+        var box = File(Unchecked(("App.IBoxesViewModel", "oahu 1 contract Boxes\nstream 0 state Box: Box\ntype Box = union {Box {Size: int}, Empty {}}")), "Box");
+
+        Assert.Contains("\nimport com.example.app.Box as AppBox\n", box, StringComparison.Ordinal);
+        Assert.Contains("public sealed interface Box {\n    public data class Box(@JvmField public val size: Int) : AppBox\n\n    public data object Empty : AppBox\n", box, StringComparison.Ordinal);
+        Assert.Contains("    fun read(reader: OahuReader): AppBox = reader.nested {\n", box, StringComparison.Ordinal);
+        Assert.Contains("            0 -> AppBox.Box(reader.readInt())\n", box, StringComparison.Ordinal);
+        Assert.Contains("                is AppBox.Empty -> writer.writeIndex(1, 2)\n", box, StringComparison.Ordinal);
     }
 
     // An alias that a name in the file already has takes underscores until it is free.
@@ -360,16 +366,18 @@ public sealed class KotlinEmitterTests
             oahu 1 contract Clash
             stream 0 state Text: String
             stream 1 state Other: KotlinString
+            stream 2 state Third: Text
             type String = record {Value: string}
-            type KotlinString = union {KotlinString_ {Value: string}, Other {}}
+            type KotlinString = record {Value: string}
+            type Text = union {KotlinString_ {Value: string}, Other {}}
             """);
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains("\nimport kotlin.String as KotlinString_\n", File(emitted, "String"), StringComparison.Ordinal);
         Assert.Contains("@JvmField public val value: KotlinString_)", File(emitted, "String"), StringComparison.Ordinal);
-        var union = File(emitted, "KotlinString");
+        var union = File(emitted, "Text");
         Assert.Contains("\nimport kotlin.String as KotlinString__\n", union, StringComparison.Ordinal);
-        Assert.Contains("    public data class KotlinString_(@JvmField public val value: KotlinString__) : KotlinString\n", union, StringComparison.Ordinal);
+        Assert.Contains("    public data class KotlinString_(@JvmField public val value: KotlinString__) : Text\n", union, StringComparison.Ordinal);
     }
 
     public static TheoryData<string> Keywords => [.. KotlinNames.HardKeywords.Order(StringComparer.Ordinal)];
@@ -390,9 +398,51 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_field_named_as_a_soft_keyword_or_a_member_of_a_data_class_is_not_escaped()
     {
-        var text = File(Run("oahu 1 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int}"), "Word");
+        var emitted = Run("oahu 1 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int, Equals: int, HashCode: int, ToString: int, Companion: int}");
 
-        Assert.Contains("    @JvmField public val value: Int,\n    @JvmField public val data: Int,\n    @JvmField public val copy: Int,\n    @JvmField public val component1: Int,\n    @JvmField public val field: Int,\n", text, StringComparison.Ordinal);
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Contains(
+            "    @JvmField public val value: Int,\n    @JvmField public val data: Int,\n    @JvmField public val copy: Int,\n    @JvmField public val component1: Int,\n" +
+            "    @JvmField public val field: Int,\n    @JvmField public val equals: Int,\n    @JvmField public val hashCode: Int,\n    @JvmField public val toString: Int,\n" +
+            "    @JvmField public val companion: Int,\n",
+            File(emitted, "Word"),
+            StringComparison.Ordinal);
+    }
+
+    // An enum's entries are written as the contract names them, a hard keyword in backticks.
+    [Theory]
+    [MemberData(nameof(Keywords))]
+    public void An_enum_entry_named_as_a_hard_keyword_is_escaped(string keyword)
+    {
+        var emitted = Run($"oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Contains($"public enum class Mode {{\n    `{keyword}`,\n    Other,\n}}\n", File(emitted, "Mode"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_enum_entry_named_as_an_enum_s_function_a_soft_keyword_or_its_enum_is_written_as_it_is()
+    {
+        var emitted = Run("oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, value, data, open}");
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Contains("public enum class Mode {\n    values,\n    valueOf,\n    compareTo,\n    Companion,\n    Mode,\n    value,\n    data,\n    open,\n}\n", File(emitted, "Mode"), StringComparison.Ordinal);
+    }
+
+    // Kotlin gives every enum entries, name and ordinal, which no entry can have even in backticks: the enum is not
+    // generated, and the entry is reported.
+    [Theory]
+    [InlineData("entries")]
+    [InlineData("name")]
+    [InlineData("ordinal")]
+    public void An_enum_entry_named_as_an_enum_s_own_property_is_reserved(string entry)
+    {
+        var emitted = Run($"oahu 1 contract Modes\nstream 0 state Mode: Mode\nstream 1 state Point: Point\ntype Mode = enum {{One, {entry}}}\ntype Point = record {{X: int}}");
+
+        Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+        var reserved = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((EmitRules.ReservedName, NativeSeverity.Error), (reserved.Id, reserved.Severity));
+        Assert.Equal($"[kotlin] contract App.IModesViewModel, type Mode, {entry}: the generated name {entry} is reserved in enum com.example.app.Mode", reserved.Message);
     }
 
     // A type two contracts use with one signature line is one declaration and one file.
@@ -407,10 +457,11 @@ public sealed class KotlinEmitterTests
         Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
     }
 
+    // The contracts' rules refuse two types of one name and other lines, and the emitter does not rely on them.
     [Fact]
     public void Two_types_of_one_name_and_other_lines_are_a_clash_of_names()
     {
-        var emitted = Run(
+        var emitted = Unchecked(
             ("App.IOneViewModel", "oahu 1 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
             ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state At: Point\ntype Point = record {X: double, Y: double}"));
 
@@ -429,6 +480,36 @@ public sealed class KotlinEmitterTests
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.StartsWith("[kotlin] contract App.IOrdersViewModel, type OrderCodec: the generated name OrderCodec is, in package com.example.app, the name OrderCodec too, generated for contract App.IOrdersViewModel, type Order", clash.Message, StringComparison.Ordinal);
+    }
+
+    // Class files are in one folder, which the disk may compare ignoring letter case: Ordercodec.class beside
+    // OrderCodec.class is a clash.
+    [Fact]
+    public void A_type_named_as_another_type_s_codec_in_other_letter_case_is_a_clash_of_names()
+    {
+        var emitted = Run("oahu 1 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: Ordercodec\ntype Order = record {Id: int}\ntype Ordercodec = enum {One}");
+
+        Assert.Equal(["com/example/app/Order.kt"], emitted.Files.Select(file => file.Path.Relative));
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IOrdersViewModel, type Ordercodec: the generated name Ordercodec is, in package com.example.app, the name OrderCodec too, generated for contract App.IOrdersViewModel, type Order",
+            clash.Message);
+    }
+
+    // A union's cases are class files of the union's name and theirs, U$C.class, so two cases of one name in other
+    // letter case are a clash, which the contracts' rules refuse too and the emitter does not rely on.
+    [Fact]
+    public void Two_cases_of_one_name_in_other_letter_case_are_a_clash_of_names()
+    {
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 1 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {}, DONE {}}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IStepsViewModel, type Step, DONE: the generated name DONE is, in union com.example.app.Step, the name Done too, generated for contract App.IStepsViewModel, type Step, Done",
+            clash.Message);
     }
 
     // The core names the file of a type Windows reserves for a device; the emitter declares the type as it is named.
@@ -457,6 +538,18 @@ public sealed class KotlinEmitterTests
 
     private static Emitted Run(string package, params (string FullName, string Signature)[] contracts) =>
         EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+
+    // Contracts given to the emitter as their signatures parse, with none of the rules the set checks.
+    private static Emitted Unchecked(params (string FullName, string Signature)[] contracts)
+    {
+        var set = new ContractSet(
+            ImmutableArray.Create("App.dll"),
+            contracts.Select(contract => new SetContract(
+                new StampedContract(contract.FullName, "App", contract.Signature, ContractSignature.Parse(contract.Signature).Model!),
+                ImmutableArray.Create("App.dll"))).ToImmutableArray(),
+            ImmutableArray<NativeDiagnostic>.Empty);
+        return EmitContext.Run(new KotlinEmitter(), set, App, TestContext.Current.CancellationToken);
+    }
 
     private static string Contract(string signature) => signature.Split('\n')[0]["oahu 1 contract ".Length..];
 
