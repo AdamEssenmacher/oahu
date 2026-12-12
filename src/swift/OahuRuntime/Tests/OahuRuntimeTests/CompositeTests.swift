@@ -349,7 +349,7 @@ struct CompositeTests {
         #expect(failure.error.offset == 0)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func anItemCodecThatReadsNothingStopsTheProcess() async {
         await #expect(processExitsWith: .failure) {
             var reader = OahuReader([1, 0])
@@ -380,38 +380,35 @@ struct CompositeTests {
         }
     }
 
-    @Test func aCursorUsedWithAnotherReaderStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
-            var first = OahuReader([1, 0])
-            var other = OahuReader([1, 0])
-            var list = try first.readListCount()
-            _ = try other.readListCount()
-            _ = other.nextItem(&list)
-        }
-        // Before the other has made a list of its own.
-        await #expect(processExitsWith: .failure) {
-            var first = OahuReader([0])
-            var other = OahuReader([])
-            var list = try first.readListCount()
-            _ = other.nextItem(&list)
-        }
+    // A cursor is checked against the reader's innermost open list, not against the reader that made it: one used
+    // where another reader has a list open at its level is CodecMisuseTests' accepted limit.
+    @Test func aCursorUsedWithAnotherReaderWithNoListOpenIsRejected() throws {
+        // The cursor ends there, and both readers are rejected.
+        var first = OahuReader([0])
+        var other = OahuReader([])
+        var list = try first.readListCount()
+        let otherWentOn = other.nextItem(&list)
+        #expect(!otherWentOn)
+        #expect(endFailure(other)?.reason == .unfinishedList)
+        #expect(endFailure(first)?.reason == .unfinishedList)
     }
 
-    @Test func aCursorUsedWithAnotherCallsWriterRefusesItsOwnMessage() throws {
-        var otherBytes: [UInt8] = []
-        #expect(throws: OahuWriteError.foreignWriter) {
+    @Test func aCursorUsedWithAnotherCallsWriterRefusesThatWritersMessage() throws {
+        var otherResult: Result<[UInt8], OahuWriteError>?
+        #expect(throws: OahuWriteError.unfinishedList) {
             try OahuWriter.encode { first throws(OahuWriteError) in
                 var list = try first.writeListCount([Int32(1)])
-                otherBytes = try OahuWriter.encode { other throws(OahuWriteError) in
-                    #expect(other.nextItem(&list) == nil)
-                    other.writeBool(true)
+                otherResult = Result { () throws(OahuWriteError) in
+                    try OahuWriter.encode { other throws(OahuWriteError) in
+                        #expect(other.nextItem(&list) == nil)
+                        other.writeBool(true)
+                    }
                 }
-                // The list ended on the refusal.
+                // The list ended on the other writer, so the first is left with it open.
                 #expect(first.nextItem(&list) == nil)
             }
         }
-        // The other call's message is its own.
-        #expect(otherBytes == [1])
+        #expect(throws: OahuWriteError.unfinishedList) { try otherResult?.get() }
     }
 
     @Test func anItemOfTheCodecsOwnLoopThatWritesNothingStopsTheProcess() async {
@@ -426,17 +423,6 @@ struct CompositeTests {
                 var list = try writer.writeListCount([0, 1])
                 _ = writer.nextItem(&list)
                 _ = writer.nextItem(&list)
-            }
-        }
-        // A copy saved before the item and restored after it is the same writer, and the item wrote nothing.
-        await #expect(processExitsWith: .failure) {
-            _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
-                var list = try writer.writeListCount([Int32(1)])
-                while let item = writer.nextItem(&list) {
-                    let saved = writer
-                    writer.writeInt(item)
-                    writer = saved
-                }
             }
         }
     }

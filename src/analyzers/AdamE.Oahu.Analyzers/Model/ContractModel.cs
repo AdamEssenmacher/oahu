@@ -29,9 +29,6 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
 /// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
-/// <param name="ReferencedTypes">The names of the records, unions and enums read from a referenced assembly.</param>
-/// <param name="ClassesWithoutBase">Partial classes in the contract's type lookup scopes that derived directly from object when read.</param>
-/// <param name="GlobalAliases">The global using alias names visible when this exporter was generated, separated by spaces.</param>
 /// <param name="InputFiles">The path fingerprints of generator inputs without MSBuild source markers.</param>
 internal sealed record ContractModel(
     string NativeName,
@@ -42,9 +39,6 @@ internal sealed record ContractModel(
     [property: CSharpOnly] string Namespace,
     [property: CSharpOnly] bool IsPublic,
     [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
-    [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default,
-    [property: CSharpOnly] EquatableArray<string> ClassesWithoutBase = default,
-    [property: CSharpOnly] string GlobalAliases = "",
     [property: CSharpOnly] string InputFiles = "")
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
@@ -85,8 +79,7 @@ internal enum MemberKind
 
 /// <summary>
 /// A member the screen calls: a method, with its value parameter if it takes one, or an editable's edit, with its
-/// stream. Whether a method returns a <c>Task</c> and whether it takes the screen's token matter to the C# generator
-/// only.
+/// stream. Whether a method returns a <c>Task</c> matters to the C# generator only.
 /// </summary>
 internal sealed record MemberModel(
     int Number,
@@ -94,8 +87,7 @@ internal sealed record MemberModel(
     string Name,
     ParameterModel? Value,
     int? EditedStream,
-    [property: CSharpOnly] bool ReturnsTask,
-    [property: CSharpOnly] bool TakesToken);
+    [property: CSharpOnly] bool ReturnsTask);
 
 /// <summary>A method's value parameter.</summary>
 internal sealed record ParameterModel(string Name, ValueTypeModel Type);
@@ -166,7 +158,6 @@ internal enum NamedKind
     Enum,
 }
 
-// PartsRead is named below as text, not a cref: AdamE.Oahu.Build compiles this file without that class.
 /// <summary>
 /// A record, with its fields; a union, with its cases; or an enum, with its members' names. An enum member's numeric
 /// value is not on the wire, and is not here.
@@ -193,18 +184,6 @@ internal enum NamedKind
 /// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a
 /// <c>Nullable&lt;T&gt;</c> in C#, and of a class it is a reference that may be null.
 /// </param>
-/// <param name="Parts">
-/// How many declarations the type has, when one of them is <c>partial</c>, and 0 when none is. Only a partial type can
-/// have a part another source generator writes, which Oahu's generator does not see. The exporter carries what the
-/// generator read of each partial type, and the analyzer compares that with the type as the project is built, as
-/// <c>PartsRead</c> says.
-/// </param>
-/// <param name="Interfaces">
-/// The partial interfaces the record or union implements, those it implements through other interfaces included, each
-/// with how many declarations it has, in ordinal order of their names. A part of one that another source generator
-/// writes can make the type a row, as a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not
-/// see.
-/// </param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
@@ -213,15 +192,7 @@ internal sealed record NamedTypeModel(
     EquatableArray<string> Members,
     bool IsKeyed,
     [property: CSharpOnly] string QualifiedName,
-    [property: CSharpOnly] bool IsValueType,
-    [property: CSharpOnly] int Parts = 0,
-    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default);
-
-/// <summary>
-/// A partial interface a record or union implements, by its namespaces, the types it is nested in and its metadata
-/// name, such as <c>App.IRow</c> or <c>App.Board+IRow`1</c>, with how many declarations it has.
-/// </summary>
-internal sealed record InterfaceParts([property: CSharpOnly] string Name, [property: CSharpOnly] int Parts);
+    [property: CSharpOnly] bool IsValueType);
 
 /// <summary>A field of a record or of a union's case: one of its positional parameters.</summary>
 internal sealed record FieldModel(string Name, ValueTypeModel Type);

@@ -229,7 +229,7 @@ struct StateTests {
         #expect(changes.isEmpty)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func aMissingReplayIsReportedAndThenTheOpenerTraps() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {

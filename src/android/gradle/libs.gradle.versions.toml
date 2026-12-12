@@ -12,6 +12,8 @@ animal-sniffer-ant-tasks = { module = "org.codehaus.mojo:animal-sniffer-ant-task
 android-signature-api28 = { module = "net.sf.androidscents.signature:android-api-level-28", version = "9_r6" }
 # The R8 release that the .NET Android SDK 37.2 workload runs for Release builds.
 r8 = { module = "com.android.tools:r8", version = "9.5.26" }
+# Compiles a model outside the runtime to check the opt-in for generated code.
+kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
 
 # The Compose presentation library.
 compose-runtime = { module = "androidx.compose.runtime:runtime", version.ref = "compose" }

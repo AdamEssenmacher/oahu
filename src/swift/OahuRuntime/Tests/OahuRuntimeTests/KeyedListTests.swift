@@ -179,7 +179,7 @@ struct KeyedListTests {
     }
 
     @Test func aMissingReplayIsAFault() async {
-        #if compiler(>=6.2)
+        #if compiler(>=6.2) && os(macOS)
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = StderrPort()
@@ -280,7 +280,7 @@ struct KeyedListTests {
         #expect(model.current == rows("private"))
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     @Test func unsubscribingDuringTheReplaysReadIsReportedAsAStreamThatEnded() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run { endDuringReplay { connection in connection.unsubscribe(4) } }

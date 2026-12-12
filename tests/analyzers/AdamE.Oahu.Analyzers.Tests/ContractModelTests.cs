@@ -382,121 +382,6 @@ public sealed partial class ContractModelTests
         Assert.Equal([ContractRules.NoParameterModifiers, ContractRules.NotAValue], problems.Select(problem => problem.Rule));
     }
 
-    // A value read alone, as the comparison of an exporter with its contract reads one, has no codec when the model
-    // refuses it, for a nullability attribute as for any other rule.
-    [Theory]
-    [InlineData("string Name", true)]
-    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Name", false)]
-    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name", false)]
-    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string? Name", true)]
-    public void A_value_read_alone_has_a_codec_only_without_a_conflicting_nullability_attribute(string field, bool read)
-    {
-        var compilation = Compile($$"""
-            #nullable enable
-            using AdamE.Oahu;
-
-            namespace Alone;
-
-            [OahuContract]
-            public interface IScreen { IOahuState<Item> State { get; } }
-
-            public sealed record Item({{field}});
-            """);
-        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
-
-        var codec = ContractModelBuilder.ValueCodec(
-            contract, contract.GetMembers("State").Single(), ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
-
-        Assert.Equal(read, codec is not null);
-    }
-
-    // A record's input that disallows null on a nullable field matters where generated code builds the record. A value
-    // read alone that is itself a method's value or an editable's edit is decoded, so it has no codec. A record's field
-    // is read for its wire definition only, which the conflict does not change: it has a codec whether or not the
-    // contract decodes the record that holds it, as Build is what reports the conflict where it matters. A method's
-    // argument that itself disallows null on a nullable value has no codec, as Build reports it.
-    [Theory]
-    [InlineData("IOahuState<Item> Value { get; }", "Value", true)]
-    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
-    [InlineData("void Submit(Item Value);", "Submit", false)]
-    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true)]
-    [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
-    [InlineData("IOahuEditable<Outer> Value { get; }", "Outer.Inner", true)]
-    [InlineData("void Submit([System.Diagnostics.CodeAnalysis.DisallowNull] string? Value);", "Submit", false)]
-    [InlineData("void Submit(string? Value);", "Submit", true)]
-    public void A_value_read_alone_has_no_codec_where_it_is_decoded_with_an_input_that_disallows_null(
-        string member, string name, bool read)
-    {
-        var compilation = Compile($$"""
-            #nullable enable
-            using AdamE.Oahu;
-
-            namespace Alone;
-
-            [OahuContract]
-            public interface IScreen { {{member}} }
-
-            public sealed record Outer(Item Inner);
-            public sealed record Item([System.Diagnostics.CodeAnalysis.DisallowNull] string? Name);
-            """);
-        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
-        ISymbol use = name == "Outer.Inner"
-            ? compilation.GetTypeByMetadataName("Alone.Outer")!.InstanceConstructors.Single(constructor => constructor.Parameters.Length == 1 &&
-                constructor.Parameters[0].Name == "Inner").Parameters[0]
-            : contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
-
-        var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
-
-        Assert.Equal(read, codec is not null);
-    }
-
-    // The mirror: a record's input that accepts null on a required field matters where generated code writes the record.
-    // A value read alone that is itself a stream's value is written, so it has no codec; a method's value is only
-    // decoded, so it has one, and a record's field is read for its wire definition only. A method's argument that itself
-    // accepts null on a required value is only decoded too. Where the value is a member's own, the full read agrees. A
-    // positional property that accepts or may return null is the same: generated code reads it only where it writes.
-    [Theory]
-    [InlineData("IOahuState<Item> Value { get; }", "Value", false)]
-    [InlineData("IOahuEvents<Item> Value { get; }", "Value", false)]
-    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false)]
-    [InlineData("void Submit(Item Value);", "Submit", true)]
-    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true)]
-    [InlineData("void Submit(Outer Value);", "Outer.Inner", true)]
-    [InlineData("void Submit([System.Diagnostics.CodeAnalysis.AllowNull] string Value);", "Submit", true)]
-    [InlineData("void Submit(string Value);", "Submit", true)]
-    [InlineData("IOahuState<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
-    [InlineData("IOahuEditable<Item> Value { get; }", "Value", false, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
-    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
-    [InlineData("void Submit(Item Value);", "Submit", true, "[property: System.Diagnostics.CodeAnalysis.AllowNull] string Name")]
-    [InlineData("IOahuState<Outer> Value { get; }", "Outer.Inner", true, "[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Name")]
-    public void A_value_read_alone_has_no_codec_where_it_is_written_with_an_input_that_accepts_null(
-        string member, string name, bool read, string field = "[System.Diagnostics.CodeAnalysis.AllowNull] string Name")
-    {
-        var compilation = Compile($$"""
-            #nullable enable
-            using AdamE.Oahu;
-
-            namespace Alone;
-
-            [OahuContract]
-            public interface IScreen { {{member}} }
-
-            public sealed record Outer(Item Inner);
-            public sealed record Item({{field}});
-            """);
-        var contract = compilation.GetTypeByMetadataName("Alone.IScreen")!;
-        ISymbol use = name == "Outer.Inner"
-            ? compilation.GetTypeByMetadataName("Alone.Outer")!.InstanceConstructors.Single(constructor => constructor.Parameters.Length == 1 &&
-                constructor.Parameters[0].Name == "Inner").Parameters[0]
-            : contract.GetMembers(name).Single() is IMethodSymbol method ? method.Parameters.Single() : contract.GetMembers(name).Single();
-
-        var codec = ContractModelBuilder.ValueCodec(contract, use, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
-
-        Assert.Equal(read, codec is not null);
-        if (name != "Outer.Inner")
-            Assert.Equal(read, Build(compilation, "Alone.IScreen").Model is not null);
-    }
-
     // Every cause of a method's tokens is reported in one build, each once, in the order the rule gives them: the count,
     // a token before a value, the void return, a default value. A token that only another token follows is not before a
     // value: that is the count's problem. An optional value beside them is a problem of another rule.
@@ -986,10 +871,8 @@ public sealed partial class ContractModelTests
 
         var find = Assert.Single(model.Members, member => member.Name == "Find");
         Assert.True(find.ReturnsTask);
-        Assert.True(find.TakesToken);
         var save = Assert.Single(model.Members, member => member.Name == "Save");
         Assert.False(save.ReturnsTask);
-        Assert.False(save.TakesToken);
         var title = Assert.Single(model.Members, member => member.Kind == MemberKind.Edit);
         Assert.Equal(1, title.EditedStream);
     }
@@ -1041,10 +924,8 @@ public sealed partial class ContractModelTests
     public void The_facts_marked_as_the_CSharp_generators_alone_are_the_ones_the_page_lists() =>
         Assert.Equal(
             [
-                "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
-                "ContractModel.ReferencedTypes",
-                "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "MemberModel.ReturnsTask", "NamedTypeModel.IsValueType",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
@@ -1126,7 +1007,7 @@ public sealed partial class ContractModelTests
     // An incremental generator keeps the model between runs and generates again only when it changes. So the model
     // holds nothing that does not compare by value: ModelRecords fails on anything that does not.
     [Fact]
-    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(9, ModelRecords().Count);
+    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(8, ModelRecords().Count);
 
     [Theory]
     [MemberData(nameof(Vectors))]
@@ -1136,11 +1017,8 @@ public sealed partial class ContractModelTests
         var model = FromSource(source);
 
         var readings = Readings(source);
-        Assert.Empty(model.ReferencedTypes);
-        AssertSameReading(model, readings[0]);
-        var overReference = model with { ReferencedTypes = model.Types.Select(type => type.Name).ToImmutableArray() };
-        foreach (var again in readings.Skip(1))
-            AssertSameReading(overReference, again);
+        foreach (var again in readings)
+            AssertSameReading(model, again);
 
         Assert.False(model.Equals(FromSource(Base)));
 
