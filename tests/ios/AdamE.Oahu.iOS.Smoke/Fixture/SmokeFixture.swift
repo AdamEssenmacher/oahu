@@ -46,6 +46,11 @@ final class RecordingSink: NSObject, OahuSink {
     }
 }
 
+/// A keyed list's row: its key alone.
+struct FixtureRow: OahuKeyedRow {
+    let key: String
+}
+
 /// One screen's native side over a port the smoke hands it.
 @MainActor
 @objc(OAHUSmokeFixture)
@@ -54,6 +59,8 @@ public final class SmokeFixture: NSObject {
     // Set only to break the port's ownership rule on purpose.
     private var keptPort: OahuPort?
     private var connection: OahuConnection?
+    // The rows of the keyed list the fixture opened, as the model would hold them.
+    private var rows: OahuKeyedList<FixtureRow>?
     private static let oneByte: UnsafeMutableRawPointer = {
         let pointer = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
         pointer.storeBytes(of: 0, as: UInt8.self)
@@ -86,6 +93,33 @@ public final class SmokeFixture: NSObject {
         let created = OahuConnection(port: port, stop: { message in fixtureLog.add("stopped: \(message)") })
         objc_setAssociatedObject(created, &witnessKey, ReleaseWitness("connection"), .OBJC_ASSOCIATION_RETAIN)
         connection = created
+    }
+
+    /// Connects an `OahuConnection` to the port with the runtime's own stop, which ends the process with `fatalError`.
+    @objc public func connectStoppingProcess() {
+        guard let port = weakPort else { return fixtureLog.add("connect without a port") }
+        connection = OahuConnection(port: port)
+    }
+
+    /// Opens a keyed list of string rows. Logs the replayed rows and each later list the model receives.
+    @objc public func openRows(_ stream: Int32) {
+        guard let connection else { return fixtureLog.add("open without a connection") }
+        let opened = connection.openList(stream) { (reader: inout OahuReader) throws(OahuFormatError) in
+            FixtureRow(key: try reader.readString())
+        }
+        rows = opened.initial
+        fixtureLog.add("rows \(stream) = \(Self.keys(opened.initial))")
+        opened.onChange { [weak self] list in
+            self?.rows = list
+            fixtureLog.add("rows \(stream) = \(Self.keys(list))")
+        }
+    }
+
+    /// The keys of the rows the model holds now, in order, or "none" before a list was opened.
+    @objc public func logRows() { fixtureLog.add("holds \(rows.map(Self.keys) ?? "none")") }
+
+    private static func keys(_ list: OahuKeyedList<FixtureRow>) -> String {
+        list.map(\.key).joined(separator: ",")
     }
 
     /// Lets go of the connection, which only the port's sink then keeps.
