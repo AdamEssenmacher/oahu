@@ -304,7 +304,7 @@ The host unregisters a mount and then closes the handle. Closing also drops a st
 
 ## The native code generator
 
-The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Only when every language has planned, and every plan fits its folder, does the generator write any folder. Any error, in any language, and no folder is touched.
+The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Only when every language has planned, and no folder would refuse its write, does the generator write any folder. An error of a contract or an emitter, or a folder that would refuse, in any language, and no folder is touched. A write that is not refused can still fail for one path, such as a file it cannot delete or a full disk. It reports the error and goes on with the rest, and the next run repairs what was written.
 
 It is one command, run on the built tool:
 
@@ -314,17 +314,19 @@ dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--swift-out <dir> --swift
 
 `--assembly` names an input assembly, and may be given any number of times. A language is asked for by its folder and its name together: `--swift-out` with `--swift-module`, and `--kotlin-out` with `--kotlin-package`. At least one assembly and one language are required. Every other option may be given once. A value follows its option as the next argument, or after `=`, as in `--swift-out=Generated`. A relative path is resolved against the current folder. `--check` writes nothing, and reports whether each folder is current.
 
-An argument that starts with `@` names a response file, read as `dotnet` and the C# compiler read one. Its arguments stand in its place, set apart by white space. A line that starts with `#` is a comment. Double quotes keep white space inside one argument, and are dropped. A response file may name another, but not one that is being read already.
+An argument that starts with `@` names a response file, read as `dotnet` and the C# compiler read one. Its arguments stand in its place, set apart by white space. A line that starts with `#` is a comment. Double quotes keep white space inside one argument, and are dropped. A response file may name another, but not one that is being read already, and not more than 32 deep.
 
-The generator owns each output folder whole. It writes a `.oahu-generated` file there that lists the files it wrote, and deletes a file it wrote that a run no longer plans. It does not write to a folder that holds files and no such list, nor over a file it did not write. Two languages need two folders, neither inside the other.
+The generator owns each output folder whole. It writes a `.oahu-generated` file there that lists the files it wrote, and deletes a file it wrote that a run no longer plans. It does not write to a folder that holds files and no such list, nor over a file it did not write. A file or folder it did not write is left where it is, and named in a warning, `OAHU210`. Two languages need two folders, neither inside the other, compared after following links.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The run wrote each folder, or checked that each is current. Warnings do not change it. |
-| 1 | The run checked, and a folder is not current. No error was found. |
+| 1 | The run checked, and a write would change a folder: write, delete or rename something in it. No error was found. |
 | 2 | An error: of the command line, a contract, an emitter, a folder, or the tool itself; or the run was cancelled. |
 
 Standard output has one line for each language, in ordinal order of the language's name: `swift: 3 written, 1 deleted, 9 unchanged in /abs/Generated/Swift`. A check prints one line for each difference instead, such as `swift: missing /abs/Generated/Swift/Board.swift`, or `swift: current, 12 files in /abs/Generated/Swift` for a folder with none. Standard error has the diagnostics, each in the form MSBuild reads from a tool: `/abs/App.Contracts.dll : error OAHU043: …`, or `oahu-native` in place of the path when no assembly is at fault. Both streams are UTF-8 without a byte order mark, and every line ends in a line feed. Every line is one line: a line break in a path or a message is written as `\n`.
+
+A check answers whether a write would change anything. A file the generator did not write, such as a `.DS_Store`, is no difference, as a write leaves it: a check gives the write's `OAHU210` warning and no line for it. Right after a write with no error, a check of the same input exits with 0.
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
