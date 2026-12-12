@@ -32,22 +32,6 @@ internal static partial class ContractSignature
         }
     }
 
-    /// <summary>
-    /// Reads one named type's line of a signature, as <see cref="Line"/> writes it, or null when the text is not one.
-    /// The types its fields name are not looked for, as there are no other lines.
-    /// </summary>
-    internal static NamedTypeModel? ParseLine(string line)
-    {
-        try
-        {
-            return new Reader(line).TypeLine();
-        }
-        catch (Refused)
-        {
-            return null;
-        }
-    }
-
     private sealed class Refused(SignatureProblem problem) : Exception(problem.Message)
     {
         internal SignatureProblem Problem { get; } = problem;
@@ -118,17 +102,6 @@ internal static partial class ContractSignature
             return new ContractModel(name, streams.ToImmutable(), members.ToImmutable(), types.ToImmutable(), "", "", false);
         }
 
-        // The signature's one line, which is a named type's.
-        internal NamedTypeModel TypeLine()
-        {
-            Start(0);
-            if (!Takes("type "))
-                Fail("a type's line starts with `type `.");
-            var type = NamedType();
-            End();
-            return type;
-        }
-
         // "oahu 1 contract " and the contract's native name.
         private string Contract()
         {
@@ -196,7 +169,7 @@ internal static partial class ContractSignature
                     Expect(")");
                 }
 
-                return new MemberModel(number, MemberKind.Method, name, value, null, false, false);
+                return new MemberModel(number, MemberKind.Method, name, value, null, false);
             }
 
             if (Takes("edit "))
@@ -212,7 +185,7 @@ internal static partial class ContractSignature
                     Fail("an edit names its stream by its number.");
                 }
 
-                return new MemberModel(number, MemberKind.Edit, name, null, stream, false, false);
+                return new MemberModel(number, MemberKind.Edit, name, null, stream, false);
             }
 
             Fail("a member is a `method` or an `edit`.");

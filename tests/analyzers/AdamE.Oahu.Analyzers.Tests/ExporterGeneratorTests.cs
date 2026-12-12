@@ -849,7 +849,7 @@ public sealed class ExporterGeneratorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Values_of_a_referenced_assembly_get_the_same_codecs_and_record_their_origin(bool compiled)
+    public void Values_of_a_referenced_assembly_get_the_same_codecs(bool compiled)
     {
         var inOne = Generated.Run(UsesSharedValues, SharedValues);
         inOne.AssertCompilesClean();
@@ -871,12 +871,7 @@ public sealed class ExporterGeneratorTests
 
         Assert.Equal(["HiddenValuesExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
         foreach (var (hint, text) in run.Files)
-        {
-            var names = hint == "HiddenValuesExporter.g.cs" ? "Hidden,Level" : "Status,Kind,Place,Row,Point";
-            var metadata = $"        private const string OahuReferencedTypes = \"{names}\";\n\n";
-            Assert.Contains(metadata, text, StringComparison.Ordinal);
-            Assert.Equal(inOne.Files.Single(file => file.HintName == hint).Text, text.Replace(metadata, "", StringComparison.Ordinal));
-        }
+            Assert.Equal(inOne.Files.Single(file => file.HintName == hint).Text, text);
 
         run.AssertCompilesClean();
     }
@@ -1060,12 +1055,12 @@ public sealed class ExporterGeneratorTests
                 var stream = new StreamModel(0, kind, "Thing", shape);
                 var members = new List<MemberModel>
                 {
-                    new(0, MemberKind.Method, "Take", new ParameterModel("value", shape), null, false, false),
-                    new(1, MemberKind.Method, "Find", new ParameterModel("value", shape), null, true, true),
-                    new(2, MemberKind.Method, "Go", null, null, false, false),
+                    new(0, MemberKind.Method, "Take", new ParameterModel("value", shape), null, false),
+                    new(1, MemberKind.Method, "Find", new ParameterModel("value", shape), null, true),
+                    new(2, MemberKind.Method, "Go", null, null, false),
                 };
                 if (kind == StreamKind.Editable)
-                    members.Add(new MemberModel(3, MemberKind.Edit, "Thing", null, 0, false, false));
+                    members.Add(new MemberModel(3, MemberKind.Edit, "Thing", null, 0, false));
 
                 var model = new ContractModel("Screen", Of(stream), Of(members.ToArray()), Of(types), "global::A.IScreen", "A", true);
 
