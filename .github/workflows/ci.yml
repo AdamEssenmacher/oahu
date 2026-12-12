@@ -820,6 +820,11 @@ jobs:
             | tee "$RUNNER_TEMP/text-editing.log"
           grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
           grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
+          # A test types again the keys UIKit never received and passes, so a run that did so is marked: whether
+          # the simulator dropped them or the keyboard discarded them as an answer replaced the text is not known.
+          if retyped=$(grep -c 'UIKit received [0-9]* of the keys of' "$RUNNER_TEMP/text-editing.log"); then
+            echo "::warning title=Typed keys did not reach UIKit::The text-editing tests typed keys again $retyped times; search the log for 'UIKit received'."
+          fi
 
   format-and-pack:
     name: Format and pack
