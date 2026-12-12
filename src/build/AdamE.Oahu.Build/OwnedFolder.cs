@@ -607,7 +607,8 @@ internal static class OwnedFolder
 
         // The folders above it that are not there are made with it: one above them that is a file, or a link that leads to
         // no folder, fails that, whatever the disk does. A link is looked at before Directory.Exists, which on Windows is
-        // true for a link made as a folder's even when it leads nowhere, as it reads the link and not where it leads.
+        // true for a link made as a folder's even when it leads nowhere, as it reads the link and not where it leads; and
+        // where it leads is asked of the file system, by listing through it, as the folders are made through it.
         for (var above = Directory.Exists(full) ? null : Path.GetDirectoryName(full); above is not null; above = Path.GetDirectoryName(above))
         {
             var link = new FileInfo(above).LinkTarget is not null;
@@ -657,14 +658,24 @@ internal static class OwnedFolder
         return null;
     }
 
-    // Whether the link leads, through any links, to a folder that is there.
+    // Whether the link leads, as the file system follows it, to a folder that is there: the folder is listed through the
+    // link, which every system follows as it follows it to make a folder in it, a ".." in a target included, which a
+    // path worked out from the target's text would take wrongly. One that cannot be listed for want of permission is
+    // not known to lead nowhere, and is not refused: making the folder in it fails as it happens, or succeeds. Any other
+    // failure to list it, as none there, a file there, or links in a circle, is a link that leads to no folder.
     private static bool LeadsToFolder(string link)
     {
         try
         {
-            return Directory.ResolveLinkTarget(link, returnFinalTarget: true) is { } target && Directory.Exists(target.FullName);
+            using var entries = Directory.EnumerateFileSystemEntries(link).GetEnumerator();
+            _ = entries.MoveNext();
+            return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return true;
+        }
+        catch (IOException)
         {
             return false;
         }

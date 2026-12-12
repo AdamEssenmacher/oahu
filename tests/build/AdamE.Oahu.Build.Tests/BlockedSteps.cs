@@ -34,6 +34,14 @@ internal sealed record BlockedStep(string Name, string? Refusal, Func<string, (s
             Link(() => Directory.CreateSymbolicLink(Path.Combine(root, "Dangling"), Path.Combine(root, "nowhere")));
             return (Path.Combine(root, "Dangling", "Out"), Base);
         }, folder => Directory.CreateDirectory(folder)),
+        // A link whose target goes up with "..", from beneath another link (review raf:38b136e62d): a Unix system takes the
+        // ".." from where the first link leads, real/nested, and so reaches real/out; Windows takes it from the target's
+        // text, and so reaches out beside the first link. A row makes one of the two folders; whether the folders above
+        // the output lead anywhere is the file system's answer, so which row is refused is the system's.
+        new("the folder made: a link above it through a link and \"..\", with only the folder beside that link", OperatingSystem.IsWindows() ? null : NativeRules.FolderRefused,
+            root => UpThroughALink(root, Path.Combine(root, "out")), folder => Directory.CreateDirectory(folder)),
+        new("the folder made: a link above it through a link and \"..\", with only the folder that link's target is in", OperatingSystem.IsWindows() ? NativeRules.FolderRefused : null,
+            root => UpThroughALink(root, Path.Combine(root, "real", "out")), folder => Directory.CreateDirectory(folder)),
         new("the marker written: a folder at its staged name", NativeRules.PathTaken, root =>
         {
             var folder = Written(root);
@@ -117,6 +125,17 @@ internal sealed record BlockedStep(string Name, string? Refusal, Func<string, (s
         var folder = Path.Combine(root, "Out");
         Assert.Empty(OwnedFolder.Write(folder, "swift", Base, [], TestContext.Current.CancellationToken).Diagnostics);
         return folder;
+    }
+
+    // hop -> real/nested, and alias -> hop/../out, both relative; the folder given made; the output in alias.
+    private static (string Folder, OutputFile[] Plan) UpThroughALink(string root, string made)
+    {
+        var separator = Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(Path.Combine(root, "real", "nested"));
+        Link(() => Directory.CreateSymbolicLink(Path.Combine(root, "hop"), Path.Combine("real", "nested")));
+        Link(() => Directory.CreateSymbolicLink(Path.Combine(root, "alias"), $"hop{separator}..{separator}out"));
+        Directory.CreateDirectory(made);
+        return (Path.Combine(root, "alias", "Out"), Base);
     }
 
     // Makes the file new, as the write stages one.
