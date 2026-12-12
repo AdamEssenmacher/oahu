@@ -59,6 +59,8 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
             (Path([], "Oahu"), ModelRef.Run, $"// {header}\r\n// {string.Join(", ", context.Contracts.Contracts.Select(contract => contract.Stamp.Model.NativeName))}\r\n"),
         };
 
+        // A type's name is one type across the set's contracts (OAHU043), so a type two contracts share is declared once.
+        var declaredTypes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -77,7 +79,8 @@ internal sealed class FakeEmitter(string language = "swift") : INativeEmitter
             foreach (var type in model.Types)
             {
                 var typeOrigin = new ModelRef(contract, type.Name);
-                context.Names.Declare(scope, type.Name, typeOrigin);
+                if (declaredTypes.Add(type.Name))
+                    context.Names.Declare(scope, type.Name, typeOrigin);
                 planned.Add((Path(["Contracts", model.NativeName, "Types"], type.Name), typeOrigin, $"// {header}\n// {type.Kind} {type.Name}\n"));
             }
 
