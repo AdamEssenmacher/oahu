@@ -129,7 +129,8 @@ public sealed class ExporterEditTests
         if (matches)
             Assert.Equal(ScreenCreationTests.SpoiledMessage, error.Message);
         else
-            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000.", error.Message);
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000. " +
+                ScreenCreationTests.SpoiledMessage, error.Message);
 
         AssertSpoiledAndANewExporterCreatesTheScreen(screen);
         Assert.Empty(premature.Messages);
