@@ -25,6 +25,14 @@
         <ProjectReference Include="..\..\..\src\build\AdamE.Oahu.Build\AdamE.Oahu.Build.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!--
+            The Kotlin emitter's conformance test reads the wire format's vector file from the repository, and checks, or
+            with OAHU_WRITE_KOTLIN_VECTORS=1 writes, the generated folder of the Gradle module that runs those vectors.
+        -->
+        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
+    </ItemGroup>
+
     <!--
         AdamE.Oahu.Build's own sources, which a test reads from beside the test assembly, so that the built and the
         published tests do not depend on where the checkout was. The build replaces its copy each time, so a file removed
