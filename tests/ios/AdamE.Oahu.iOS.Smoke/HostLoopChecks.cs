@@ -196,15 +196,18 @@ internal static class HostLoopChecks
         var waited = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
+            // The time left is read once, before a read starts, so a limit that passed during the pause is not
+            // taken for a read that did not return.
+            var left = LogTimeout - waited.Elapsed;
+            if (left <= TimeSpan.Zero)
+                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: {reads} reads, the last with {entries.Count} entries" + (entries.Count > 0 ? " of " + Total(entries[0]) : string.Empty) + ".");
             var read = Task.Run(() => ReadEntries(store, start));
-            if (await Task.WhenAny(read, Task.Delay(LogTimeout - waited.Elapsed > TimeSpan.Zero ? LogTimeout - waited.Elapsed : TimeSpan.Zero)) != read)
+            if (await Task.WhenAny(read, Task.Delay(left)) != read)
                 throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: a read did not return, after {reads} that did, the last with {entries.Count} entries.");
             entries = await read;
             reads++;
             if (entries.Count > 0 && entries.Count == Total(entries[0]))
                 break;
-            if (waited.Elapsed >= LogTimeout)
-                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: {reads} reads, the last with {entries.Count} entries" + (entries.Count > 0 ? " of " + Total(entries[0]) : string.Empty) + ".");
             await Task.Delay(50);
         }
 
