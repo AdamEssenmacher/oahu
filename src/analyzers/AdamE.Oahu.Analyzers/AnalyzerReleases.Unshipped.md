@@ -53,5 +53,6 @@ OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record c
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
 OAHU053 | Contracts | Error | A type or a namespace other than the generated exporter has a contract's exporter's full name.
+OAHU054 | Contracts | Error | A class or struct implements a contract's void method with an async void method.
 OAHU100 | Hosting | Warning | Exporter lookup inferred an unregistered class instead of a contract interface.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
