@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <!-- The iOS host's platform-free parts, which an ordinary .NET build can test. -->
+    <ItemGroup>
+        <Compile Include="../../../src/ios/AdamE.Oahu.iOS/ActionRing.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../src/ios/AdamE.Oahu.iOS/LogEntries.cs" Link="Host/%(Filename)%(Extension)" />
+    </ItemGroup>
+
+</Project>
