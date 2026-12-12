@@ -140,6 +140,30 @@ public sealed class KotlinModelTests
             clash.Message);
     }
 
+    // Two streams whose accessors are one JVM method: Kotlin names an editable IsOpen's setter setOpen, as it does an
+    // editable Open's. Their getters, isOpen and getOpen, differ, so two states of those names are no clash.
+    [Theory]
+    [InlineData("editable", "setOpen")]
+    [InlineData("state", null)]
+    public void Two_streams_whose_accessors_are_one_JVM_method_are_a_clash_of_names(string kind, string? jvm)
+    {
+        var edits = kind == "editable" ? "\nmember 0 edit IsOpen: stream 0\nmember 1 edit Open: stream 1" : "";
+        var emitted = Run($"oahu 1 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
+
+        if (jvm is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            return;
+        }
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            $"[kotlin] contract App.IScreenViewModel, Open: the generated name {jvm} is, in the JVM methods of com.example.app.Screen, the name {jvm} too, generated for contract App.IScreenViewModel, IsOpen",
+            clash.Message);
+    }
+
     // Every JVM object has these methods, and a model's class file cannot declare one again with other meaning.
     [Theory]
     [InlineData("state Class: string", "getClass", "Class")]
