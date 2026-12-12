@@ -65,7 +65,8 @@ public class OahuPreviewPort : OahuPort {
 
     /**
      * Publish one batch of [operations] on a keyed list that [setList] seeded, written with the row codecs that seed
-     * gave. The port checks the batch against its rows as `publish` does for any batch: one that breaks a rule throws
+     * gave. A list seeded with no rows can be updated; a stream never seeded throws, and so does a state or a
+     * subscribed events stream, each with a message that says which. The port checks the batch against its rows as `publish` does for any batch: one that breaks a rule throws
      * and leaves the rows and their replay unchanged. An accepted batch changes the rows later subscribers replay and,
      * while the stream is subscribed, is delivered when the outermost call settles, with any other operations queued
      * in that call. An empty batch does nothing.
@@ -73,8 +74,15 @@ public class OahuPreviewPort : OahuPort {
     @OahuGeneratedApi
     public fun <T : Any> updateList(stream: Int, operations: List<ListOp<T>>): Unit = turn {
         if (operations.isEmpty()) return@turn
-        val source = streams[stream]
-        require(source is PreviewRows<*>) { "Stream $stream has no rows to update: give its rows with setList first." }
+        // An events stream with no observer holds nothing, so setList may still seed it, as it may a stream never seeded.
+        val source = seedable(stream)
+        require(source is PreviewRows<*>) {
+            when (source) {
+                null -> "Stream $stream has no rows to update: give its rows with setList first."
+                is PreviewState -> "Stream $stream is a state, so it has a value, not rows."
+                else -> "Stream $stream is a subscribed events stream, so it has occurrences, not rows."
+            }
+        }
         // Erased: rows of another type than the seed's fail in its key accessor or row writer, which publish reports.
         @Suppress("UNCHECKED_CAST")
         val rows = source as PreviewRows<T>

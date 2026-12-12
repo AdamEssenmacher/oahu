@@ -68,17 +68,30 @@ class OahuPreviewListUpdateTest {
         assertEquals(listOf(listOf(ListOp.Clear), listOf(ListOp.Insert(0, a), ListOp.Insert(1, b))), batches)
     }
 
+    // Each stream that is not a seeded list throws with what it is, and the message's advice works: setList seeds a
+    // stream never seeded or an events stream no one observes, and an update then succeeds.
     @Test
-    fun aStreamWithNoRowsHasNoneToUpdate() {
+    fun aStreamThatIsNotASeededListSaysWhatItIs() {
         preview.setState(1) { it.writeInt(1) }
+        val screen = OahuConnection(preview)
+        screen.subscribeEvents(2, OahuReader::readInt)
+        preview.publish(3) { it.writeInt(1) }
 
-        for (stream in listOf(0, 1)) {
+        for ((stream, message) in listOf(
+            0 to "Stream 0 has no rows to update: give its rows with setList first.",
+            1 to "Stream 1 is a state, so it has a value, not rows.",
+            2 to "Stream 2 is a subscribed events stream, so it has occurrences, not rows.",
+            3 to "Stream 3 has no rows to update: give its rows with setList first.",
+        )) {
             val failure = assertThrows(IllegalArgumentException::class.java) { preview.updateList(stream, listOf(ListOp.Insert(0, a))) }
-            assertEquals("Stream $stream has no rows to update: give its rows with setList first.", failure.message)
+            assertEquals(message, failure.message)
         }
         assertNull(preview.reportedFault)
-        seed(listOf(a))
-        assertEquals(listOf(a), OahuConnection(preview).subscribeKeyedList(0, Row::key, read).value)
+        for (stream in listOf(0, 3)) {
+            preview.setList(stream, emptyList(), Row::key, read, write)
+            preview.updateList(stream, listOf(ListOp.Insert(0, a)))
+            assertEquals(listOf(a), screen.subscribeKeyedList(stream, Row::key, read).value)
+        }
     }
 
     @Test
