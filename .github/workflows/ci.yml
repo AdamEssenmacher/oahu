@@ -563,6 +563,7 @@ jobs:
   # filter never starts leaves its checks pending.
   text-editing-changes:
     name: Decide whether the text-editing UI tests run
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
