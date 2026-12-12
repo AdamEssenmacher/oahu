@@ -99,19 +99,9 @@ public object SmokeProbe {
         placementsComposed = 0
     }
 
-    /**
-     * Whether the Compose library's registry resolves mount [id] now, without waiting for a placement to compose. The
-     * registry's lookup is internal to that library, so it is called by reflection; the smoke app's R8 rules keep it.
-     */
+    /** Check a registration from outside the Compose library before a new placement can compose. */
     @JvmStatic
-    public fun resolves(id: Long): Boolean {
-        checkUiThread()
-        val resolve = OahuMounts::class.java.declaredMethods.single {
-            it.name == "resolve" || it.name.startsWith("resolve$")
-        }
-        resolve.isAccessible = true
-        return resolve.invoke(OahuMounts, id) != null
-    }
+    public fun resolves(id: Long): Boolean = OahuMounts.isRegistered(id)
 }
 
 // The smoke activity is a plain Activity, so the placement brings the owners a ComposeView looks for in its view tree.

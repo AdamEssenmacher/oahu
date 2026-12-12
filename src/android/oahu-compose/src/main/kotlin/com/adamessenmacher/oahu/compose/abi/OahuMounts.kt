@@ -35,6 +35,15 @@ public object OahuMounts {
         entries.remove(id)
     }
 
+    /**
+     * Whether a new placement can resolve this ID right now. Call on the UI thread and check again
+     * after deferring a placement. This neither reserves the ID nor reports whether it is visible.
+     */
+    public fun isRegistered(id: Long): Boolean {
+        checkScreenThread()
+        return entries.containsKey(id)
+    }
+
     internal fun resolve(id: Long): Entry? {
         checkScreenThread()
         return entries[id]
