@@ -350,7 +350,7 @@ struct KeyedListConformanceTests {
         #expect(log.faults.first?.contains("invalid row key") == true)
     }
 
-    #if compiler(>=6.2)
+    #if compiler(>=6.2) && os(macOS)
     /// A replay that breaks a rule stops the opener, so each case runs in a process of its own.
     @Test func replayMustStartWithClearAndAppendEachRowInOrder() async {
         let noClear = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {

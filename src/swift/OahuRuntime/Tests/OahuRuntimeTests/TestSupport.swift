@@ -36,7 +36,7 @@ func onThread<T: Sendable>(stackSize: Int, _ body: @escaping @Sendable () throws
 }
 
 /// What `ensureEnd()` throws for the reader, if anything.
-func endFailure(_ reader: OahuReader) -> OahuFormatError? {
+func endFailure(_ reader: borrowing OahuReader) -> OahuFormatError? {
     do throws(OahuFormatError) {
         try reader.ensureEnd()
         return nil

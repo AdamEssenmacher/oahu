@@ -8,21 +8,11 @@ using Microsoft.CodeAnalysis;
 
 namespace AdamE.Oahu.Analyzers;
 
-// Keep the exported and built wire graph rooted at each contract member. A member with a specific
-// diagnostic has its cause named there. The general signature check covers the members that have none.
+// Keep the exported and built wire graph rooted at each contract member, so that a difference is reported on the
+// member whose exporter has it.
 internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel original, ContractModel built, CancellationToken cancellationToken)
 {
-    internal sealed record Member(string Name, ISymbol Location, ContractModel Before, ContractModel After)
-    {
-        internal ExporterSignature.CodecChange? Alias { get; set; }
-
-        // The uses (the member itself, or Type.Field) where a changed binding has its own diagnostic.
-        internal HashSet<string> ReportedUses { get; } = new(StringComparer.Ordinal);
-
-        internal bool HasSpecificDiagnostic { get; set; }
-    }
-
-    internal readonly record struct Edge(ValueTypeModel? Before, ValueTypeModel After, string? Field);
+    internal sealed record Member(string Name, ISymbol Location, ContractModel Before, ContractModel After);
 
     private Dictionary<string, Member>? _members;
     private ILookup<string, Member>? _owners;
@@ -100,36 +90,21 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         return Reachable(Root(member.After), After).Where(exported.Contains);
     }
 
-    internal IEnumerable<Edge> Edges(Member member)
-    {
-        if (Root(member.After) is { } root)
-            yield return new Edge(Root(member.Before), root, null);
-
-        foreach (var name in SharedDefinitions(member))
-        {
-            var oldFields = Fields(Before[name]).ToDictionary(item => item.Path, item => item.Field.Type);
-            foreach (var (path, field) in Fields(After[name]))
-            {
-                if (oldFields.TryGetValue(path, out var old))
-                    yield return new Edge(old, field.Type, path);
-            }
-        }
-    }
-
-    // The first difference in what this member's exporter and its built contract put on the wire.
-    internal (string Before, string After)? Difference(Member member)
+    // The first difference in what this member's exporter and its built contract put on the wire, with the name of the
+    // type whose line it is, or null when it is the member's own.
+    internal (string Before, string After, string? Type)? Difference(Member member)
     {
         var before = (member.Before with { Types = default }).Signature;
         var after = (member.After with { Types = default }).Signature;
         if (before != after)
-            return (before, after);
+            return (before, after, null);
 
         foreach (var name in SharedDefinitions(member).OrderBy(name => name, StringComparer.Ordinal))
         {
             before = ContractSignature.Line(Before[name]);
             after = ContractSignature.Line(After[name]);
             if (before != after)
-                return (before, after);
+                return (before, after, name);
         }
         return null;
     }

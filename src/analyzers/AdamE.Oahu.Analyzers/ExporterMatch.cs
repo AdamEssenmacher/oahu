@@ -95,12 +95,7 @@ internal static class ExporterMatch
             ? registration.TypeArguments[0] : null;
 
     /// <summary>What the exporter recorded of the generator's view of the compilation.</summary>
-    internal static Provenance Recorded(INamedTypeSymbol exporter) => new(
-        ExporterSignature.Recorded(exporter, ExporterEmitter.ReferencedTypes),
-        ExporterSignature.Recorded(exporter, ExporterEmitter.ClassesWithoutBase),
-        ExporterSignature.Recorded(exporter, GeneratorInputs.Constant),
-        ExporterSignature.Recorded(exporter, ExporterSignature.Aliases),
-        ExporterSignature.Recorded(exporter, PartsRead.Constant));
+    internal static Provenance Recorded(INamedTypeSymbol exporter) => new(ExporterSignature.Recorded(exporter, GeneratorInputs.Constant));
 
     /// <summary>
     /// The first line in which the exporter differs from the one written from the model as built, each without its

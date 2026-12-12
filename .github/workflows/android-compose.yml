@@ -2,6 +2,8 @@ name: Android Compose
 
 on:
   pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'src/android/**'
       - '.github/workflows/android-compose.yml'
@@ -16,12 +18,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  # Retrying an older commit must not cancel the current build on the same ref.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   presentation:
     name: Build and test Compose presentation
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
