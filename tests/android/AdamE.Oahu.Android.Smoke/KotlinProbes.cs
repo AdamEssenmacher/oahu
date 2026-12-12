@@ -38,6 +38,83 @@ internal static unsafe class KotlinProbes
         return Java.Lang.Object.GetObject<IOahuPort>(result.Handle, JniHandleOwnership.TransferLocalRef)!;
     }
 
+    /// <summary>What the test contracts' Kotlin screen providers did, from <c>SmokeProbe</c>.</summary>
+    internal static class Screens
+    {
+        private static readonly JniType Probe = new("com/adamessenmacher/oahu/screens/SmokeProbe");
+
+        /// <summary>The greeting of the last screen created, or null.</summary>
+        internal static string? Greeting()
+        {
+            var method = Probe.GetStaticMethod("greeting", "()Ljava/lang/String;");
+            var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            return JniEnvironment.Strings.ToString(ref result, JniObjectReferenceOptions.CopyAndDispose);
+        }
+
+        /// <summary>Calls the method Hold through the last screen's model.</summary>
+        internal static void Hold() => CallStatic("hold");
+
+        internal static int Closes() => CallStaticInt("closes");
+
+        /// <summary>The greeting a placed greeting screen last composed, or null if none has since the placement.</summary>
+        internal static string? Shown()
+        {
+            var method = Probe.GetStaticMethod("shown", "()Ljava/lang/String;");
+            var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            return JniEnvironment.Strings.ToString(ref result, JniObjectReferenceOptions.CopyAndDispose);
+        }
+
+        /// <summary>How many times the current placement has composed.</summary>
+        internal static int PlacementsComposed() => CallStaticInt("placementsComposed");
+
+        /// <summary>Draws a mount ID with <c>OahuMount</c> in a view added to the activity's content.</summary>
+        internal static unsafe void Place(global::Android.App.Activity activity, long id)
+        {
+            var method = Probe.GetStaticMethod("place", "(Landroid/app/Activity;J)V");
+            var args = stackalloc JniArgumentValue[2];
+            args[0] = new JniArgumentValue(activity.PeerReference);
+            args[1] = new JniArgumentValue(id);
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, method, args);
+            GC.KeepAlive(activity);
+        }
+
+        internal static void Unplace() => CallStatic("unplace");
+
+        /// <summary>Whether the Compose library's registry resolves a mount ID now.</summary>
+        internal static unsafe bool Resolves(long id)
+        {
+            var method = Probe.GetStaticMethod("resolves", "(J)Z");
+            var args = stackalloc JniArgumentValue[1];
+            args[0] = new JniArgumentValue(id);
+            return JniEnvironment.StaticMethods.CallStaticBooleanMethod(Probe.PeerReference, method, args);
+        }
+
+        internal static int MismatchCreates() => CallStaticInt("mismatchCreates");
+
+        internal static void Reset() => CallStatic("reset");
+
+        /// <summary>A global reference to the port the last provider was given; invalid if none was.</summary>
+        internal static JniObjectReference Port()
+        {
+            var method = Probe.GetStaticMethod("port", "()" + KotlinProbes.Port);
+            var local = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            try
+            {
+                return local.IsValid ? local.NewGlobalRef() : default;
+            }
+            finally
+            {
+                JniObjectReference.Dispose(ref local);
+            }
+        }
+
+        private static void CallStatic(string name) =>
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, Probe.GetStaticMethod(name, "()V"));
+
+        private static int CallStaticInt(string name) =>
+            JniEnvironment.StaticMethods.CallStaticIntMethod(Probe.PeerReference, Probe.GetStaticMethod(name, "()I"));
+    }
+
     private static void Call(JniType type, string name, IOahuPort port)
     {
         var method = type.GetStaticMethod(name, "(" + Port + ")V");
