@@ -520,37 +520,10 @@ internal static class OwnedFolder
             }
         }
 
-        var named = new Dictionary<string, (string Path, bool IsFile)>(StringComparer.OrdinalIgnoreCase);
-        var kept = new List<Planned>();
-        foreach (var file in planned)
-        {
-            (string Path, bool IsFile, bool Exact)? clash = null;
-            foreach (var folder in Folders(file.Path))
-            {
-                if (named.TryGetValue(folder, out var other) && (other.IsFile || !string.Equals(other.Path, folder, StringComparison.Ordinal)))
-                    clash ??= (other.Path, other.IsFile, string.Equals(other.Path, folder, StringComparison.Ordinal));
-            }
-
-            if (named.TryGetValue(file.Path, out var same))
-                clash ??= (same.Path, same.IsFile, string.Equals(same.Path, file.Path, StringComparison.Ordinal));
-            if (clash is { } match)
-            {
-                found.Add((file.Path, Error(EmitRules.PathCollision, match switch
-                {
-                    { Exact: true, Path: var path } when path == file.Path && match.IsFile => $"[{language}] the output path {file.Path} is planned twice.",
-                    { Exact: true, IsFile: true } => $"[{language}] the output path {file.Path} is in {match.Path}, which is planned as a file.",
-                    { Exact: true } => $"[{language}] the output path {file.Path} is planned as a file and as a folder of other output paths.",
-                    _ => $"[{language}] the output path {file.Path} is the path {match.Path} on a file system that ignores letter case, " +
-                        "as the defaults of macOS and Windows do.",
-                })));
-                continue;
-            }
-
-            foreach (var folder in Folders(file.Path))
-                named.TryAdd(folder, (folder, false));
-            named.Add(file.Path, (file.Path, true));
-            kept.Add(file);
-        }
+        var clashes = OutputPath.Clashes(planned.Select(file => file.Path).ToList()).ToDictionary(clash => clash.At, clash => clash.Problem);
+        foreach (var (at, problem) in clashes)
+            found.Add((planned[at].Path, Error(EmitRules.PathCollision, $"[{language}] {problem}.")));
+        var kept = planned.Where((_, at) => !clashes.ContainsKey(at)).ToList();
 
         diagnostics.AddRange(found
             .OrderBy(each => each.Path, StringComparer.Ordinal)
@@ -1248,11 +1221,7 @@ internal static class OwnedFolder
     }
 
     // The folders a relative path is in, outermost first.
-    private static IEnumerable<string> Folders(string path)
-    {
-        for (var slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0; slash = path.IndexOf('/', slash + 1))
-            yield return path[..slash];
-    }
+    private static IEnumerable<string> Folders(string path) => OutputPath.FoldersOf(path);
 
     private static string Native(string full, string path) => Path.Combine(full, path.Replace('/', Path.DirectorySeparatorChar));
 
