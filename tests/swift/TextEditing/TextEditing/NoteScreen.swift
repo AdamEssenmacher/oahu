@@ -19,8 +19,8 @@ import UIKit
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's focused field holds into
 /// the `state` label, `field=<text> caret=<offset or -> marked=<bool> title=<model's title>`, and every edit of the
 /// title proposed into the `proposals` label, `<count> [<first>|<second>|…]`, and the subtitle and the number of its
-/// proposals into the `subtitleState` label. The `keys` label shows, as they happen, the edits UIKit made to any text
-/// field (see `KeyLog`).
+/// proposals into the `subtitleState` label. The app shows, below the screen, the edits UIKit made to any text field
+/// (see `KeyLog`).
 struct NoteScreen: View {
     @Bindable var model: Note
     let exporter: Exporter
@@ -156,7 +156,6 @@ struct NoteScreen: View {
         Text(verbatim: proposals).accessibilityIdentifier("proposals")
         Text(verbatim: subtitleState).accessibilityIdentifier("subtitleState")
         Text(verbatim: insideApply).accessibilityIdentifier("insideApply")
-        KeyLogLabel()
     }
 
     /// Sets the title while the counter's change is being applied, as app code observing the model might: the
@@ -241,7 +240,8 @@ final class KeyLog {
 }
 
 /// Shows the `KeyLog` as it changes, in a view of its own, so that an edit draws only this label again and not the
-/// screen under test.
+/// screen under test. The app puts it in a safe-area inset below the mounted screen, outside the screen's lazy rows,
+/// so it exists on any simulator without scrolling, and the screen is laid out above it rather than under it.
 struct KeyLogLabel: View {
     var body: some View {
         Text(verbatim: KeyLog.shared.label).accessibilityIdentifier("keys")

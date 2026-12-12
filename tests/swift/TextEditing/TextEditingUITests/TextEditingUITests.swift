@@ -54,48 +54,88 @@ final class TextEditingUITests: XCTestCase {
         if app.buttons["read"].isHittable { app.buttons["read"].tap() }
         XCTFail(
             "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
-                + "\(app.staticTexts["state"].label); UIKit edits \(app.staticTexts["keys"].label)",
+                + "\(app.staticTexts["state"].label); UIKit edits \(keysLabel.exists ? keysLabel.label : "not shown")",
             file: file, line: line)
     }
 
-    /// The number of edits UIKit made to a text field, from the `keys` label, `<count> [<text after each>|…]`.
-    private func keysReceived() -> Int {
-        Int(app.staticTexts["keys"].label.prefix { $0.isNumber }) ?? -1
+    /// The `keys` label, below the screen: `<count> [<field's text after each edit UIKit made>|…]`.
+    private var keysLabel: XCUIElement { app.staticTexts["keys"].firstMatch }
+
+    /// The field's text after each edit UIKit made to a text field, or nil if the label cannot be read.
+    private func edits() -> [String]? {
+        let label = keysLabel.label
+        guard let count = Int(label.prefix { $0.isNumber }), let open = label.firstIndex(of: "["),
+            label.hasSuffix("]")
+        else { return nil }
+        let texts = label[label.index(after: open)..<label.index(before: label.endIndex)]
+            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        if count == 0 { return [] }
+        return texts.count == count ? texts : nil
     }
 
     /// Types `keys` into `element` in one go, as `typeText` does, and waits up to fifteen seconds for UIKit to have
     /// made one edit per key. On slow hosted runners the keys after the first of a `typeText` whose first key drew a
-    /// differing answer twice never reached the view model (iOS 17.5 and 27.2), which received only the first, while
-    /// the field held its settled value; whether UIKit had received them was not recorded then, and 80 local runs,
-    /// some with the main thread busy and every core loaded, did not lose one. Keys UIKit never received are typed
-    /// again, once, under an activity named "UIKit received …", which the log keeps. A key UIKit did receive is never
-    /// typed again, so one the wrapper or SwiftUI lost after that still fails the test, at the wait for what the field
-    /// shows.
+    /// differing answer have several times never reached the view model (iOS 17.5 and 27.2), which received only the
+    /// first, while the field held its settled value; 80 local runs, some with the main thread busy and every core
+    /// loaded, did not lose one.
+    ///
+    /// The keys are typed again only when UIKit received a prefix of them: the field's text after the i-th edit ends
+    /// with the i-th key. The caret is at the end in these tests, so a key is the last character after its edit, and
+    /// an answer, which comes after the edit, can only have rewritten the text before it. Measured on iOS 17.5 and
+    /// 27.2: a `typeText` of "abc" posts `a|ab|abc`, every key before the first answer shows, and the next, of "d",
+    /// posts `ABCd`; a cut posts `a|ab|…|abcdefg`. The rest is then typed again, once, under an activity named
+    /// "UIKit received …", which the log keeps. Any other trace, a gap or a key out of order, fails with it, so a
+    /// retry neither types a key UIKit had twice nor hides one it lost; and a key UIKit received but the wrapper or
+    /// SwiftUI lost still fails the test, at the wait for what the field shows.
     private func type(_ keys: String, into element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let before = keysReceived()
-        element.typeText(keys)
-        guard !waitForKeys(before + keys.count) else { return }
-        let received = keysReceived() - before
-        guard received >= 0, received < keys.count else {
-            XCTFail("UIKit made \(received) edits for the \(keys.count) keys of '\(keys)'", file: file, line: line)
+        let keys = keys.map(String.init)
+        guard let before = edits()?.count else {
+            XCTFail("cannot read UIKit's edits from '\(keysLabel.label)'", file: file, line: line)
             return
         }
-        let missing = String(keys.dropFirst(received))
-        XCTContext.runActivity(
-            named: "UIKit received \(received) of the keys of '\(keys)'; typing '\(missing)' again"
-        ) { _ in
-            element.typeText(missing)
+        element.typeText(keys.joined())
+        if !waitForKeys(before + keys.count) {
+            let received = (edits()?.count ?? -1) - before
+            if received < keys.count {
+                guard received >= 0, receivedInOrder(keys, since: before) else {
+                    XCTFail(
+                        "UIKit's edits for the keys '\(keys.joined())' are not a prefix of them: \(keysLabel.label)",
+                        file: file, line: line)
+                    return
+                }
+                let missing = keys.dropFirst(received).joined()
+                XCTContext.runActivity(
+                    named: "UIKit received \(received) of the keys of '\(keys.joined())'; typing '\(missing)' again"
+                ) { _ in
+                    element.typeText(missing)
+                }
+                guard waitForKeys(before + keys.count) else {
+                    XCTFail(
+                        "UIKit received \((edits()?.count ?? -1) - before) of the keys of '\(keys.joined())', "
+                            + "with '\(missing)' typed again: \(keysLabel.label)",
+                        file: file, line: line)
+                    return
+                }
+            }
         }
-        guard !waitForKeys(before + keys.count) else { return }
-        XCTFail(
-            "UIKit received \(keysReceived() - before) of the \(keys.count) keys of '\(keys)', with '\(missing)' "
-                + "typed again; UIKit edits \(app.staticTexts["keys"].label)",
-            file: file, line: line)
+        guard receivedInOrder(keys, since: before) else {
+            XCTFail(
+                "UIKit's edits for the keys '\(keys.joined())' are not them in order: \(keysLabel.label)",
+                file: file, line: line)
+            return
+        }
+    }
+
+    /// Whether the field's text after each edit UIKit made since the first `before` ends with the key typed for it,
+    /// for as many keys as there are such edits.
+    private func receivedInOrder(_ keys: [String], since before: Int) -> Bool {
+        guard let texts = edits()?.dropFirst(before) else { return false }
+        return zip(texts, keys).allSatisfy { $0.hasSuffix($1) } && texts.count <= keys.count
     }
 
     private func waitForKeys(_ count: Int) -> Bool {
         let received = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label.integerValue >= %d", count), object: app.staticTexts["keys"])
+            predicate: NSPredicate(format: "label.integerValue >= %d", count), object: keysLabel)
         return XCTWaiter.wait(for: [received], timeout: 15) == .completed
     }
 
