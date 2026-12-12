@@ -17,9 +17,11 @@ namespace AdamE.Oahu.Build;
 /// </remarks>
 public sealed class NativeSourceWriter
 {
-    private const int MaxFileStemLength = 200;
+    /// <summary>The most characters a source file's stem has, with the underscore a reserved name takes.</summary>
+    internal const int MaxFileStemLength = 200;
 
-    private static readonly HashSet<string> ReservedFileStems = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>The names Windows or Git for Windows reserve for devices, compared ignoring case.</summary>
+    internal static readonly IReadOnlySet<string> ReservedFileStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "AUX", "CON", "NUL", "PRN",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
