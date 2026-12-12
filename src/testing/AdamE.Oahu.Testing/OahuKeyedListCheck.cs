@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
-using System.Text;
 
 namespace AdamE.Oahu.Testing;
 
@@ -23,7 +22,8 @@ namespace AdamE.Oahu.Testing;
 /// the one that attached the check or after <see cref="Dispose"/>, or when an operation in it is
 /// <see langword="null"/>, has an index out of range, inserts a row whose key the copy has, replaces a row with one of
 /// another key, or has a <see langword="null"/> row or a row whose key is <see langword="null"/> or holds U+0000 or a
-/// lone surrogate. A list that completes or fails fails the check too.
+/// lone surrogate. A list that completes or fails fails the check too. Each operation is checked by the same rules, in
+/// the same order and with the same words, as a batch given to <see cref="KeyedListSource{T}.Apply"/>.
 /// </para>
 /// <para>
 /// At the first broken rule the check records an <see cref="OahuKeyedListCheckException"/>, which
@@ -235,7 +235,7 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
         {
             var operation = batch[position];
             var why = number == 1 ? ReplayFault(operation, position) : null;
-            why ??= Apply(operation, rows, keys);
+            why ??= KeyedListBatchRules.Apply(operation, rows, keys);
             if (why is not null)
             {
                 throw Record(new(
@@ -275,105 +275,6 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
                 ? null
                 : Invariant($"an operation of the replay after its Clear is an Insert at the next index, {position - 1}");
 
-    // Applies the operation to the rows and keys, checking it as KeyedListSource<T> does: what is wrong, or null.
-    private static string? Apply(ListOp<T>? operation, ImmutableList<T>.Builder rows, ImmutableHashSet<string>.Builder keys)
-    {
-        string? key;
-        switch (operation)
-        {
-            case ListOp<T>.Insert(var index, var row):
-                if (IndexFault("Index", index, rows.Count + 1) is { } badIndex)
-                    return badIndex;
-                if (RowFault(row, out key) is { } badRow)
-                    return badRow;
-                if (!keys.Add(key!))
-                    return Invariant($"the row at index {IndexOfKey(rows, key!)} already has the key of the row it inserts");
-                rows.Insert(index, row);
-                return null;
-
-            case ListOp<T>.Remove(var index):
-                if (IndexFault("Index", index, rows.Count) is { } badRemove)
-                    return badRemove;
-                keys.Remove(rows[index].Key);
-                rows.RemoveAt(index);
-                return null;
-
-            case ListOp<T>.Move(var from, var to):
-                if ((IndexFault("From", from, rows.Count) ?? IndexFault("To", to, rows.Count)) is { } badMove)
-                    return badMove;
-                var moved = rows[from];
-                rows.RemoveAt(from);
-                rows.Insert(to, moved);
-                return null;
-
-            case ListOp<T>.Replace(var index, var row):
-                if (IndexFault("Index", index, rows.Count) is { } badReplace)
-                    return badReplace;
-                if (RowFault(row, out key) is { } badReplaceRow)
-                    return badReplaceRow;
-                if (!string.Equals(key, rows[index].Key, StringComparison.Ordinal))
-                    return "a replace keeps the key of the row it replaces, " + Printable(rows[index].Key);
-                rows[index] = row;
-                return null;
-
-            case ListOp<T>.Clear:
-                rows.Clear();
-                keys.Clear();
-                return null;
-
-            default:
-                return "the operation is null";
-        }
-    }
-
-    private static int IndexOfKey(ImmutableList<T>.Builder rows, string key) =>
-        rows.FindIndex(row => string.Equals(row.Key, key, StringComparison.Ordinal));
-
-    private static string? IndexFault(string name, int index, int count) =>
-        (uint)index < (uint)count
-            ? null
-            : count == 0
-                ? Invariant($"{name} is {index}, and the list has no rows")
-                : Invariant($"{name} is {index}, which is not from 0 to {count - 1}");
-
-    // A row is not null, and its key is not null and holds no U+0000 and no lone surrogate, as IOahuKeyed says.
-    private static string? RowFault(T row, out string? key)
-    {
-        key = null;
-        if (row is null)
-            return "its row is null";
-
-        key = row.Key;
-        if (key is null)
-            return "the row's key is null";
-
-        var at = ForbiddenKeyChar(key);
-        if (at < 0)
-            return null;
-
-        var what = key[at] == '\0' ? "U+0000" : Invariant($"a lone surrogate, U+{(int)key[at]:X4},");
-        return Invariant($"the row's key {Printable(key, at)} has {what} at index {at}");
-    }
-
-    // The index of the first U+0000 or lone surrogate in the key, or -1, as the writer finds it: a high surrogate that
-    // U+0000 follows is lone.
-    private static int ForbiddenKeyChar(string key)
-    {
-        for (var i = 0; i < key.Length; i++)
-        {
-            var c = key[i];
-            if (c == '\0' || char.IsLowSurrogate(c))
-                return i;
-            if (!char.IsHighSurrogate(c))
-                continue;
-            if (i + 1 == key.Length || !char.IsLowSurrogate(key[i + 1]))
-                return i;
-            i++;
-        }
-
-        return -1;
-    }
-
     // The operation by its case, its indexes and its row's key. A row's own ToString is not run: it is the app's code,
     // which can throw, and reads the culture.
     private static string Describe(ListOp<T>? operation) =>
@@ -393,44 +294,15 @@ public sealed class OahuKeyedListCheck<T> : IDisposable
             return "null";
 
         var key = row.Key;
-        return key is null ? "a row with a null key" : "the row with the key " + Printable(key, Math.Max(0, ForbiddenKeyChar(key)));
+        return key is null
+            ? "a row with a null key"
+            : "the row with the key " + Printable(key, Math.Max(0, KeyedListBatchRules.FindForbiddenKeyChar(key)));
     }
 
-    // The key in quotes, up to 32 chars on either side of the index, each char outside printable ASCII escaped, as the
-    // writer shows a key it refuses. A surrogate pair at an edge is kept together.
-    private static string Printable(string key, int index = 0)
-    {
-        const int context = 32;
-        var start = Math.Max(0, index - context);
-        if (start > 0 && char.IsLowSurrogate(key[start]) && char.IsHighSurrogate(key[start - 1]))
-            start++;
-
-        var end = (int)Math.Min(key.Length, (long)index + 1 + context);
-        if (end < key.Length && end > 0 && char.IsHighSurrogate(key[end - 1]) && char.IsLowSurrogate(key[end]))
-            end--;
-
-        var builder = new StringBuilder(end - start + 18);
-        builder.Append('"');
-        if (start > 0)
-            builder.Append('…');
-
-        foreach (var c in key.AsSpan(start, end - start))
-        {
-            if (c == '\\')
-                builder.Append(@"\\");
-            else if (c == '"')
-                builder.Append("\\\"");
-            else if (c is < ' ' or > '~')
-                builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
-            else
-                builder.Append(c);
-        }
-
-        if (end < key.Length)
-            builder.Append('…');
-
-        return builder.Append('"').ToString();
-    }
+    // The key in quotes, as the writer shows a key it refuses: up to 32 chars on either side of the index, each char
+    // outside printable ASCII escaped.
+    private static string Printable(string key, int index = 0) =>
+        "\"" + KeyedListBatchRules.PrintableKey(key, index) + "\"";
 
     private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 

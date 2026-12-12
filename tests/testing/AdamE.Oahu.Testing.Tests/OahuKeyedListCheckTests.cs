@@ -96,7 +96,7 @@ public sealed class OahuKeyedListCheckTests
         Assert.Equal(2, failure.RowCount);
         Assert.Equal(
             "Batch 2 of the keyed list is not valid at the operation at position 1, Insert(5, the row with the key " +
-            "\"c\"), where the copy has 2 rows: Index is 5, which is not from 0 to 2.",
+            "\"c\"), where the copy has 2 rows: the index 5 is not from 0 to 2.",
             failure.Message);
         Assert.Same(failure, check.FirstFault);
         Assert.Equal([A], check.Rows);
@@ -144,7 +144,7 @@ public sealed class OahuKeyedListCheckTests
         Assert.EndsWith(
             "its row is null.", FailsAt([A], [new ListOp<Row>.Replace(0, null!)], position: 0, rowCount: 1).Message);
         Assert.EndsWith(
-            "the row's key is null.",
+            "a replace keeps the key of the row it replaces.",
             FailsAt([A], [new ListOp<Row>.Replace(0, new Row(null!))], position: 0, rowCount: 1).Message);
     }
 
@@ -152,13 +152,16 @@ public sealed class OahuKeyedListCheckTests
     public void A_key_with_U0000_or_a_lone_surrogate_fails()
     {
         Assert.EndsWith(
-            "the row's key \"x\\u0000\" has U+0000 at index 1.",
+            "the row's key \"x\\u0000\" has U+0000 or a lone surrogate at index 1.",
             FailsAt([], [new ListOp<Row>.Insert(0, new Row("x\0"))], position: 0, rowCount: 0).Message);
         Assert.EndsWith(
-            "the row's key \"\\uD800y\" has a lone surrogate, U+D800, at index 0.",
+            "the row's key \"\\uD800y\" has U+0000 or a lone surrogate at index 0.",
             FailsAt([], [new ListOp<Row>.Insert(0, new Row("\uD800y"))], position: 0, rowCount: 0).Message);
         Assert.EndsWith(
-            "the row's key \"\\uDC00\" has a lone surrogate, U+DC00, at index 0.",
+            "the row's key \"\\uDC00\" has U+0000 or a lone surrogate at index 0.",
+            FailsAt([], [new ListOp<Row>.Insert(0, new Row("\uDC00"))], position: 0, rowCount: 0).Message);
+        Assert.EndsWith(
+            "a replace keeps the key of the row it replaces.",
             FailsAt([A], [new ListOp<Row>.Replace(0, new Row("\uDC00"))], position: 0, rowCount: 1).Message);
     }
 
@@ -181,26 +184,26 @@ public sealed class OahuKeyedListCheckTests
     public void A_replace_that_changes_the_key_fails()
     {
         var failure = FailsAt([A, B], [new ListOp<Row>.Replace(1, C)], position: 0, rowCount: 2);
-        Assert.EndsWith("a replace keeps the key of the row it replaces, \"b\".", failure.Message);
+        Assert.EndsWith("a replace keeps the key of the row it replaces.", failure.Message);
     }
 
     [Fact]
     public void An_index_out_of_range_fails_for_each_operation()
     {
         Assert.EndsWith(
-            "Index is -1, which is not from 0 to 2.",
+            "the index -1 is not from 0 to 2.",
             FailsAt([A, B], [new ListOp<Row>.Insert(-1, C)], position: 0, rowCount: 2).Message);
         Assert.EndsWith(
-            "Index is 0, and the list has no rows.",
+            "the index is 0, and the list has no rows.",
             FailsAt([A], [new ListOp<Row>.Clear(), new ListOp<Row>.Remove(0)], position: 1, rowCount: 0).Message);
         Assert.EndsWith(
-            "From is 2, which is not from 0 to 1.",
+            "Move(2, 0), where the copy has 2 rows: the index 2 is not from 0 to 1.",
             FailsAt([A, B], [new ListOp<Row>.Move(2, 0)], position: 0, rowCount: 2).Message);
         Assert.EndsWith(
-            "To is 2, which is not from 0 to 1.",
+            "Move(0, 2), where the copy has 2 rows: the index 2 is not from 0 to 1.",
             FailsAt([A, B], [new ListOp<Row>.Move(0, 2)], position: 0, rowCount: 2).Message);
         Assert.EndsWith(
-            "Index is 2, which is not from 0 to 1.",
+            "the index 2 is not from 0 to 1.",
             FailsAt([A, B], [new ListOp<Row>.Replace(2, C)], position: 0, rowCount: 2).Message);
     }
 
@@ -209,7 +212,7 @@ public sealed class OahuKeyedListCheckTests
     {
         var failure = FailsAt([A], [new ListOp<Row>.Remove(0), null!], position: 1, rowCount: 0);
         Assert.Contains("position 1, null,", failure.Message, StringComparison.Ordinal);
-        Assert.EndsWith("the operation is null.", failure.Message);
+        Assert.EndsWith("it is null.", failure.Message);
     }
 
     [Fact]
@@ -245,7 +248,7 @@ public sealed class OahuKeyedListCheckTests
     public void An_insert_past_the_count_is_a_check_fault_not_an_argument_exception()
     {
         var failure = FailsAt([A], [new ListOp<Row>.Insert(2, B)], position: 0, rowCount: 1);
-        Assert.EndsWith("Index is 2, which is not from 0 to 1.", failure.Message);
+        Assert.EndsWith("the index 2 is not from 0 to 1.", failure.Message);
     }
 
     [Fact]
@@ -262,7 +265,7 @@ public sealed class OahuKeyedListCheckTests
         Assert.Null(check.FirstFault);
 
         var failure = FailsAt([composed], [new ListOp<Row>.Replace(0, decomposed)], position: 0, rowCount: 1);
-        Assert.EndsWith("a replace keeps the key of the row it replaces, \"\\u00E9\".", failure.Message);
+        Assert.EndsWith("a replace keeps the key of the row it replaces.", failure.Message);
     }
 
     [Fact]
@@ -275,7 +278,7 @@ public sealed class OahuKeyedListCheckTests
 
         var fault = Assert.IsType<OahuKeyedListCheckException>(check.FirstFault);
         Assert.Same(fault, Assert.Throws<OahuKeyedListCheckException>(check.VerifyMatchesItems));
-        Assert.EndsWith("Index is 1, which is not from 0 to 0.", fault.Message);
+        Assert.EndsWith("the index 1 is not from 0 to 0.", fault.Message);
     }
 
     // The replay.
