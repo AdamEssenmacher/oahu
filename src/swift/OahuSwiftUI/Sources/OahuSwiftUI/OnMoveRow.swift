@@ -12,12 +12,19 @@ extension DynamicViewContent {
     /// ```
     ///
     /// `rows` returns the list this `ForEach` shows, as the model holds it now. A drag of several rows becomes one
-    /// call of `perform` for each row that has to move, last row first: each goes just before the dragged row after
-    /// it, wherever the view model left that row, and the last just before the row the drop landed on, or at the end.
-    /// The view model settles each call before the next, and the next is worked out again, by key, from the rows it
-    /// settled on, so a move it refused or changed does not derail the rest. A dragged row that is no longer in the
-    /// list is skipped. If the row the drop landed on is gone too, the rows not yet moved stay where they are. A row
-    /// already in place calls nothing, so a drop that changes nothing calls nothing.
+    /// call of `perform` for each row that has to move, last row first: each goes just before the dragged row placed
+    /// latest that is still in the list, wherever the view model left that row, and the first one placed, or each
+    /// one when none placed is left, just before the row the drop landed on, or at the end. The next step is worked
+    /// out again, by key, from the rows as they are after the call, so a move the view model refused or changed does
+    /// not derail the rest. A dragged row that is no longer in the list is skipped. If the row a step would land
+    /// before is gone, and no placed row is left, the rows not yet moved stay where they are. A row already in place
+    /// calls nothing, so a drop that changes nothing calls nothing.
+    ///
+    /// The view model's move must change the list before the call returns: for an `async` method, before its first
+    /// `await` of something not already complete. That change reaches the list before the call returns, as the
+    /// architecture's "path of one change" promises, and nothing later does: the call gives the screen nothing to
+    /// wait for. A move that changes the list only after an `await` is read as refused, and the next step is
+    /// worked out from rows that are out of date, so the rows end in another order than the drag's.
     @MainActor
     public func onMoveRow<Row: OahuKeyedRow>(
         in rows: @escaping @MainActor () -> OahuKeyedList<Row>,
@@ -78,17 +85,18 @@ struct RowDrag: Equatable {
     func perform<Row: OahuKeyedRow>(
         rows: @MainActor () -> OahuKeyedList<Row>, move: @MainActor (_ from: Int, _ to: Int) -> Void
     ) {
-        // The dragged row handled last that is in the list: the next one goes just before it.
-        var next: OahuKey?
+        // The dragged rows already handled that were in the list, latest last. The next row goes just before the
+        // latest of them still in the list, or before the anchor when none is.
+        var placed: [OahuKey] = []
         for key in keys.reversed() {
             let current = rows()
-            let before = next.flatMap { current.contains(key: $0) ? $0 : nil } ?? anchor
+            let before = placed.last { current.contains(key: $0) } ?? anchor
             switch step(for: key, before: before, in: current) {
             case let .move(from, to):
                 move(from, to)
-                next = key
+                placed.append(key)
             case .skip:
-                if current.contains(key: key) { next = key }
+                if current.contains(key: key) { placed.append(key) }
             case .stop:
                 return
             }

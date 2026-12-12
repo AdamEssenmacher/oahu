@@ -125,6 +125,61 @@ struct MoveRowTests {
         #expect(model.keys == ["a", "c"])
     }
 
+    /// A view model that accepts each move, except that it removes the row with key `removed` instead of moving it.
+    @available(macOS 14, iOS 17, *)
+    private func removing(_ removed: String, from keys: [String], log: MoveLog) -> OrderModel {
+        var model: OrderModel?
+        model = OrderModel.preview(keys) { from, to in
+            log.record(from, to)
+            return model?.keys[from] == removed ? [.remove(index: from)] : [.move(from: from, to: to)]
+        }
+        return model!
+    }
+
+    // raf:a1774bf39c: the view model removes b on its move. a then goes before c, the latest row placed that is
+    // still there, not after it at the end.
+    @available(macOS 14, iOS 17, *)
+    @Test func aRowPlacedAndThenRemovedHandsOnToTheRowPlacedBeforeIt() {
+        let log = MoveLog()
+        let model = removing("b", from: ["a", "b", "c", "d", "e"], log: log)
+        drag([0, 1, 2], to: 5, in: model)
+        #expect(model.keys == ["d", "e", "a", "c"])
+        #expect(log.moves == [[2, 4], [1, 3], [0, 2]])
+    }
+
+    // The second reviewer's variant of the same.
+    @available(macOS 14, iOS 17, *)
+    @Test func aRowPlacedAndThenRemovedOnAShorterList() {
+        let log = MoveLog()
+        let model = removing("b", from: ["a", "b", "c", "d"], log: log)
+        drag([0, 1, 2], to: 4, in: model)
+        #expect(model.keys == ["d", "a", "c"])
+    }
+
+    // The same toward the start: d is removed on its move, so c goes before e, not before a.
+    @available(macOS 14, iOS 17, *)
+    @Test func aRowPlacedAndThenRemovedWhenDraggingTowardTheStart() {
+        let log = MoveLog()
+        let model = removing("d", from: ["a", "b", "c", "d", "e"], log: log)
+        drag([2, 3, 4], to: 0, in: model)
+        #expect(model.keys == ["c", "e", "a", "b"])
+    }
+
+    // The row the drop landed on is removed after b was placed: a still goes before b.
+    @available(macOS 14, iOS 17, *)
+    @Test func theRestFollowsThePlacedRowsWhenTheDropRowIsRemoved() {
+        let log = MoveLog()
+        let model = OrderModel.preview(["a", "b", "c", "d", "e"]) { from, to in
+            log.record(from, to)
+            // Moves b before e, then removes e; then accepts.
+            let move = ListOp<ItemRow>.move(from: from, to: to)
+            return log.moves.count == 1 ? [move, .remove(index: to + 1)] : [move]
+        }
+        drag([0, 1], to: 4, in: model)
+        #expect(log.moves == [[1, 3], [0, 2]])
+        #expect(model.keys == ["c", "d", "a", "b"])
+    }
+
     @available(macOS 14, iOS 17, *)
     @Test func offsetsOutsideTheListAreIgnoredAndTheDropIsClamped() {
         let log = MoveLog()
