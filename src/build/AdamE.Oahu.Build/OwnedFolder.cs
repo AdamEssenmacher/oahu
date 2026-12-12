@@ -70,12 +70,18 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// folder carries no bytes to tell whose it is, so one the tool made for a file it never wrote is left, as is one
 /// someone else made. Leaving it is cheap: it holds nothing, a check finds no difference in it, Git does not track an
 /// empty folder, and the next run that plans a file in it uses it. Whether a folder is the tool's to remove is not
-/// whether it stands in a planned path's way: a folder is clear when it is empty once the tool's to delete in it are
-/// deleted, whoever made it, as it then holds no bytes of anyone's; a clear folder whose name a planned folder has in
-/// other letter case is re-spelled, removed with each folder in it and made again as the plan spells it, as nothing
-/// is lost and the plan needs a folder there; so is a clear folder at a path planned as a file, in any letter case.
-/// Neither makes it the tool's: it gets no <c>folder</c> entry, and if the plan changes before it is removed, it is
-/// left. Nothing else is the tool's: not a link, not a
+/// whether it stands in a planned path's way, and the tool never destroys what it cannot restore: a folder, even an
+/// empty one, carries its own permissions and attributes. A folder is clear when it is empty once the tool's to delete
+/// in it are deleted, but for clear folders, whoever made it. A clear folder whose name a planned folder has in other
+/// letter case, where no folder of the planned spelling is, is re-spelled by renaming it, with what is in it: first to
+/// the planned folder's staged name, then to the planned spelling, the same on every file system, so the folder itself
+/// is kept; never removed and made again. A clear folder at that staged name, where no folder of the planned spelling
+/// is, is one a stopped run was re-spelling, and is renamed on. Where a folder of the planned spelling is beside it,
+/// as on a file system that tells letter case apart, the folder is not in the way, and is left. A folder at a path
+/// planned as a file has to be removed, which loses its permissions: it is, only when it is the tool's to remove;
+/// a clear one that is not is taken, with a message to remove it, as the tool cannot tell one a stopped run made from
+/// one someone else made. Re-spelling a folder does not make it the tool's: it gets no <c>folder</c> entry. Nothing
+/// else is the tool's: not a link, not a
 /// file or folder the marker does not cover so, and not what now stands at a listed path that is no regular file.
 /// .NET does not tell a Unix FIFO, socket or device from a regular file, so the tool takes one as a file, and never
 /// opens an entry whose length is 0, which keeps a FIFO from blocking a read; deleting one loses no stored data.
@@ -93,9 +99,13 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>regular file; pending or stale and does not match, or nothing; planned</term><description>refused, <see cref="NativeRules.PathTaken"/>, and nothing is written / the same error</description></item>
 /// <item><term>regular file; pending or stale and does not match, or nothing; not planned</term><description>left, and named in a warning, <see cref="NativeRules.UnexpectedEntries"/> / Unexpected</description></item>
 /// <item><term>regular file at a pending path's staged name; any; any</term><description>deleted, as the marker's pending entry says the tool made it / Stale</description></item>
-/// <item><term>folder, in any letter case; any; planned as a file</term><description>when the tool's to remove or clear, removed and the file written; else refused, PathTaken / Changed, or Missing when in other letter case, or the same error</description></item>
+/// <item><term>folder, in any letter case, the tool's to remove; any; planned as a file</term><description>removed and the file written / Changed, or Missing when in other letter case</description></item>
+/// <item><term>folder, in any letter case, clear and not the tool's to remove; any; planned as a file</term><description>refused, PathTaken, with a message to remove the folder, as removing it would lose its permissions / the same error</description></item>
+/// <item><term>folder, in any letter case, not clear and not the tool's to remove; any; planned as a file</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>folder; any; planned folder of a file, in its letter case</term><description>kept, and what in it is the tool's to delete deleted / what is in it, as for each path</description></item>
-/// <item><term>folder in other letter case, clear: empty, or holding only the tool's staged files or files of the tool's to delete, and clear folders; any, the tool's or not; planned folder of a file</term><description>re-spelled: what is in it deleted, it removed, and made again as the plan spells it as the file is written, with no folder entry / Missing for each planned file in it, and Stale for what is in it</description></item>
+/// <item><term>folder in other letter case, clear: empty, or holding only the tool's staged files or files of the tool's to delete, and clear folders; any, the tool's or not; planned folder of a file, with no folder of its spelling</term><description>re-spelled: what in it is the tool's to delete deleted, then renamed, by the planned folder's staged name, to the planned spelling, keeping its permissions and the clear folders in it, with no folder entry / Missing for each planned file in it, and Stale for what is in it</description></item>
+/// <item><term>clear folder at a planned folder's staged name; any; planned folder of a file, with no folder of its spelling</term><description>renamed on to the planned spelling, never deleted, as a run that stopped between the renames left it / Missing for each planned file in it</description></item>
+/// <item><term>folder in other letter case beside a folder of the planned spelling, as on a file system that tells letter case apart; any; planned folder of a file</term><description>not in the way: left, or removed when the tool's to remove / nothing of its own</description></item>
 /// <item><term>folder in other letter case, not clear: holding something not the tool's to delete, or a folder that cannot be listed; any; planned folder of a file</term><description>refused, PathTaken / the same error</description></item>
 /// <item><term>folder; folder, or a file, stale or matching pending entry in it; not planned</term><description>removed when all it holds is the tool's to delete or remove; else left, and what is in it is named / nothing of its own</description></item>
 /// <item><term>folder; only pending entries in it whose bytes are not there; not planned</term><description>left, as an empty folder carries nothing to tell whose it is, the tool's staged files in it deleted / nothing, and current when empty</description></item>
@@ -117,7 +127,8 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// takes a file as the tool's and never writes over it or in it; it is always a FileSystemFailure naming the path, and
 /// the run goes on with the rest, as it does when a delete fails.
 /// A planned path is looked for in any letter case, as it is one path on a file system that ignores case: a file or
-/// folder there in other letter case is taken unless it is going away, on every file system. The only cells that delete
+/// folder there in other letter case is taken unless it is going away or re-spelled, on every file system, but for a
+/// folder beside one of the planned spelling. The only cells that delete
 /// or write over are those the marker on disk justifies, and a write puts nothing at a path through a link.
 /// </para>
 /// <para>
@@ -136,7 +147,9 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// dropped, and a deleted file is the tool's only by its bytes, so a file someone puts at either path later is not the
 /// tool's. If the marker cannot be written, nothing else is done.</description></item>
 /// <item><description>Each stale file is deleted, deepest first; then each folder that is the tool's to remove, deepest
-/// first.</description></item>
+/// first; then each folder re-spelled, parents first, by its two renames, unless something in it could not be
+/// deleted. No <c>file</c> entry names anything in a re-spelled folder then, so a stop between the renames leaves the
+/// marker true.</description></item>
 /// <item><description>The Git attributes are written, and if they cannot be, no planned file is, as Git could change its
 /// line breaks.</description></item>
 /// <item><description>Each planned file whose bytes differ is written: beside its target, staged as a new file, flushed
@@ -395,13 +408,24 @@ internal static class OwnedFolder
                 failed.Add(entry.Path);
         }
 
-        foreach (var emptied in state.Removed.OrderByDescending(path => path, StringComparer.Ordinal))
+        foreach (var emptied in state.Emptied.OrderByDescending(path => path, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (failed.Any(path => path.StartsWith(emptied + "/", StringComparison.OrdinalIgnoreCase)) ||
                 !Delete(full, language, new Entry(emptied, EntryKind.Folder, IsFolder: true), diagnostics, changed))
             {
                 failed.Add(emptied);
+            }
+        }
+
+        // Each folder re-spelled, by renames, never by removing it and making it again, which would lose its permissions.
+        foreach (var (from, to, byStaged) in state.Renames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (failed.Any(path => path.StartsWith(from + "/", StringComparison.OrdinalIgnoreCase)) ||
+                !Rename(full, language, from, to, byStaged, diagnostics, changed, cancellationToken))
+            {
+                failed.Add(to);
             }
         }
 
@@ -431,7 +455,7 @@ internal static class OwnedFolder
             {
                 notWritten.Add(file.Path);
                 diagnostics.Add(Error(NativeRules.FileSystemFailure,
-                    $"The {language} output {file.Path} in {full} is not written: {blocked}, in its way, could not be deleted."));
+                    $"The {language} output {file.Path} in {full} is not written: {blocked}, in its way, could not be deleted or renamed."));
                 continue;
             }
 
@@ -837,10 +861,56 @@ internal static class OwnedFolder
             var listedFolders = new HashSet<string>(
                 listing.Files.Concat(listing.Stale.Keys).Concat(Ours).SelectMany(Folders).Concat(listing.Folders), StringComparer.Ordinal);
             var children = entries.ToLookup(entry => entry.Path.LastIndexOf('/') is var slash and >= 0 ? entry.Path[..slash] : "", StringComparer.Ordinal);
+            // Clear: a folder that is empty once the tool's to delete in it are deleted, and any folders in it clear.
+            var clear = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
+            {
+                if (!IsUnknown(folder.Path) && children[folder.Path].All(child => stale.Contains(child.Path) || clear.Contains(child.Path)))
+                    clear.Add(folder.Path);
+            }
+
+            // Re-spelled: a clear folder whose name a planned folder has in other letter case, where no folder of the
+            // planned spelling is, is renamed to it, the folder itself kept with its permissions and all else it carries,
+            // and what is in it with it; by way of the planned folder's staged name, so a run that stops between the two
+            // renames leaves a clear folder at that name, which the next renames on. Parents first.
+            var spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in keptFolders)
+                spelling.TryAdd(folder, folder);
+            var moved = new Dictionary<string, string>(StringComparer.Ordinal);
+            var renames = new List<(string From, string To, bool ByStaged)>();
+            foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder && clear.Contains(entry.Path)).OrderBy(entry => entry.Path, StringComparer.Ordinal))
+            {
+                var slash = folder.Path.LastIndexOf('/');
+                var parent = slash >= 0 ? folder.Path[..slash] : "";
+                var name = folder.Path[(slash + 1)..];
+                var at = (parent.Length == 0 ? "" : moved.GetValueOrDefault(parent, parent) + "/") + name;
+                var byStaged = !name.EndsWith(Staged, StringComparison.Ordinal);
+                var wanted = byStaged ? at : at[..^Staged.Length];
+                if (!spelling.TryGetValue(wanted, out var target) ||
+                    (target.LastIndexOf('/') is var targetSlash and >= 0 ? target[..targetSlash] : "") != (at.LastIndexOf('/') is var atSlash and >= 0 ? at[..atSlash] : ""))
+                {
+                    continue;
+                }
+
+                if (at == target)
+                {
+                    if (at != folder.Path)
+                        moved[folder.Path] = target;
+                    continue;
+                }
+
+                if (ByPath.ContainsKey(target) || moved.ContainsValue(target))
+                    continue;
+                moved[folder.Path] = target;
+                renames.Add((at, target, byStaged));
+            }
+
+            Renames = renames;
+
             var emptied = new HashSet<string>(StringComparer.Ordinal);
             foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
             {
-                if (!keptFolders.Contains(folder.Path) && listedFolders.Contains(folder.Path) && !IsUnknown(folder.Path) &&
+                if (!keptFolders.Contains(folder.Path) && !moved.ContainsKey(folder.Path) && listedFolders.Contains(folder.Path) && !IsUnknown(folder.Path) &&
                     children[folder.Path].All(child => stale.Contains(child.Path) || emptied.Contains(child.Path)))
                 {
                     emptied.Add(folder.Path);
@@ -849,27 +919,14 @@ internal static class OwnedFolder
 
             Emptied = [.. emptied];
 
-            // Clear: a folder that is empty once the tool's to delete in it are deleted, whoever made it, as it carries no
-            // bytes of anyone's. One that stands in a planned path's way, a planned folder in other letter case or a
-            // planned file in any, is cleared: removed, with each folder in it, as nothing is lost and the plan needs the
-            // path; a planned folder is made again as the plan spells it. Clearing it makes it no folder of the tool's,
-            // so no folder entry is written for it; it is not the tool's to remove when the plan has nothing there.
-            var clear = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var folder in entries.Where(entry => entry.Kind == EntryKind.Folder).OrderByDescending(entry => entry.Path, StringComparer.Ordinal))
-            {
-                if (!IsUnknown(folder.Path) && children[folder.Path].All(child => stale.Contains(child.Path) || clear.Contains(child.Path)))
-                    clear.Add(folder.Path);
-            }
-
-            var neededByFold = new HashSet<string>(keptFolders.Concat(plannedPaths), StringComparer.OrdinalIgnoreCase);
-            var respelled = clear.Where(path => !keptFolders.Contains(path) && neededByFold.Contains(path)).ToList();
-            var removed = new HashSet<string>(emptied, StringComparer.Ordinal);
-            removed.UnionWith(clear.Where(path => respelled.Any(folder => path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal))));
-            Removed = [.. removed];
-
             // Taken: at a planned path, or a folder on it, in any letter case, what is not going away and is not the
             // tool's file at that path or a folder of that name in its letter case.
-            bool Gone(Entry entry) => stale.Contains(entry.Path) || removed.Contains(entry.Path);
+            bool Gone(Entry entry) => stale.Contains(entry.Path) || emptied.Contains(entry.Path);
+
+            // A folder in other letter case is in the way unless it is re-spelled, or a folder of the planned spelling is
+            // beside it, as on a file system that tells letter case apart.
+            bool Away(Entry entry, string name) => Gone(entry) || (entry.Kind == EntryKind.Folder && entry.Path != name &&
+                (moved.ContainsKey(entry.Path) || (ByPath.TryGetValue(name, out var there) && there.Kind == EntryKind.Folder)));
             var byFold = entries.ToLookup(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
             var taken = new List<(string Path, string Message)>();
             static string What(Entry entry, string name) => entry.Kind switch
@@ -883,7 +940,7 @@ internal static class OwnedFolder
             foreach (var file in planned.Where(file => !IsUnknown(file.Path)))
             {
                 var blocked = Folders(file.Path).SelectMany(folder => byFold[folder].Select(entry => (Entry: entry, Name: folder)))
-                    .FirstOrDefault(each => !Gone(each.Entry) && (each.Entry.Kind != EntryKind.Folder || each.Entry.Path != each.Name));
+                    .FirstOrDefault(each => !Away(each.Entry, each.Name) && (each.Entry.Kind != EntryKind.Folder || each.Entry.Path != each.Name));
                 if (blocked.Entry is null)
                 {
                     blocked = byFold[file.Path].Select(entry => (Entry: entry, Name: file.Path))
@@ -892,9 +949,14 @@ internal static class OwnedFolder
                             !(each.Entry.Kind == EntryKind.File && each.Entry.Path == file.Path && Ours.Contains(file.Path)));
                 }
 
-                if (blocked.Entry is { } entry)
+                if (blocked.Entry is { } entry && entry.Kind == EntryKind.Folder && clear.Contains(entry.Path) && blocked.Name == file.Path)
                 {
-                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {entry.Path} is {What(entry, blocked.Name)}. " +
+                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {entry.Path} is a folder with nothing in it " +
+                        "but what the tool may delete, which the tool cannot tell it made, and removing it would lose its permissions. Remove the folder."));
+                }
+                else if (blocked.Entry is { } other)
+                {
+                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {other.Path} is {What(other, blocked.Name)}. " +
                         "Move it out of the folder."));
                 }
             }
@@ -939,8 +1001,9 @@ internal static class OwnedFolder
         // Each folder the tool's to remove: listed as a folder in the first marker.
         internal List<string> Emptied { get; }
 
-        // Each folder a run removes: the tool's to remove, and each clear one in a planned path's way.
-        internal List<string> Removed { get; }
+        // Each rename that re-spells a folder, parents first, from where it is then; by the staged name of where it goes,
+        // or, from that staged name, straight there.
+        internal List<(string From, string To, bool ByStaged)> Renames { get; }
 
         internal List<NativeDiagnostic> Taken { get; }
 
@@ -1018,6 +1081,35 @@ internal static class OwnedFolder
     }
 
     // Deletes a file of the tool's, or a folder that is the tool's to remove; false, with a diagnostic, when it cannot.
+    // Renames the folder to the planned spelling, by its staged name or straight there, and says each rename; or, when
+    // it cannot be, says so.
+    private static bool Rename(
+        string full, string language, string from, string to, bool byStaged, ImmutableArray<NativeDiagnostic>.Builder diagnostics, Action<string>? changed,
+        CancellationToken cancellationToken)
+    {
+        var at = from;
+        try
+        {
+            if (byStaged)
+            {
+                Directory.Move(Native(full, at), Native(full, to + Staged));
+                at = to + Staged;
+                changed?.Invoke(at);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            Directory.Move(Native(full, at), Native(full, to));
+            changed?.Invoke(to);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            diagnostics.Add(Error(NativeRules.FileSystemFailure,
+                $"The {language} output folder {at} in {full} cannot be renamed {(at == from ? to + (byStaged ? Staged : "") : to)}: {exception.Message}"));
+            return false;
+        }
+    }
+
     private static bool Delete(string full, string language, Entry entry, ImmutableArray<NativeDiagnostic>.Builder diagnostics, Action<string>? changed)
     {
         try
