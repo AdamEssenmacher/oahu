@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Build.Emitters.Kotlin;
 using Xunit;
 
@@ -191,6 +192,68 @@ public sealed class KotlinConformanceSourcesTests
 
         Assert.NotEmpty(files);
         Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    // Every name a checked-in generated file writes on its own, not after a dot, is one it declares, one it imports by
+    // name or a name its package generates: so no declaration of the app's, in the run's package or the providers', and
+    // no name of the Kotlin library's default imports, which a package's own declaration hides, is ever found in its
+    // place. A name after a dot is resolved on what is before it, so it is out of reach of any of them.
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void Every_name_a_checked_in_file_writes_alone_is_declared_imported_or_generated(string root)
+    {
+        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Empty(
+            UnresolvedNames(File.ReadAllText(file), PackageNames(files.Where(other => Path.GetDirectoryName(other) == Path.GetDirectoryName(file))))
+                .Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    /// <summary>The top-level names a package's generated files declare: each file's type or model, and a type's codec.</summary>
+    internal static IReadOnlySet<string> PackageNames(IEnumerable<string> stems) =>
+        stems.Select(Path.GetFileNameWithoutExtension).SelectMany(stem => new[] { stem!.TrimEnd('_'), stem.TrimEnd('_') + "Codec" }).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The names a generated Kotlin file writes alone, not after a dot, an at sign's annotation included, that it neither
+    /// declares nor imports and its package does not generate, and that are no keyword: each would be found by Kotlin's
+    /// scopes, where a declaration of the app's can stand first. Strings and comments are left out; so are a named
+    /// argument, a label and a lambda's or a function's parameter, which the file declares.
+    /// </summary>
+    internal static IEnumerable<string> UnresolvedNames(string text, IReadOnlySet<string> package)
+    {
+        var lines = text.Split('\n');
+        var known = new HashSet<string>(package, StringComparer.Ordinal);
+        foreach (var line in lines.Where(line => line.StartsWith("import ", StringComparison.Ordinal)))
+        {
+            var parts = line.Split(' ');
+            known.Add(parts.Length == 4 ? parts[3] : parts[1][(parts[1].LastIndexOf('.') + 1)..]);
+        }
+
+        var body = string.Join('\n', lines.Where(line => !line.StartsWith("import ", StringComparison.Ordinal) && !line.StartsWith("package ", StringComparison.Ordinal)));
+        body = Regex.Replace(body, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        body = Regex.Replace(body, @"//[^\n]*", "");
+        body = Regex.Replace(body, @"""(?:[^""\\]|\\.)*""", "\"\"");
+
+        // What the file declares: classes, objects, functions, properties, parameters, lambda parameters, type parameters
+        // and an enum's entries, one to a line.
+        foreach (var pattern in new[]
+        {
+            @"\b(?:class|object|interface|fun|val|var)\s+(?:<[^>]*>\s*)?`?(\w+)`?",
+            @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
+            @"[{,]\s*`?(\w+)`?\s*(?=,|->)",
+            @"<\s*(\w+)\s*(?::[^>]*)?>",
+            @"(?m)^\s+`?(\w+)`?,\s*$",
+        })
+        {
+            foreach (Match match in Regex.Matches(body, pattern))
+                known.Add(match.Groups[1].Value);
+        }
+
+        return Regex.Matches(body, @"(?<![\w.`:])(?>`?([A-Za-z_]\w*)`?)(?!\s*=[^=])")
+            .Select(match => match.Groups[1].Value)
+            .Where(name => !known.Contains(name) && !KotlinNames.HardKeywords.Contains(name) && !KotlinNames.OtherKeywords.Contains(name) && name is not ("it" or "_" or "file"))
+            .Distinct(StringComparer.Ordinal);
     }
 
     /// <summary>The simple names or aliases a Kotlin file imports and writes nowhere else, as a whole word.</summary>

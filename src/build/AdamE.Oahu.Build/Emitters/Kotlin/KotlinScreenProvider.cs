@@ -30,6 +30,7 @@ internal static class KotlinScreenProvider
     private static readonly KotlinSymbol Context = new("android.content", "Context");
     private static readonly KotlinSymbol Looper = new("android.os", "Looper");
     private static readonly KotlinSymbol Throwable = new("kotlin", "Throwable");
+    private static readonly KotlinSymbol Check = new("kotlin", "check");
     private static readonly KotlinSymbol OahuComposeScreen = new("com.adamessenmacher.oahu.compose", "OahuComposeScreen");
     private static readonly KotlinSymbol OahuScreenHandle = new("com.adamessenmacher.oahu.compose.abi", "OahuScreenHandle");
     private static readonly KotlinSymbol OahuScreenProvider = new("com.adamessenmacher.oahu.compose.abi", "OahuScreenProvider");
@@ -75,7 +76,7 @@ internal static class KotlinScreenProvider
             .Append(HashLiteral(hash, imports.External(KotlinSymbol.Long)))
             .Append("\n\n")
             .Append(Indent).Append("override fun createScreen(context: ").Append(context).Append(", port: ").Append(port).Append("): ").Append(handle).Append(" {\n")
-            .Append(Indent + Indent).Append("check(").Append(imports.External(Looper)).Append(".myLooper() === ").Append(imports.External(Looper))
+            .Append(Indent + Indent).Append(imports.External(Check)).Append('(').Append(imports.External(Looper)).Append(".myLooper() === ").Append(imports.External(Looper))
             .Append(".getMainLooper()) { \"Create a screen on the Android UI thread.\" }\n")
             .Append(Indent + Indent).Append("val model = ").Append(modelName).Append("(port)\n")
             .Append(Indent + Indent).Append("try {\n")
