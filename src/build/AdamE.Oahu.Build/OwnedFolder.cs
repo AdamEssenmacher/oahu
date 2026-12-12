@@ -606,14 +606,19 @@ internal static class OwnedFolder
             return $"The output folder {full} is a file. Give the output a folder of its own.";
 
         // The folders above it that are not there are made with it: one above them that is a file, or a link that leads to
-        // no folder, fails that, whatever the disk does.
-        for (var above = Path.GetDirectoryName(full); above is not null && !Directory.Exists(above); above = Path.GetDirectoryName(above))
+        // no folder, fails that, whatever the disk does. A link is looked at before Directory.Exists, which on Windows is
+        // true for a link made as a folder's even when it leads nowhere, as it reads the link and not where it leads.
+        for (var above = Directory.Exists(full) ? null : Path.GetDirectoryName(full); above is not null; above = Path.GetDirectoryName(above))
         {
-            if (new FileInfo(above).LinkTarget is not null || File.Exists(above))
+            var link = new FileInfo(above).LinkTarget is not null;
+            if (link ? !LeadsToFolder(above) : !Directory.Exists(above) && File.Exists(above))
             {
-                return $"The output folder {full} cannot be made: {above} is {(new FileInfo(above).LinkTarget is null ? "a file" : "a link that leads to no folder")}, " +
+                return $"The output folder {full} cannot be made: {above} is {(link ? "a link that leads to no folder" : "a file")}, " +
                     "not a folder. Give the output a folder of its own.";
             }
+
+            if (link || Directory.Exists(above))
+                break;
         }
 
         // The folders around it as resolved are the ones it is in; those as named are looked at first, for the message.
@@ -650,6 +655,19 @@ internal static class OwnedFolder
             return $"The output folder {full} holds .git, the root of a repository. Give the output a folder of its own.";
 
         return null;
+    }
+
+    // Whether the link leads, through any links, to a folder that is there.
+    private static bool LeadsToFolder(string link)
+    {
+        try
+        {
+            return Directory.ResolveLinkTarget(link, returnFinalTarget: true) is { } target && Directory.Exists(target.FullName);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     // The reason the tool refuses the folder for what it holds, or null and what its marker lists: nothing when it takes
