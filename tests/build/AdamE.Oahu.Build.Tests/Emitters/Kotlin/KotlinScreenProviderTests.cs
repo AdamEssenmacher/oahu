@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Build.Emitters.Kotlin;
@@ -12,6 +13,8 @@ public sealed class KotlinScreenProviderTests
     {
         var emitted = KotlinEmitterTests.Unchecked(("App.IWelcomeViewModel", KotlinConformanceSourcesTests.Welcome));
         var hash = ContractSignature.Parse(KotlinConformanceSourcesTests.Welcome).Model!.Hash;
+        var hex = hash.ToString("x16", CultureInfo.InvariantCulture);
+        var literal = unchecked((long)hash).ToString(CultureInfo.InvariantCulture);
 
         Assert.Empty(emitted.Diagnostics);
         var file = Assert.Single(KotlinEmitterTests.Split(emitted).Providers);
@@ -46,8 +49,8 @@ public sealed class KotlinScreenProviderTests
              * ```
              */
             public class WelcomeScreenProvider : OahuScreenProvider {
-                // 0x{{hash:x16}}, the contract's hash.
-                override val contractHash: Long get() = {{unchecked((long)hash)}}L
+                // 0x{{hex}}, the contract's hash.
+                override val contractHash: Long get() = {{literal}}L
 
                 override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
                     check(Looper.myLooper() === Looper.getMainLooper()) { "Create a screen on the Android UI thread." }

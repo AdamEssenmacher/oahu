@@ -33,6 +33,7 @@ internal static class PortChecks
         passed &= await HostLoopChecks.Check("reportFault reaches OnFault with the managed stack off the main thread", () => VerifyReportFault(offMain: true));
         passed &= await HostLoopChecks.Check("Swift's weak port is nil once the host disposes the port", VerifyWeakPortAsync);
         passed &= await HostLoopChecks.Check("the port releases the sink when it disposes the exporter", VerifySinkReleaseAsync);
+        passed &= await HostLoopChecks.Check("a rejected batch reaches OnFault with the stack that delivered it", VerifyRejectedBatch);
         return passed;
     }
 
@@ -59,6 +60,56 @@ internal static class PortChecks
         using var plain = new NSObject();
         if (!Fixture.ConformsToPort(screen.Port) || Fixture.ConformsToPort(plain))
             throw new InvalidOperationException("Swift does not see the port, and only the port, as an OahuPort.");
+    }
+
+    /// <summary>
+    /// A separate launch: the exporter sends a keyed-list batch whose second operation breaks a rule, to a connection
+    /// that stops as in an app, under a host with the default handlers. The process must end with the loop's message,
+    /// which carries Swift's report, before Swift's own stop. The runner requires that message, not a PASS.
+    /// </summary>
+    internal static void RejectBatchInApp()
+    {
+        using var screen = new Screen(endsProcess: true);
+        screen.Fixture.ConnectStoppingProcess();
+        screen.Fixture.OpenRows(ProbeExporter.Rows);
+        Console.WriteLine("Sending a batch whose second operation breaks a rule.");
+        screen.Fixture.RunEmpty(ProbeExporter.SendInvalidBatch);
+        Console.WriteLine("FAIL the rejected batch did not end the process");
+    }
+
+    // The batch inserts at 1 into one row, then removes at 2 from two. The member only sets the state the list is
+    // written from and returns; the exporter sends the batch as the outermost native call, the member's run, drains.
+    // Swift reports the second operation, before applying any of the batch, while that delivery is on the stack: the
+    // report reaches OnFault on the main thread with a stack through the port's reportFault and the sink's delivery
+    // to the drain, and without the code that changed the state, which had returned: neither the member's handler
+    // nor the state's setter is on it. The source's own delivery may be, as a frame of StateSource or not, as the
+    // runtime inlines it or not, so only those two frames are forbidden. The fixture's stop returns, so the screen
+    // keeps the rows it had and the stop logs Swift's message once.
+    private static void VerifyRejectedBatch()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.OpenRows(ProbeExporter.Rows);
+        screen.Fixture.RunEmpty(ProbeExporter.SendInvalidBatch);
+        screen.Fixture.LogRows();
+        var log = Fixture.TakeLog();
+
+        var (fault, onMain) = screen.Faults.Single();
+        if (fault is not OahuFaultException || !onMain ||
+            !fault.Message.Contains("position 1", StringComparison.Ordinal) ||
+            !fault.Message.Contains("list size 2", StringComparison.Ordinal))
+            throw new InvalidOperationException("The rejected batch's report lost its diagnostic.", fault);
+        var stack = fault.StackTrace ?? "";
+        if (!stack.Contains("IosExporterPort.ReportFault", StringComparison.Ordinal) ||
+            !stack.Contains("NativeSink.Receive", StringComparison.Ordinal) ||
+            !stack.Contains("OahuLoop.ExitNativeCall", StringComparison.Ordinal) ||
+            stack.Contains("ProbeExporter.CallMember", StringComparison.Ordinal) ||
+            stack.Contains("StateSource`1.Set(", StringComparison.Ordinal))
+            throw new InvalidOperationException("The rejected batch's stack does not show its delivery: " + stack, fault);
+        ExpectInOrder(log, "rows 4 = a", "stopped: " + fault.Message, "ran " + ProbeExporter.SendInvalidBatch, "holds a");
+        if (log.Count(static line => line.StartsWith("stopped: ", StringComparison.Ordinal)) != 1 ||
+            log.Any(static line => line.StartsWith("rows 4 = a,", StringComparison.Ordinal)) || screen.Failures.Count != 0)
+            throw new InvalidOperationException("The rejected batch was applied, or stopped more than once: " + Join(log));
     }
 
     private static void VerifyReplayAndNestedRun()
@@ -238,16 +289,19 @@ internal static class PortChecks
     /// <summary>One screen's pieces, as a host will put them together.</summary>
     private sealed class Screen : IDisposable
     {
-        internal Screen()
+        // With endsProcess, the host is an app's: the default handlers, and a fault ends the process.
+        internal Screen(bool endsProcess = false)
         {
-            Host = new IosMainThreadHost(
-                new OahuHostOptions
-                {
-                    OnFailure = Failures.Add,
-                    OnFault = fault => { lock (Faults) Faults.Add((fault, NSThread.IsMain)); },
-                },
-                endProcess: static _ => { },
-                failFast: static message => throw new InvalidOperationException("Unexpected fail-fast: " + message));
+            Host = endsProcess
+                ? new IosMainThreadHost(null)
+                : new IosMainThreadHost(
+                    new OahuHostOptions
+                    {
+                        OnFailure = Failures.Add,
+                        OnFault = fault => { lock (Faults) Faults.Add((fault, NSThread.IsMain)); },
+                    },
+                    endProcess: static _ => { },
+                    failFast: static message => throw new InvalidOperationException("Unexpected fail-fast: " + message));
             Loop = new OahuLoop(Host, Host, Host);
             Exporter = new ProbeExporter();
             Port = new IosExporterPort(Exporter);
@@ -287,13 +341,18 @@ internal static class PortChecks
     }
 
     /// <summary>
-    /// Streams 0, an int state; 1, a string state; 2, string events; 3, a state of no value, whose messages are empty.
-    /// Members 0, which sets the int; 1, which adds one to it; 2, which throws.
+    /// Streams 0, an int state; 1, a string state; 2, string events; 3, a state of no value, whose messages are empty;
+    /// 4, a keyed list of string rows. Members 0, which sets the int; 1, which adds one to it; 2, which throws; 3, which
+    /// has the keyed list send a batch whose second operation breaks a rule.
     /// </summary>
     private sealed class ProbeExporter() : OahuExporter("PortProbe", 3)
     {
         internal const int Throws = 2;
         internal const string ThrowsMessage = "The member threw.";
+        internal const int Rows = 4;
+        internal const int SendInvalidBatch = 3;
+
+        private readonly StateSource<bool> _invalidBatch = new(false);
 
         internal StateSource<int> Count { get; } = new(1);
 
@@ -309,6 +368,7 @@ internal static class PortChecks
             1 => Forward(stream, Name, static (writer, value) => writer.WriteString(value)),
             2 => Forward(stream, Events, static (writer, value) => writer.WriteString(value)),
             3 => Forward(stream, Unit, static (_, _) => { }),
+            Rows => Forward(stream, _invalidBatch, WriteBatch),
             _ => null,
         };
 
@@ -325,7 +385,21 @@ internal static class PortChecks
                 case Throws:
                     Call(argument, static () => throw new InvalidOperationException(ThrowsMessage));
                     break;
+                case SendInvalidBatch:
+                    Call(argument, () => _invalidBatch.Set(true));
+                    break;
             }
         }
+
+        // The replay is one row; the invalid batch inserts a second and then removes at 2, past the end.
+        private static void WriteBatch(Wire.OahuWriter writer, bool invalid)
+        {
+            ListOp<Row>[] operations = invalid
+                ? [new ListOp<Row>.Insert(1, new Row("b")), new ListOp<Row>.Remove(2)]
+                : [new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, new Row("a"))];
+            writer.WriteBatch(operations, static (rowWriter, row) => rowWriter.WriteString(row.Key));
+        }
+
+        private sealed record Row(string Key) : IOahuKeyed;
     }
 }

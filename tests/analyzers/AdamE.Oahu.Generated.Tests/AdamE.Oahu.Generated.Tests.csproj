@@ -9,6 +9,11 @@
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- FieldStorageAllocationTests compares the bytes the runtime counts as allocated on its thread with an exact
+             number. While a background collection runs, which other tests' allocations can start at any time, that
+             count can differ by kilobytes either way for the same allocations. So no collection here runs in the
+             background; the test checks that this is so. -->
+        <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>
