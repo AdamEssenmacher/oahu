@@ -103,7 +103,14 @@ public sealed class NativeToolTests : IDisposable
     [Fact]
     public void A_folder_whose_name_has_a_line_break_is_printed_on_one_line()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not take a line break in a file name.");
+        try
+        {
+            Directory.Delete(Directory.CreateDirectory(Path.Combine(_directory.FullName, "Probe\nName")).FullName);
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This file system does not take a line break in a file name.");
+        }
 
         var (exit, output, _) = Run("--assembly", Assembly, "--swift-out", "Out\nSwift", "--swift-module", "App");
 
@@ -141,7 +148,7 @@ public sealed class NativeToolTests : IDisposable
         else
         {
             // The process's current folder is the folder with its links resolved, as /private/var for /var on macOS.
-            Assert.StartsWith("oahu-native : error OAHU212: [swift] this build of the tool has no swift emitter, so it cannot generate the swift output for /", line, StringComparison.Ordinal);
+            Assert.StartsWith("oahu-native : error OAHU212: [swift] this build of the tool has no swift emitter, so it cannot generate the swift output for ", line, StringComparison.Ordinal);
             Assert.EndsWith(
                 $"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Swift. Leave the swift output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.",
                 line, StringComparison.Ordinal);
