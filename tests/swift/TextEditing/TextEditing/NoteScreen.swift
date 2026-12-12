@@ -19,7 +19,8 @@ import UIKit
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's focused field holds into
 /// the `state` label, `field=<text> caret=<offset or -> marked=<bool> title=<model's title>`, and every edit of the
 /// title proposed into the `proposals` label, `<count> [<first>|<second>|…]`, and the subtitle and the number of its
-/// proposals into the `subtitleState` label.
+/// proposals into the `subtitleState` label. The `keys` label shows, as they happen, the edits UIKit made to any text
+/// field (see `KeyLog`).
 struct NoteScreen: View {
     @Bindable var model: Note
     let exporter: Exporter
@@ -155,6 +156,7 @@ struct NoteScreen: View {
         Text(verbatim: proposals).accessibilityIdentifier("proposals")
         Text(verbatim: subtitleState).accessibilityIdentifier("subtitleState")
         Text(verbatim: insideApply).accessibilityIdentifier("insideApply")
+        KeyLogLabel()
     }
 
     /// Sets the title while the counter's change is being applied, as app code observing the model might: the
@@ -207,6 +209,42 @@ struct NoteScreen: View {
     private func input(_ change: (UITextInput) -> Void) {
         guard let field = FirstResponder.find() as? UITextInput else { return }
         change(field)
+    }
+}
+
+/// Every edit UIKit made to a text field, from the field's own change notification, which UIKit posts for a key, a
+/// paste or a commit of marked text, and not for text put in the field by code, as SwiftUI does when it shows a
+/// settled value (measured on iOS 17.5, 18.6 and 27.2). So it tells a key that reached the field from one that
+/// never did, whatever the binding then made of it. The label is `<count> [<field's text after each>|…]`.
+@MainActor
+@Observable
+final class KeyLog {
+    static let shared = KeyLog()
+    private(set) var label = "0 []"
+    @ObservationIgnored private var texts: [String] = []
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+            observers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                    let text = (note.object as? UITextField)?.text ?? (note.object as? UITextView)?.text ?? "?"
+                    MainActor.assumeIsolated { KeyLog.shared.record(text) }
+                })
+        }
+    }
+
+    private func record(_ text: String) {
+        texts.append(text)
+        label = "\(texts.count) [\(texts.joined(separator: "|"))]"
+    }
+}
+
+/// Shows the `KeyLog` as it changes, in a view of its own, so that an edit draws only this label again and not the
+/// screen under test.
+struct KeyLogLabel: View {
+    var body: some View {
+        Text(verbatim: KeyLog.shared.label).accessibilityIdentifier("keys")
     }
 }
 
