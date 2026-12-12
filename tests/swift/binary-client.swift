@@ -46,6 +46,7 @@ func name(_ error: OahuWriteError) -> String {
     case .countTooLarge: "countTooLarge"
     case .intOverflow: "intOverflow"
     case .instantOutOfRange: "instantOutOfRange"
+    case .durationOutOfRange: "durationOutOfRange"
     case .emptyBatch: "emptyBatch"
     case .invalidRowKey: "invalidRowKey"
     case .tooDeep: "tooDeep"
