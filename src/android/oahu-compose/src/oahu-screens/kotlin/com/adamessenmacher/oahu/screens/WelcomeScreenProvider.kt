@@ -15,6 +15,7 @@ import conformance.screens.Welcome
 import conformance.screens.WelcomeScreen
 import kotlin.Long
 import kotlin.Throwable
+import kotlin.check
 
 /**
  * The screen provider of the contract Welcome, which the Android host finds by its name. It shows the app's

@@ -637,7 +637,7 @@ public sealed class KotlinEmitterTests
     private static Emitted Run(params (string FullName, string Signature)[] contracts) => Run("com.example.app", contracts);
 
     private static Emitted Run(string package, params (string FullName, string Signature)[] contracts) =>
-        EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        Resolved(EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken));
 
     // Contracts given to the emitter as their signatures parse, with none of the rules the set checks.
     internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts) => Unchecked("com.example.app", contracts);
@@ -650,7 +650,20 @@ public sealed class KotlinEmitterTests
                 new StampedContract(contract.FullName, "App", contract.Signature, ContractSignature.Parse(contract.Signature).Model!),
                 ImmutableArray.Create("App.dll"))).ToImmutableArray(),
             ImmutableArray<NativeDiagnostic>.Empty);
-        return EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        return Resolved(EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken));
+    }
+
+    // Every file of every run the tests make writes no name alone that it neither declares nor imports and its package
+    // does not generate, as the checked-in files do not: so every text a test expects is held to it too.
+    private static Emitted Resolved(Emitted emitted)
+    {
+        foreach (var folder in emitted.Files.GroupBy(file => Path.GetDirectoryName(file.Path.Relative)))
+        {
+            var package = KotlinConformanceSourcesTests.PackageNames(folder.Select(file => file.Path.Relative));
+            Assert.All(folder, file => Assert.Empty(KotlinConformanceSourcesTests.UnresolvedNames(file.Text, package).Select(name => $"{file.Path.Relative}: {name}")));
+        }
+
+        return emitted;
     }
 
     private static string Contract(string signature) => signature.Split('\n')[0]["oahu 1 contract ".Length..];

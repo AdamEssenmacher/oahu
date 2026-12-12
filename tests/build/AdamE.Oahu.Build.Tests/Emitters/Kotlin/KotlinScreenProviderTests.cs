@@ -38,6 +38,7 @@ public sealed class KotlinScreenProviderTests
             import com.example.app.WelcomeScreen
             import kotlin.Long
             import kotlin.Throwable
+            import kotlin.check
 
             /**
              * The screen provider of the contract Welcome, which the Android host finds by its name. It shows the app's
@@ -107,7 +108,8 @@ public sealed class KotlinScreenProviderTests
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Equal(
-            $"[kotlin] {origin}: the generated name {name} is, in package com.example.app, the name HomeScreen too, generated for contract App.IHomeViewModel",
+            $"[kotlin] {origin}: the generated name {name} is, in package com.example.app, the name of the app's screen function too, " +
+            "@Composable fun HomeScreen(model: Home), which the provider generated for contract App.IHomeViewModel calls: rename one of the contracts",
             clash.Message);
         Assert.Equal(
             ["com/adamessenmacher/oahu/screens/HomeScreenProvider.kt", "com/example/app/Home.kt"],
@@ -123,9 +125,46 @@ public sealed class KotlinScreenProviderTests
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Equal(
-            "[kotlin] contract App.IHomeViewModel: the generated name HomeScreen is, in package com.example.app, the name HomeScreen too, generated for contract App.IHomeViewModel, type HomeScreen",
+            "[kotlin] contract App.IHomeViewModel: the app's screen function, @Composable fun HomeScreen(model: Home), which the generated provider " +
+            "calls, has, in package com.example.app, the name of type HomeScreen, generated for contract App.IHomeViewModel: rename the contract or the type",
             clash.Message);
         Assert.Empty(KotlinEmitterTests.Split(emitted).Providers);
+    }
+
+    // A contract named as an earlier one's screen, the earlier's screen being declared, in either order.
+    [Fact]
+    public void A_screen_named_as_an_earlier_contract_is_a_clash_with_that_model()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(
+            ("App.IHomeScreenViewModel", "oahu 1 contract HomeScreen\nstream 0 state Title: string"),
+            ("App.IHomeViewModel", "oahu 1 contract Home\nstream 0 state Title: string"));
+
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IHomeViewModel: the app's screen function, @Composable fun HomeScreen(model: Home), which the generated provider " +
+            "calls, has, in package com.example.app, the name of the model generated for contract App.IHomeScreenViewModel: rename one of the contracts",
+            clash.Message);
+        Assert.Equal(
+            ["com/adamessenmacher/oahu/screens/HomeScreenScreenProvider.kt", "com/example/app/HomeScreen.kt"],
+            emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    // A contract whose model fails declares neither its screen nor its provider: a contract named as that screen keeps
+    // its model, and the one mistake is one diagnostic.
+    [Fact]
+    public void A_model_that_fails_reserves_neither_its_screen_nor_its_provider()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(
+            ("App.IHomeViewModel", "oahu 1 contract Home\nstream 0 state Title: string\nstream 1 state title: string"),
+            ("App.IHomeScreenViewModel", "oahu 1 contract HomeScreen\nstream 0 state Title: string"));
+
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.StartsWith("[kotlin] contract App.IHomeViewModel, title: ", clash.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            ["com/adamessenmacher/oahu/screens/HomeScreenScreenProvider.kt", "com/example/app/HomeScreen.kt"],
+            emitted.Files.Select(file => file.Path.Relative));
     }
 
     // A contract named as another's provider is in another package: its model is beside the types, and its provider's
