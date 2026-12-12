@@ -12,6 +12,10 @@ internal static class HostLoopChecks
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
+    // Reading the log store back is the one wait here on another process, the log daemon: on a hosted runner's
+    // simulator, just booted, the entries were not all read back within ten seconds, twice in a day.
+    private static readonly TimeSpan LogTimeout = TimeSpan.FromSeconds(60);
+
     private static bool OnMainThread => NSThread.IsMain;
 
     /// <summary>Runs every check, in order, and says whether all passed.</summary>
@@ -185,18 +189,24 @@ internal static class HostLoopChecks
         using var start = store.GetPosition(NSDate.Now.AddSeconds(-1));
         IosMainThreadHost.LogFailure(aggregate);
 
+        // A timeout says how many reads finished and what the last one held, which tells entries that never came
+        // from a read that never returned.
         var entries = new List<string>();
-        var deadline = DateTime.UtcNow + Timeout;
-        await Within(Task.Run(async () =>
+        var reads = 0;
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            while (DateTime.UtcNow < deadline)
-            {
-                entries = ReadEntries(store, start);
-                if (entries.Count > 0 && entries.Count == Total(entries[0]))
-                    return;
-                await Task.Delay(50);
-            }
-        }), "the numbered log entries");
+            var read = Task.Run(() => ReadEntries(store, start));
+            if (await Task.WhenAny(read, Task.Delay(LogTimeout - waited.Elapsed > TimeSpan.Zero ? LogTimeout - waited.Elapsed : TimeSpan.Zero)) != read)
+                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: a read did not return, after {reads} that did, the last with {entries.Count} entries.");
+            entries = await read;
+            reads++;
+            if (entries.Count > 0 && entries.Count == Total(entries[0]))
+                break;
+            if (waited.Elapsed >= LogTimeout)
+                throw new TimeoutException($"Timed out after {LogTimeout} waiting for the numbered log entries: {reads} reads, the last with {entries.Count} entries" + (entries.Count > 0 ? " of " + Total(entries[0]) : string.Empty) + ".");
+            await Task.Delay(50);
+        }
 
         var rebuilt = new System.Text.StringBuilder();
         for (var index = 0; index < entries.Count; index++)
