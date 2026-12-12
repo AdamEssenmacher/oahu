@@ -19,18 +19,32 @@
 
     <!-- The Swift fixture the port checks drive: the Swift runtime's sources and the fixture in one framework, for the
          simulator and for devices. It is built with swiftc, as the Android smoke app builds its Kotlin with Gradle,
-         whenever a runtime source, the fixture or its script changed. -->
+         whenever a runtime source, the fixture or its script changed, or a source was added, removed or renamed. -->
     <PropertyGroup>
         <SmokeFixtureDir>$(BaseIntermediateOutputPath)fixture/</SmokeFixtureDir>
+        <SmokeFixtureManifest>$(SmokeFixtureDir)inputs.txt</SmokeFixtureManifest>
     </PropertyGroup>
 
     <ItemGroup>
         <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Sources/OahuRuntime/*.swift" />
+        <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Package.swift" />
         <SmokeFixtureInput Include="Fixture/*.swift;Fixture/build-fixture.sh" />
         <NativeReference Include="$(SmokeFixtureDir)OahuSmokeFixture.xcframework" Kind="Framework" />
     </ItemGroup>
 
-    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput)" Outputs="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
+    <!-- The inputs' paths, sorted, in a file rewritten only when the list changes: a removed or renamed source leaves
+         the glob, and an added one may be older than the framework, so the dates of the files alone miss them. -->
+    <Target Name="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'">
+        <MakeDir Directories="$(SmokeFixtureDir)" />
+        <WriteLinesToFile File="$(SmokeFixtureDir)inputs.unsorted" Lines="@(SmokeFixtureInput)" Overwrite="true" />
+        <Exec Command="LC_ALL=C sort inputs.unsorted &gt; inputs.sorted" WorkingDirectory="$(SmokeFixtureDir)" />
+        <ReadLinesFromFile File="$(SmokeFixtureDir)inputs.sorted">
+            <Output TaskParameter="Lines" ItemName="_SmokeFixtureSortedInput" />
+        </ReadLinesFromFile>
+        <WriteLinesToFile File="$(SmokeFixtureManifest)" Lines="@(_SmokeFixtureSortedInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput);$(SmokeFixtureManifest)" Outputs="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
         <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeFixtureDir)&quot;" />
         <Touch Files="$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist" />
     </Target>
