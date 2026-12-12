@@ -1,0 +1,368 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0E0000000000000000000035 /* OahuRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 0E0000000000000000000034 /* OahuRuntime */; };
+		0E0000000000000000000032 /* OahuSwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = 0E0000000000000000000031 /* OahuSwiftUI */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0E0000000000000000000040 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0E0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E0000000000000000000010;
+			remoteInfo = TextEditing;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0E0000000000000000000006 /* TextEditing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TextEditing.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E0000000000000000000007 /* TextEditingUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TextEditingUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		0E0000000000000000000004 /* TextEditing */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = TextEditing;
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000005 /* TextEditingUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = TextEditingUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0E0000000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0E0000000000000000000032 /* OahuSwiftUI in Frameworks */,
+				0E0000000000000000000035 /* OahuRuntime in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0E0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000004 /* TextEditing */,
+				0E0000000000000000000005 /* TextEditingUITests */,
+				0E0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000006 /* TextEditing.app */,
+				0E0000000000000000000007 /* TextEditingUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0E0000000000000000000010 /* TextEditing */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E0000000000000000000055 /* Build configuration list for PBXNativeTarget "TextEditing" */;
+			buildPhases = (
+				0E0000000000000000000011 /* Sources */,
+				0E0000000000000000000012 /* Frameworks */,
+				0E0000000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000004 /* TextEditing */,
+			);
+			name = TextEditing;
+			packageProductDependencies = (
+				0E0000000000000000000031 /* OahuSwiftUI */,
+				0E0000000000000000000034 /* OahuRuntime */,
+			);
+			productName = TextEditing;
+			productReference = 0E0000000000000000000006 /* TextEditing.app */;
+			productType = "com.apple.product-type.application";
+		};
+		0E0000000000000000000020 /* TextEditingUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E0000000000000000000058 /* Build configuration list for PBXNativeTarget "TextEditingUITests" */;
+			buildPhases = (
+				0E0000000000000000000021 /* Sources */,
+				0E0000000000000000000022 /* Frameworks */,
+				0E0000000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0E0000000000000000000041 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000005 /* TextEditingUITests */,
+			);
+			name = TextEditingUITests;
+			productName = TextEditingUITests;
+			productReference = 0E0000000000000000000007 /* TextEditingUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0E0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					0E0000000000000000000010 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					0E0000000000000000000020 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = 0E0000000000000000000010;
+					};
+				};
+			};
+			buildConfigurationList = 0E0000000000000000000052 /* Build configuration list for PBXProject "TextEditing" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 0E0000000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				0E0000000000000000000033 /* XCLocalSwiftPackageReference "../../../src/swift/OahuRuntime" */,
+				0E0000000000000000000030 /* XCLocalSwiftPackageReference "../../../src/swift/OahuSwiftUI" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 0E0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0E0000000000000000000010 /* TextEditing */,
+				0E0000000000000000000020 /* TextEditingUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0E0000000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0E0000000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0E0000000000000000000041 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0E0000000000000000000010 /* TextEditing */;
+			targetProxy = 0E0000000000000000000040 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0E0000000000000000000050 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+			};
+			name = Debug;
+		};
+		0E0000000000000000000051 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		0E0000000000000000000053 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.tests.TextEditing;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		0E0000000000000000000054 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.tests.TextEditing;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		0E0000000000000000000056 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.tests.TextEditingUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TextEditing;
+			};
+			name = Debug;
+		};
+		0E0000000000000000000057 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.tests.TextEditingUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TextEditing;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0E0000000000000000000052 /* Build configuration list for PBXProject "TextEditing" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000050 /* Debug */,
+				0E0000000000000000000051 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0000000000000000000055 /* Build configuration list for PBXNativeTarget "TextEditing" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000053 /* Debug */,
+				0E0000000000000000000054 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0000000000000000000058 /* Build configuration list for PBXNativeTarget "TextEditingUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000056 /* Debug */,
+				0E0000000000000000000057 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		0E0000000000000000000030 /* XCLocalSwiftPackageReference "../../../src/swift/OahuSwiftUI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../../src/swift/OahuSwiftUI;
+		};
+		0E0000000000000000000033 /* XCLocalSwiftPackageReference "../../../src/swift/OahuRuntime" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../../src/swift/OahuRuntime;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0E0000000000000000000031 /* OahuSwiftUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0E0000000000000000000030 /* XCLocalSwiftPackageReference "../../../src/swift/OahuSwiftUI" */;
+			productName = OahuSwiftUI;
+		};
+		0E0000000000000000000034 /* OahuRuntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0E0000000000000000000033 /* XCLocalSwiftPackageReference "../../../src/swift/OahuRuntime" */;
+			productName = OahuRuntime;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 0E0000000000000000000001 /* Project object */;
+}

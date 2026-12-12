@@ -1,0 +1,411 @@
+import XCTest
+
+/// Types into SwiftUI text fields bound to editables, with the simulator's keyboard, and checks what each field shows
+/// against the text-editing promises of milestone 8. The fields are wrapped in `OahuSettled` unless a test launches
+/// the plain screen (`-plain`):
+/// 1. an edit settled as typed never resets the field, the caret or marked text;
+/// 2. an edit the view model changes or refuses shows the settled value while editing, the caret at the end;
+/// 3. a change from the view model shows at once, except during a composition, after which it shows;
+/// 4. a composition is never ended by a settled value or a view-model change;
+/// 5. one edit per distinct proposal.
+@MainActor
+final class TextEditingUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    private func launch(_ answer: String = "accept", _ arguments: [String] = []) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-answer", answer] + arguments
+        app.launch()
+    }
+
+    private var field: XCUIElement {
+        let lines = app.textViews["title"]
+        return lines.exists ? lines : app.textFields["title"]
+    }
+
+    /// What UIKit's focused field holds, read in the app: `field=… caret=… marked=… title=…`.
+    private func state() -> String {
+        app.buttons["read"].tap()
+        return app.staticTexts["state"].label
+    }
+
+    /// The number of edits of the title the view model received.
+    private func proposalCount() -> Int {
+        app.buttons["read"].tap()
+        return Int(app.staticTexts["proposals"].label.prefix { $0.isNumber }) ?? -1
+    }
+
+    private func focus() {
+        field.tap()
+    }
+
+    /// Waits up to two seconds for `element` to show `value`, the hold being 50 ms. A failure also gives the title's
+    /// proposals and the focused field's state, which tell a proposal the wrapper dropped from a key that never
+    /// reached the field.
+    private func waitFor(
+        _ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        guard XCTWaiter.wait(for: [shown], timeout: 2) != .completed else { return }
+        let actual = element.value as? String ?? "nil"
+        if app.buttons["read"].isHittable { app.buttons["read"].tap() }
+        XCTFail(
+            "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
+                + app.staticTexts["state"].label,
+            file: file, line: line)
+    }
+
+    // MARK: Promise 1: edits settled as typed
+
+    /// Each keystroke blocks the main thread for 40 ms while the view model answers. Every character arrives, in
+    /// order, and the caret stays after the last one.
+    func testFastTypingWithASlowAnswerKeepsEveryCharacterAndTheCaret() {
+        launch("slowAccept")
+        focus()
+        let typed = "The quick brown fox jumps"
+        field.typeText(typed)
+        XCTAssertEqual(state(), "field=\(typed) caret=\(typed.count) marked=false title=\(typed)")
+    }
+
+    /// Typing in the middle: the answer equals what was typed, so the field keeps the caret where the user put it.
+    func testAnAnswerEqualToTheTypedTextLeavesTheCaretWhereItWas() {
+        launch("slowAccept")
+        focus()
+        field.typeText("abcdef")
+        app.buttons["caret2"].tap()
+        field.typeText("XY")
+        XCTAssertEqual(state(), "field=abXYcdef caret=4 marked=false title=abXYcdef")
+    }
+
+    /// The same in a multi-line field, a different UIKit view underneath.
+    func testAMultiLineFieldKeepsTheCaretToo() {
+        launch("slowAccept", ["-vertical"])
+        focus()
+        field.typeText("abcdef")
+        app.buttons["caret2"].tap()
+        field.typeText("XY")
+        XCTAssertEqual(state(), "field=abXYcdef caret=4 marked=false title=abXYcdef")
+    }
+
+    // MARK: Promise 2: edits the view model changes or refuses, shown while editing
+
+    func testAnUppercasedAnswerShowsWhileEditing() {
+        launch("uppercase")
+        focus()
+        field.typeText("abc")
+        waitFor(field, toShow: "ABC")
+        field.typeText("d")
+        waitFor(field, toShow: "ABCD")
+        XCTAssertEqual(state(), "field=ABCD caret=4 marked=false title=ABCD")
+    }
+
+    func testARefusedEditShowsTheSettledTextWhileEditing() {
+        launch("refuseDigits")
+        focus()
+        field.typeText("ab")
+        field.typeText("1")
+        waitFor(field, toShow: "ab")
+        field.typeText("c")
+        waitFor(field, toShow: "abc")
+        XCTAssertEqual(state(), "field=abc caret=3 marked=false title=abc")
+    }
+
+    func testACutShowsTheSettledTextWhileEditing() {
+        launch("cutToFive")
+        focus()
+        field.typeText("abcdefg")
+        waitFor(field, toShow: "abcde")
+        XCTAssertEqual(state(), "field=abcde caret=5 marked=false title=abcde")
+    }
+
+    func testAnUppercasedAnswerShowsWhileEditingAMultiLineField() {
+        launch("uppercase", ["-vertical"])
+        focus()
+        field.typeText("abc")
+        waitFor(field, toShow: "ABC")
+    }
+
+    func testARefusedEditShowsWhileEditingAMultiLineField() {
+        launch("refuseDigits", ["-vertical"])
+        focus()
+        field.typeText("ab")
+        field.typeText("1")
+        waitFor(field, toShow: "ab")
+    }
+
+    // MARK: The plain binding, without OahuSettled
+
+    /// Before iOS 18, a focused SwiftUI `TextField` on a plain binding keeps what was typed after editing ends, while
+    /// the model holds the settled value (measured on iOS 17.5; iOS 18.6 and 27.2 show the settled value).
+    private func expectThePlainFieldToKeepTheTypedTextBeforeIOS18() {
+        if #unavailable(iOS 18) {
+            XCTExpectFailure("Before iOS 18 a plain binding keeps the typed text after editing ends.")
+        }
+    }
+
+    func testOnAPlainBindingAnUppercasedAnswerShowsByTheEndOfEditing() {
+        launch("uppercase", ["-plain"])
+        focus()
+        field.typeText("abc")
+        app.buttons["done"].tap()
+        expectThePlainFieldToKeepTheTypedTextBeforeIOS18()
+        XCTAssertEqual(field.value as? String, "ABC")
+    }
+
+    func testOnAPlainBindingARefusedEditShowsTheSettledTextByTheEndOfEditing() {
+        launch("refuseDigits", ["-plain"])
+        focus()
+        field.typeText("ab1")
+        app.buttons["done"].tap()
+        expectThePlainFieldToKeepTheTypedTextBeforeIOS18()
+        XCTAssertEqual(field.value as? String, "ab")
+    }
+
+    func testOnAPlainBindingACutShowsTheSettledTextByTheEndOfEditing() {
+        launch("cutToFive", ["-plain"])
+        focus()
+        field.typeText("abcdefg")
+        app.buttons["done"].tap()
+        expectThePlainFieldToKeepTheTypedTextBeforeIOS18()
+        XCTAssertEqual(field.value as? String, "abcde")
+    }
+
+    // MARK: Promise 3: changes from the view model
+
+    /// The view model replaces the title while the user is typing. The field shows the view model's value, and the
+    /// next keystroke edits that value: the model is the one source of the text.
+    func testAChangeFromTheViewModelWhileTypingShowsAndTypingGoesOnFromIt() {
+        launch()
+        focus()
+        field.typeText("abc")
+        app.buttons["server"].tap()
+        XCTAssertEqual(state(), "field=Server caret=6 marked=false title=Server")
+        field.typeText("d")
+        XCTAssertEqual(state(), "field=Serverd caret=7 marked=false title=Serverd")
+    }
+
+    // MARK: Promise 4: marked text
+
+    /// An answer equal to the text does not break a composition: the marked text stays marked until it is committed,
+    /// and the commit reaches the model.
+    func testAnAnswerDoesNotBreakMarkedText() {
+        launch()
+        focus()
+        field.typeText("a")
+        app.buttons["mark"].tap()
+        XCTAssertTrue(state().hasPrefix("field=aにほん caret=4 marked=true title="), app.staticTexts["state"].label)
+        app.buttons["convert"].tap()
+        XCTAssertTrue(state().hasPrefix("field=a日本 caret=3 marked=true title="), app.staticTexts["state"].label)
+        app.buttons["commit"].tap()
+        XCTAssertEqual(state(), "field=a日本 caret=3 marked=false title=a日本")
+    }
+
+    /// The view model cuts the composing text: the field keeps composing, and shows the settled value once the
+    /// composition is committed, here by `commit`, which is `insertText` or `unmarkText`.
+    private func checkADifferingAnswerWaitsForTheComposition(committingWith commit: String) {
+        launch("cutToFive")
+        focus()
+        field.typeText("abcd")
+        app.buttons["mark"].tap()
+        sleep(1)
+        XCTAssertEqual(state(), "field=abcdにほん caret=7 marked=true title=abcdに")
+        app.buttons["convert"].tap()
+        sleep(1)
+        XCTAssertEqual(state(), "field=abcd日本 caret=6 marked=true title=abcd日")
+        app.buttons[commit].tap()
+        waitFor(field, toShow: "abcd日")
+        XCTAssertEqual(state(), "field=abcd日 caret=5 marked=false title=abcd日")
+    }
+
+    /// Committed by inserting the text last marked: the field sets nothing new, and takes the value only when it is
+    /// released again.
+    func testADifferingAnswerWaitsForACompositionCommittedByInsertingIt() {
+        checkADifferingAnswerWaitsForTheComposition(committingWith: "commit")
+    }
+
+    /// Committed by unmarking, as a Japanese input method confirms a conversion.
+    func testADifferingAnswerWaitsForACompositionCommittedByUnmarkingIt() {
+        checkADifferingAnswerWaitsForTheComposition(committingWith: "unmark")
+    }
+
+    /// An input method commits a conversion and starts the next composition in one event. The answer to the commit
+    /// differs (upper case), and must not end the new composition.
+    func testACommitAndANewCompositionInOneEventKeepTheNewComposition() {
+        launch("uppercase")
+        focus()
+        app.buttons["commitMark"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=abcdef caret=6 marked=true title="), app.staticTexts["state"].label)
+        app.buttons["commit"].tap()
+        waitFor(field, toShow: "ABC日本")
+        XCTAssertEqual(state(), "field=ABC日本 caret=5 marked=false title=ABC日本")
+    }
+
+    /// The view model changes the value during a composition: the field keeps composing. The commit then proposes
+    /// the field's text, and the field ends showing the model's value.
+    func testAChangeFromTheViewModelWaitsForTheComposition() {
+        launch()
+        focus()
+        field.typeText("a")
+        app.buttons["mark"].tap()
+        app.buttons["server"].tap()
+        sleep(1)
+        XCTAssertEqual(state(), "field=aにほん caret=4 marked=true title=Server")
+        app.buttons["commit"].tap()
+        sleep(1)
+        XCTAssertEqual(state(), "field=a日本 caret=3 marked=false title=a日本")
+    }
+
+    /// Two wrapped fields: the subtitle holds "xy"; the title composes "xy" (an "x" and a marked "y"). A change of
+    /// the subtitle from the view model shows at once: the subtitle's field is not the one composing, although the
+    /// composing field holds the same text. A check by text alone would hold it.
+    func testAChangeShowsInAFieldThatDoesNotComposeAlthoughAnotherComposesTheSameText() {
+        launch()
+        let subtitle = app.textFields["subtitle"]
+        subtitle.tap()
+        subtitle.typeText("xy")
+        focus()
+        field.typeText("x")
+        app.buttons["markY"].tap()
+        XCTAssertTrue(state().hasPrefix("field=xy caret=2 marked=true"), app.staticTexts["state"].label)
+        app.buttons["serverSubtitle"].tap()
+        waitFor(subtitle, toShow: "Server")
+        XCTAssertTrue(state().hasPrefix("field=xy caret=2 marked=true"), app.staticTexts["state"].label)
+    }
+
+    // MARK: Promise 5: one edit per distinct proposal
+
+    /// SwiftUI sets the binding twice for each keystroke; the view model receives one edit per keystroke, plus one
+    /// when the field takes focus.
+    func testEachKeystrokeIsOneEdit() {
+        launch()
+        focus()
+        field.typeText("abcd")
+        XCTAssertEqual(proposalCount(), 5)
+    }
+
+    /// The field proposes "a", the view model changes the value to "Server", and the field proposes "a" again: that
+    /// is a new edit, not a repeat.
+    func testTheSameTextAfterAChangeIsProposedAgain() {
+        launch()
+        focus()
+        field.typeText("a")
+        app.buttons["server"].tap()
+        app.buttons["replaceA"].tap()
+        XCTAssertEqual(state(), "field=a caret=1 marked=false title=a")
+    }
+
+    /// One wrapped field, switched from the title to the subtitle after "a" was proposed for the title: an "a" in the
+    /// subtitle is proposed to the subtitle.
+    func testAFieldSwitchedToAnotherEditableProposesToIt() {
+        launch("accept", ["-switch"])
+        focus()
+        field.typeText("a")
+        app.buttons["switch"].tap()
+        XCTAssertTrue(state().hasPrefix("field= "), app.staticTexts["state"].label)
+        focus()
+        field.typeText("a")
+        app.buttons["read"].tap()
+        XCTAssertTrue(
+            app.staticTexts["subtitleState"].label.hasPrefix("subtitle=a "), app.staticTexts["subtitleState"].label)
+        XCTAssertEqual(field.value as? String, "a")
+    }
+
+    // MARK: .searchable
+
+    /// The search field is in the navigation bar, outside the wrapped list: the answer still shows while editing.
+    func testASearchFieldShowsAnUppercasedAnswerWhileEditing() {
+        launch("uppercase", ["-search"])
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("abc")
+        waitFor(search, toShow: "ABC")
+    }
+
+    /// The search field composes: a differing answer waits for the composition, found by text.
+    func testASearchFieldKeepsItsComposition() {
+        launch("cutToFive", ["-search"])
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("abcd")
+        app.buttons["mark"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=abcdにほん caret=7 marked=true"), app.staticTexts["state"].label)
+        app.buttons["commit"].tap()
+        waitFor(search, toShow: "abcd日")
+    }
+
+    /// raf:e38a78ed5a: a row of the searched list has its own `TextField`, not wrapped. While it composes, the view
+    /// model changes the query: the search field shows the new query, and the row keeps its composition.
+    func testARowFieldComposingInASearchedListIsNotTheSearchFields() {
+        launch("accept", ["-search"])
+        let row = app.textFields["row"]
+        row.tap()
+        row.typeText("x")
+        app.buttons["mark"].tap()
+        app.buttons["server"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=xにほん caret=4 marked=true"), app.staticTexts["state"].label)
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "Server")
+    }
+
+    // MARK: A sheet over a wrapped row
+
+    /// raf:5e9af0c40e: a sheet, whose whole form is wrapped, covers a wrapped row of the screen. The sheet's field
+    /// composes and the view model cuts the text: the composition is kept, and the cut shows when it is committed.
+    func testAFieldInASheetOverAWrappedRowKeepsItsComposition() {
+        launch("cutToFive", ["-sheet"])
+        app.buttons["open"].tap()
+        let sheetField = app.textFields["sheetField"]
+        XCTAssertTrue(sheetField.waitForExistence(timeout: 5))
+        sheetField.tap()
+        sheetField.typeText("abcd")
+        app.buttons["mark"].tap()
+        sleep(1)
+        XCTAssertTrue(state().hasPrefix("field=abcdにほん caret=7 marked=true"), app.staticTexts["state"].label)
+        app.buttons["unmark"].tap()
+        waitFor(sheetField, toShow: "abcdに")
+    }
+
+    // MARK: Promise 5, a retry
+
+    /// raf:37102ad102: "1" is refused, the field shows "ab", and the view model is then told to take digits: typing
+    /// "1" again is a new edit, and shows.
+    func testARetryAfterARefusalReachesTheViewModel() {
+        launch("refuseDigitsOnce")
+        focus()
+        field.typeText("ab1")
+        waitFor(field, toShow: "ab")
+        field.typeText("1")
+        waitFor(field, toShow: "ab1")
+        XCTAssertEqual(state(), "field=ab1 caret=3 marked=false title=ab1")
+    }
+
+    // MARK: Controls that are not text
+
+    /// A refused edit of a `Toggle` on a plain binding: the switch shows the settled value, off, not the tap.
+    func testARefusedToggleShowsTheSettledValue() {
+        launch()
+        let toggle = app.switches["notify"]
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["notifyValue"].label, "notify=false")
+        XCTAssertEqual(toggle.value as? String, "0", "the switch must show the refusal, not the tap")
+    }
+
+    // MARK: Decision 26
+
+    /// An edit made while another message is being applied settles before the setter returns, but its result waits
+    /// behind the current apply: read straight after the edit, the title is still the old one.
+    func testAnEditInsideAnApplyShowsTheOldValueUntilTheApplyFinishes() {
+        launch()
+        focus()
+        field.typeText("old")
+        app.buttons["applyEdit"].tap()
+        let label = app.staticTexts["insideApply"]
+        let recorded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'inside='"), object: label)
+        XCTAssertEqual(XCTWaiter.wait(for: [recorded], timeout: 5), .completed)
+        XCTAssertEqual(label.label, "inside=old after=Auto")
+        waitFor(field, toShow: "Auto")
+    }
+}
