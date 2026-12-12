@@ -187,6 +187,30 @@ public sealed class CatalogShellTests
     }
 
     [Fact]
+    public void Canonically_equivalent_keys_are_distinct_on_both_sides_of_the_wire()
+    {
+        using var app = new App();
+        const string composed = "\u00e9", decomposed = "e\u0301";
+        app.Show(Catalog, Product with { Key = composed }, Product with { Key = decomposed });
+        Assert.Equal(["a", composed, decomposed], app.Current.Entries.Select(entry => entry.Key));
+        app.Pop(app.Current.Revision, "a", decomposed);
+        Assert.Equal(3, app.Current.Entries.Count);
+        app.Pop(app.Current.Revision, "a", composed);
+        Assert.Equal(["a", composed], app.Current.Entries.Select(entry => entry.Key));
+    }
+
+    [Fact]
+    public void Lossy_keys_are_rejected_before_creating_mounts()
+    {
+        using var app = new App();
+        foreach (var invalid in new[] { "", "a\0b", "\ud800", "a\udc00" })
+            Assert.Throws<ArgumentException>(() => app.Shell.Show(Catalog, Product with { Key = invalid }));
+        Assert.Single(app.Pages);
+        app.Show(Catalog, Product with { Key = "\U0001F680" });
+        Assert.Equal("\U0001F680", app.Current.Entries[1].Key);
+    }
+
+    [Fact]
     public void Invalid_paths_do_not_touch_the_live_surface()
     {
         using var app = new App();

@@ -12,6 +12,7 @@ This is an investigation fixture. The app owns [the shell and its contract](Cata
 
 ## What the surface must do
 
+- Compare visit keys ordinally, including composed and decomposed Unicode. Swift consumers can use the existing hashable [`OahuKey`](../../../src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift). The shell rejects malformed UTF-16 and embedded nulls before acquiring mounts.
 - Render entries by key and look up their current mount IDs. Persist application visits separately from process-local IDs.
 - Distinguish a request before Back from an observed pop. The sample refuses a request over unsaved edits. A surface that has already popped cannot protect the editor this way.
 - Keep successive user actions separate. One observation with the remaining keys removes two visits in one delivery. Reporting two pops exposes the intermediate visit.

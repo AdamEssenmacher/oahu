@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace AdamE.Oahu.Navigation.Tests;
 
 // All types in this project belong to the consumer. Only the snapshot and the callbacks cross the shell contract.
@@ -65,11 +67,26 @@ internal sealed class CatalogShell : IAppShell, IDisposable
 
     public void Reattach() => Apply(_visits, reattach: true);
 
+    // Ordinary string fields can carry lossy text. Visit identities must survive the wire exactly.
+    private static bool IsVisitKey(string key)
+    {
+        if (string.IsNullOrEmpty(key) || key.Contains('\0'))
+            return false;
+        for (var i = 0; i < key.Length;)
+        {
+            if (!Rune.TryGetRuneAt(key, i, out var rune))
+                return false;
+            i += rune.Utf16SequenceLength;
+        }
+
+        return true;
+    }
+
     private void Apply(Visit[] visits, bool reattach)
     {
-        if (visits.Length == 0 || visits.Any(visit => string.IsNullOrEmpty(visit.Key)) ||
+        if (visits.Length == 0 || visits.Any(visit => !IsVisitKey(visit.Key)) ||
             visits.DistinctBy(visit => visit.Key).Count() != visits.Length)
-            throw new ArgumentException("Supply a root and distinct nonempty visit keys.", nameof(visits));
+            throw new ArgumentException("Supply a root and distinct nonempty visit keys that round-trip.", nameof(visits));
 
         var next = new Dictionary<string, OahuMount>();
         var created = new List<OahuMount>();
