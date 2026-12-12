@@ -21,7 +21,10 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// class as a record is, and one with none a data object. A row's union declares <c>val key: String</c>, and each case
 /// overrides it with its <c>Key</c> field, which so has a getter.
 /// </description></item>
-/// <item><description>An enum is a <c>public enum class</c> with its members as entries, as the contract writes them, in order.</description></item>
+/// <item><description>
+/// An enum is a <c>public enum class</c> with its members as entries, as the contract writes them, in order, each in
+/// backticks when it is a Kotlin keyword of any kind (<see cref="KotlinNames.Entry"/>).
+/// </description></item>
 /// <item><description>
 /// Values are <c>Boolean</c>, <c>Int</c>, <c>Long</c>, <c>Double</c>, <c>String</c>, <c>java.time.Instant</c>,
 /// <c>java.time.Duration</c>, <c>OahuColor</c>, <c>List&lt;T&gt;</c> and <c>T?</c>. A duration is
@@ -189,7 +192,7 @@ internal static class KotlinValueTypes
         var name = KotlinNames.Escaped(type.Name);
         body.Append("public enum class ").Append(name).Append(" {\n");
         foreach (var member in type.Members)
-            body.Append(Indent).Append(KotlinNames.Escaped(member)).Append(",\n");
+            body.Append(Indent).Append(KotlinNames.Entry(member)).Append(",\n");
         body.Append("}\n\n");
         var codec = new Codec(imports, type);
         body.Append("internal object ").Append(Codec.Name(type.Name)).Append(" {\n");
@@ -271,6 +274,22 @@ internal static class KotlinValueTypes
         };
         return type.IsNullable ? spelled + "?" : spelled;
     }
+
+    /// <summary>The most JVM parameter slots a method may have, the receiver of an instance method included.</summary>
+    internal const int MaxParameterSlots = 255;
+
+    /// <summary>
+    /// The JVM parameter slots of the widest method the data class of a record or a case with these fields has: its
+    /// synthetic static <c>copy$default</c>, which takes the value, each field, an <c>Int</c> mask for each 32 fields or
+    /// part of 32, and a marker. A field of a non-null <c>Long</c> or <c>Double</c> is a JVM <c>long</c> or <c>double</c>,
+    /// of two slots; every other field, a nullable one boxed, is of one. The constructor and <c>copy</c> take one slot
+    /// for the receiver and the fields, so never more. None for no fields, which is a data object.
+    /// </summary>
+    /// <param name="fields">The fields.</param>
+    internal static int ParameterSlots(EquatableArray<FieldModel> fields) =>
+        fields.IsEmpty
+            ? 0
+            : 1 + fields.Sum(field => !field.Type.IsNullable && field.Type.Kind is ValueKind.Long or ValueKind.Double ? 2 : 1) + (fields.Length + 31) / 32 + 1;
 
     private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
 

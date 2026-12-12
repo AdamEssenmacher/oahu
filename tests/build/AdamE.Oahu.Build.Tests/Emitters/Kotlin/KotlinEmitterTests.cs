@@ -380,19 +380,49 @@ public sealed class KotlinEmitterTests
         Assert.Contains("    public data class KotlinString_(@JvmField public val value: KotlinString__) : Text\n", union, StringComparison.Ordinal);
     }
 
-    public static TheoryData<string> Keywords => [.. KotlinNames.HardKeywords.Order(StringComparer.Ordinal)];
+    // Kotlin 2.4.0's keywords as its lexer, KtTokens, lists them, written here and not read from the emitter: the hard
+    // ones, KEYWORDS but as?, !in and !is; then the soft and modifier ones, SOFT_KEYWORDS, which hold every modifier
+    // keyword that is not a hard one, and the special identifier it.
+    internal static readonly string[] HardKeywords =
+    [
+        "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is", "null",
+        "object", "package", "return", "super", "this", "throw", "true", "try", "typealias", "typeof", "val", "var",
+        "when", "while",
+    ];
 
-    // A field whose lower camel spelling is a hard keyword is in backticks where it is declared and read.
+    internal static readonly string[] OtherKeywords =
+    [
+        "abstract", "actual", "all", "annotation", "by", "catch", "companion", "const", "constructor", "context",
+        "contract", "crossinline", "data", "delegate", "dynamic", "enum", "expect", "external", "field", "file", "final",
+        "finally", "get", "import", "infix", "init", "inline", "inner", "internal", "lateinit", "noinline", "open",
+        "operator", "out", "override", "param", "private", "property", "protected", "public", "receiver", "reified",
+        "sealed", "set", "setparam", "suspend", "tailrec", "value", "vararg", "where", "it",
+    ];
+
+    internal static IEnumerable<string> Keywords => HardKeywords.Concat(OtherKeywords);
+
+    public static TheoryData<string> EveryKeyword => [.. Keywords];
+
+    [Fact]
+    public void The_emitter_knows_every_keyword_of_Kotlin()
+    {
+        Assert.Equal(HardKeywords.Order(StringComparer.Ordinal), KotlinNames.HardKeywords.Order(StringComparer.Ordinal));
+        Assert.Equal(OtherKeywords.Order(StringComparer.Ordinal), KotlinNames.OtherKeywords.Order(StringComparer.Ordinal));
+    }
+
+    // A field whose lower camel spelling is a hard keyword is in backticks where it is declared and read; one that is
+    // another keyword is an identifier there, and is written as it is.
     [Theory]
-    [MemberData(nameof(Keywords))]
+    [MemberData(nameof(EveryKeyword))]
     public void A_field_named_as_a_hard_keyword_is_escaped(string keyword)
     {
         var field = char.ToUpperInvariant(keyword[0]) + keyword[1..];
         var emitted = Run($"oahu 1 contract Words\nstream 0 state Word: Word\ntype Word = record {{{field}: int}}");
 
+        var spelled = HardKeywords.Contains(keyword) ? $"`{keyword}`" : keyword;
         var text = File(emitted, "Word");
-        Assert.Contains($"public data class Word(@JvmField public val `{keyword}`: Int)\n", text, StringComparison.Ordinal);
-        Assert.Contains($"writer.writeInt(value.`{keyword}`)\n", text, StringComparison.Ordinal);
+        Assert.Contains($"public data class Word(@JvmField public val {spelled}: Int)\n", text, StringComparison.Ordinal);
+        Assert.Contains($"writer.writeInt(value.{spelled})\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -409,10 +439,10 @@ public sealed class KotlinEmitterTests
             StringComparison.Ordinal);
     }
 
-    // An enum's entries are written as the contract names them, a hard keyword in backticks.
+    // An enum's entries are written as the contract names them, a keyword of any kind in backticks.
     [Theory]
-    [MemberData(nameof(Keywords))]
-    public void An_enum_entry_named_as_a_hard_keyword_is_escaped(string keyword)
+    [MemberData(nameof(EveryKeyword))]
+    public void An_enum_entry_named_as_a_keyword_is_escaped(string keyword)
     {
         var emitted = Run($"oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
 
@@ -421,12 +451,12 @@ public sealed class KotlinEmitterTests
     }
 
     [Fact]
-    public void An_enum_entry_named_as_an_enum_s_function_a_soft_keyword_or_its_enum_is_written_as_it_is()
+    public void An_enum_entry_named_as_an_enum_s_function_or_its_enum_is_written_as_it_is()
     {
-        var emitted = Run("oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, value, data, open}");
+        var emitted = Run("oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, Value}");
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Contains("public enum class Mode {\n    values,\n    valueOf,\n    compareTo,\n    Companion,\n    Mode,\n    value,\n    data,\n    open,\n}\n", File(emitted, "Mode"), StringComparison.Ordinal);
+        Assert.Contains("public enum class Mode {\n    values,\n    valueOf,\n    compareTo,\n    Companion,\n    Mode,\n    Value,\n}\n", File(emitted, "Mode"), StringComparison.Ordinal);
     }
 
     // Kotlin gives every enum entries, name and ordinal, which no entry can have even in backticks: the enum is not
@@ -510,6 +540,59 @@ public sealed class KotlinEmitterTests
         Assert.Equal(
             "[kotlin] contract App.IStepsViewModel, type Step, DONE: the generated name DONE is, in union com.example.app.Step, the name Done too, generated for contract App.IStepsViewModel, type Step, Done",
             clash.Message);
+    }
+
+    public static TheoryData<string, int, bool> Widths => new()
+    {
+        // 124 non-null longs and an int: 1 + 248 + 1 + 4 masks + 1 = 255 slots, the most; one more int is 256.
+        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int")), 255, true },
+        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int").Append("More: int")), 256, false },
+        // Ints alone: 245 take 1 + 245 + 8 + 1 = 255; 246 take 256.
+        { string.Join(", ", Enumerable.Range(0, 245).Select(index => $"I{index}: int")), 255, true },
+        { string.Join(", ", Enumerable.Range(0, 246).Select(index => $"I{index}: int")), 256, false },
+        // A nullable long or double is boxed, of one slot; a double is two.
+        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
+            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 28).Select(index => $"I{index}: int"))), 255, true },
+        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
+            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 29).Select(index => $"I{index}: int"))), 256, false },
+    };
+
+    // The data class's copy$default takes the value, the fields, a mask for each 32 fields and a marker: the JVM loads
+    // no method of more than 255 parameter slots, so a record or a case that needs more is reported, and not generated.
+    [Theory]
+    [MemberData(nameof(Widths))]
+    public void A_data_class_of_more_parameter_slots_than_the_JVM_loads_is_reported(string fields, int slots, bool loads)
+    {
+        var count = fields.Split(", ").Length;
+        var record = Run($"oahu 1 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = record {{{fields}}}\ntype Point = record {{X: int}}");
+        var union = Run($"oahu 1 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = union {{Wide {{{fields}}}, Narrow {{}}}}\ntype Point = record {{X: int}}");
+
+        Assert.Equal(slots, KotlinValueTypes.ParameterSlots(Assert.Single(Assert.Single(record.Contracts.Contracts).Stamp.Model.Types, type => type.Name == "Row").Fields));
+        if (loads)
+        {
+            Assert.Empty(record.Emitted.Diagnostics);
+            Assert.Empty(union.Emitted.Diagnostics);
+            Assert.Equal(2, record.Emitted.Files.Length);
+            Assert.Equal(2, union.Emitted.Files.Length);
+            return;
+        }
+
+        foreach (var (emitted, origin, what) in new[] { (record.Emitted, "type Row", "record Row"), (union.Emitted, "type Row, Wide", "case Wide of union Row") })
+        {
+            Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+            var wide = Assert.Single(emitted.Diagnostics);
+            Assert.Equal((KotlinRules.TooManyParameterSlots, NativeSeverity.Error), (wide.Id, wide.Severity));
+            Assert.Equal(
+                $"[kotlin] contract App.IWideViewModel, {origin}: the data class of {what}, of {count} fields, has a copy$default of {slots} JVM parameter " +
+                "slots, more than the 255 a method may have; a non-null long or double field takes two: move some fields into a record of their own",
+                wide.Message);
+        }
+
+        (Emitted Emitted, ContractSet Contracts) Run(string signature)
+        {
+            var set = EmitContextTests.Set(("App.IWideViewModel", signature));
+            return (EmitContext.Run(new KotlinEmitter(), set, App, TestContext.Current.CancellationToken), set);
+        }
     }
 
     // The core names the file of a type Windows reserves for a device; the emitter declares the type as it is named.

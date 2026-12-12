@@ -18,6 +18,21 @@ internal static class KotlinNames
     };
 
     /// <summary>
+    /// Kotlin's other keywords, its soft and modifier keywords as the compiler's lexer lists them, and its special
+    /// identifiers <c>field</c> and <c>it</c>. Each is an identifier where an identifier is all the grammar takes, as a
+    /// property's name or after a dot, but in an enum's body, where a member's declaration can start, the parser may take
+    /// it for one: <c>init</c> and <c>constructor</c> do not compile as entries. In backticks each always compiles.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> OtherKeywords = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "abstract", "actual", "all", "annotation", "by", "catch", "companion", "const", "constructor", "context",
+        "contract", "crossinline", "data", "delegate", "dynamic", "enum", "expect", "external", "field", "file", "final",
+        "finally", "get", "import", "infix", "init", "inline", "inner", "internal", "it", "lateinit", "noinline", "open",
+        "operator", "out", "override", "param", "private", "property", "protected", "public", "receiver", "reified",
+        "sealed", "set", "setparam", "suspend", "tailrec", "value", "vararg", "where",
+    };
+
+    /// <summary>
     /// The member's name as generated code declares it, without an escape: the contract's name in lower camel case. Its
     /// spelling in code is <see cref="Escaped"/> of it.
     /// </summary>
@@ -27,6 +42,13 @@ internal static class KotlinNames
     /// <summary>The name as Kotlin code writes it: in backticks when it is a hard keyword, and as it is otherwise.</summary>
     /// <param name="name">A name in its logical spelling, such as <see cref="Member"/> gives.</param>
     internal static string Escaped(string name) => HardKeywords.Contains(name) ? $"`{name}`" : name;
+
+    /// <summary>
+    /// An enum's entry as Kotlin code writes it: in backticks when it is a keyword of any kind, so that no entry depends
+    /// on which words the parser of a Kotlin version reads as the start of a declaration in an enum's body.
+    /// </summary>
+    /// <param name="name">The entry's name, as the contract writes it.</param>
+    internal static string Entry(string name) => HardKeywords.Contains(name) || OtherKeywords.Contains(name) ? $"`{name}`" : name;
 
     /// <summary>
     /// Why the text is not a package the generated files can be in, or null when it is one: names set apart by dots,

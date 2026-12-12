@@ -7,6 +7,8 @@ file conformance/names/Destination.kt
 file conformance/names/Duration.kt
 file conformance/names/Instant.kt
 file conformance/names/JvmField.kt
+file conformance/names/Keyword.kt
+file conformance/names/Keywords.kt
 file conformance/names/List.kt
 file conformance/names/Mode.kt
 file conformance/names/Nothing.kt
@@ -15,4 +17,6 @@ file conformance/names/OahuReader.kt
 file conformance/names/Results.kt
 file conformance/names/String.kt
 file conformance/names/Unit.kt
+file conformance/names/Wide.kt
+file conformance/names/Widest.kt
 file conformance/names/Words.kt

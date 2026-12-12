@@ -53,21 +53,58 @@ class NameResolutionTest {
         for (box in boxes) assertEquals(box, roundTrip(box, conformance.names.BoxCodec::read, conformance.names.BoxCodec::write))
     }
 
-    // Entries named as hard keywords, soft ones, the enum's own functions, Companion and the enum itself, each at its index.
+    // Entries named as the enum's own functions, Companion and the enum itself, each at its index.
     @Test
     fun anEnumsOddlyNamedEntriesAreItsEntriesInOrder() {
         val entries: kotlin.collections.List<conformance.names.Mode> = listOf(
-            conformance.names.Mode.`when`, conformance.names.Mode.`fun`, conformance.names.Mode.`in`, conformance.names.Mode.`is`,
-            conformance.names.Mode.`object`, conformance.names.Mode.values, conformance.names.Mode.valueOf,
-            conformance.names.Mode.compareTo, conformance.names.Mode.Companion, conformance.names.Mode.Mode,
-            conformance.names.Mode.value, conformance.names.Mode.data,
+            conformance.names.Mode.values, conformance.names.Mode.valueOf, conformance.names.Mode.compareTo,
+            conformance.names.Mode.Companion, conformance.names.Mode.Mode,
         )
         assertEquals(conformance.names.Mode.entries, entries)
-        assertEquals(listOf("when", "fun", "in", "is", "object", "values", "valueOf", "compareTo", "Companion", "Mode", "value", "data"), entries.map { it.name })
+        assertEquals(listOf("values", "valueOf", "compareTo", "Companion", "Mode"), entries.map { it.name })
         for ((index, entry) in entries.withIndex()) {
             val bytes = VectorPort.write { conformance.names.ModeCodec.write(it, entry) }.getOrThrow()
             assertEquals(index, bytes.single().toInt())
             assertEquals(entry, (VectorPort.read(bytes, conformance.names.ModeCodec::read) as VectorPort.Read.Value).value)
+        }
+    }
+
+    // An entry named as each Kotlin keyword, each at its index, in the order of KEYWORDS.
+    @Test
+    fun anEnumEntryOfEachKeywordIsAnEntryAtItsIndex() {
+        val entries = conformance.names.Keyword.entries
+        assertEquals(KEYWORDS, entries.map { it.name })
+        assertEquals(listOf(conformance.names.Keyword.`when`, conformance.names.Keyword.init, conformance.names.Keyword.constructor, conformance.names.Keyword.it),
+            listOf("when", "init", "constructor", "it").map { conformance.names.Keyword.valueOf(it) })
+        for ((index, entry) in entries.withIndex()) {
+            val bytes = VectorPort.write { conformance.names.KeywordCodec.write(it, entry) }.getOrThrow()
+            assertEquals(index, bytes.single().toInt())
+            assertEquals(entry, (VectorPort.read(bytes, conformance.names.KeywordCodec::read) as VectorPort.Read.Value).value)
+        }
+    }
+
+    // A field named as each Kotlin keyword, each holding its own value.
+    @Test
+    fun aFieldOfEachKeywordHoldsItsValue() {
+        val type = conformance.names.Keywords::class.java
+        val value = type.constructors.single().newInstance(*KEYWORDS.indices.map { it }.toTypedArray<Any>()) as conformance.names.Keywords
+        assertEquals(KEYWORDS.indices.toList(), KEYWORDS.map { type.getField(it).getInt(value) })
+        assertEquals(listOf(value.`in`, value.init, value.constructor, value.it, value.value), listOf("in", "init", "constructor", "it", "value").map { KEYWORDS.indexOf(it) })
+        assertEquals(value, roundTrip(value, conformance.names.KeywordsCodec::read, conformance.names.KeywordsCodec::write))
+    }
+
+    // The widest data classes the JVM loads, 255 parameter slots in copy\$default, load, copy and round-trip.
+    @Test
+    fun theWidestDataClassesLoadAndRoundTrip() {
+        for ((type, codec) in listOf(
+            conformance.names.Widest::class.java to { value: Any -> roundTrip(value as conformance.names.Widest, conformance.names.WidestCodec::read, conformance.names.WidestCodec::write) },
+            conformance.names.Wide.Widest::class.java to { value: Any -> roundTrip(value as conformance.names.Wide, conformance.names.WideCodec::read, conformance.names.WideCodec::write) },
+        )) {
+            val arguments: kotlin.collections.List<Any> = (0 until 124).map<kotlin.Int, Any> { it * 1_000_000_007L } + listOf<Any>(-1)
+            val value = type.constructors.single().newInstance(*arguments.toTypedArray<Any>())
+            val copy = type.methods.single { it.name == "copy" }.invoke(value, *arguments.toTypedArray<Any>())
+            assertEquals(value, copy)
+            assertEquals(value, codec(value))
         }
     }
 
@@ -109,6 +146,20 @@ class NameResolutionTest {
         assertEquals(instant, roundTrip(instant, conformance.names.InstantCodec::read, conformance.names.InstantCodec::write))
         val kind: conformance.names.OahuReader = conformance.names.OahuReader.Other
         assertEquals(kind, roundTrip(kind, conformance.names.OahuReaderCodec::read, conformance.names.OahuReaderCodec::write))
+    }
+
+    private companion object {
+        // Kotlin 2.4.0's keywords as its lexer lists them, hard ones first, then soft and modifier ones, then it.
+        val KEYWORDS: kotlin.collections.List<kotlin.String> = listOf(
+            "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is", "null",
+            "object", "package", "return", "super", "this", "throw", "true", "try", "typealias", "typeof", "val", "var",
+            "when", "while",
+            "abstract", "actual", "all", "annotation", "by", "catch", "companion", "const", "constructor", "context",
+            "contract", "crossinline", "data", "delegate", "dynamic", "enum", "expect", "external", "field", "file", "final",
+            "finally", "get", "import", "infix", "init", "inline", "inner", "internal", "lateinit", "noinline", "open",
+            "operator", "out", "override", "param", "private", "property", "protected", "public", "receiver", "reified",
+            "sealed", "set", "setparam", "suspend", "tailrec", "value", "vararg", "where", "it",
+        )
     }
 
     private fun <T : Any> roundTrip(value: T, read: (OahuReader) -> T, write: (OahuWriter, T) -> Unit): Any? =

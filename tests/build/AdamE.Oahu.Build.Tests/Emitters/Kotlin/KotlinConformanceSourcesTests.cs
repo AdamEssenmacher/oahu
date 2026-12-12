@@ -24,10 +24,11 @@ public sealed class KotlinConformanceSourcesTests
     /// <c>String</c>, <c>List</c>, <c>Unit</c>, <c>Any</c> and <c>Nothing</c>, the runtime's <c>OahuReader</c> and
     /// <c>OahuGeneratedApi</c>, <c>java.time.Duration</c> and <c>Instant</c>, <c>JvmField</c>. Fields named for hard
     /// keywords, for packages and for a data class's own members. A union with a case named as a record another case
-    /// holds; a row's union with a case named <c>Companion</c>. An enum whose entries are hard keywords, soft ones, the
-    /// enum's own functions, <c>Companion</c> and the enum's name.
+    /// holds; a row's union with a case named <c>Companion</c>. An enum whose entries are every Kotlin keyword, of
+    /// <see cref="KotlinEmitterTests.Keywords"/>, and a record with a field of each; an enum whose entries are the enum's
+    /// own functions, <c>Companion</c> and the enum's name.
     /// </summary>
-    internal const string Names = """
+    internal static readonly string Names = """
         oahu 1 contract Names
         stream 0 state Text: String
         stream 1 state Outcome: Results
@@ -37,6 +38,8 @@ public sealed class KotlinConformanceSourcesTests
         stream 5 state Modes: Mode
         stream 6 state Wording: Words
         stream 7 state Units: Unit
+        stream 8 state Words: Keyword
+        stream 9 state Spellings: Keywords
         type String = record {Value: string, In: int, Fun: list<string>, When: list<String>?}
         type Results = union {Destination {Where: Destination, Kotlin: string}, Error {Message: string, Java: Duration?}}
         type Destination = record {Folder: string, Com: List}
@@ -47,12 +50,25 @@ public sealed class KotlinConformanceSourcesTests
         type Instant = record {At: instant, Took: duration, Mark: JvmField, Api: OahuGeneratedApi}
         type JvmField = record {Object: color}
         type OahuGeneratedApi = union {Val {Var: double}}
-        type Mode = enum {when, fun, in, is, object, values, valueOf, compareTo, Companion, Mode, value, data}
+        type Mode = enum {values, valueOf, compareTo, Companion, Mode}
         type Words = record {Copy: int, Component1: int, HashCode: int, ToString: int, Equals: int, Class: int, This: string, Super: bool}
         type Unit = record {Any: Any, Nothing: Nothing?}
         type Any = enum {One}
         type Nothing = record {}
-        """;
+        """ + "\n" +
+        $"type Keyword = enum {{{string.Join(", ", KotlinEmitterTests.Keywords)}}}\n" +
+        $"type Keywords = record {{{string.Join(", ", KotlinEmitterTests.Keywords.Select(word => $"{char.ToUpperInvariant(word[0])}{word[1..]}: int"))}}}";
+
+    /// <summary>
+    /// The widest data classes the JVM loads: a record, and a union's case, of 124 non-null <c>long</c> fields and an
+    /// <c>int</c>, whose <c>copy$default</c> takes 255 parameter slots, the most a method may have.
+    /// </summary>
+    internal static readonly string Limits =
+        "oahu 1 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
+        $"type Widest = record {{{Widest}}}\n" +
+        $"type Wide = union {{Widest {{{Widest}}}, Narrow {{}}}}";
+
+    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };
 
@@ -60,7 +76,7 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names)), "conformance.names");
+        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits)), "conformance.names");
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 

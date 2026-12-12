@@ -63,8 +63,13 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   and a hard keyword in backticks.
         // - An enum: its entries, static fields of one class, compared with letter case. Kotlin refuses an entry named
         //   entries, name or ordinal, the enum's own properties, even in backticks, and the codec reads E.entries, so
-        //   the scope reserves them. Every other spelling compiles, a hard keyword in backticks and values, valueOf,
-        //   compareTo or Companion as they are.
+        //   the scope reserves them. Every other spelling compiles, values, valueOf, compareTo or Companion as they are.
+        //   An entry that is a keyword of any kind is written in backticks, as KotlinNames.Entry says: the parser reads
+        //   init and constructor there as declarations, and backticks never depend on which words it reads so.
+        // - Fields are also written as value.field in codecs and passed by position, never by name; there, as where they
+        //   are declared, only a hard keyword needs backticks, and a soft or modifier keyword or it is an identifier.
+        // - Beside the names, the data class of a record or a case has a JVM limit, OAHU403: its widest method,
+        //   copy$default, takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them.
         // - A codec object: only its own read and write, and private helpers, never a contract's name, and a value's
         //   fields are read through it as value.field. So no scope.
         var packageScope = $"package {package}";
@@ -115,6 +120,7 @@ internal sealed class KotlinEmitter : INativeEmitter
         {
             case NamedKind.Record:
                 declared &= DeclareFields(context, $"record {qualified}", contract, type.Name, [], type.Fields);
+                declared &= FitsTheJvm(context, $"record {type.Name}", new ModelRef(contract, type.Name), type.Fields);
                 break;
             case NamedKind.Union:
                 var scope = $"union {qualified}";
@@ -123,6 +129,8 @@ internal sealed class KotlinEmitter : INativeEmitter
                 {
                     declared &= context.Names.Declare(scope, @case.Name, new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)));
                     declared &= DeclareFields(context, $"case {qualified}.{@case.Name}", contract, type.Name, [@case.Name], @case.Fields);
+                    declared &= FitsTheJvm(
+                        context, $"case {@case.Name} of union {type.Name}", new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)), @case.Fields);
                 }
 
                 break;
@@ -135,6 +143,21 @@ internal sealed class KotlinEmitter : INativeEmitter
         }
 
         return declared;
+    }
+
+    // Whether the data class of a record or a case has no method of more parameter slots than the JVM loads; if it has,
+    // that is reported, and the type is not generated.
+    private static bool FitsTheJvm(EmitContext context, string what, ModelRef origin, EquatableArray<FieldModel> fields)
+    {
+        var slots = KotlinValueTypes.ParameterSlots(fields);
+        if (slots <= KotlinValueTypes.MaxParameterSlots)
+            return true;
+
+        context.Report(KotlinRules.TooManyParameterSlots, origin,
+            $"the data class of {what}, of {fields.Length} fields, has a copy$default of {slots} JVM parameter slots, " +
+            $"more than the {KotlinValueTypes.MaxParameterSlots} a method may have; a non-null long or double field takes two: " +
+            "move some fields into a record of their own");
+        return false;
     }
 
     private static bool DeclareFields(
