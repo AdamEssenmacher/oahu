@@ -28,20 +28,10 @@ public sealed class OahuWriter
                 chars[i] = (char)i;
         }));
 
-    // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
-    private const int KeyContextChars = 32;
-
-    // How many chars after a surrogate pair FindForbiddenKeyChar reads one at a time before it searches again.
-    internal const int KeyScanStretch = 64;
-
-    // The surrogates, U+D800 to U+DFFF: the chars a row key may hold only as half of a surrogate pair. U+0000, which a
-    // key may never hold, is searched for on its own; see FindForbiddenKeyChar.
-    private static readonly SearchValues<char> Surrogates =
-        SearchValues.Create(string.Create(0x800, 0, static (chars, _) =>
-        {
-            for (var i = 0; i < chars.Length; i++)
-                chars[i] = (char)(0xD800 + i);
-        }));
+    // How many chars after a surrogate pair FindForbiddenKeyChar reads one at a time before it searches again. The
+    // rule for a row key lives in KeyedListBatchRules, which the testing package compiles too; the writer checks keys
+    // through it.
+    internal const int KeyScanStretch = KeyedListBatchRules.KeyScanStretch;
 
     private byte[] _buffer;
     private int _count;
@@ -867,93 +857,16 @@ public sealed class OahuWriter
             : KeyCharacterError(key, index, position, $"a lone surrogate, U+{(int)c:X4},");
     }
 
-    // The index of the first U+0000 or lone surrogate in key, or -1 when it holds neither. It takes two vectorized
-    // searches rather than one search for U+0000 and the surrogates together: SearchValues falls back to a char at a
-    // time test for each non-ASCII char of a set that mixes U+0000 with the surrogates, which makes keys with non-ASCII
-    // text several times slower, while a set of the surrogates alone is one range. The first search finds the first
-    // U+0000; the second looks for surrogates only before it, since the first offending char is the one reported. From
-    // a surrogate the second search finds, the key is read a char at a time, stepping over each well-formed pair, until
-    // KeyScanStretch chars in a row after a pair hold no surrogate; the search then resumes. A search costs more to
-    // start than a few chars cost to read, so pairs a few chars apart, such as emoji in text, are read through rather
-    // than searched for one by one. A surrogate that is not half of a pair is lone. The search uses SearchValues
-    // because IndexOfAnyInRange allocates before the JIT optimizes it, which the tests that check that a valid key
-    // allocates nothing would see.
-    internal static int FindForbiddenKeyChar(ReadOnlySpan<char> key)
-    {
-        var nul = key.IndexOf('\0');
-        var head = nul < 0 ? key : key[..nul];
-
-        var i = 0;
-        while (true)
-        {
-            var found = head[i..].IndexOfAny(Surrogates);
-            if (found < 0)
-                return nul;
-
-            i += found;
-            var end = i + 1;
-            while (i < end)
-            {
-                var c = head[i];
-                if (char.IsSurrogate(c))
-                {
-                    if (!char.IsHighSurrogate(c) || i + 1 == head.Length || !char.IsLowSurrogate(head[i + 1]))
-                        return i;
-
-                    i += 2;
-                    end = Math.Min(head.Length, i + KeyScanStretch);
-                }
-                else
-                {
-                    i++;
-                }
-            }
-
-            if (i == head.Length)
-                return nul;
-        }
-    }
+    // The index of the first U+0000 or lone surrogate in key, or -1 when it holds neither; see KeyedListBatchRules.
+    internal static int FindForbiddenKeyChar(ReadOnlySpan<char> key) => KeyedListBatchRules.FindForbiddenKeyChar(key);
 
     private static ArgumentException KeyCharacterError(string key, int index, int position, string character) =>
         new(
-            $"The operation at position {position} of the batch has the row key \"{PrintableKey(key, index)}\", " +
+            $"The operation at position {position} of the batch has the row key " +
+            $"\"{KeyedListBatchRules.PrintableKey(key, index)}\", " +
             $"which has {character} at index {index}. A row key must not contain U+0000 or a lone surrogate: either " +
             "can reach a native runtime as U+FFFD, and two keys would then be one.",
             "batch");
-
-    // Show up to KeyContextChars UTF-16 code units on either side of index, escaping each unit outside printable
-    // ASCII. Only a cut contributes an unescaped ellipsis. Keep a surrogate pair together at each edge.
-    internal static string PrintableKey(string key, int index)
-    {
-        var start = Math.Max(0, index - KeyContextChars);
-        if (start > 0 && char.IsLowSurrogate(key[start]) && char.IsHighSurrogate(key[start - 1]))
-            start++;
-
-        var end = (int)Math.Min(key.Length, (long)index + 1 + KeyContextChars);
-        if (end < key.Length && char.IsHighSurrogate(key[end - 1]) && char.IsLowSurrogate(key[end]))
-            end--;
-
-        var builder = new StringBuilder(end - start + 16);
-        if (start > 0)
-            builder.Append('\u2026');
-
-        foreach (var c in key.AsSpan(start, end - start))
-        {
-            if (c == '\\')
-                builder.Append(@"\\");
-            else if (c == '"')
-                builder.Append("\\\"");
-            else if (c is < ' ' or > '~')
-                builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
-            else
-                builder.Append(c);
-        }
-
-        if (end < key.Length)
-            builder.Append('\u2026');
-
-        return builder.ToString();
-    }
 
     // The parts of one operation that the format writes. Of names each of the five cases and has no discard arm, so
     // the compiler checks that it handles every case of the closed ListOp<T>.

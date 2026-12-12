@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using AdamE.Oahu.Hosting;
-using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu;
 
@@ -305,7 +304,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
             var row = rows[position];
             if (row is null)
                 throw RowNotValid(position, "it is null");
-            if (KeyFault(row.Key) is { } why)
+            if (KeyedListBatchRules.KeyFault(row.Key) is { } why)
                 throw RowNotValid(position, why);
             if (!keys.Add(row.Key))
                 throw RowNotValid(position, "a row before it has the same key");
@@ -495,94 +494,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         var rowKeys = keys.ToBuilder();
         for (var position = 0; position < operations.Length; position++)
         {
-            switch (operations[position])
-            {
-                case ListOp<T>.Insert(var index, var row):
-                    CheckIndex(index, rows.Count + 1, position);
-                    var key = CheckRow(row, position).Key;
-                    CheckKey(key, position);
-                    if (!rowKeys.Add(key))
-                    {
-                        throw NotValid(
-                            position, $"the row at index {IndexOfKey(rows, key)} already has the key of the row it inserts");
-                    }
-
-                    rows.Insert(index, row);
-                    break;
-
-                case ListOp<T>.Remove(var index):
-                    CheckIndex(index, rows.Count, position);
-                    rowKeys.Remove(rows[index].Key);
-                    rows.RemoveAt(index);
-                    break;
-
-                case ListOp<T>.Move(var from, var to):
-                    CheckIndex(from, rows.Count, position);
-                    CheckIndex(to, rows.Count, position);
-                    var moved = rows[from];
-                    rows.RemoveAt(from);
-                    rows.Insert(to, moved);
-                    break;
-
-                case ListOp<T>.Replace(var index, var row):
-                    CheckIndex(index, rows.Count, position);
-                    if (!string.Equals(CheckRow(row, position).Key, rows[index].Key, StringComparison.Ordinal))
-                        throw NotValid(position, "a replace keeps the key of the row it replaces");
-                    rows[index] = row;
-                    break;
-
-                case ListOp<T>.Clear:
-                    rows.Clear();
-                    rowKeys.Clear();
-                    break;
-
-                case null:
-                    throw NotValid(position, "it is null");
-            }
+            if (KeyedListBatchRules.Apply(operations[position], rows, rowKeys) is { } why)
+                throw NotValid(position, why);
         }
 
         return (rows.ToImmutable(), rowKeys.ToImmutable());
-    }
-
-    // A method of its own, so that the search's closure is made only for a batch that is not valid.
-    private static int IndexOfKey(ImmutableList<T>.Builder rows, string key) =>
-        rows.FindIndex(row => string.Equals(row.Key, key, StringComparison.Ordinal));
-
-    private static void CheckIndex(int index, int count, int position)
-    {
-        if ((uint)index >= (uint)count)
-        {
-            // With the invariant culture, as every message of Oahu's is: a negative index is otherwise written with
-            // the sign of the thread's culture, which is the app's.
-            var culture = System.Globalization.CultureInfo.InvariantCulture;
-            throw NotValid(
-                position,
-                count == 0
-                    ? string.Create(culture, $"the index is {index}, and the list has no rows")
-                    : string.Create(culture, $"the index {index} is not from 0 to {count - 1}"));
-        }
-    }
-
-    private static T CheckRow(T row, int position) =>
-        row is null ? throw NotValid(position, "its row is null") : row;
-
-    private static void CheckKey(string? key, int position)
-    {
-        if (KeyFault(key) is { } why)
-            throw NotValid(position, why);
-    }
-
-    // The rule the writer keeps for a row key, checked here so that the mistake is reported where it is made: what is
-    // wrong with the key, or null.
-    private static string? KeyFault(string? key)
-    {
-        if (key is null)
-            return "the row's key is null";
-
-        var index = OahuWriter.FindForbiddenKeyChar(key);
-        return index < 0
-            ? null
-            : $"the row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}";
     }
 
     private static ArgumentException RowNotValid(int position, string why) =>
