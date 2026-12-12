@@ -17,9 +17,6 @@ internal enum FolderChangeKind
 
     /// <summary>A file the tool wrote, or a staged file of its own, that the plan no longer has: a write deletes it.</summary>
     Stale,
-
-    /// <summary>A file or link the tool did not write: no run deletes it or writes through it.</summary>
-    Unexpected,
 }
 
 /// <summary>
@@ -31,6 +28,12 @@ internal sealed record FolderChange(FolderChangeKind Kind, string Path);
 /// <summary>What writing or checking an owned folder found: the diagnostics, and the changes, in ordinal order of their paths.</summary>
 internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics, EquatableArray<FolderChange> Changes)
 {
+    /// <summary>
+    /// For a rehearsal: whether the write would refuse, and change nothing, or write none of the planned files, as when
+    /// it cannot tell whether the Git attributes are its own. False for a write and a check.
+    /// </summary>
+    internal bool Refused { get; init; }
+
     /// <summary>Whether any diagnostic is an error, which fails the run.</summary>
     internal bool HasErrors => Diagnostics.Any(diagnostic => diagnostic.Severity == NativeSeverity.Error);
 
@@ -102,7 +105,7 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>regular file; file, or pending or stale and matches; planned</term><description>written over when its bytes differ, as the marker says the tool wrote it / Changed, or current</description></item>
 /// <item><term>regular file; file, or pending or stale and matches; not planned</term><description>deleted, as the marker says the tool wrote it / Stale</description></item>
 /// <item><term>regular file; pending or stale and does not match, or nothing; planned</term><description>refused, <see cref="NativeRules.PathTaken"/>, and nothing is written / the same error</description></item>
-/// <item><term>regular file; pending or stale and does not match, or nothing; not planned</term><description>left, and named in a warning, <see cref="NativeRules.UnexpectedEntries"/> / Unexpected</description></item>
+/// <item><term>regular file; pending or stale and does not match, or nothing; not planned</term><description>left, and named in a warning, <see cref="NativeRules.UnexpectedEntries"/> / the same warning, and no difference</description></item>
 /// <item><term>regular file at a pending path's staged name; any; any</term><description>deleted, as the marker's pending entry says the tool made it / Stale</description></item>
 /// <item><term>folder, in any letter case, the tool's to remove; any; planned as a file</term><description>removed and the file written / Changed, or Missing when in other letter case</description></item>
 /// <item><term>folder, in any letter case, clear and not the tool's to remove; any; planned as a file</term><description>refused, PathTaken, with a message to remove the folder, as removing it would lose its permissions / the same error</description></item>
@@ -110,7 +113,7 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>folder; any; planned folder of a file, in its letter case</term><description>kept, and what in it is the tool's to delete deleted / what is in it, as for each path</description></item>
 /// <item><term>folder in other letter case, clear: empty, or holding only the tool's staged files or files of the tool's to delete, and clear folders; any, the tool's or not; planned folder of a file, with no folder of its spelling</term><description>re-spelled: what in it is the tool's to delete deleted, then renamed, by the planned folder's staged name, to the planned spelling, keeping its permissions and the clear folders in it, with no folder entry / Missing for each planned file in it, and Stale for what is in it</description></item>
 /// <item><term>clear folder at a planned folder's staged name; any; planned folder of a file, with no folder of its spelling</term><description>renamed on to the planned spelling, never deleted, as a run that stopped between the renames left it, by its name alone / Missing for each planned file in it</description></item>
-/// <item><term>folder at a planned folder's staged name, not clear: holding a file not the tool's to delete; any; any</term><description>left, and what in it is not the tool's named in a warning; the planned folder made beside it / Unexpected, for what is in it</description></item>
+/// <item><term>folder at a planned folder's staged name, not clear: holding a file not the tool's to delete; any; any</term><description>left, and what in it is not the tool's named in a warning; the planned folder made beside it / the same warning, for what is in it</description></item>
 /// <item><term>clear folder at a staged name whose planned folder is there, or that no planned folder has; any; any</term><description>left / nothing of its own, and current when empty</description></item>
 /// <item><term>folder at a planned file's staged name; any; planned file</term><description>refused, PathTaken, unless the tool's to remove / the same error</description></item>
 /// <item><term>folder in other letter case beside a folder of the planned spelling, as on a file system that tells letter case apart; any; planned folder of a file</term><description>not in the way: left, or removed when the tool's to remove / nothing of its own</description></item>
@@ -121,7 +124,7 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <item><term>no folder; any; planned folder of a file</term><description>made, as the file is written / Missing, for the file</description></item>
 /// <item><term>no folder; any; not planned</term><description>nothing; a folder entry for it is dropped / nothing</description></item>
 /// <item><term>link; any; planned, or a planned folder</term><description>refused, PathTaken / the same error</description></item>
-/// <item><term>link; any; not planned</term><description>left, and named in a warning / Unexpected</description></item>
+/// <item><term>link; any; not planned</term><description>left, and named in a warning / the same warning, and no difference</description></item>
 /// <item><term>the marker, the Git attributes or their staged names</term><description>the tool's by name: the Git attributes only when their first line is the tool's, else refused, PathTaken</description></item>
 /// <item><term>regular file; pending or stale, and cannot tell; any</term><description>left, its entries kept, and nothing written over it: <see cref="NativeRules.FileSystemFailure"/> / the same error</description></item>
 /// <item><term>regular file that cannot be read; file; planned</term><description>written over, by a rename, which needs no read, as the marker says the tool wrote it; until the rename the first marker keeps its file entry beside the pending one, and the old file is still there and still the tool's, so a run that stops loses nothing / FileSystemFailure, and not current</description></item>
@@ -198,8 +201,22 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// </para>
 /// <para>
 /// <b>Checking</b> changes nothing, and gives each difference as the table says. A folder is current when it holds the
-/// planned files, the Git attributes and the marker of the plan, with only <c>file</c> entries, and nothing unexpected.
-/// An empty folder is no difference, and neither is a marker that ends its lines with a carriage return and a line feed.
+/// planned files, the Git attributes and the marker of the plan, with only <c>file</c> entries. A check answers whether
+/// a write would write, delete or re-spell anything: so what the tool did not write, which a write leaves, is no
+/// difference, and a check names it in the warning a write gives, <see cref="NativeRules.UnexpectedEntries"/>. After a
+/// write with no error, a check of the same plan finds the folder current. An empty folder is no difference, and neither
+/// is a marker that ends its lines with a carriage return and a line feed.
+/// </para>
+/// <para>
+/// <b>Rehearsing</b> a write runs the write's own steps up to its first change on the disk, and stops there: it refuses
+/// exactly what the write refuses before it changes anything, and reports what the write would report by then. It and a
+/// check differ where a write goes on and a check cannot tell: a planned file of the tool's that cannot be read is an
+/// error to a check, which cannot tell whether it is current, and none to a write, which renames a new file over it. A
+/// write refuses a folder, and changes nothing in it, for what these remarks say it refuses: a folder it will not own,
+/// a planned path that is taken, a marker too large. It also writes no planned file when it cannot tell whether the Git
+/// attributes are its own, which a rehearsal counts as refused too. Every other error a write reports is about one
+/// path, and the write goes on with the rest: a file or folder it cannot tell of, which it leaves; and what fails as it
+/// is done, as a file that cannot be written or a rename that fails, which no rehearsal can see before it is tried.
 /// </para>
 /// <para>
 /// The text of a file is written as UTF-8 without a byte order mark, with its line breaks written as line feeds. All
@@ -266,23 +283,36 @@ internal static class OwnedFolder
         string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs, CancellationToken cancellationToken, Action<string> changed) =>
         Run(folder, language, files, inputs, write: true, cancellationToken, changed);
 
-    /// <summary>Tells whether the folder holds the planned files and nothing unexpected, and changes nothing.</summary>
+    /// <summary>Tells whether a write of the plan would change anything in the folder, and changes nothing.</summary>
     /// <inheritdoc cref="Write(string, string, IEnumerable{OutputFile}, IEnumerable{string}, CancellationToken)" />
     internal static FolderResult Check(
         string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs, CancellationToken cancellationToken = default) =>
         Run(folder, language, files, inputs, write: false, cancellationToken, changed: null);
 
+    /// <summary>
+    /// Runs a write up to its first change on the disk, and changes nothing: <see cref="FolderResult.Refused"/> says
+    /// whether the write would refuse, and the diagnostics are those the write gives by then, as the remarks of
+    /// <see cref="OwnedFolder"/> say.
+    /// </summary>
+    /// <inheritdoc cref="Write(string, string, IEnumerable{OutputFile}, IEnumerable{string}, CancellationToken)" />
+    internal static FolderResult Rehearse(
+        string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs, CancellationToken cancellationToken = default) =>
+        Run(folder, language, files, inputs, write: true, cancellationToken, changed: null, rehearse: true);
+
     private static FolderResult Run(
         string folder, string language, IEnumerable<OutputFile> files, IEnumerable<string> inputs, bool write, CancellationToken cancellationToken,
-        Action<string>? changed)
+        Action<string>? changed, bool rehearse = false)
     {
+        // What a write returns before it changes anything, a rehearsal returns as refused.
+        FolderResult Stop(FolderResult result) => rehearse ? result with { Refused = true } : result;
+
         if (language.Length == 0 || language.Any(c => !char.IsAsciiLetterLower(c)))
             throw new ArgumentException("A language is named in ASCII lower-case letters.", nameof(language));
 
         var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
         var planned = Plan(language, files, diagnostics);
         if (diagnostics.Count > 0)
-            return Result(diagnostics, []);
+            return Stop(Result(diagnostics, []));
 
         string full;
         try
@@ -291,11 +321,11 @@ internal static class OwnedFolder
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException or System.Security.SecurityException)
         {
-            return Refused(diagnostics, $"The output folder {folder} is not a path: {exception.Message}");
+            return Stop(Refused(diagnostics, $"The output folder {folder} is not a path: {exception.Message}"));
         }
 
         if (Rail(full, Resolve(full), inputs) is { } rail)
-            return Refused(diagnostics, rail);
+            return Stop(Refused(diagnostics, rail));
 
         List<Entry> entries;
         var unlisted = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -306,21 +336,21 @@ internal static class OwnedFolder
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             diagnostics.Add(Error(NativeRules.FileSystemFailure, $"The output folder {full} cannot be read: {exception.Message}"));
-            return Result(diagnostics, []);
+            return Stop(Result(diagnostics, []));
         }
 
         var (refusal, listing, refusalId) = Ownership(full, language, entries);
         if (refusal is not null)
         {
             diagnostics.Add(Error(refusalId ?? NativeRules.FolderRefused, refusal));
-            return Result(diagnostics, []);
+            return Stop(Result(diagnostics, []));
         }
 
         var state = new FolderState(full, language, planned, listing!, entries, unlisted);
         if (state.Taken.Count > 0)
         {
             diagnostics.AddRange(state.Taken);
-            return Result(diagnostics, []);
+            return Stop(Result(diagnostics, []));
         }
 
         // Each path the tool cannot tell of is an error, and the run goes on with the rest.
@@ -358,13 +388,17 @@ internal static class OwnedFolder
         var claimed = MarkerBytes(language, first);
         if (claimed.Length > MostMarkerBytes)
         {
-            return Refused(diagnostics, $"The {language} output folder {full} would need a {Marker} of " +
+            return Stop(Refused(diagnostics, $"The {language} output folder {full} would need a {Marker} of " +
                 $"{claimed.Length.ToString(CultureInfo.InvariantCulture)} bytes to list {first.Count.ToString(CultureInfo.InvariantCulture)} " +
-                $"entries, and the most the tool writes is {MostMarkerBytes.ToString(CultureInfo.InvariantCulture)}. Plan fewer files in one folder.");
+                $"entries, and the most the tool writes is {MostMarkerBytes.ToString(CultureInfo.InvariantCulture)}. Plan fewer files in one folder."));
         }
 
+        // What is not the tool's, a write leaves and names in a warning; a check names it so too, and it is no difference.
+        if (state.Unexpected.Count > 0)
+            diagnostics.Add(UnexpectedWarning(full, language, state.Unexpected));
+
         var changes = new List<FolderChange>();
-        if (!write)
+        if (!write || rehearse)
         {
             changes.AddRange(fileChanges.Where(each => each.Change is not null).Select(each => new FolderChange(each.Change!.Value, each.File.Path)));
             if (markerChange is { } kind)
@@ -372,12 +406,11 @@ internal static class OwnedFolder
             if (attributesChange is { } attributesKind)
                 changes.Add(new FolderChange(attributesKind, GitAttributes));
             changes.AddRange(state.Stale.Select(entry => new FolderChange(FolderChangeKind.Stale, entry.Path)));
-            changes.AddRange(state.Unexpected.Select(entry => new FolderChange(FolderChangeKind.Unexpected, entry.Path)));
-            return Result(diagnostics, changes);
-        }
 
-        if (state.Unexpected.Count > 0)
-            diagnostics.Add(UnexpectedWarning(full, language, state.Unexpected));
+            // A rehearsal stops where the write's first change would be. A write writes no planned file when it cannot
+            // tell whether the Git attributes are its own: refused, to a rehearsal.
+            return Result(diagnostics, changes) with { Refused = rehearse && state.Unknown.ContainsKey(GitAttributes) };
+        }
 
         try
         {
@@ -1236,14 +1269,14 @@ internal static class OwnedFolder
         string.Equals(Path.TrimEndingDirectorySeparator(one), Path.TrimEndingDirectorySeparator(other), StringComparison.OrdinalIgnoreCase);
 
     // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored.
-    private static bool Within(string folder, string path) =>
+    internal static bool Within(string folder, string path) =>
         Same(folder, path) || path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
     // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it. From the
     // first part that is not there, the rest is kept as given. Links that lead in a circle are given up after a number of
     // them, the rest kept as given.
-    private static string Resolve(string path)
+    internal static string Resolve(string path)
     {
         const int MostLinks = 40;
         var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
