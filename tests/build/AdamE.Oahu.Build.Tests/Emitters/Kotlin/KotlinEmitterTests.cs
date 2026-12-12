@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Immutable;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
@@ -547,19 +548,23 @@ public sealed class KotlinEmitterTests
             clash.Message);
     }
 
+    // Fields of one type named with a prefix and an index, as F0: int, F1: int.
+    private static IEnumerable<string> Numbered(string prefix, string type, int count) =>
+        Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"{prefix}{index}: {type}"));
+
     public static TheoryData<string, int, bool> Widths => new()
     {
         // 124 non-null longs and an int: 1 + 248 + 1 + 4 masks + 1 = 255 slots, the most; one more int is 256.
-        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int")), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int").Append("More: int")), 256, false },
+        { string.Join(", ", Numbered("L", "long", 124).Append("Last: int")), 255, true },
+        { string.Join(", ", Numbered("L", "long", 124).Append("Last: int").Append("More: int")), 256, false },
         // Ints alone: 245 take 1 + 245 + 8 + 1 = 255; 246 take 256.
-        { string.Join(", ", Enumerable.Range(0, 245).Select(index => $"I{index}: int")), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 246).Select(index => $"I{index}: int")), 256, false },
+        { string.Join(", ", Numbered("I", "int", 245)), 255, true },
+        { string.Join(", ", Numbered("I", "int", 246)), 256, false },
         // A nullable long or double is boxed, of one slot; a double is two.
-        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
-            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 28).Select(index => $"I{index}: int"))), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
-            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 29).Select(index => $"I{index}: int"))), 256, false },
+        { string.Join(", ", Numbered("L", "long", 50).Concat(Numbered("D", "double", 50))
+            .Concat(Numbered("N", "long?", 20)).Concat(Numbered("I", "int", 28))), 255, true },
+        { string.Join(", ", Numbered("L", "long", 50).Concat(Numbered("D", "double", 50))
+            .Concat(Numbered("N", "long?", 20)).Concat(Numbered("I", "int", 29))), 256, false },
     };
 
     // The data class's copy$default takes the value, the fields, a mask for each 32 fields and a marker: the JVM loads
@@ -588,7 +593,7 @@ public sealed class KotlinEmitterTests
             var wide = Assert.Single(emitted.Diagnostics);
             Assert.Equal((KotlinRules.TooManyParameterSlots, NativeSeverity.Error), (wide.Id, wide.Severity));
             Assert.Equal(
-                $"[kotlin] contract App.IWideViewModel, {origin}: the data class of {what}, of {count} fields, has a copy$default of {slots} JVM parameter " +
+                string.Create(CultureInfo.InvariantCulture, $"[kotlin] contract App.IWideViewModel, {origin}: the data class of {what}, of {count} fields, has a copy$default of {slots} JVM parameter ") +
                 "slots, more than the 255 a method may have; a non-null long or double field takes two: move some fields into a record of their own",
                 wide.Message);
         }

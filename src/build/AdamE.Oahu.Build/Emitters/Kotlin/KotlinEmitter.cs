@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Immutable;
 using AdamE.Oahu.Analyzers.Model;
 
@@ -301,8 +302,10 @@ internal sealed class KotlinEmitter : INativeEmitter
             return true;
 
         context.Report(KotlinRules.TooManyParameterSlots, origin,
-            $"the data class of {what}, of {fields.Length} fields, has a copy$default of {slots} JVM parameter slots, " +
-            $"more than the {KotlinValueTypes.MaxParameterSlots} a method may have; a non-null long or double field takes two: " +
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"the data class of {what}, of {fields.Length} fields, has a copy$default of {slots} JVM parameter slots, " +
+                $"more than the {KotlinValueTypes.MaxParameterSlots} a method may have; a non-null long or double field takes two: ") +
             "move some fields into a record of their own");
         return false;
     }
