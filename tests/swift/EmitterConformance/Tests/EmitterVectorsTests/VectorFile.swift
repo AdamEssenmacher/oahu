@@ -2,7 +2,8 @@ import Foundation
 import OahuRuntime
 
 // This file does not import EmitterVectors, whose types named String, Bool and Error would hide the standard
-// library's here. The vector file is read here; the generated codecs are in Codecs.swift.
+// library's here. The vector file is read here; WireValueVectorTests.swift maps each type to its generated codec, which
+// is under Sources/EmitterVectors/Generated.
 
 /// One vector of `tests/conformance/wire-format/vectors.json`, as its README describes it.
 struct Vector: Sendable, CustomStringConvertible {
