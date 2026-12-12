@@ -66,6 +66,13 @@ public final class SmokeFixture: NSObject {
     /// Everything logged since the last call, one entry per line.
     @objc public static func takeLog() -> String { fixtureLog.take().joined(separator: "\n") }
 
+    /// Whether Swift sees the object as a port: by a cast, as code that receives it untyped would check, and by the
+    /// Objective-C runtime's own question.
+    @objc(conformsToPort:)
+    public static func conformsToPort(_ object: AnyObject) -> Bool {
+        (object as? OahuPort) != nil && (object as? NSObject)?.conforms(to: OahuPort.self) == true
+    }
+
     /// Whether the weakly held port is still alive.
     @objc public var hasPort: Bool { weakPort != nil }
 

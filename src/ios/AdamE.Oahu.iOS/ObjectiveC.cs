@@ -21,6 +21,15 @@ internal static partial class ObjectiveC
     [LibraryImport(Library, EntryPoint = "objc_release")]
     internal static partial void Release(IntPtr instance);
 
+    /// <summary>The protocol of the name, or zero if no loaded image declares it.</summary>
+    [LibraryImport(Library, EntryPoint = "objc_getProtocol", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial IntPtr Protocol(string name);
+
+    /// <summary>Makes a class adopt a protocol. Returns whether it was added, false if the class adopted it already.</summary>
+    [LibraryImport(Library, EntryPoint = "class_addProtocol")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool AddProtocol(IntPtr cls, IntPtr protocol);
+
     /// <summary>The selector of the name, registered once for the process.</summary>
     [LibraryImport(Library, EntryPoint = "sel_registerName", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial IntPtr Selector(string name);

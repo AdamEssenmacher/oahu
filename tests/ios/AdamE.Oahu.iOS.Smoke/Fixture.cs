@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using CoreFoundation;
+using Foundation;
 using ObjCRuntime;
 
 namespace AdamE.Oahu.iOS.Smoke;
@@ -34,6 +35,10 @@ internal sealed partial class Fixture : IDisposable
         var text = CFString.FromHandle(Send(FixtureClass, Selector.GetHandle("takeLog"))) ?? "";
         return text.Length == 0 ? [] : [.. text.Split('\n')];
     }
+
+    /// <summary>Whether Swift sees the object as an <c>OahuPort</c>, by a cast and by <c>conformsToProtocol:</c>.</summary>
+    internal static bool ConformsToPort(NSObject candidate) =>
+        SendPointerReturnBool(FixtureClass, Selector.GetHandle("conformsToPort:"), candidate.Handle) != 0;
 
     internal bool HasPort => SendReturnBool(_handle, Selector.GetHandle("hasPort")) != 0;
 
@@ -96,6 +101,9 @@ internal sealed partial class Fixture : IDisposable
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     private static partial byte SendReturnBool(IntPtr receiver, IntPtr selector);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static partial byte SendPointerReturnBool(IntPtr receiver, IntPtr selector, IntPtr argument);
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     private static partial void SendVoid(IntPtr receiver, IntPtr selector);

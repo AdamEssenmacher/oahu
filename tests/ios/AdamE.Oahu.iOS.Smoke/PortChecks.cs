@@ -19,6 +19,7 @@ internal static class PortChecks
     internal static async Task<bool> RunAsync()
     {
         var passed = true;
+        passed &= await HostLoopChecks.Check("Swift sees the port adopt OAHUPort", VerifyPortConforms);
         passed &= await HostLoopChecks.Check("a replay arrives inside subscribe, and a member runs during it", VerifyReplayAndNestedRun);
         passed &= await HostLoopChecks.Check("a string state replays, and an event arrives in a later turn", VerifyStringAndEventAsync);
         passed &= await HostLoopChecks.Check("a member runs with bytes and with none", VerifyRuns);
@@ -47,6 +48,17 @@ internal static class PortChecks
         Console.WriteLine("Calling the port after its host disposed it.");
         screen.Fixture.CallKeptPort();
         Console.WriteLine("FAIL the disposed port's call returned");
+    }
+
+    // Swift code that gets the port untyped, as Any or NSObject, finds it by a cast to OahuPort, which asks the
+    // Objective-C runtime whether the class adopts the protocol. A plain NSObject must not pass, or the check proves
+    // nothing.
+    private static void VerifyPortConforms()
+    {
+        using var screen = new Screen();
+        using var plain = new NSObject();
+        if (!Fixture.ConformsToPort(screen.Port) || Fixture.ConformsToPort(plain))
+            throw new InvalidOperationException("Swift does not see the port, and only the port, as an OahuPort.");
     }
 
     private static void VerifyReplayAndNestedRun()

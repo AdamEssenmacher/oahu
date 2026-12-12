@@ -19,6 +19,14 @@ namespace AdamE.Oahu.iOS;
 /// from <c>connectSink:</c> until <see cref="NSObject.Dispose()"/>. Disposing the port disposes the exporter first,
 /// so nothing is delivered after, then releases the sink, then the port's own Objective-C object.
 /// </para>
+/// <para>
+/// A fault ends the process, so what the port holds after one, such as a sink the exporter refused, is not specified.
+/// </para>
+/// <para>
+/// Swift sees the class adopt <c>OAHUPort</c>, so <c>conformsToProtocol:</c> and <c>as? OahuPort</c> succeed on it.
+/// The protocol is Swift's, declared in the Swift runtime's framework, so the class adopts it when the type is first
+/// used, through the Objective-C runtime, rather than at registration, where the registrar would need its declaration.
+/// </para>
 /// </remarks>
 [Register("OAHUIosExporterPort")]
 internal sealed class IosExporterPort : NSObject
@@ -35,6 +43,15 @@ internal sealed class IosExporterPort : NSObject
     // Set by Dispose. A native caller that kept the Objective-C object can reach this same peer after Dispose, not
     // only a new one that the runtime made.
     private volatile bool _disposed;
+
+    // Runs before any instance exists, also one the runtime makes for a native call. Without the Swift runtime loaded
+    // there is no protocol to adopt, and no Swift code to check for it.
+    static IosExporterPort()
+    {
+        var protocol = ObjectiveC.Protocol("OAHUPort");
+        if (protocol != IntPtr.Zero)
+            ObjectiveC.AddProtocol(Class.GetHandle("OAHUIosExporterPort"), protocol);
+    }
 
     public IosExporterPort(OahuExporter exporter) => _exporter = exporter;
 
