@@ -342,30 +342,16 @@ jobs:
       # no such Xcode.
       - name: Select the Xcode the iOS workload requires
         id: xcode
-        run: |
-          version=$(dotnet msbuild "$PROBE" -p:ProbePlatform=-ios -getProperty:RecommendedXcodeVersion)
-          if [[ ! $version =~ ^[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Unexpected recommended Xcode version '$version'"
-            exit 1
-          fi
-          # Releases only, such as Xcode_27.2.app or Xcode_27.2.1.app; the newest patch wins.
-          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | grep -E "/Xcode_${version//./\\.}(\.[0-9]+)?\.app$" | sort -V | tail -n 1 || true)
-          if [ -z "$xcode" ]; then
-            ls -d /Applications/Xcode*.app
-            echo "::error::The runner has no Xcode $version, which the iOS workload requires"
-            exit 1
-          fi
-          sudo xcode-select -s "$xcode/Contents/Developer"
-          xcodebuild -version
-          xcodebuild -version | grep -E "^Xcode ${version//./\\.}(\.[0-9]+)?$"
+        run: bash tests/ios/select-xcode.sh "$PROBE"
 
-      # One simulator for every launch of the job. A fresh simulator's first boot takes about five minutes on a hosted
-      # runner, so it starts here and boots while the apps build; the first launch waits for what is left of it.
+      # One simulator for every launch of the job. A fresh simulator's first boot takes several minutes on a hosted
+      # runner. The builds wait for it: a build beside the boot took two to five times as long.
       - name: Start an iOS simulator
         id: simulator
         run: |
           simulator=$(bash tests/ios/run-probe.sh --start-simulator)
           echo "PROBE_SIMULATOR=$simulator" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$simulator"
 
       # Full trimming, as the probe's Release configuration sets it.
       # The build runs whenever Xcode was selected, also when the simulator did not start, so that a simulator's
@@ -378,12 +364,6 @@ jobs:
       - name: Run the registration probe on an iOS simulator
         if: ${{ !cancelled() && steps.simulator-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
-
-      # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
-      # runs whenever Xcode was selected, also after a failed simulator build or run, so that neither hides the other.
-      - name: Compile the registration probe for an iOS device with NativeAOT
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
       # The iOS host's smoke app checks the main thread's loop, and the port and the sink against a Swift fixture that
       # its build compiles with the Swift runtime's sources. Its steps run whenever Xcode was selected, also after a
@@ -403,13 +383,45 @@ jobs:
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 
-      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
-
       - name: Delete the iOS simulator
         if: ${{ always() && env.PROBE_SIMULATOR != '' }}
         run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR"
+
+  # The device builds need no simulator, so they have a job of their own beside the simulator's.
+  ios-device:
+    name: Compile the iOS host smoke app and the registration probe for a device
+    needs: ios-changes
+    if: needs.ios-changes.outputs.run == 'true'
+    # The image that has Xcode 27, which the .NET 11 iOS workload requires; macos-26 stops at Xcode 26.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      PROBE: tests/analyzers/RegistrationProbe
+      SMOKE: tests/ios/AdamE.Oahu.iOS.Smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the iOS workload
+        run: dotnet workload install ios
+
+      - name: Select the Xcode the iOS workload requires
+        id: xcode
+        run: bash tests/ios/select-xcode.sh "$PROBE"
+
+      # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA.
+      - name: Compile the registration probe for an iOS device with NativeAOT
+        run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
+      # It runs whenever Xcode was selected, also after a failed probe build, so that one does not hide the other.
+      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
   build:
     name: Build and test (${{ matrix.name }})
