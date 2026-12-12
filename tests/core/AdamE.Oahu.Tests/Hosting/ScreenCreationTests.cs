@@ -1,12 +1,103 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
 
 public sealed class ScreenCreationTests
 {
+    internal const string SpoiledMessage =
+        "A native call reached this exporter while a screen provider's contract hash was being read, so it cannot be " +
+        "used for a screen. Create a new exporter.";
+
+    private const int Notices = 2;
+
+    // A connection opened while its provider's hash is read holds a port to the refused exporter. Its later calls must
+    // not reach the screen that a retry creates.
+    [Fact]
+    public void A_connection_opened_during_a_refused_hash_read_cannot_reach_the_screen_a_new_exporter_creates()
+    {
+        using var host = new LoopHarness();
+        var notices = new EventSource<int>();
+        var first = new NoticesExporter(notices);
+        var stale = new IntSink();
+        var opening = new TestScreenProvider(() =>
+        {
+            first.Connect(stale);
+            first.Subscribe(Notices);
+            return first.ContractHash;
+        }, _ => throw new NotSupportedException());
+
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(opening)).Message);
+
+        var sink = new IntSink();
+        TestScreenProvider Retried() => new(() => 2, exporter =>
+        {
+            exporter.Connect(sink);
+            exporter.Subscribe(Notices);
+            return sink;
+        });
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(Retried())).Message);
+        using var second = new NoticesExporter(notices);
+        Assert.Same(sink, second.CreateScreen(Retried()));
+        notices.Publish(1);
+        host.Dispatcher.RunPosted();
+
+        // What the stale connection does when it is used, then closed.
+        first.Run(0, []);
+        first.Unsubscribe(Notices);
+        notices.Publish(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1, 2], sink.Values);
+        Assert.Empty(stale.Values);
+        Assert.Equal(0, first.MethodCalls);
+        Assert.Equal(0, first.SubscribedCount);
+        Assert.Equal(1, second.SubscribedCount);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A plain mismatch spoils the exporter too, when a native call reached it during the read.
+    [Fact]
+    public void A_spoiled_exporter_drops_native_calls_stays_refused_and_disposes_cleanly()
+    {
+        using var host = new LoopHarness();
+        var notices = new EventSource<int>();
+        var exporter = new NoticesExporter(notices);
+        var spoiling = new TestScreenProvider(() =>
+        {
+            exporter.Run(0, []);
+            return 0;
+        }, _ => throw new NotSupportedException());
+        Assert.Equal("Contract Notices has exporter hash 0000000000000002 and screen provider hash 0000000000000000.",
+            Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(spoiling)).Message);
+
+        var sink = new IntSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(Notices);
+        notices.Publish(1);
+        exporter.Run(0, []);
+        exporter.Unsubscribe(Notices);
+        host.Loop.Post(() => { });
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(sink.Values);
+        Assert.Equal(0, exporter.SubscribedCount);
+        Assert.Equal(0, exporter.MethodCalls);
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateScreen(new TestScreenProvider(() => 2, _ => throw new NotSupportedException()))).Message);
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateOwnedScreen(new TestScreenProvider(() => 2, _ => throw new NotSupportedException()), _ => { })).Message);
+
+        exporter.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateScreen(UnusedProvider));
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData(0UL)]
     [InlineData(ulong.MaxValue)]
@@ -301,6 +392,23 @@ public sealed class ScreenCreationTests
     private sealed class Sink : IOahuSink
     {
         public void Receive(int stream, ReadOnlySpan<byte> message) { }
+    }
+
+    private sealed class NoticesExporter(EventSource<int> notices) : OahuExporter("Notices", 2)
+    {
+        public int MethodCalls { get; private set; }
+
+        protected override IDisposable? OpenStream(int stream) =>
+            stream == Notices ? Forward(stream, notices, static (writer, value) => writer.WriteInt(value)) : null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument) => Call(argument, () => MethodCalls++);
+    }
+
+    private sealed class IntSink : IOahuSink
+    {
+        public List<int> Values { get; } = [];
+
+        public void Receive(int stream, ReadOnlySpan<byte> message) => Values.Add(new OahuReader(message).ReadInt());
     }
 }
 

@@ -63,6 +63,10 @@ public abstract class OahuExporter : IDisposable
     private const string OffThreadMessage =
         "An exporter was used on a thread other than its loop's. An exporter is used on the UI thread only.";
 
+    private const string SpoiledMessage =
+        "A native call reached this exporter while a screen provider's contract hash was being read, so it cannot be " +
+        "used for a screen. Create a new exporter.";
+
     private readonly OahuLoop _loop;
     private readonly Dictionary<int, Subscription> _subscriptions = [];
     private readonly Stack<OahuWriter> _writers = new();
@@ -212,12 +216,16 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
-    /// While the provider's hash is being read, creation is refused and native calls to this exporter do nothing.
+    /// While the provider's hash is being read, and until a refused check releases the exporter, native calls to this
+    /// exporter do nothing. If one arrives, creation is refused and the exporter can never be used for a screen: such a
+    /// call came through a port that already exists and could reach a later screen. Its native calls keep doing
+    /// nothing, and the host creates a new exporter to retry. It still disposes this one.
     /// The Kotlin connection treats a state, editable or keyed-list subscribe that brings no current value as a fault,
     /// so an Android provider that opens one while its hash is read ends the app. An event subscribe expects no
-    /// current value: creation is refused and the host can retry.
+    /// current value: creation is refused, and the host can retry with a new exporter.
     /// A failed hash check keeps the exporter guarded until the enclosing delivery and pending edit checks finish.
-    /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
+    /// If no native call reached it meanwhile, the host can then retry with another provider. Once creation begins,
+    /// the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks editable identity before returning.
     /// When <c>AdamE.Oahu.VerifyEditSettlement</c> is enabled, it also verifies the settled values.
     /// </remarks>
@@ -232,8 +240,8 @@ public abstract class OahuExporter : IDisposable
     /// <exception cref="ObjectDisposedException">The exporter has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The hashes differ, the loop has ended, this exporter already has a sink or is in use for a screen,
-    /// a provider's contract check still guards it, a native call reached it during the hash read, or the provider
-    /// returned a null handle.
+    /// a provider's contract check still guards it, a native call reached it during a hash read so that it can no longer
+    /// be used for a screen, or the provider returned a null handle.
     /// </exception>
     public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
     {
@@ -251,6 +259,8 @@ public abstract class OahuExporter : IDisposable
             CheckScreenLifetime();
             if (_screenCreation is ScreenCreation.Claimed or ScreenCreation.Closing)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
+            if (_screenCreation == ScreenCreation.Spoiled)
+                throw new InvalidOperationException(SpoiledMessage);
             if (_screenCreation != ScreenCreation.Available)
                 throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
             if (_sink is not null)
@@ -267,7 +277,7 @@ public abstract class OahuExporter : IDisposable
                 }
 
                 if (_screenCreation == ScreenCreation.CalledDuringHashRead)
-                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+                    throw new InvalidOperationException(SpoiledMessage);
 
                 // Reading the provider's hash can run host code, including a close.
                 CheckScreenLifetime();
@@ -328,7 +338,10 @@ public abstract class OahuExporter : IDisposable
     // can no longer receive messages once its owner has withdrawn the handle.
     internal void BeginScreenClose() => _screenCreation = ScreenCreation.Closing;
 
-    private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
+    // A native call dropped while the claim was held came from something that already holds a port, which could reach
+    // a later screen of this exporter. So the exporter never makes one.
+    private void ReleaseScreenClaim() => _screenCreation =
+        _screenCreation == ScreenCreation.CalledDuringHashRead ? ScreenCreation.Spoiled : ScreenCreation.Available;
 
     private void CheckScreenLifetime()
     {
@@ -1428,10 +1441,11 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The managed creation call reports premature use after the getter returns. No exception crosses
-        // the native callback, and a mismatch leaves the loop and the exporter available for a retry.
-        if (_screenCreation is ScreenCreation.ReadingHash or ScreenCreation.CalledDuringHashRead)
+        // the native callback. Once the claim is released, the exporter drops such calls for good.
+        if (_screenCreation is ScreenCreation.ReadingHash or ScreenCreation.CalledDuringHashRead or ScreenCreation.Spoiled)
         {
-            _screenCreation = ScreenCreation.CalledDuringHashRead;
+            if (_screenCreation != ScreenCreation.Spoiled)
+                _screenCreation = ScreenCreation.CalledDuringHashRead;
             outermost = false;
             return false;
         }
@@ -1509,6 +1523,7 @@ public abstract class OahuExporter : IDisposable
         Available,
         ReadingHash,
         CalledDuringHashRead,
+        Spoiled,
         Claimed,
         Closing,
     }
