@@ -9,6 +9,10 @@
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Tests here compare the bytes the runtime counts as allocated on their thread with an exact number. While a
+             background collection runs, which other tests' allocations can start at any time, that count can differ
+             by kilobytes either way for the same allocations. So no collection here runs in the background. -->
+        <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>

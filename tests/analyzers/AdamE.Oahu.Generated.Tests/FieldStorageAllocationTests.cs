@@ -40,7 +40,9 @@ public sealed class FieldStorageAllocationTests
     // Reading a list of a type that cannot contain itself allocates the list's array and what each item is made of,
     // and nothing more for each item. Compare a message with twice as many rows as another, so that what reading any
     // message allocates once cancels out, with the same rows built and their arrays allocated here. The counts are
-    // bytes the runtime reports for this thread, so the comparison is exact and depends on no timing.
+    // bytes the runtime reports for this thread, so the comparison is exact and depends on no timing. That holds only
+    // because the project runs no collection in the background: one running while this measures, started by other
+    // tests' allocations, can change this thread's count by kilobytes either way.
     [Fact]
     public void Reading_rows_whose_type_cannot_contain_itself_allocates_only_the_rows()
     {
