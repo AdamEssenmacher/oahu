@@ -261,16 +261,27 @@ internal sealed class EmitContext
             null)));
     }
 
-    // The first line of a text, cut to its first MostMessage characters, and one fewer when the cut would split a
-    // surrogate pair, with an ellipsis when cut.
+    // The first line of a text, made one line of a diagnostic: cut at its first line break, a carriage return, a line
+    // feed, U+0085, U+2028 or U+2029; every other control character, such as a tab or an escape, made a space; then cut
+    // to its first MostMessage characters, one fewer when the cut would split a surrogate pair, with an ellipsis when
+    // cut.
     private static string Bounded(string? text)
     {
-        var line = (text ?? "").Split('\n', 2)[0].TrimEnd('\r');
-        if (line.Length <= MostMessage)
-            return line;
+        var line = (text ?? "").AsSpan();
+        var end = line.IndexOfAny("\r\n\u0085\u2028\u2029");
+        if (end >= 0)
+            line = line[..end];
 
-        var cut = char.IsHighSurrogate(line[MostMessage - 1]) ? MostMessage - 1 : MostMessage;
-        return string.Concat(line.AsSpan(0, cut), "\u2026");
+        var one = string.Create(line.Length, line.ToString(), static (span, source) =>
+        {
+            for (var at = 0; at < source.Length; at++)
+                span[at] = char.IsControl(source[at]) ? ' ' : source[at];
+        });
+        if (one.Length <= MostMessage)
+            return one;
+
+        var cut = char.IsHighSurrogate(one[MostMessage - 1]) ? MostMessage - 1 : MostMessage;
+        return string.Concat(one.AsSpan(0, cut), "\u2026");
     }
 
     // The options given that are none of the emitter's, a required option not given, and each value a validator
@@ -357,8 +368,14 @@ internal sealed class EmitContext
         if (reference.Contract is null ? reference.Type is not null || !reference.Members.IsEmpty : !_contracts.Contains(reference.Contract))
             throw new ArgumentException("A reference is to a contract of the run's set, or to the run itself with no type or member.", parameter);
         if (reference.Contract is { } contract && !Has(contract.Stamp.Model, reference.Type, reference.Members))
-            throw new ArgumentException($"Contract {contract.Stamp.FullName} has no {reference}, as a reference names it.", parameter);
+            throw new ArgumentException($"Contract {contract.Stamp.FullName} has no {Named(reference)}.", parameter);
     }
+
+    // What a reference names below its contract: "type Time", "Time.Hour", or "Find.query" with no type.
+    private static string Named(ModelRef reference) =>
+        reference.Type is { } type && reference.Members.IsEmpty
+            ? $"type {type}"
+            : string.Join('.', (reference.Type is null ? [] : new[] { reference.Type }).Concat(reference.Members));
 
     // Whether the model has the type and the path of members below it, or below the contract when there is no type.
     private static bool Has(ContractModel model, string? typeName, EquatableArray<string> members)

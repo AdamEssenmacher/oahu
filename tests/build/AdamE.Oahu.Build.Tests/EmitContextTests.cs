@@ -246,6 +246,18 @@ public sealed class EmitContextTests
     public void A_reference_to_a_name_the_contract_does_not_have_fails_the_emitter(string type, string members) =>
         Failed(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, Reference(context, type, members), "no")), Set(("App.IClockViewModel", Rich))), typeof(ArgumentException));
 
+    // The refusal names the contract once, and then what the reference names below it, by its shape.
+    [Theory]
+    [InlineData("Tiem", "", "Contract App.IClockViewModel has no type Tiem.")]
+    [InlineData("Time", "Minute", "Contract App.IClockViewModel has no Time.Minute.")]
+    [InlineData("Pet", "Cat.Age", "Contract App.IClockViewModel has no Pet.Cat.Age.")]
+    [InlineData("", "Later", "Contract App.IClockViewModel has no Later.")]
+    [InlineData("", "Find.text", "Contract App.IClockViewModel has no Find.text.")]
+    public void The_refusal_of_a_reference_names_what_it_lacks(string type, string members, string refusal) =>
+        Assert.Equal(
+            $"[swift] the emitter failed: System.ArgumentException: {refusal} (Parameter 'on')",
+            Assert.Single(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, Reference(context, type, members), "no")), Set(("App.IClockViewModel", Rich))).Diagnostics).Message);
+
     [Theory]
     [InlineData("Time", "")]
     [InlineData("Time", "Hour")]
@@ -413,12 +425,27 @@ public sealed class EmitContextTests
         Assert.Equal($"[swift] the emitter failed: System.FormatException: {new string('m', Math.Min(letters, 300))}{kept}\u2026", Assert.Single(emitted.Diagnostics).Message);
     }
 
-    [Fact]
-    public void A_failure_gives_the_first_line_of_the_message()
+    [Theory]
+    [InlineData("first\r\nsecond")]
+    [InlineData("first\nsecond")]
+    [InlineData("first\rsecond")]
+    [InlineData("first\u0085second")]
+    [InlineData("first\u2028second")]
+    [InlineData("first\u2029second")]
+    public void A_failure_gives_the_first_line_of_the_message(string message)
     {
-        var lines = RunFailing(new DelegateEmitter(_ => throw new FormatException("first\r\nsecond")), Set());
+        var lines = RunFailing(new DelegateEmitter(_ => throw new FormatException(message)), Set());
 
         Assert.Equal("[swift] the emitter failed: System.FormatException: first", Assert.Single(lines.Diagnostics).Message);
+    }
+
+    // Any other control character, as a tab, an escape or a null, is a space in the one line a diagnostic gives.
+    [Fact]
+    public void A_failure_message_s_other_control_characters_are_spaces()
+    {
+        var lines = RunFailing(new DelegateEmitter(_ => throw new FormatException("a\tb\u001B[31mc\0d\u0090e")), Set());
+
+        Assert.Equal("[swift] the emitter failed: System.FormatException: a b [31mc d e", Assert.Single(lines.Diagnostics).Message);
     }
 
     // Each member of the emitter the run reads, its language included, fails the emitter when it throws, and so does
