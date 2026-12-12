@@ -11,7 +11,8 @@
 // stream 8 editable Lasts: duration?
 // stream 9 state Preview: Preview
 // stream 10 list List: Box
-// stream 11 events State: Companion?
+// stream 11 state State: Companion?
+// stream 12 events Publish: Companion?
 // member 0 method Return()
 // member 1 edit Is: stream 1
 // member 2 edit IsOpen: stream 2
@@ -120,12 +121,15 @@ public class Members(port: AbiOahuPort) {
     /** The keyed list List: its rows, which a batch replaces as one change. */
     public val list: CollectionsList<Box> by _Rows<Box>(_connection, 10, { _row -> _row.key }) { _reader -> BoxCodec.read(_reader) }
 
+    /** The state State: the value the exporter last published. */
+    public val state: NamesCompanion? by _Value<NamesCompanion?>(_connection, 11) { _reader -> _reader.readNullable { CompanionCodec.read(_reader) } }
+
     /**
-     * The events State. The first collector receives the newest 64 occurrences since the model subscribed, in order;
+     * The events Publish. The first collector receives the newest 64 occurrences since the model subscribed, in order;
      * each later collector starts with the next occurrence; and occurrences while no collector is collecting, once the
      * first has started, are dropped.
      */
-    public val state: FlowFlow<NamesCompanion?> = _connection.subscribeEvents(11) { _reader -> _reader.readNullable { CompanionCodec.read(_reader) } }
+    public val publish: FlowFlow<NamesCompanion?> = _connection.subscribeEvents(12) { _reader -> _reader.readNullable { CompanionCodec.read(_reader) } }
 
     /** Calls Return on the view model without waiting for asynchronous work to finish. */
     public fun `return`() {
@@ -206,7 +210,7 @@ public class Members(port: AbiOahuPort) {
     /**
      * Plays the exporter of a preview-built Members: seeds and changes its values, raises its events, and answers its
      * edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so an
-     * editable keeps its value.
+     * editable keeps its value. An event raised before the model is built, as in configure, reaches no one.
      */
     public class Preview internal constructor(private val _port: OahuPreviewPort) {
         /** Seeds the state Fun, or publishes it once the model is built. */
@@ -240,12 +244,12 @@ public class Members(port: AbiOahuPort) {
             _port.onEdit(2, 2, { _reader -> _reader.readBool() }, { _writer, _value -> _writer.writeBool(_value) }, settle)
         }
 
-        /** Raises an event of Object. */
+        /** Raises an event of Object, for the model's collectors; before the model is built it reaches no one. */
         public fun emitObject(value: MutableState) {
             _port.publish(3) { _writer -> MutableStateCodec.write(_writer, value) }
         }
 
-        /** Raises an event of Pinged. */
+        /** Raises an event of Pinged, for the model's collectors; before the model is built it reaches no one. */
         public fun emitPinged() {
             _port.publish(4) { }
         }
@@ -294,9 +298,14 @@ public class Members(port: AbiOahuPort) {
             _port.setList(10, rows, { _row -> _row.key }, { _reader -> BoxCodec.read(_reader) }) { _writer, _row -> BoxCodec.write(_writer, _row) }
         }
 
-        /** Raises an event of State. */
-        public fun emitState(value: NamesCompanion?) {
-            _port.publish(11) { _writer -> _writer.writeNullable(value) { _, _item1 -> CompanionCodec.write(_writer, _item1) } }
+        /** Seeds the state State, or publishes it once the model is built. */
+        public fun setState(value: NamesCompanion?) {
+            _port.setState(11) { _writer -> _writer.writeNullable(value) { _, _item1 -> CompanionCodec.write(_writer, _item1) } }
+        }
+
+        /** Raises an event of Publish, for the model's collectors; before the model is built it reaches no one. */
+        public fun emitPublish(value: NamesCompanion?) {
+            _port.publish(12) { _writer -> _writer.writeNullable(value) { _, _item1 -> CompanionCodec.write(_writer, _item1) } }
         }
 
         /** Answers each call of Return with handler. */

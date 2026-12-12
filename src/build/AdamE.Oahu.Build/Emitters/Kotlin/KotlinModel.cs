@@ -91,10 +91,13 @@ internal static class KotlinModel
             "UI thread. configure seeds each state, editable and keyed list, and may answer edits and methods and keep the " +
             "Preview to change values later. A state, an editable or a keyed list it leaves unseeded replays nothing, which " +
             "is a missing replay: the preview port records the fault and the model's construction throws IllegalStateException.");
-        body.Append(Indent + Indent).Append("public fun preview(configure: Preview.() -> ").Append(imports.External(KotlinSymbol.Unit)).Append("): ").Append(name).Append(" {\n")
+        // Inside the class a nested class hides a model of its name, Preview or Companion, so the companion writes the
+        // model as every reference to a package declaration is written there, through KotlinImports.Generated.
+        var self = imports.Generated(model.NativeName);
+        body.Append(Indent + Indent).Append("public fun preview(configure: Preview.() -> ").Append(imports.External(KotlinSymbol.Unit)).Append("): ").Append(self).Append(" {\n")
             .Append(Indent + Indent + Indent).Append("val _port = ").Append(previewPort).Append("()\n")
             .Append(Indent + Indent + Indent).Append("Preview(_port).configure()\n")
-            .Append(Indent + Indent + Indent).Append("return ").Append(name).Append("(_port)\n")
+            .Append(Indent + Indent + Indent).Append("return ").Append(self).Append("(_port)\n")
             .Append(Indent + Indent).Append("}\n");
         codec.Helpers(body, Indent + Indent);
         body.Append(Indent).Append("}\n")
@@ -117,6 +120,20 @@ internal static class KotlinModel
         return text.Append('\n').Append(body).ToString();
     }
 
+    // The simple names the file writes, where, and what could hide them there. Kotlin looks a name up in the classes
+    // around it, innermost first, then in the file's imports, then in its package. One rule: a declaration of the package
+    // is written through KotlinImports.Generated, which imports it under an alias when a nested class of the model has
+    // its name; anything else is imported by name or alias through KotlinImports.External.
+    // - The model's own name, in the companion's preview: hidden by the nested class of its name when the model is named
+    //   Preview or Companion, so written through Generated. The class header declares it and refers to nothing hidden.
+    // - The package's types and codecs, in the model's and the preview's bodies: hidden by Preview and Companion, so
+    //   through Generated; a codec's name ends in Codec, which no nested class's does.
+    // - Runtime, Compose and kotlin names, everywhere: imported through External, aliased past every generated name.
+    // - Preview, in the companion, means the nested class, as it must; Companion is never written.
+    // - The holders _Value, _Editable and _Rows, and the helpers and locals that start with an underscore: a
+    //   contract's names start with a letter, so nothing of the package or the model can hide them, and no model or
+    //   type is named as one.
+    // - T, the holders' type parameter, hides a package type T only in the holders' bodies, which write no package type.
     /// <summary>The model's nested classes: the companion object, whose class is <c>Companion</c>, and the preview.</summary>
     internal static readonly IReadOnlySet<string> NestedTypes = new HashSet<string>(StringComparer.Ordinal) { "Companion", "Preview" };
 
@@ -150,7 +167,8 @@ internal static class KotlinModel
             Indent,
             $"Plays the exporter of a preview-built {model.NativeName}: seeds and changes its values, raises its events, and " +
             "answers its edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is " +
-            "ignored, so an editable keeps its value.");
+            "ignored, so an editable keeps its value. An event raised before the model is built, as in configure, reaches " +
+            "no one.");
         body.Append(Indent).Append("public class Preview internal constructor(private val _port: ").Append(imports.External(KotlinSymbol.OahuPreviewPort)).Append(") {\n");
         var first = true;
         foreach (var stream in model.Streams)
@@ -179,7 +197,7 @@ internal static class KotlinModel
                         .Append(Body).Append("}\n");
                     break;
                 case StreamKind.Events:
-                    Doc(body, Body, $"Raises an event of {stream.Name}.");
+                    Doc(body, Body, $"Raises an event of {stream.Name}, for the model's collectors; before the model is built it reaches no one.");
                     if (stream.Type.Kind == ValueKind.Unit)
                     {
                         body.Append(Body).Append("public fun emit").Append(capitalized).Append("() {\n")

@@ -87,7 +87,7 @@ public class Names(port: AbiOahuPort) {
     /**
      * Plays the exporter of a preview-built Names: seeds and changes its values, raises its events, and answers its
      * edits and methods. Use it on the preview's UI thread. An edit or a method it does not answer is ignored, so an
-     * editable keeps its value.
+     * editable keeps its value. An event raised before the model is built, as in configure, reaches no one.
      */
     public class Preview internal constructor(private val _port: OahuPreviewPort) {
         /** Seeds the state Text, or publishes it once the model is built. */

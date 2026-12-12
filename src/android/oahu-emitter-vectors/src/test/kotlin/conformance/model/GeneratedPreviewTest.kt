@@ -36,6 +36,7 @@ class GeneratedPreviewTest {
         if ("Lasts" !in except) setLasts(Duration.ofSeconds(2))
         if ("Preview" !in except) setPreview(Preview(4))
         if ("List" !in except) setList(emptyList())
+        if ("State" !in except) setState(null)
     }
 
     @Test
@@ -51,6 +52,7 @@ class GeneratedPreviewTest {
         assertEquals(Duration.ofSeconds(2), model.lasts)
         assertEquals(Preview(4), model.preview)
         assertEquals(emptyList<Box>(), model.list)
+        assertNull(model.state)
         model._close()
     }
 
@@ -65,10 +67,12 @@ class GeneratedPreviewTest {
         preview.setFun(Flow(8))
         preview.setPort(T("here"))
         preview.setList(listOf(Box.Empty("b")))
+        preview.setState(Companion.Only)
 
         assertEquals(Flow(8), model.`fun`)
         assertEquals(T("here"), model.port)
         assertEquals(listOf<Box>(Box.Empty("b")), model.list)
+        assertEquals(Companion.Only, model.state)
         model._close()
     }
 
@@ -124,14 +128,30 @@ class GeneratedPreviewTest {
 
         preview.emitObject(MutableState.Unset)
         preview.emitPinged()
-        preview.emitState(null)
-        preview.emitState(Companion.Only)
+        preview.emitPublish(null)
+        preview.emitPublish(Companion.Only)
 
         runBlocking {
             assertEquals(MutableState.Unset, model.`object`.first())
             assertEquals(Unit, model.pinged.first())
-            assertEquals(listOf(null, Companion.Only), model.state.take(2).toList())
+            assertEquals(listOf(null, Companion.Only), model.publish.take(2).toList())
         }
+        model._close()
+    }
+
+    // An event raised in configure, before the model subscribes, reaches no one, as the preview's KDoc says.
+    @Test
+    fun an_event_raised_before_the_model_is_built_reaches_no_one() {
+        lateinit var preview: Members.Preview
+        val model = Members.preview {
+            seed()
+            emitPinged()
+            preview = this
+        }
+
+        preview.emitPublish(Companion.Only)
+
+        runBlocking { assertEquals(Companion.Only, model.publish.first()) }
         model._close()
     }
 

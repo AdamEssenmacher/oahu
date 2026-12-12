@@ -82,6 +82,8 @@ public sealed class KotlinModelTests
         Assert.Contains("val rows = connection.subscribeKeyedList(stream, keyOf, read) { _, _rows -> if (::state.isInitialized) state.value = _rows }", text, StringComparison.Ordinal);
     }
 
+    // A property named class has the getter getClass(), which every JVM object has, and is reported, as the next test
+    // shows; its method and its parameter are tested here alone.
     [Theory]
     [MemberData(nameof(KotlinEmitterTests.EveryKeyword), MemberType = typeof(KotlinEmitterTests))]
     public void A_member_named_as_a_keyword_is_escaped_only_for_a_hard_one(string keyword)
