@@ -157,7 +157,7 @@ public sealed class ExporterEditTests
     }
 
     // The run faults during the hash read, after the read queued a change. A faulted loop drops what is queued, so the
-    // observer that would call into the rejected exporter never hears of the change, and the exporter is left as it was.
+    // observer that would call into the refused exporter never hears of the change, and the view model is not edited.
     [Fact]
     public void A_rejected_hash_read_in_a_run_that_faults_drops_the_queued_change_that_would_call_the_exporter()
     {

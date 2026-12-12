@@ -21,7 +21,7 @@ public sealed class ScreenCreationTests
     private const int Notices = 2;
 
     // A connection opened while its provider's hash is read holds a port to the refused exporter. Its later calls must
-    // not reach the screen that a retry creates.
+    // not reach the screen that a new exporter creates.
     [Fact]
     public void A_connection_opened_during_a_refused_hash_read_cannot_reach_the_screen_a_new_exporter_creates()
     {
@@ -395,9 +395,9 @@ public sealed class ScreenCreationTests
         Assert.Throws<InvalidOperationException>(() => unconnected.CreateScreen(UnusedProvider));
     }
 
-    // Inside an outer native call, a provider's hash read ends the loop, so the creation fails after the claim. Once
-    // the outer call has returned, the loop holds nothing of the exporter. Whether it lets go sooner is the loop's to
-    // decide: until then the claim may still guard the exporter against the code in the outer call.
+    // Inside an outer native call, a provider's hash read ends the loop, so the check refuses the exporter. The refusal
+    // is the exporter's own state: the loop keeps nothing of the exporter, and once the outer call has returned nothing
+    // else does either.
     [Theory]
     [InlineData("the hash read disposes the loop")]
     [InlineData("a worker stops the loop during the hash read")]
