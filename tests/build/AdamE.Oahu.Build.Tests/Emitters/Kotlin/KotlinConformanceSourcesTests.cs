@@ -175,7 +175,8 @@ public sealed class KotlinConformanceSourcesTests
     /// </summary>
     internal static ContractSet Set() => EmitContextTests.Set(("Conformance.IWireValues", Signature()));
 
-    private static string Signature()
+    /// <summary>The signature of <see cref="Set"/>'s one contract, which the Swift emitter's conformance sources use too.</summary>
+    internal static string Signature()
     {
         var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
         var text = new StringBuilder("oahu 1 contract WireValues");
