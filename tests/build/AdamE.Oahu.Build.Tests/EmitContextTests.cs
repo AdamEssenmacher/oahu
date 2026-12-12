@@ -531,12 +531,20 @@ public sealed class EmitContextTests
             ["OAHU205", "OAHU211", "OAHU230", "OAHU231", "OAHU232", "OAHU233", "OAHU234"],
             [NativeRules.OptionInvalid, NativeRules.EmitterFailed, EmitRules.ReservedName, EmitRules.NameClash, EmitRules.StemTooLong, EmitRules.PathCollision, EmitRules.UnusablePath]);
 
-    // An emitter is pure: no source under the build project's Emitters folder uses the file system, the console, the
-    // environment, the clock or randomness. The build copies the project's sources, less bin and obj, beside the tests.
+    // A tripwire, not a proof: no source under the build project's Emitters folder names an API that reads the world
+    // outside an emitter's context, by its name alone or qualified: the file system, the console, the environment, the
+    // clock, the time zone, the current culture, threads or randomness. A text scan cannot see through an alias or a
+    // helper, and misses what is not listed. The culture analyzers, errors in that folder by .editorconfig, catch
+    // formatting and comparing with the current culture by symbol. The guarantee itself is behaviour: each emitter run
+    // twice on one set, under another culture, time zone, working folder and time, plans the same bytes, as
+    // EmitterDeterminismTests checks. The build copies the project's sources, less bin and obj, beside the tests: the
+    // copy must be there, and only the Emitters folder may be missing, until the first emitter lands.
     [Fact]
     public void No_emitter_source_touches_the_world()
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "BuildProject", "Emitters");
+        var project = Path.Combine(AppContext.BaseDirectory, "BuildProject");
+        Assert.True(File.Exists(Path.Combine(project, "EmitContext.cs")), $"The build project's sources are not copied to {project}.");
+        var folder = Path.Combine(project, "Emitters");
         var sources = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories) : [];
 
         Assert.Empty(sources.SelectMany(file => Impure(File.ReadAllText(file)).Select(use => $"{Path.GetFileName(file)} uses {use}")));
@@ -544,24 +552,84 @@ public sealed class EmitContextTests
 
     [Theory]
     [InlineData("using System.IO;")]
+    [InlineData("using System.Net.Http;")]
+    [InlineData("using System.Diagnostics;")]
+    [InlineData("using System.Threading.Tasks;")]
+    [InlineData("using System.Reflection;")]
     [InlineData("var text = File.ReadAllText(path);")]
+    [InlineData("var text = System.IO.File.ReadAllText(path);")]
+    [InlineData("var text = global::System.IO.File.ReadAllText(path);")]
+    [InlineData("var full = Path.GetFullPath(path);")]
+    [InlineData("var info = new FileInfo(path);")]
+    [InlineData("var info = new DirectoryInfo(path);")]
+    [InlineData("var exists = Directory.Exists(path);")]
+    [InlineData("using var writer = new StreamWriter(path);")]
+    [InlineData("using var reader = new StreamReader(path);")]
+    [InlineData("using var stream = new FileStream(path, FileMode.Open);")]
     [InlineData("var now = DateTime.UtcNow;")]
+    [InlineData("var now = DateTime.Now;")]
+    [InlineData("var now = System.DateTime.UtcNow;")]
+    [InlineData("var now = DateTimeOffset.Now;")]
+    [InlineData("var now = TimeProvider.System.GetUtcNow();")]
+    [InlineData("var watch = Stopwatch.StartNew();")]
+    [InlineData("var zone = TimeZoneInfo.Local;")]
+    [InlineData("var zone = System.TimeZoneInfo.Local;")]
     [InlineData("var home = Environment.GetEnvironmentVariable(\"HOME\");")]
+    [InlineData("var home = System.Environment.GetEnvironmentVariable(\"HOME\");")]
+    [InlineData("var base = AppContext.BaseDirectory;")]
+    [InlineData("var domain = AppDomain.CurrentDomain;")]
     [InlineData("Console.WriteLine(text);")]
+    [InlineData("System.Console.WriteLine(text);")]
     [InlineData("var id = Guid.NewGuid();")]
+    [InlineData("var id = Guid.CreateVersion7();")]
     [InlineData("var random = new Random();")]
+    [InlineData("var number = Random.Shared.Next();")]
+    [InlineData("var bytes = RandomNumberGenerator.GetBytes(4);")]
+    [InlineData("Process.Start(\"swift\");")]
+    [InlineData("var thread = new Thread(Work);")]
+    [InlineData("var thread = Thread.CurrentThread;")]
+    [InlineData("ThreadPool.QueueUserWorkItem(Work);")]
+    [InlineData("var task = Task.Run(Work);")]
+    [InlineData("var task = Task.Factory.StartNew(Work);")]
+    [InlineData("Parallel.ForEach(items, Work);")]
+    [InlineData("var timer = new Timer(Work);")]
+    [InlineData("var culture = CultureInfo.CurrentCulture;")]
+    [InlineData("var culture = CultureInfo.CurrentUICulture;")]
+    [InlineData("var culture = System.Globalization.CultureInfo.CurrentCulture;")]
+    [InlineData("var upper = name.ToUpper();")]
+    [InlineData("var lower = name.ToLower();")]
+    [InlineData("var text = string.Format(\"{0}\", number);")]
+    [InlineData("var text = String.Format(\"{0}\", number);")]
+    [InlineData("var order = string.Compare(one, other);")]
+    [InlineData("var client = new HttpClient();")]
     public void The_purity_scan_finds_a_use_of_the_world(string source) => Assert.NotEmpty(Impure(source));
 
-    [Fact]
-    public void The_purity_scan_passes_the_fake() =>
-        Assert.Empty(Impure("var header = context.Option(\"header\") ?? \"fake\";\ncontext.AddFile(path, origin, text);"));
+    [Theory]
+    [InlineData("var header = context.Option(\"header\") ?? \"fake\";")]
+    [InlineData("context.AddFile(path, origin, text);")]
+    [InlineData("var relative = file.Path.Relative;")]
+    [InlineData("var upper = name.ToUpperInvariant();")]
+    [InlineData("var text = string.Format(CultureInfo.InvariantCulture, \"{0}\", number);")]
+    [InlineData("var order = string.CompareOrdinal(one, other);")]
+    [InlineData("var hash = model.Hash.ToString(\"x16\", CultureInfo.InvariantCulture);")]
+    [InlineData("context.Cancellation.ThrowIfCancellationRequested();")]
+    public void The_purity_scan_passes_what_an_emitter_does(string source) => Assert.Empty(Impure(source));
 
-    // What a source uses that an emitter must not: a namespace or type of the world outside its context.
+    // What a source uses that an emitter must not: a namespace or type of the world outside its context, named alone
+    // or qualified, or a culture-sensitive call the scan can tell by its text.
     internal static IEnumerable<string> Impure(string source) =>
         WorldUses.Matches(source).Select(match => match.Value).Distinct(StringComparer.Ordinal);
 
     private static readonly Regex WorldUses = new(
-        @"\bSystem\.IO\b|(?<![.\w])(?:File|Directory|Console|Environment|DateTime|DateTimeOffset|Stopwatch|TimeProvider|Random|Process)\b(?=\s*[.(])|\bnew\s+Random\b|\bGuid\.NewGuid\b",
+        @"\bSystem\.(?:IO|Net|Diagnostics|Threading\.Tasks|Reflection|Security\.Cryptography)\b" +
+        @"|(?<![\w.])(?:global::)?(?:System\.(?:\w+\.)*)?" +
+        @"(?:File|Directory|FileInfo|DirectoryInfo|DriveInfo|Path|FileStream|StreamReader|StreamWriter|FileSystemWatcher|" +
+        @"Console|Environment|AppContext|AppDomain|DateTime|DateTimeOffset|Stopwatch|TimeProvider|TimeZoneInfo|Random|" +
+        @"RandomNumberGenerator|Process|Thread|ThreadPool|Parallel|Timer|HttpClient)\b(?=\s*[.(])" +
+        @"|\bnew\s+(?:Random|Thread|Timer|FileInfo|DirectoryInfo|FileStream|StreamReader|StreamWriter|HttpClient)\b" +
+        @"|\bTask\s*\.\s*(?:Run|Factory|Delay)\b|\bGuid\s*\.\s*(?:NewGuid|CreateVersion7)\b" +
+        @"|\bCultureInfo\s*\.\s*(?:CurrentCulture|CurrentUICulture|DefaultThreadCurrentCulture|DefaultThreadCurrentUICulture)\b" +
+        @"|\.\s*(?:ToUpper|ToLower)\s*\(\s*\)|\b[Ss]tring\s*\.\s*(?:Format\s*\((?!\s*CultureInfo)|Compare\s*\()",
         RegexOptions.CultureInvariant);
 
     // The run failed: OAHU211, last, about no assembly, naming the exception's type; and no file.
