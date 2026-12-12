@@ -213,7 +213,8 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
-      # the first line that fails: a failed smoke run must not keep the probe from running.
+      # the first line that fails: a failed smoke run must not keep the probe from running. Each smoke APK also runs
+      # once in its foreign-run mode, which must end the process with the run connector's fail-fast line.
       - name: Run the smoke activity and the registration probe on Android API 28
         if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -226,13 +227,20 @@ jobs:
           arch: x86_64
           script: >-
             status=0;
+            foreign_line="OahuPort.run reached AdamE.Oahu.Android.Smoke.ProbeActivity+OtherPort. Only the exporter's port may receive run.";
             if [ "$SMOKE_APK_BUILT" = success ]; then
             echo 'Debug smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            echo 'Debug foreign-run check';
+            bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-x64/com.adamessenmacher.oahu.jnismoke-Signed.apk
+            com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
             fi;
             if [ "$SMOKE_RELEASE_APK_BUILT" = success ]; then
             echo 'Release smoke run';
             bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            echo 'Release foreign-run check';
+            bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
+            com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
             fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
             echo 'Registration probe run';
