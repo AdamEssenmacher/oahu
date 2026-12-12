@@ -50,7 +50,11 @@ public sealed class KotlinModelTests
     {
         var text = Model(Run(Vector("edits-in-declaration-order")), "RenameViewModel");
 
-        Assert.Contains("\n    public fun save() {\n        _connection.call(0)\n    }\n", text, StringComparison.Ordinal);
+        // A void method has run when the call returns, and a Task method may still be running: the doc promises neither.
+        Assert.Contains(
+            "\n    /** Calls Save on the view model without waiting for asynchronous work to finish. */\n    public fun save() {\n        _connection.call(0)\n    }\n",
+            text,
+            StringComparison.Ordinal);
         Assert.Contains("\n    public fun load() {\n        _connection.call(2)\n    }\n", text, StringComparison.Ordinal);
         Assert.Contains("\n    public fun rename(name: String) {\n        _connection.call(4) { _writer -> _writer.writeString(name) }\n    }\n", text, StringComparison.Ordinal);
     }

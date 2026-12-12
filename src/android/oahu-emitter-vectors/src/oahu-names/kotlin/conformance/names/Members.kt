@@ -115,42 +115,42 @@ public class Members(port: AbiOahuPort) {
     /** The events State: each collector gets the newest 64 it has not taken. */
     public val state: FlowFlow<NamesCompanion?> = _connection.subscribeEvents(11) { _reader -> _reader.readNullable { CompanionCodec.read(_reader) } }
 
-    /** Calls Return on the view model, and returns before its work ends. */
+    /** Calls Return on the view model without waiting for asynchronous work to finish. */
     public fun `return`() {
         _connection.call(0)
     }
 
-    /** Calls Call on the view model, and returns before its work ends. */
+    /** Calls Call on the view model without waiting for asynchronous work to finish. */
     public fun call(`when`: KProperty) {
         _connection.call(3) { _writer -> KPropertyCodec.write(_writer, `when`) }
     }
 
-    /** Calls Close on the view model, and returns before its work ends. */
+    /** Calls Close on the view model without waiting for asynchronous work to finish. */
     public fun close(port: OahuPort?) {
         _connection.call(5) { _writer -> _writer.writeNullable(port) { _, _item1 -> OahuPortCodec.write(_writer, _item1) } }
     }
 
-    /** Calls SubscribeEvents on the view model, and returns before its work ends. */
+    /** Calls SubscribeEvents on the view model without waiting for asynchronous work to finish. */
     public fun subscribeEvents(value: CollectionsList<TimeDuration?>) {
         _connection.call(6) { _writer -> _writer.writeList(value) { _, _item1 -> _writer.writeNullable(_item1) { _, _item2 -> _writeDuration(_writer, _item2) } } }
     }
 
-    /** Calls MutableStateOf on the view model, and returns before its work ends. */
+    /** Calls MutableStateOf on the view model without waiting for asynchronous work to finish. */
     public fun mutableStateOf(value: Int) {
         _connection.call(7) { _writer -> _writer.writeInt(value) }
     }
 
-    /** Calls CheckNotNull on the view model, and returns before its work ends. */
+    /** Calls CheckNotNull on the view model without waiting for asynchronous work to finish. */
     public fun checkNotNull(value: KotlinString?) {
         _connection.call(8) { _writer -> _writer.writeNullable(value) { _, _item1 -> _writer.writeString(_item1) } }
     }
 
-    /** Calls Edit on the view model, and returns before its work ends. */
+    /** Calls Edit on the view model without waiting for asynchronous work to finish. */
     public fun edit(value: KotlinString) {
         _connection.call(9) { _writer -> _writer.writeString(value) }
     }
 
-    /** Calls Method on the view model, and returns before its work ends. */
+    /** Calls Method on the view model without waiting for asynchronous work to finish. */
     public fun method() {
         _connection.call(10)
     }
