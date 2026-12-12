@@ -109,7 +109,7 @@ public sealed class ExporterEditTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_provider_hash_read_cannot_attach_a_sink_or_call_a_member_and_the_host_can_retry(bool matches)
+    public void A_provider_hash_read_cannot_attach_a_sink_or_call_a_member_and_a_new_exporter_creates_the_screen(bool matches)
     {
         using var host = new LoopHarness();
         var screen = new Screen(connect: false);
@@ -127,25 +127,19 @@ public sealed class ExporterEditTests
         Assert.Empty(premature.Messages);
         Assert.Equal("", screen.ViewModel.Title.Current);
         if (matches)
-            Assert.Contains("while the screen provider's contract hash was being read", error.Message, StringComparison.Ordinal);
+            Assert.Equal(ScreenCreationTests.SpoiledMessage, error.Message);
         else
-            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000.", error.Message);
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000. " +
+                ScreenCreationTests.SpoiledMessage, error.Message);
 
-        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
-        {
-            exporter.Connect(screen.Sink);
-            exporter.Subscribe(Title);
-            return screen.Sink;
-        });
-        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
-        Assert.Equal([""], screen.Sink.Strings(Title));
+        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
         Assert.Empty(premature.Messages);
         AssertNothingWentWrong(host);
     }
 
     // Before creation the exporter has no sink, so it has no subscription to end: the refusal is what shows the call.
     [Fact]
-    public void An_unsubscribe_during_a_matching_provider_hash_read_refuses_creation_and_the_host_can_retry()
+    public void An_unsubscribe_during_a_matching_provider_hash_read_refuses_creation_and_a_new_exporter_creates_the_screen()
     {
         using var host = new LoopHarness();
         var screen = new Screen(connect: false);
@@ -157,15 +151,8 @@ public sealed class ExporterEditTests
 
         var error = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(provider));
 
-        Assert.Equal("The exporter was called while the screen provider's contract hash was being read.", error.Message);
-        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
-        {
-            exporter.Connect(screen.Sink);
-            exporter.Subscribe(Title);
-            return screen.Sink;
-        });
-        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
-        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Equal(ScreenCreationTests.SpoiledMessage, error.Message);
+        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
         AssertNothingWentWrong(host);
     }
 
@@ -210,7 +197,7 @@ public sealed class ExporterEditTests
     [InlineData("parent provider", true)]
     [InlineData("posted work", false)]
     [InlineData("posted work", true)]
-    public void A_rejected_hash_read_keeps_the_exporter_guarded_until_its_queued_observers_finish(string caller, bool getterThrows)
+    public void A_call_from_an_observer_queued_by_a_rejected_hash_read_is_dropped_and_a_new_exporter_creates_the_screen(string caller, bool getterThrows)
     {
         using var host = new LoopHarness();
         var screen = new Screen(connect: false);
@@ -267,16 +254,29 @@ public sealed class ExporterEditTests
         Assert.Equal([false, true], observer.Values);
         Assert.Empty(stale.Messages);
 
-        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        AssertSpoiledAndANewExporterCreatesTheScreen(screen);
+        Assert.Empty(stale.Messages);
+        AssertNothingWentWrong(host);
+    }
+
+    // The exporter that a dropped call reached refuses every later provider. A new exporter over the same view model
+    // creates the screen.
+    private static void AssertSpoiledAndANewExporterCreatesTheScreen(Screen screen)
+    {
+        TestScreenProvider Current(OahuExporter target) => new(() => target.ContractHash, exporter =>
         {
             exporter.Connect(screen.Sink);
             exporter.Subscribe(Title);
             return screen.Sink;
         });
-        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+
+        var refused = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(Current(screen.Exporter)));
+        Assert.Equal(ScreenCreationTests.SpoiledMessage, refused.Message);
+        Assert.Empty(screen.Sink.Messages);
+
+        using var fresh = new EditsExporter(screen.ViewModel);
+        Assert.Same(screen.Sink, fresh.CreateScreen(Current(fresh)));
         Assert.Equal([""], screen.Sink.Strings(Title));
-        Assert.Empty(stale.Messages);
-        AssertNothingWentWrong(host);
     }
 
     [Theory]

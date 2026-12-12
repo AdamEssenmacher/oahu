@@ -1,12 +1,106 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
 
 public sealed class ScreenCreationTests
 {
+    internal const string SpoiledMessage =
+        "A native call reached this exporter before a screen provider's contract check released it, so it cannot be " +
+        "used for a screen. Create a new exporter.";
+
+    private const int Notices = 2;
+
+    // A connection opened while its provider's hash is read holds a port to the refused exporter. Its later calls must
+    // not reach the screen that a retry creates.
+    [Fact]
+    public void A_connection_opened_during_a_refused_hash_read_cannot_reach_the_screen_a_new_exporter_creates()
+    {
+        using var host = new LoopHarness();
+        var notices = new EventSource<int>();
+        var first = new NoticesExporter(notices);
+        var stale = new IntSink();
+        var opening = new TestScreenProvider(() =>
+        {
+            first.Connect(stale);
+            first.Subscribe(Notices);
+            return first.ContractHash;
+        }, _ => throw new NotSupportedException());
+
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(opening)).Message);
+
+        var sink = new IntSink();
+        TestScreenProvider Retried() => new(() => 2, exporter =>
+        {
+            exporter.Connect(sink);
+            exporter.Subscribe(Notices);
+            return sink;
+        });
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(Retried())).Message);
+        using var second = new NoticesExporter(notices);
+        Assert.Same(sink, second.CreateScreen(Retried()));
+        notices.Publish(1);
+        host.Dispatcher.RunPosted();
+
+        // What the stale connection does when it is used, then closed.
+        first.Run(0, []);
+        first.Unsubscribe(Notices);
+        notices.Publish(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1, 2], sink.Values);
+        Assert.Empty(stale.Values);
+        Assert.Equal(0, first.MethodCalls);
+        Assert.Equal(0, first.SubscribedCount);
+        Assert.Equal(1, second.SubscribedCount);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A plain mismatch spoils the exporter too, when a native call reached it during the read.
+    [Fact]
+    public void A_spoiled_exporter_drops_native_calls_stays_refused_and_disposes_cleanly()
+    {
+        using var host = new LoopHarness();
+        var notices = new EventSource<int>();
+        var exporter = new NoticesExporter(notices);
+        var spoiling = new TestScreenProvider(() =>
+        {
+            exporter.Run(0, []);
+            return 0;
+        }, _ => throw new NotSupportedException());
+        Assert.Equal(
+            "Contract Notices has exporter hash 0000000000000002 and screen provider hash 0000000000000000. A native call " +
+            "reached this exporter before a screen provider's contract check released it, so it cannot be used for a " +
+            "screen. Create a new exporter.",
+            Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(spoiling)).Message);
+
+        var sink = new IntSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(Notices);
+        notices.Publish(1);
+        exporter.Run(0, []);
+        exporter.Unsubscribe(Notices);
+        host.Loop.Post(() => { });
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(sink.Values);
+        Assert.Equal(0, exporter.SubscribedCount);
+        Assert.Equal(0, exporter.MethodCalls);
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateScreen(new TestScreenProvider(() => 2, _ => throw new NotSupportedException()))).Message);
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateOwnedScreen(new TestScreenProvider(() => 2, _ => throw new NotSupportedException()), _ => { })).Message);
+
+        exporter.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateScreen(UnusedProvider));
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData(0UL)]
     [InlineData(ulong.MaxValue)]
@@ -109,6 +203,56 @@ public sealed class ScreenCreationTests
         parent.CreateScreen(provider);
 
         Assert.Same(handle, child.CreateScreen(correct));
+    }
+
+    // Inside the parent's delivery the refused child is still guarded, but a native call already reached it: the retry
+    // is told at once that the child cannot be used, not to wait.
+    [Fact]
+    public void A_parent_retrying_a_refused_child_that_a_native_call_reached_is_told_at_once_to_create_a_new_exporter()
+    {
+        using var host = new LoopHarness();
+        using var parent = new Exporter(1);
+        using var child = new Exporter(2);
+        var reached = new TestScreenProvider(() =>
+        {
+            child.Run(0, []);
+            return 1;
+        }, _ => throw new NotSupportedException());
+        var correct = new TestScreenProvider(() => 2, _ => throw new NotSupportedException());
+        var provider = new TestScreenProvider(() => 1, _ =>
+        {
+            var mismatch = Assert.Throws<InvalidOperationException>(() => child.CreateScreen(reached));
+            Assert.Equal("Contract Counter has exporter hash 0000000000000002 and screen provider hash 0000000000000001. " +
+                SpoiledMessage, mismatch.Message);
+            Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => child.CreateScreen(correct)).Message);
+            return new object();
+        });
+
+        parent.CreateScreen(provider);
+
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() => child.CreateScreen(correct)).Message);
+        Assert.Equal(0, child.MethodCalls);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The getter's own exception reaches the host unchanged. The next creation reports that the exporter cannot be used.
+    [Fact]
+    public void An_unreadable_hash_after_a_native_call_throws_the_getters_exception_and_the_next_creation_reports_the_spoiled_exporter()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var error = new FormatException();
+        var unreadable = new TestScreenProvider(() =>
+        {
+            exporter.Run(0, []);
+            throw error;
+        }, _ => throw new NotSupportedException());
+
+        Assert.Same(error, Assert.Throws<FormatException>(() => exporter.CreateScreen(unreadable)));
+        Assert.Equal(SpoiledMessage, Assert.Throws<InvalidOperationException>(() =>
+            exporter.CreateScreen(new TestScreenProvider(() => 1, _ => throw new NotSupportedException()))).Message);
+        Assert.Equal(0, exporter.MethodCalls);
     }
 
     [Fact]
@@ -301,6 +445,23 @@ public sealed class ScreenCreationTests
     private sealed class Sink : IOahuSink
     {
         public void Receive(int stream, ReadOnlySpan<byte> message) { }
+    }
+
+    private sealed class NoticesExporter(EventSource<int> notices) : OahuExporter("Notices", 2)
+    {
+        public int MethodCalls { get; private set; }
+
+        protected override IDisposable? OpenStream(int stream) =>
+            stream == Notices ? Forward(stream, notices, static (writer, value) => writer.WriteInt(value)) : null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument) => Call(argument, () => MethodCalls++);
+    }
+
+    private sealed class IntSink : IOahuSink
+    {
+        public List<int> Values { get; } = [];
+
+        public void Receive(int stream, ReadOnlySpan<byte> message) => Values.Add(new OahuReader(message).ReadInt());
     }
 }
 
