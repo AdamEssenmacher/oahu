@@ -20,8 +20,8 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// <item><term>keyed list</term><description><c>val x: List&lt;Row&gt; by _Rows</c>, snapshot state of an immutable
 /// list; <c>subscribeKeyedList</c> and its batch callback; read on any thread.</description></item>
 /// <item><term>method</term><description><c>fun x()</c> or <c>fun x(value: T)</c>, returning nothing; <c>call</c>;
-/// on the UI thread. It returns once the call is sent: a method's task, its failure and its cancellation stay in
-/// C#.</description></item>
+/// on the UI thread, without waiting for asynchronous work to finish: a method's task, its failure and its
+/// cancellation stay in C#.</description></item>
 /// <item><term>model</term><description>the constructor, of the port, opens every stream in stream order through one
 /// <c>OahuConnection</c>; <c>_close()</c> closes it; both on the UI thread.</description></item>
 /// </list>
@@ -139,7 +139,7 @@ internal static class KotlinModel
     private static void Method(StringBuilder body, KotlinValueTypes.Codec codec, MemberModel member)
     {
         var name = KotlinNames.Escaped(KotlinNames.Member(member.Name));
-        body.Append(Indent).Append("/** Calls ").Append(member.Name).Append(" on the view model, and returns before its work ends. */\n")
+        body.Append(Indent).Append("/** Calls ").Append(member.Name).Append(" on the view model without waiting for asynchronous work to finish. */\n")
             .Append(Indent).Append("public fun ").Append(name).Append('(');
         if (member.Value is not { } value)
         {
