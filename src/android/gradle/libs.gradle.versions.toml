@@ -26,6 +26,12 @@ lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version =
 savedstate-compose = { module = "androidx.savedstate:savedstate-compose", version = "1.3.2" }
 activity = { module = "androidx.activity:activity", version = "1.13.0" }
 robolectric = { module = "org.robolectric:robolectric", version = "4.17" }
+# Robolectric's Android framework for each SDK in the tests' @Config, resolved by Gradle so Robolectric runs offline.
+# Each version is the one Robolectric 4.17 names for that SDK in its DefaultSdkProvider ("<Android version>-robolectric-
+# <build>-i<instrumentation version>"); update them with Robolectric. A version it does not name fails every test on
+# that SDK, because offline Robolectric looks only for the jar with the name it expects.
+robolectric-android-all-sdk28 = { module = "org.robolectric:android-all-instrumented", version = "9-robolectric-4913185-2-i7" }
+robolectric-android-all-sdk36 = { module = "org.robolectric:android-all-instrumented", version = "16-robolectric-13921718-i7" }
 espresso-core = { module = "androidx.test.espresso:espresso-core", version = "3.7.0" }
 
 # Both.
