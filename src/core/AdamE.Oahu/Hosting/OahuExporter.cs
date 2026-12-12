@@ -219,8 +219,10 @@ public abstract class OahuExporter : IDisposable
     /// differs or reading it throws.
     /// During the hash read or while the refused check still guards the exporter, native calls to it do nothing. If one
     /// arrives, creation is refused and the exporter can never be used for a screen: such a call came through a port
-    /// that already exists and could reach a later screen. A mismatch then says so after the two hashes. An exception
-    /// from the provider's hash getter reaches the host unchanged, and the next creation reports the spoiled exporter.
+    /// that already exists and could reach a later screen. A mismatch says so after the two hashes only if the call
+    /// arrived during the hash read, before the message was built. A call that arrives later, while the refused check
+    /// still guards the exporter, is reported by the next creation. An exception from the provider's hash getter
+    /// reaches the host unchanged, and the next creation reports the spoiled exporter.
     /// Its native calls keep doing nothing, and the host creates a new exporter to retry. It still disposes this one.
     /// The Kotlin connection treats a state, editable or keyed-list subscribe that brings no current value as a fault,
     /// so an Android provider that opens one while its hash is read ends the app. An event subscribe expects no
