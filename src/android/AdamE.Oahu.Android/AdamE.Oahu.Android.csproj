@@ -129,8 +129,9 @@
          and written last, with the inputs this build captured and the hashes of the jars its own Gradle command
          produced: a failed or interrupted run leaves no stamp, and a run whose jars another build replaced before the
          stamp leaves one that no longer matches. Either reruns Gradle in the next build. The jars are touched so that
-         they are newer than the input list whatever time Gradle gave them. -->
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
+         they are newer than the input list whatever time Gradle gave them. It runs before the SDK's Java dependency
+         check, which reads the Compose library's POM and comes before PrepareForBuild. -->
+    <Target Name="BuildKotlinRuntime" BeforeTargets="_VerifyJavaDependencies;PrepareForBuild" DependsOnTargets="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinRuntimeInputList)" Outputs="@(KotlinRuntimeJar);$(KotlinRuntimeStamp)">
         <!-- A short name keeps Gradle's deepest paths under Windows' limit. The run reserves its directory with mkdir,
              which fails if the directory exists, so two runs can never share one: a run whose name is taken, by a
              live run or one that was killed, fails before it writes anything, and the next run picks another name.
