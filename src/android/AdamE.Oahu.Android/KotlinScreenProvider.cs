@@ -18,10 +18,11 @@ internal sealed class KotlinScreenProvider
     // The main thread's only.
     private static readonly Dictionary<string, KotlinScreenProvider> s_found = new(StringComparer.Ordinal);
 
-    // The main thread's only. A lookup failure that the class makes permanent, by contract, so a later lookup reports
-    // the first one's cause: after a failed static initializer, for one, the JVM reports only that the class could
-    // not be initialized.
-    private static readonly Dictionary<string, InvalidOperationException> s_failed = new(StringComparer.Ordinal);
+    // The main thread's only. The message and cause of a lookup failure that the loaded class makes permanent, by
+    // contract, so a later lookup reports the first one's cause: after a failed static initializer, for one, the JVM
+    // reports only that the class could not be initialized. Not the exception itself, which a caller may have added to.
+    private static readonly Dictionary<string, (string Message, Exception? Cause)> s_failed =
+        new(StringComparer.Ordinal);
 
     // A global reference, kept for the life of the process.
     private readonly JniObjectReference _instance;
@@ -49,16 +50,17 @@ internal sealed class KotlinScreenProvider
     /// <exception cref="InvalidOperationException">
     /// The app has no class of that name, or it cannot be loaded, is not a provider, has no public no-argument
     /// constructor, cannot be created with it, or does not give its hash. The inner exception is the Java one, if any:
-    /// for a constructor or static initializer that threw, what it threw. A failure that the class makes permanent is
-    /// kept: every later lookup for the contract throws a new exception with the same message and inner exception.
+    /// for a constructor or static initializer that threw, what it threw. A failure that the loaded class makes
+    /// permanent is kept: every later lookup for the contract throws a new exception with the same message and inner
+    /// exception.
     /// </exception>
     internal static KotlinScreenProvider Find(Context context, string contractName)
     {
         if (s_found.TryGetValue(contractName, out var found))
             return found;
-        // A new exception, so that each caller gets its own stack trace and the first caller's is not overwritten.
+        // A new exception for each caller, so that none shares another's stack trace or what it added.
         if (s_failed.TryGetValue(contractName, out var failed))
-            throw new InvalidOperationException(failed.Message, failed.InnerException);
+            throw new InvalidOperationException(failed.Message, failed.Cause);
 
         var className = ClassNameFor(contractName);
         found = Create(context, contractName, className);
@@ -69,20 +71,24 @@ internal sealed class KotlinScreenProvider
     // Each step that can fail names the contract and the class, with the Java exception as the inner one, so a
     // provider that is packaged but cannot be loaded, linked or created is reported as the lookup's failure.
     //
-    // A failure is kept only if the class makes it permanent for the process: the application's class loader does not
-    // change, a class that failed to link or initialize stays failed, and what it declares does not change. Nothing
-    // else is kept: a constructor that threw, a hash read that threw, and failures of no known kind, such as running
-    // out of memory, depend on more than the class, and the next lookup tries again. The thread and the loop are
-    // checked before any lookup, so no kept failure comes from them.
+    // A failure is kept only when the loaded class itself makes it permanent, because its static initialization
+    // failed or it is not a provider, has no public no-argument constructor, is abstract or is not public; every other
+    // failure is retried on the next lookup, including a missing class or a missing class it needs, which an on-demand
+    // feature module can still add to the application's class loader. A NoClassDefFoundError cannot tell a class that
+    // is not installed yet from one whose initialization failed earlier, so it is not kept: only an
+    // ExceptionInInitializerError that this lookup caught is. The thread and the loop are checked before any lookup,
+    // so no kept failure comes from them.
     private static KotlinScreenProvider Create(Context context, string contractName, string className)
     {
-        InvalidOperationException Fail(string what, Exception? cause = null) =>
-            new($"Contract {contractName} has no usable screen provider: the class {className} {what}", cause);
+        string Says(string what) =>
+            $"Contract {contractName} has no usable screen provider: the class {className} {what}";
 
-        InvalidOperationException Keep(InvalidOperationException failure)
+        InvalidOperationException Fail(string what, Exception? cause = null) => new(Says(what), cause);
+
+        InvalidOperationException Keep(string what, Exception? cause = null)
         {
-            s_failed[contractName] = failure;
-            return failure;
+            s_failed[contractName] = (Says(what), cause);
+            return Fail(what, cause);
         }
 
         var loader = (context.ApplicationContext ?? context).ClassLoader
@@ -94,15 +100,15 @@ internal sealed class KotlinScreenProvider
         }
         catch (Java.Lang.ClassNotFoundException missing)
         {
-            throw Keep(new InvalidOperationException(
+            throw new InvalidOperationException(
                 $"Contract {contractName} has no screen provider in the app: the class {className} was not found. " +
                 "The app's Gradle module for its native screens was probably not generated, or not packaged with the app.",
-                missing));
+                missing);
         }
         catch (Java.Lang.LinkageError failure)
         {
-            throw Keep(Fail("could not be loaded. A library it needs, such as Oahu's Compose library, may not be " +
-                "packaged with the app.", failure));
+            throw Fail("could not be loaded. A library it needs, such as Oahu's Compose library, may not be packaged " +
+                "with the app.", failure);
         }
         catch (Exception failure)
         {
@@ -123,7 +129,7 @@ internal sealed class KotlinScreenProvider
             }
 
             if (!isProvider)
-                throw Keep(Fail("is not an OahuScreenProvider."));
+                throw Keep("is not an OahuScreenProvider.");
 
             // Through Java reflection, which finds only the class's own public constructor. A JNI lookup of
             // <init>()V would also find a superclass's, such as Object's, and create the provider uninitialized.
@@ -134,7 +140,7 @@ internal sealed class KotlinScreenProvider
             }
             catch (Java.Lang.NoSuchMethodException failure)
             {
-                throw Keep(Fail("has no public no-argument constructor.", failure));
+                throw Keep("has no public no-argument constructor.", failure);
             }
             catch (Exception failure)
             {
@@ -156,21 +162,21 @@ internal sealed class KotlinScreenProvider
                 }
                 catch (Java.Lang.ExceptionInInitializerError failure)
                 {
-                    throw Keep(Fail("failed in its static initialization.", (Exception?)failure.Cause ?? failure));
+                    throw Keep("failed in its static initialization.", (Exception?)failure.Cause ?? failure);
                 }
                 catch (Java.Lang.LinkageError failure)
                 {
                     // Such as NoClassDefFoundError: a class it needs is missing, or something other than this lookup
-                    // first initialized the class and that failed.
-                    throw Keep(Fail("could not be linked or initialized.", failure));
+                    // first initialized the class and that failed. Not kept, since the two cannot be told apart.
+                    throw Fail("could not be linked or initialized.", failure);
                 }
                 catch (Java.Lang.InstantiationException failure)
                 {
-                    throw Keep(Fail("could not be created: it is abstract.", failure));
+                    throw Keep("could not be created: it is abstract.", failure);
                 }
                 catch (Java.Lang.IllegalAccessException failure)
                 {
-                    throw Keep(Fail("could not be created: the class is not public.", failure));
+                    throw Keep("could not be created: the class is not public.", failure);
                 }
                 catch (Exception failure)
                 {

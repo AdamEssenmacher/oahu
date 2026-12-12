@@ -141,20 +141,28 @@ internal static class ContainerChecks
     }
 
     // A contract with no provider class in the app: the message names the contract, the class and the likely cause,
-    // before anything native was created, and owned is disposed once.
+    // before anything native was created, and owned is disposed once. A missing class is not kept, since an on-demand
+    // feature module can add it later, so the second lookup looks again and carries a new ClassNotFoundException.
     private static void VerifyMissingProvider(Context context)
     {
-        var log = new List<string>();
-        var owned = new Owned(log);
-        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, new Counter(log), owned));
-        const string className = "com.adamessenmacher.oahu.screens.SmokeMissingScreenProvider";
-        if (failure is not InvalidOperationException ||
-            !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal) ||
-            !failure.Message.Contains(className, StringComparison.Ordinal) ||
-            !failure.Message.Contains("Gradle module", StringComparison.Ordinal) ||
-            failure.InnerException is not Java.Lang.ClassNotFoundException)
-            throw new InvalidOperationException("A missing provider did not throw the lookup's exception.", failure);
-        ExpectLog(log, "owned", "after a missing provider");
+        Exception? previous = null;
+        foreach (var attempt in new[] { "first", "second" })
+        {
+            var log = new List<string>();
+            var owned = new Owned(log);
+            var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, new Counter(log), owned));
+            const string className = "com.adamessenmacher.oahu.screens.SmokeMissingScreenProvider";
+            if (failure is not InvalidOperationException ||
+                !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal) ||
+                !failure.Message.Contains(className, StringComparison.Ordinal) ||
+                !failure.Message.Contains("Gradle module", StringComparison.Ordinal) ||
+                failure.InnerException is not Java.Lang.ClassNotFoundException)
+                throw new InvalidOperationException($"The {attempt} lookup of a missing provider did not throw the lookup's exception.", failure);
+            if (previous is not null && ReferenceEquals(failure.InnerException, previous.InnerException))
+                throw new InvalidOperationException("A missing provider's failure was kept, not looked up again.", failure);
+            ExpectLog(log, "owned", $"after the {attempt} lookup of a missing provider");
+            previous = failure;
+        }
     }
 
     // A provider generated from another version of the contract: the core's exception, with both hashes, and the
@@ -216,8 +224,8 @@ internal static class ContainerChecks
     }
 
     // A provider whose static initialization throws: the JVM reports the cause only the first time, so the host keeps
-    // the first failure. Two lookups in a row each say so, with that cause inside, in an exception of their own, and
-    // dispose their owned once.
+    // the first failure's message and cause. Two lookups in a row each say so, with that same cause inside, in an
+    // exception of their own, and dispose their owned once.
     private static void VerifyStaticInitFails(Context context)
     {
         Exception? previous = null;
@@ -232,7 +240,8 @@ internal static class ContainerChecks
                 !failure.Message.Contains("failed in its static initialization", StringComparison.Ordinal) ||
                 failure.InnerException is not Java.Lang.IllegalStateException ||
                 failure.InnerException.Message != "The smoke provider's static initialization failed on purpose." ||
-                ReferenceEquals(failure, previous))
+                ReferenceEquals(failure, previous) ||
+                (previous is not null && !ReferenceEquals(failure.InnerException, previous.InnerException)))
                 throw new InvalidOperationException($"The {attempt} lookup of a provider whose class failed to initialize did not report its cause.", failure);
             ExpectLog(log, "owned", $"after the {attempt} lookup of a provider whose class failed to initialize");
             previous = failure;
