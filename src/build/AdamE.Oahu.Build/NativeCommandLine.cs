@@ -26,9 +26,18 @@ namespace AdamE.Oahu.Build;
 /// path of a file whose arguments stand in its place. Its path is resolved against the current folder. Each line of it
 /// holds arguments set apart by white space; a line whose first character other than white space is <c>#</c> is a
 /// comment; double quotes group white space into one argument and are dropped, and there is no escape within them. A
-/// response file may name another, which is read in its place, to any depth, but not one that is being read already. A
-/// file that cannot be read, a quote left open, and a file named within itself are each
-/// <see cref="NativeRules.OptionInvalid"/>. So no argument can start with <c>@</c> but a response file's.
+/// response file may name another, which is read in its place, but not one that is being read already, and not deeper
+/// than <see cref="MostDepth"/> files. A file that cannot be read, a quote left open, a file named within itself, and a
+/// file too deep are each <see cref="NativeRules.OptionInvalid"/>. So no argument can start with <c>@</c> but a response
+/// file's.
+/// </para>
+/// <para>
+/// A file is known by its path resolved as the file system resolves it, every link followed, and compared ordinally: on
+/// a file system that tells letter case apart, <c>args.rsp</c> and <c>Args.rsp</c> are two files, and one may name the
+/// other. On one that ignores case they are one file, and a file that names itself in other letter case is read once
+/// more under that spelling, and is then seen as itself, as it names the same spelling again: each file's text is fixed,
+/// so the spellings a chain can name are finite, and a loop always ends. The depth limit is a backstop, against a chain
+/// of many spellings or files.
 /// </para>
 /// </remarks>
 internal static class NativeCommandLine
@@ -43,6 +52,9 @@ internal static class NativeCommandLine
         ("kotlin", "--kotlin-out", "--kotlin-package", "package"),
         ("swift", "--swift-out", "--swift-module", "module"),
     ];
+
+    /// <summary>The most response files read one inside another.</summary>
+    internal const int MostDepth = 32;
 
     private const string Assembly = "--assembly";
     private const string Check = "--check";
@@ -154,7 +166,8 @@ internal static class NativeCommandLine
 
     // The arguments with each response file read in its place, depth first.
     private static void Expand(
-        IEnumerable<string> arguments, string currentFolder, List<string> reading, List<string> expanded, ImmutableArray<NativeDiagnostic>.Builder errors)
+        IEnumerable<string> arguments, string currentFolder, List<(string Path, string Resolved)> reading, List<string> expanded,
+        ImmutableArray<NativeDiagnostic>.Builder errors)
     {
         foreach (var argument in arguments)
         {
@@ -170,9 +183,17 @@ internal static class NativeCommandLine
                 continue;
             }
 
-            if (reading.Contains(path, StringComparer.OrdinalIgnoreCase))
+            var resolved = OwnedFolder.Resolve(path);
+            if (reading.Any(each => string.Equals(each.Resolved, resolved, StringComparison.Ordinal)))
             {
-                errors.Add(Error($"the response file {path} names itself, through {string.Join(", then ", reading)}."));
+                errors.Add(Error($"the response file {path} names itself, through {string.Join(", then ", reading.Select(each => each.Path))}."));
+                continue;
+            }
+
+            if (reading.Count == MostDepth)
+            {
+                errors.Add(Error($"the response file {path} is named inside {MostDepth.ToString(System.Globalization.CultureInfo.InvariantCulture)} " +
+                    $"others, from {reading[0].Path}, the most the tool reads."));
                 continue;
             }
 
@@ -200,7 +221,7 @@ internal static class NativeCommandLine
                     errors.Add(Error($"the response file {path} leaves a double quote open on line {lineNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)}."));
             }
 
-            reading.Add(path);
+            reading.Add((path, resolved));
             Expand(tokens, currentFolder, reading, expanded, errors);
             reading.RemoveAt(reading.Count - 1);
         }

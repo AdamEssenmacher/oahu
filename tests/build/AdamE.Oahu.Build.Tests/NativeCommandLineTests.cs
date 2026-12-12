@@ -14,6 +14,9 @@ public sealed class NativeCommandLineTests : IDisposable
 
     private string Here => _directory.FullName;
 
+    // An absolute path on this system, as a drive's root on Windows makes one.
+    private string Other => Path.Combine(Path.GetPathRoot(Here)!, "abs", "Other.dll");
+
     private PipelineRequest Read(params string[] arguments)
     {
         var (request, errors) = NativeCommandLine.Read(arguments, Here);
@@ -39,11 +42,11 @@ public sealed class NativeCommandLineTests : IDisposable
     public void A_full_command_line_is_one_request_with_its_paths_made_absolute_against_the_current_folder()
     {
         var request = Read(
-            "--assembly", "bin/App.Contracts.dll", "--assembly=/abs/Other.dll",
+            "--assembly", "bin/App.Contracts.dll", $"--assembly={Other}",
             "--swift-out", "Generated/Swift", "--swift-module", "AppModel",
             "--kotlin-out=../Kotlin", "--kotlin-package=app.model", "--check");
 
-        Assert.Equal([Path.Combine(Here, "bin", "App.Contracts.dll"), Path.GetFullPath("/abs/Other.dll")], request.Assemblies);
+        Assert.Equal([Path.Combine(Here, "bin", "App.Contracts.dll"), Other], request.Assemblies);
         Assert.True(request.Check);
         Assert.Equal(["kotlin", "swift"], request.Languages.Select(language => language.Language));
         Assert.Equal(Path.GetFullPath(Path.Combine(Here, "..", "Kotlin")), request.Languages[0].Folder);
@@ -164,6 +167,82 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal(
             [$"The response file {Path.Combine(Here, "a.rsp")} names itself, through {Path.Combine(Here, "a.rsp")}, then {Path.Combine(Here, "b.rsp")}."],
             Errors("@a.rsp"));
+    }
+
+    // A file is known by its resolved path, compared ordinally: where letter case is told apart, Args.rsp is another
+    // file than args.rsp, and may be named from it (review raf:2d3d787272).
+    [Fact]
+    public void Where_letter_case_is_told_apart_a_file_may_name_another_of_its_name_in_other_case()
+    {
+        Assert.SkipWhen(IgnoresCase(), "This file system ignores letter case.");
+        File.WriteAllText(Path.Combine(Here, "args.rsp"), "--assembly A.dll @Args.rsp");
+        File.WriteAllText(Path.Combine(Here, "Args.rsp"), "--swift-out O --swift-module M");
+
+        Assert.Equal("swift", Assert.Single(Read("@args.rsp").Languages).Language);
+    }
+
+    // Where letter case is ignored, a file that names itself in other letter case is read once more under that spelling,
+    // and is then seen as itself, as it names that spelling again.
+    [Fact]
+    public void Where_letter_case_is_ignored_a_file_naming_itself_in_other_case_is_caught_one_file_later()
+    {
+        Assert.SkipWhen(!IgnoresCase(), "This file system tells letter case apart.");
+        File.WriteAllText(Path.Combine(Here, "loop.rsp"), "--assembly A.dll @LOOP.rsp");
+
+        Assert.Equal(
+            [$"The response file {Path.Combine(Here, "LOOP.rsp")} names itself, through {Path.Combine(Here, "loop.rsp")}, then {Path.Combine(Here, "LOOP.rsp")}."],
+            Errors("@loop.rsp", "--swift-out", "O", "--swift-module", "M"));
+    }
+
+    // Files named one inside another, each a different file, are read to the depth limit and no deeper.
+    [Fact]
+    public void Response_files_are_read_thirty_two_deep_and_no_deeper()
+    {
+        const string Last = "--assembly A.dll --swift-out O --swift-module M";
+        for (var at = 0; at < NativeCommandLine.MostDepth; at++)
+            File.WriteAllText(Path.Combine(Here, $"{at}.rsp"), $"@{at + 1}.rsp");
+        File.WriteAllText(Path.Combine(Here, $"{NativeCommandLine.MostDepth}.rsp"), Last);
+
+        Assert.Equal(
+            [$"The response file {Path.Combine(Here, "32.rsp")} is named inside 32 others, from {Path.Combine(Here, "0.rsp")}, the most the tool reads."],
+            Errors("@0.rsp"));
+
+        File.WriteAllText(Path.Combine(Here, $"{NativeCommandLine.MostDepth - 1}.rsp"), Last);
+        Assert.Single(Read("@0.rsp").Languages);
+    }
+
+    // A file that names itself through a link to it is seen as itself, as both resolve to one path.
+    [Fact]
+    public void A_response_file_that_names_itself_through_a_link_is_an_error()
+    {
+        File.WriteAllText(Path.Combine(Here, "real.rsp"), "--assembly A.dll @link.rsp");
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(Here, "link.rsp"), Path.Combine(Here, "real.rsp"));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This system does not let the test make a symbolic link.");
+        }
+
+        Assert.Equal(
+            [$"The response file {Path.Combine(Here, "link.rsp")} names itself, through {Path.Combine(Here, "real.rsp")}."],
+            Errors("@real.rsp", "--swift-out", "O", "--swift-module", "M"));
+    }
+
+    // Whether this file system ignores letter case, by a file made and looked for in other letter case.
+    private bool IgnoresCase()
+    {
+        var probe = Path.Combine(Here, "case-probe");
+        File.WriteAllText(probe, "");
+        try
+        {
+            return File.Exists(Path.Combine(Here, "CASE-PROBE"));
+        }
+        finally
+        {
+            File.Delete(probe);
+        }
     }
 
     [Fact]
