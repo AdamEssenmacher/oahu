@@ -168,7 +168,9 @@ final class SettledText {
     /// check runs.
     private func watchForTheTextChange(of typed: String) {
         guard let input = focusedInput(), input.text == typed else { return }
-        if let candidate, candidate.input === input { return }
+        // SwiftUI sets the binding twice for one edit, and each set wraps the first responder anew: the same
+        // responder is already being watched.
+        if let candidate, let identity = input.identity, candidate.input.identity == identity { return }
         candidate?.stop()
         let stop = input.watchTextChange { [weak self, weak input] in
             guard let self, let input, let candidate = self.candidate, candidate.input === input else { return }
@@ -230,6 +232,8 @@ final class SettledText {
 /// A text input as the wrapper sees it.
 @MainActor
 protocol SettledInput: AnyObject {
+    /// The identity of the input this wraps, or nil once it is freed. Two wrappers of one input have the same.
+    var identity: ObjectIdentifier? { get }
     /// Whether it still exists and is the first responder.
     var isFocused: Bool { get }
     /// Its whole text, marked text included.
@@ -250,6 +254,8 @@ private final class UIKitInput: SettledInput {
     init(_ input: UIResponder & UITextInput) {
         self.input = input
     }
+
+    var identity: ObjectIdentifier? { input.map(ObjectIdentifier.init) }
 
     var isFocused: Bool { input?.isFirstResponder ?? false }
 

@@ -4,11 +4,14 @@ import Testing
 /// Drives `SettledText`, the state behind `OahuSettled`, with a clock and a composing field the test controls.
 @MainActor
 struct SettledTextTests {
-    /// A text input the test moves focus, text and marked text of.
-    final class FakeInput: SettledInput {
+    /// A text input the test moves focus, text and marked text of: the responder UIKit would hold.
+    @MainActor
+    final class FakeInput {
         var isFocused = false
         var text = ""
         var composing = false
+        /// How many times something started watching this input's text changes.
+        private(set) var watches = 0
 
         private var watchers: [Int: @MainActor () -> Void] = [:]
         private var next = 0
@@ -22,6 +25,7 @@ struct SettledTextTests {
         func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
             let id = next
             next += 1
+            watches += 1
             watchers[id] = body
             return { [weak self] in self?.watchers[id] = nil }
         }
@@ -29,6 +33,25 @@ struct SettledTextTests {
         /// Reports a change of the text made by the user, as UIKit's text-did-change notification does.
         func reportChange() {
             for body in watchers.values { body() }
+        }
+    }
+
+    /// A new wrapper of `FakeInput` for each look, as each look at UIKit's first responder makes one, so code that
+    /// compares wrappers rather than what they wrap fails here as it would on a device.
+    final class FakeWrapper: SettledInput {
+        let input: FakeInput
+
+        init(_ input: FakeInput) {
+            self.input = input
+        }
+
+        var identity: ObjectIdentifier? { ObjectIdentifier(input) }
+        var isFocused: Bool { input.isFocused }
+        var text: String { input.text }
+        var composing: Bool { input.composing }
+
+        func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+            input.watchTextChange(body)
         }
     }
 
@@ -57,7 +80,7 @@ struct SettledTextTests {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
-            settled.focusedInput = { [unowned self] in focused }
+            settled.focusedInput = { [unowned self] in focused.map(FakeWrapper.init) }
             settled.nextTurn = { [unowned self] body in turnEnd.append(body) }
         }
 
@@ -396,6 +419,17 @@ struct SettledTextTests {
         harness.other = FakeInput(isFocused: true, text: "x", composing: true)
         harness.value = "Server"
         #expect(harness.shown == "Server")
+    }
+
+    // raf:c76d3bd597: SwiftUI's two sets for one keystroke wrap the same input twice. The second set finds that
+    // input already watched, by what the wrappers wrap, and does not watch it again.
+    @available(macOS 14, *)
+    @Test func theSecondSetOfAKeystrokeWatchesTheSameInputOnce() {
+        let harness = Harness()
+        harness.fieldText = "a"
+        harness.settled.set("a", read: { harness.value }) { harness.value = $0 }
+        harness.settled.set("a", read: { harness.value }) { harness.value = $0 }
+        #expect(harness.input.watches == 1)
     }
 
     // raf:d98462cb06, raf:875da02d0b: a Clear button writes "" through this view's binding while another, empty
