@@ -11,8 +11,10 @@ namespace AdamE.Oahu.Build;
 /// <param name="Contract">The contract, one of <see cref="EmitContext.Contracts"/>, or null for the run itself.</param>
 /// <param name="Type">The name of a record, union or enum of the contract, or null for the contract itself.</param>
 /// <param name="Members">
-/// At most two names below the type, such as a union's case and its field; or, with no type, below the contract, such
-/// as a method and its parameter. Empty for the type or the contract itself.
+/// A path of names below the type or the contract, each one of the model's own: below a record, one of its fields;
+/// below a union, one of its cases, and then one of that case's fields; below an enum, one of its members; and with no
+/// type, below the contract, one of its streams, or one of its methods or edits, and then a method's value parameter.
+/// Empty for the type or the contract itself. A context refuses any other path.
 /// </param>
 internal sealed record ModelRef(SetContract? Contract, string? Type = null, EquatableArray<string> Members = default)
 {
@@ -179,10 +181,26 @@ internal sealed class EmitContext
     internal static Emitted Run(
         INativeEmitter emitter, ContractSet contracts, IReadOnlyDictionary<string, string> options, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(emitter);
+        ArgumentNullException.ThrowIfNull(contracts);
+        ArgumentNullException.ThrowIfNull(options);
+
+        // The language is read once, on its own: a getter that throws is a failure too, and the failure's message then
+        // names no language of the emitter's.
+        string named;
+        try
+        {
+            named = emitter.Language;
+        }
+        catch (Exception exception) when (!IsRunCancelled(exception, cancellationToken))
+        {
+            return Failed(Unknown, [], exception);
+        }
+
         EmitContext? context = null;
         try
         {
-            var language = NativeLanguage.Named(emitter.Language);
+            var language = NativeLanguage.Named(named);
             var declared = emitter.Options;
             if (declared.Select(option => option.Name).Distinct(StringComparer.Ordinal).Count() != declared.Length)
                 throw new ArgumentException($"The {language.Name} emitter has two options of one name.", nameof(emitter));
@@ -205,26 +223,54 @@ internal sealed class EmitContext
             cancellationToken.ThrowIfCancellationRequested();
             return context.Planned();
         }
-        catch (Exception exception) when (!(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+        catch (Exception exception) when (!IsRunCancelled(exception, cancellationToken))
         {
-            var language = context?._language.Name ?? Bounded(emitter.Language);
-            var reported = context?._diagnostics.ToImmutable() ?? [];
-            return new Emitted(language, [], reported.Add(new NativeDiagnostic(
-                NativeRules.EmitterFailed,
-                NativeSeverity.Error,
-                $"[{language}] the emitter failed: {exception.GetType().FullName}: {Bounded(exception.Message)}",
-                null)));
+            return Failed(context?._language.Name ?? (named is null ? Unknown : Bounded(named)), context?._diagnostics.ToImmutable() ?? [], exception);
         }
     }
+
+    // The language a failure names when the emitter's cannot be read.
+    private const string Unknown = "unknown";
 
     // The most characters of an exception's message a diagnostic gives.
     private const int MostMessage = 300;
 
-    // The first line of a text, cut to its first MostMessage characters, with an ellipsis when cut.
+    // Whether the exception is the run's own cancellation, which leaves the run: an OperationCanceledException of the
+    // run's token, once that is cancelled. Any other, one of another token included, is the emitter's failure.
+    private static bool IsRunCancelled(Exception exception, CancellationToken cancellationToken) =>
+        exception is OperationCanceledException cancelled && cancellationToken.IsCancellationRequested && cancelled.CancellationToken == cancellationToken;
+
+    // The failure, after the diagnostics reported before it, and no file. The exception's message is read once, and a
+    // message that cannot be read is said to be so.
+    private static Emitted Failed(string language, ImmutableArray<NativeDiagnostic> reported, Exception exception)
+    {
+        string message;
+        try
+        {
+            message = Bounded(exception.Message);
+        }
+        catch (Exception)
+        {
+            message = "(its message cannot be read)";
+        }
+
+        return new Emitted(language, [], reported.Add(new NativeDiagnostic(
+            NativeRules.EmitterFailed,
+            NativeSeverity.Error,
+            $"[{language}] the emitter failed: {exception.GetType().FullName}: {message}",
+            null)));
+    }
+
+    // The first line of a text, cut to its first MostMessage characters, and one fewer when the cut would split a
+    // surrogate pair, with an ellipsis when cut.
     private static string Bounded(string? text)
     {
         var line = (text ?? "").Split('\n', 2)[0].TrimEnd('\r');
-        return line.Length <= MostMessage ? line : string.Concat(line.AsSpan(0, MostMessage), "\u2026");
+        if (line.Length <= MostMessage)
+            return line;
+
+        var cut = char.IsHighSurrogate(line[MostMessage - 1]) ? MostMessage - 1 : MostMessage;
+        return string.Concat(line.AsSpan(0, cut), "\u2026");
     }
 
     // The options given that are none of the emitter's, a required option not given, and each value a validator
@@ -303,15 +349,43 @@ internal sealed class EmitContext
         Check(reference, parameter);
     }
 
-    // Refuses a reference to a contract that is not one of the set's own, or with more than two members, or to a type or
-    // members of no contract.
+    // Refuses a reference to a contract that is not one of the set's own, a type or members with no contract, and a type
+    // or a path of members the contract's model does not have, as ModelRef says.
     private void Check(ModelRef reference, string parameter)
     {
         ArgumentNullException.ThrowIfNull(reference, parameter);
         if (reference.Contract is null ? reference.Type is not null || !reference.Members.IsEmpty : !_contracts.Contains(reference.Contract))
             throw new ArgumentException("A reference is to a contract of the run's set, or to the run itself with no type or member.", parameter);
-        if (reference.Members.Length > 2)
-            throw new ArgumentException("A reference has at most two members.", parameter);
+        if (reference.Contract is { } contract && !Has(contract.Stamp.Model, reference.Type, reference.Members))
+            throw new ArgumentException($"Contract {contract.Stamp.FullName} has no {reference}, as a reference names it.", parameter);
+    }
+
+    // Whether the model has the type and the path of members below it, or below the contract when there is no type.
+    private static bool Has(ContractModel model, string? typeName, EquatableArray<string> members)
+    {
+        if (typeName is null)
+        {
+            return members.Length switch
+            {
+                0 => true,
+                1 => model.Streams.Any(stream => stream.Name == members[0]) || model.Members.Any(member => member.Name == members[0]),
+                2 => model.Members.Any(member => member.Name == members[0] && member.Value?.Name == members[1]),
+                _ => false,
+            };
+        }
+
+        var type = model.Types.FirstOrDefault(each => each.Name == typeName);
+        if (type is null)
+            return false;
+        return (type.Kind, members.Length) switch
+        {
+            (_, 0) => true,
+            (NamedKind.Record, 1) => type.Fields.Any(field => field.Name == members[0]),
+            (NamedKind.Enum, 1) => type.Members.Contains(members[0]),
+            (NamedKind.Union, 1) => type.Cases.Any(@case => @case.Name == members[0]),
+            (NamedKind.Union, 2) => type.Cases.Any(@case => @case.Name == members[0] && @case.Fields.Any(field => field.Name == members[1])),
+            _ => false,
+        };
     }
 
     // Refuses every call once the emitter has returned or thrown.

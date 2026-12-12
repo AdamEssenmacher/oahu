@@ -160,14 +160,14 @@ public sealed class EmitContextTests
     [Fact]
     public void An_emitter_with_two_options_of_one_name_or_of_no_language_is_refused()
     {
-        Failed(Run(new DelegateEmitter(_ => { }, "swift", new EmitterOption("a", false), new EmitterOption("a", true)), Set()), typeof(ArgumentException));
-        Failed(Run(new DelegateEmitter(_ => { }, "java"), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(_ => { }, "swift", new EmitterOption("a", false), new EmitterOption("a", true)), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(_ => { }, "java"), Set()), typeof(ArgumentException));
     }
 
     [Fact]
     public void An_option_the_emitter_did_not_declare_cannot_be_read()
     {
-        Failed(Run(new DelegateEmitter(context => context.Option("module")), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.Option("module")), Set()), typeof(ArgumentException));
     }
 
     [Theory]
@@ -215,7 +215,7 @@ public sealed class EmitContextTests
     [InlineData("oahu300")]
     public void A_swift_emitter_reports_only_the_common_range_and_its_own(string id)
     {
-        Failed(Run(new DelegateEmitter(context => context.Report(id, ModelRef.Run, "no")), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.Report(id, ModelRef.Run, "no")), Set()), typeof(ArgumentException));
     }
 
     [Fact]
@@ -223,10 +223,61 @@ public sealed class EmitContextTests
     {
         var other = Set(("App.IBoardViewModel", Board)).Contracts[0];
 
-        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(other), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
-        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(null, "Time"), "no")), Set()), typeof(ArgumentException));
-        Failed(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(context.Contracts.Contracts[0], "A", ImmutableArray.Create("b", "c", "d")), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(other), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(null, "Time"), "no")), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, new ModelRef(context.Contracts.Contracts[0], "A", ImmutableArray.Create("b", "c", "d")), "no")), Set(("App.IBoardViewModel", Board))), typeof(ArgumentException));
     }
+
+    // A reference names only what the contract's model has: an emitter that names a type or a member the contract
+    // does not have has a bug, which fails it.
+    [Theory]
+    [InlineData("Tiem", "")]
+    [InlineData("Time", "Minute")]
+    [InlineData("Time", "Hour.More")]
+    [InlineData("Zone", "Gmt")]
+    [InlineData("Zone", "Utc.More")]
+    [InlineData("Pet", "Cat.Age")]
+    [InlineData("Pet", "Name")]
+    [InlineData("Pet", "Cat.Name.More")]
+    [InlineData("", "Later")]
+    [InlineData("", "Now.Hour")]
+    [InlineData("", "Save.query")]
+    [InlineData("", "Find.text")]
+    public void A_reference_to_a_name_the_contract_does_not_have_fails_the_emitter(string type, string members) =>
+        Failed(RunFailing(new DelegateEmitter(context => context.Report(EmitRules.NameClash, Reference(context, type, members), "no")), Set(("App.IClockViewModel", Rich))), typeof(ArgumentException));
+
+    [Theory]
+    [InlineData("Time", "")]
+    [InlineData("Time", "Hour")]
+    [InlineData("Zone", "Utc")]
+    [InlineData("Pet", "Cat")]
+    [InlineData("Pet", "Cat.Name")]
+    [InlineData("Pet", "Dog")]
+    [InlineData("", "Now")]
+    [InlineData("", "Save")]
+    [InlineData("", "Find")]
+    [InlineData("", "Find.query")]
+    [InlineData("", "Title")]
+    public void A_reference_to_a_name_the_contract_has_is_taken(string type, string members) =>
+        Assert.Single(Run(new DelegateEmitter(context => context.Report(EmitRules.NameClash, Reference(context, type, members), "yes")), Set(("App.IClockViewModel", Rich))).Diagnostics);
+
+    // A contract with a stream, an edit, a method with and without a value, and a record, an enum and a union.
+    private const string Rich = """
+        oahu 1 contract Clock
+        stream 0 state Now: Time
+        stream 1 editable Title: string
+        stream 2 state Pet: Pet
+        member 0 method Save()
+        member 1 edit Title: stream 1
+        member 2 method Find(query: Query)
+        type Time = record {Hour: int, Zone: Zone}
+        type Zone = enum {Utc, Local}
+        type Pet = union {Cat {Name: string}, Dog {}}
+        type Query = record {Text: string}
+        """;
+
+    private static ModelRef Reference(EmitContext context, string type, string members) =>
+        new(context.Contracts.Contracts[0], type.Length == 0 ? null : type, members.Length == 0 ? ImmutableArray<string>.Empty : [.. members.Split('.')]);
 
     // A path planned twice is OAHU233, named by what it was planned for both times, and the file is planned once.
     [Fact]
@@ -289,12 +340,27 @@ public sealed class EmitContextTests
         Assert.Equal(["Aux_.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
+    // A folder or file named with the owned folder's staged suffix is the tool's: OAHU234, on the file's origin.
+    [Fact]
+    public void A_name_with_the_staged_suffix_is_reported_on_its_origin()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context => context.AddFile(Swift(["X.oahu-tmp"], "Time"), new ModelRef(context.Contracts.Contracts[0], "Time"), "")),
+            Set(("App.IClockViewModel", Clock)));
+
+        var problem = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.UnusablePath, problem.Id);
+        Assert.StartsWith("[swift] contract App.IClockViewModel, type Time: the output path has a folder named \"X.oahu-tmp\"", problem.Message, StringComparison.Ordinal);
+        Assert.Equal(HandPath, problem.Assembly);
+        Assert.Empty(emitted.Files);
+    }
+
     // A file with another language's extension is the emitter's bug: AddFile refuses it, and the run gives OAHU211
     // with the exception, and no file, rather than crash.
     [Fact]
     public void A_file_with_another_language_s_extension_fails_the_emitter()
     {
-        var emitted = Run(
+        var emitted = RunFailing(
             new DelegateEmitter(context =>
             {
                 context.AddFile(Swift([], "Fine"), ModelRef.Run, "");
@@ -312,7 +378,7 @@ public sealed class EmitContextTests
 
     [Fact]
     public void A_text_that_is_not_well_formed_UTF16_fails_the_emitter() =>
-        Failed(Run(new DelegateEmitter(context => context.AddFile(Swift([], "Board"), ModelRef.Run, "\uD800")), Set()), typeof(ArgumentException));
+        Failed(RunFailing(new DelegateEmitter(context => context.AddFile(Swift([], "Board"), ModelRef.Run, "\uD800")), Set()), typeof(ArgumentException));
 
     // An emitter that throws mid-run: what it reported before is kept, as it may explain the failure, then OAHU211;
     // the files it planned are dropped, and the context it was given takes nothing more.
@@ -321,7 +387,7 @@ public sealed class EmitContextTests
     {
         var fake = new FakeEmitter { Refuses = "Board", Throws = new InvalidOperationException("the fake emitter's bug") };
 
-        var emitted = Run(fake, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
+        var emitted = RunFailing(fake, Set(("App.IBoardViewModel", Board), ("App.IClockViewModel", Clock)));
 
         Assert.Equal(
             [
@@ -333,15 +399,53 @@ public sealed class EmitContextTests
         Assert.Throws<InvalidOperationException>(() => fake.Kept!.AddFile(Swift([], "Late"), ModelRef.Run, ""));
     }
 
-    // The exception's message is bounded: its first line, and at most 300 characters of it.
-    [Fact]
-    public void A_failure_gives_the_first_line_of_the_message_cut_to_300_characters()
+    // The exception's message is bounded: its first line, and at most 300 characters of it, one fewer where the
+    // 300th is the first half of a surrogate pair, which is never split.
+    [Theory]
+    [InlineData(400, "", "")]
+    [InlineData(299, "\U0001F600", "")]
+    [InlineData(298, "\U0001F600", "\U0001F600")]
+    [InlineData(300, "\U0001F600", "")]
+    public void A_failure_gives_the_first_line_of_the_message_cut_to_300_characters(int letters, string after, string kept)
     {
-        var emitted = Run(new DelegateEmitter(_ => throw new FormatException(new string('m', 400) + "\nsecond line")), Set());
-        var lines = Run(new DelegateEmitter(_ => throw new FormatException("first\r\nsecond")), Set());
+        var emitted = RunFailing(new DelegateEmitter(_ => throw new FormatException(new string('m', letters) + after + new string('z', 10) + "\nsecond line")), Set());
 
-        Assert.Equal($"[swift] the emitter failed: System.FormatException: {new string('m', 300)}\u2026", Assert.Single(emitted.Diagnostics).Message);
+        Assert.Equal($"[swift] the emitter failed: System.FormatException: {new string('m', Math.Min(letters, 300))}{kept}\u2026", Assert.Single(emitted.Diagnostics).Message);
+    }
+
+    [Fact]
+    public void A_failure_gives_the_first_line_of_the_message()
+    {
+        var lines = RunFailing(new DelegateEmitter(_ => throw new FormatException("first\r\nsecond")), Set());
+
         Assert.Equal("[swift] the emitter failed: System.FormatException: first", Assert.Single(lines.Diagnostics).Message);
+    }
+
+    // Each member of the emitter the run reads, its language included, fails the emitter when it throws, and so does
+    // an exception whose message cannot be read.
+    [Fact]
+    public void An_emitter_whose_members_throw_fails()
+    {
+        var noLanguage = EmitContext.Run(new ThrowingEmitter(language: true), Set(), Module, TestContext.Current.CancellationToken);
+        var noOptions = EmitContext.Run(new ThrowingEmitter(language: false), Set(), Module, TestContext.Current.CancellationToken);
+        var noMessage = RunFailing(new DelegateEmitter(_ => throw new UnreadableException()), Set());
+
+        Assert.Equal(
+            [new NativeDiagnostic(NativeRules.EmitterFailed, NativeSeverity.Error, "[unknown] the emitter failed: System.NotSupportedException: no language", null)],
+            noLanguage.Diagnostics);
+        Failed(noOptions, typeof(NotSupportedException));
+        Assert.Equal(
+            $"[swift] the emitter failed: {typeof(UnreadableException).FullName}: (its message cannot be read)",
+            Assert.Single(noMessage.Diagnostics).Message);
+    }
+
+    // A null emitter, set or options is the caller's bug, not the emitter's: it throws.
+    [Fact]
+    public void A_null_argument_throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => EmitContext.Run(null!, Set(), Module, TestContext.Current.CancellationToken));
+        Assert.Throws<ArgumentNullException>(() => EmitContext.Run(new FakeEmitter(), null!, Module, TestContext.Current.CancellationToken));
+        Assert.Throws<ArgumentNullException>(() => EmitContext.Run(new FakeEmitter(), Set(), null!, TestContext.Current.CancellationToken));
     }
 
     // A validator that throws fails the emitter too.
@@ -358,7 +462,21 @@ public sealed class EmitContextTests
         using var other = new CancellationTokenSource();
         other.Cancel();
 
-        Failed(Run(new DelegateEmitter(_ => other.Token.ThrowIfCancellationRequested()), Set()), typeof(OperationCanceledException));
+        Failed(RunFailing(new DelegateEmitter(_ => other.Token.ThrowIfCancellationRequested()), Set()), typeof(OperationCanceledException));
+    }
+
+    // While the run is cancelled, an emitter that throws a cancellation of another token has failed all the same.
+    [Fact]
+    public void A_cancellation_of_another_token_fails_the_emitter_while_the_run_is_cancelled()
+    {
+        using var run = new CancellationTokenSource();
+        using var other = new CancellationTokenSource();
+        other.Cancel();
+
+        var emitted = EmitContext.Run(
+            new DelegateEmitter(_ => { run.Cancel(); other.Token.ThrowIfCancellationRequested(); }), Set(), new Dictionary<string, string>(), run.Token);
+
+        Failed(emitted, typeof(OperationCanceledException));
     }
 
     [Fact]
@@ -456,8 +574,18 @@ public sealed class EmitContextTests
         Assert.Empty(emitted.Files);
     }
 
-    // Runs the emitter with the module App when it takes a module, and with no option when it takes none.
-    internal static Emitted Run(INativeEmitter emitter, ContractSet set) =>
+    // Runs the emitter with the module App when it takes a module, and with no option when it takes none; and fails
+    // the test if the emitter failed, as an assertion inside a test's emitter does: the run gives that as OAHU211.
+    internal static Emitted Run(INativeEmitter emitter, ContractSet set)
+    {
+        var emitted = RunFailing(emitter, set);
+        if (emitted.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Id == NativeRules.EmitterFailed) is { } failed)
+            Assert.Fail($"The emitter failed: {failed.Message}");
+        return emitted;
+    }
+
+    // Runs the emitter as Run does, for a test that expects it to fail.
+    internal static Emitted RunFailing(INativeEmitter emitter, ContractSet set) =>
         EmitContext.Run(emitter, set, emitter.Options.Any(option => option.Name == "module") ? Module : new Dictionary<string, string>(), TestContext.Current.CancellationToken);
 
     // The contracts read from one assembly, App, whose signatures are written by hand.

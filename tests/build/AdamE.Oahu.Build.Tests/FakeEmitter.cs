@@ -106,3 +106,19 @@ internal sealed class DelegateEmitter(Action<EmitContext> emit, string language 
 
     public void Emit(EmitContext context) => emit(context);
 }
+
+/// <summary>An emitter whose language, or whose options, throw when read.</summary>
+internal sealed class ThrowingEmitter(bool language) : INativeEmitter
+{
+    public string Language => language ? throw new NotSupportedException("no language") : "swift";
+
+    public ImmutableArray<EmitterOption> Options => throw new NotSupportedException("no options");
+
+    public void Emit(EmitContext context) => throw new NotSupportedException("never run");
+}
+
+/// <summary>An exception whose message cannot be read.</summary>
+internal sealed class UnreadableException : Exception
+{
+    public override string Message => throw new InvalidOperationException("no message");
+}
