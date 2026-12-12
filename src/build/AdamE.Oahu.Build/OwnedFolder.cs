@@ -1358,9 +1358,9 @@ internal static class OwnedFolder
 
     // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
     // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it; on
-    // Windows, which reads a link's target as text, a ".." in the target is taken first, from the link's folder. From the
-    // first part that is not there, the rest is kept as given. Links that lead in a circle are given up after a number of
-    // them, the rest kept as given.
+    // Windows, which reads a link's target that is not fully qualified as text, a ".." in it is taken first, from the
+    // link's folder. From the first part that is not there, the rest is kept as given. Links that lead in a circle are
+    // given up after a number of them, the rest kept as given.
     internal static string Resolve(string path)
     {
         const int MostLinks = 40;
@@ -1403,12 +1403,29 @@ internal static class OwnedFolder
             // A Windows junction names its target with the \\?\ prefix, which the rest of the path is not given with.
             if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && !target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
                 target = target[4..];
-            // Windows takes a target's ".." from the link's folder as text, before it follows any link the target goes
-            // through, as Path.GetFullPath does; other systems take it from where the part before it leads, below.
-            if (OperatingSystem.IsWindows())
-                target = Path.GetFullPath(target, current);
+            // Windows takes a target that is not fully qualified from the link's folder, or, starting at a separator, from
+            // its root, and drops its "." and ".." parts as text before it follows any link the target goes through. It
+            // changes the parts no further: a trailing dot or space stays, as a device name does, which Path.GetFullPath
+            // would trim or map (review raf:b68944fe63). A ".." above the root, which Windows refuses to follow, stays at
+            // the root. Other systems, and Windows for a fully qualified target, take a ".." from where the part before it
+            // leads, below.
+            if (OperatingSystem.IsWindows() && (!Path.IsPathRooted(target) || target[0] is '\\' or '/'))
+            {
+                var from = Path.IsPathRooted(target) ? Path.GetPathRoot(current)! : current;
+                current = Path.GetPathRoot(from)!;
+                var parts = new List<string>(from[current.Length..].Split(separators, StringSplitOptions.RemoveEmptyEntries));
+                foreach (var part in target.Split(separators, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (part == ".." && parts.Count > 0)
+                        parts.RemoveAt(parts.Count - 1);
+                    else if (part is not "." and not "..")
+                        parts.Add(part);
+                }
+
+                target = string.Join(Path.DirectorySeparatorChar, parts);
+            }
             // A target that is not fully qualified is from the link's folder, or, starting at a separator, from its root.
-            if (Path.IsPathFullyQualified(target))
+            else if (Path.IsPathFullyQualified(target))
             {
                 current = Path.GetPathRoot(target)!;
                 target = target[current.Length..];

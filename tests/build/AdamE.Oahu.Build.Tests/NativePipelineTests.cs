@@ -295,6 +295,34 @@ public sealed class NativePipelineTests : IDisposable
         Assert.True(File.Exists(Path.Combine(through, "Gen", ".oahu-generated")));
     }
 
+    // Windows follows a link's target that is not fully qualified with no part trimmed: Alias, whose target is "Out.",
+    // leads to a folder "Out." beside Out, as a folder made from WSL or Git may be named, and not to Out, which
+    // Path.GetFullPath would make of it (review raf:b68944fe63).
+    [Fact]
+    public void On_Windows_a_folder_through_a_link_whose_target_ends_in_a_dot_is_not_the_folder_without_it()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows trims a trailing dot from a path.");
+        var plain = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Out")).FullName;
+        // A name that ends in a dot is made, listed and removed through the \\?\ prefix, which leaves it as given.
+        var dotted = @"\\?\" + Path.Combine(_directory.FullName, "Out.");
+        Directory.CreateDirectory(dotted);
+        try
+        {
+            Linked(Path.Combine(_directory.FullName, "Alias"), "Out.");
+
+            var result = Run(Request(false, SwiftAt(Path.Combine(_directory.FullName, "Alias", "Gen")), KotlinAt(Path.Combine(plain, "Gen"))));
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.True(File.Exists(Path.Combine(plain, "Gen", ".oahu-generated")));
+            Assert.True(File.Exists(Path.Combine(dotted, "Gen", ".oahu-generated")));
+        }
+        finally
+        {
+            Directory.Delete(dotted, recursive: true);
+        }
+    }
+
     // Hop leads to Real/Nested, and Alias to Hop/../Out, both as relative targets; Out is beside Hop, and Real/Out beside
     // Hop's target. The Kotlin folder is Out/Gen, the Swift folder Alias/Gen.
     private (string Kotlin, string Swift, string Beside, string Through) UpThroughALink()
