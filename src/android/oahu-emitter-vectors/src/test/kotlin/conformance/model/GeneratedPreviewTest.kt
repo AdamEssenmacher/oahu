@@ -139,13 +139,14 @@ class GeneratedPreviewTest {
         model._close()
     }
 
-    // An event raised in configure, before the model subscribes, reaches no one, as the preview's KDoc says.
+    // An event raised in configure, before the model subscribes, reaches no one, as the preview's KDoc says: the first
+    // value a collector of the same stream gets is the one raised after.
     @Test
     fun an_event_raised_before_the_model_is_built_reaches_no_one() {
         lateinit var preview: Members.Preview
         val model = Members.preview {
             seed()
-            emitPinged()
+            emitPublish(null)
             preview = this
         }
 
