@@ -50,8 +50,9 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 // with an underscore or are Preview and Companion, whose package types of those names are aliased; a provider's
 // imports, aliased past the run's providers (A_contract_named_as_another_s_provider_is_imported_under_an_alias); a
 // source file's path, the core's OAHU232 to OAHU234; a type named for a Windows device, whose file the core suffixes
-// and whose class file is not checked yet (OAHU402 is kept for it); and a class file's length, OAHU400, kept for it.
-// The JVM conformance module compiles and runs every name these scopes accept in the hostile positions of its
+// and whose class file is not checked yet (OAHU402 is kept for it); and a class file's name over 255 characters, OAHU400
+// (A_case_whose_class_file_name_is_too_long_is_reported), whose prediction each conformance module's ClassFilesTest
+// compares with the class files its build wrote. The JVM conformance module compiles and runs every name these scopes accept in the hostile positions of its
 // oahu-names and oahu-nested folders, and the Compose module a provider whose model is named as Android's Context.
 
 /// <summary>

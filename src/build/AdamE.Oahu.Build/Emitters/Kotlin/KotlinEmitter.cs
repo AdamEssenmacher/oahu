@@ -137,6 +137,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                     continue;
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
                 declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
+                declared &= ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case)));
                 if (declared)
                     types.Add((type, origin));
             }
@@ -162,6 +163,10 @@ internal sealed class KotlinEmitter : INativeEmitter
             declared &= Declare(context, packageScope, KotlinScreenProvider.ScreenName(model.NativeName), origin, generated);
             declared &= Declare(context, screensScope, KotlinScreenProvider.ClassName(model.NativeName), origin, providers);
 
+            declared &= ClassFilesFit(context, directories, origin, model.NativeName, KotlinClassFiles.Of(model).Select(name => (name, (string?)null)));
+            declared &= ClassFilesFit(
+                context, KotlinScreenProvider.Package.Split('.').ToImmutableArray(), origin, KotlinScreenProvider.ClassName(model.NativeName),
+                KotlinClassFiles.OfProvider(model).Select(name => (name, (string?)null)));
             if (declared && model.Types.All(written.Contains))
                 models.Add((model, origin));
         }
@@ -177,6 +182,29 @@ internal sealed class KotlinEmitter : INativeEmitter
                 origin,
                 KotlinScreenProvider.Source(package, providers, model));
         }
+    }
+
+    // Whether every class file a generated file compiles to has a name a build can write, OAHU400. A name whose source
+    // file's stem is too long is the core's OAHU232, on the file, and its class files are not checked, so that one long
+    // name is one diagnostic; what is left is a union's case, whose class file is the union's name and the case's.
+    private static bool ClassFilesFit(
+        EmitContext context, ImmutableArray<string> directories, ModelRef origin, string stem, IEnumerable<(string Name, string? Case)> classes)
+    {
+        if (new OutputPath(directories, stem, NativeLanguage.Kotlin.Extension).FileStem.Length > NativeSourceWriter.MaxFileStemLength)
+            return true;
+        var fit = true;
+        foreach (var (name, @case) in classes.Where(each => each.Name.Length > KotlinClassFiles.MaxNameLength))
+        {
+            fit = false;
+            context.Report(
+                KotlinRules.ClassFileNameTooLong,
+                @case is null ? origin : origin with { Members = ImmutableArray.Create(@case) },
+                $"the class file {name} has a name of {name.Length} characters, and a build writes class files to a folder, " +
+                $"where a file's name has at most {KotlinClassFiles.MaxNameLength}: " +
+                (@case is null ? "shorten the name" : $"shorten the union's or the case's name, which together have at most {KotlinClassFiles.MaxNameLength - 7}"));
+        }
+
+        return fit;
     }
 
     // What every JVM object has, which no method or accessor of a model can be.

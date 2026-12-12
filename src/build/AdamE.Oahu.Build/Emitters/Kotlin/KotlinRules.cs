@@ -2,10 +2,17 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 
 /// <summary>
 /// The IDs of the diagnostics the Kotlin emitter gives of its own, from the Kotlin range, <c>OAHU400</c> to
-/// <c>OAHU449</c>. <c>OAHU400</c> and <c>OAHU402</c> are kept for rules the emitter does not check yet.
+/// <c>OAHU449</c>. <c>OAHU402</c> is kept for a rule the emitter does not check yet.
 /// </summary>
 internal static class KotlinRules
 {
+    /// <summary>
+    /// A class file the compiler writes for a generated file, as <see cref="KotlinClassFiles"/> names them, has a name
+    /// longer than <see cref="KotlinClassFiles.MaxNameLength"/>, though the source file's name fits: a union's case, whose
+    /// class is the union's name, <c>$</c> and the case's. A build cannot write it to the folder it compiles into.
+    /// </summary>
+    internal const string ClassFileNameTooLong = "OAHU400";
+
     /// <summary>
     /// The run's package is <c>com.adamessenmacher.oahu</c> or inside it, in any letter case: Oahu's own packages, of its
     /// runtime, its Compose library and the screen providers. Reported by the package option's check.

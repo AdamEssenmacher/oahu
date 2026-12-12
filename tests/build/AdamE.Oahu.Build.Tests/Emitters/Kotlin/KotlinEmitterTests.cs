@@ -611,6 +611,46 @@ public sealed class KotlinEmitterTests
             clash.Message);
     }
 
+    // A union's case is a class file of the union's name, $ and the case's: 255 characters with .class is the most a
+    // build can write, though the union's source file, of a 200-character stem, fits. One more is OAHU400 on the case.
+    [Theory]
+    [InlineData(48, true)]
+    [InlineData(49, false)]
+    public void A_case_whose_class_file_name_is_too_long_is_reported(int caseLength, bool accepted)
+    {
+        var union = "U" + new string('n', 199);
+        var @case = "C" + new string('c', caseLength - 1);
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 1 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{{@case} {{}}, Done {{}}}}"));
+
+        var name = $"{union}${@case}.class";
+        Assert.Equal(accepted ? 255 : 256, name.Length);
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Contains(emitted.Files, file => file.Path.Stem == union);
+            return;
+        }
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == union || file.Path.Stem == "Steps");
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.ClassFileNameTooLong, NativeSeverity.Error), (refused.Id, refused.Severity));
+        Assert.Equal(
+            $"[kotlin] contract App.IStepsViewModel, type {union}, {@case}: the class file {name} has a name of 256 characters, " +
+            "and a build writes class files to a folder, where a file's name has at most 255: shorten the union's or the " +
+            "case's name, which together have at most 248",
+            refused.Message);
+    }
+
+    // A type whose source file's name is too long is the core's OAHU232 alone, though its class files are longer still.
+    [Fact]
+    public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
+    {
+        var union = "U" + new string('n', 200);
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 1 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{C{new string('c', 60)} {{}}}}"));
+
+        Assert.Equal([EmitRules.StemTooLong], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     public static TheoryData<string, int, bool> Widths => new()
     {
         // 124 non-null longs and an int: 1 + 248 + 1 + 4 masks + 1 = 255 slots, the most; one more int is 256.
