@@ -156,6 +156,9 @@ jobs:
         run: |
           dotnet workload restore "$SMOKE_PROJECT"
           dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
+          # The smoke build's Gradle command builds the test screen providers with the Compose library, as the
+          # Android Compose workflow does.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Build the ARM64 smoke APK
         id: smoke-arm64-apk

@@ -1,4 +1,7 @@
 #nullable enable
+AdamE.Oahu.OahuContainer
+AdamE.Oahu.OahuContainer.Dispose() -> void
+AdamE.Oahu.OahuContainer.View.get -> Android.Views.View!
 AdamE.Oahu.OahuHostOptions
 AdamE.Oahu.OahuHostOptions.OahuHostOptions() -> void
 AdamE.Oahu.OahuHostOptions.OnFailure.get -> System.Action<System.Exception!>?
@@ -6,5 +9,9 @@ AdamE.Oahu.OahuHostOptions.OnFailure.init -> void
 AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
 AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuScreens
+static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(Android.Content.Context! context, TContract! viewModel) -> AdamE.Oahu.OahuContainer!
+static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(Android.Content.Context! context, TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuContainer!
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
