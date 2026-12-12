@@ -18,7 +18,8 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
  * Delivers accepted batches and their snapshots in order, including during replay and nested calls. Each
  * batch is checked inside the sink call that delivered it, against the rows after every earlier accepted batch.
  */
-internal fun <T : Any> OahuConnection.subscribeKeyedList(
+@OahuGeneratedApi
+public fun <T : Any> OahuConnection.subscribeKeyedList(
     stream: Int,
     keyOf: (T) -> String,
     readRow: (OahuReader) -> T,

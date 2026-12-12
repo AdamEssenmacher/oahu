@@ -145,7 +145,6 @@ internal sealed partial class ContractModelBuilder
     private readonly Dictionary<INamedTypeSymbol, (ISymbol Through, INamedTypeSymbol? Reader)> _reachedThrough =
         new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
-    private readonly HashSet<INamedTypeSymbol> _qualifiedScopes = new(SymbolEqualityComparer.Default);
     private readonly TypeLookup _lookup;
 
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
@@ -251,69 +250,6 @@ internal sealed partial class ContractModelBuilder
         return builder._problems.Count == 0 && builder._left.Count == 0
             ? (model, ImmutableArray<ModelProblem>.Empty, types, ImmutableArray<ISymbol>.Empty, ImmutableArray<string>.Empty)
             : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
-    }
-
-    internal static ITypeSymbol? ContractValueType(ISymbol symbol) => symbol switch
-    {
-        IParameterSymbol parameter => parameter.Type,
-        IPropertySymbol { Type: INamedTypeSymbol { TypeArguments.Length: 1 } stream } => stream.TypeArguments[0],
-        _ => null
-    };
-
-    // Read just the value being rebound. Other generated declarations may depend on a removed global alias, so
-    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
-    internal static (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? ValueCodec(
-        INamedTypeSymbol contract, ISymbol use, ContractValues values, CancellationToken cancellationToken)
-    {
-        // A token has no wire value. A missing tuple means the binding could not be read.
-        if (use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } } parameter &&
-            Is(parameter.Type, values.CancellationToken))
-            return (null, []);
-
-        var builder = new ContractModelBuilder(contract, values, cancellationToken);
-        var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
-        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type)
-            return null;
-
-        // A conflict that matters only in one direction depends on the whole contract: on whether any of its streams
-        // writes the record, or any of its methods or editables builds it. Read gives it. Here, a use that is itself one
-        // of the contract's streams is written, and one that is a method's value or an editable's edit is decoded, so
-        // such a conflict in its direction leaves it no codec, as any other conflict does. Any other use, a record's
-        // field, is read for its wire definition only: that conflict does not change the definition, and is not asked of
-        // it, whatever else of the contract writes or decodes the record. A method's argument is also asked its own
-        // attribute, as ReadMethod asks it.
-        if (use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } argument &&
-            SymbolEqualityComparer.Default.Equals(method.ContainingType, contract))
-        {
-            builder._decoded.Add(type);
-            builder.DisallowedNullArgument(method, argument);
-        }
-        else if (use is IPropertySymbol { Type: INamedTypeSymbol streamed } property &&
-            SymbolEqualityComparer.Default.Equals(property.ContainingType, contract) &&
-            builder.StreamKindOf(streamed.OriginalDefinition) is { } kind)
-        {
-            builder._encoded.Add(type);
-            if (kind == StreamKind.Editable)
-                builder._decoded.Add(type);
-        }
-        builder.ReportNullabilityConflicts();
-        if (builder.CodecDefinitions() is not { } definitions)
-            return null;
-        return (type, definitions);
-    }
-
-    private Dictionary<string, NamedTypeModel>? CodecDefinitions()
-    {
-        if (_problems.Count > 0 || _unfound.Count > 0 || _left.Count > 0)
-            return null;
-        var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
-        foreach (var definition in _types.Values)
-        {
-            if (definition is null || definitions.ContainsKey(definition.Name))
-                return null;
-            definitions.Add(definition.Name, definition);
-        }
-        return definitions;
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
@@ -454,7 +390,7 @@ internal sealed partial class ContractModelBuilder
             if (member is IMethodSymbol method)
                 ReadMethod(method, members);
             else
-                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false, false));
+                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false));
         }
 
         CheckMemberNames(named);
@@ -473,64 +409,10 @@ internal sealed partial class ContractModelBuilder
         CheckAcrossTypes();
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
-        var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
         var model = new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes, ClassesWithoutBase());
+            Namespace(contract), IsPublic(contract), ExternAliases(types));
         MeetDecodedConstructors(model);
         return model;
-    }
-
-    // A base added to a partial class can change the lookup of a name inside a record or its containing types.
-    // Record where a base chain could grow, including a partial ancestor reached through a source-declared base.
-    private ImmutableArray<string> ClassesWithoutBase()
-    {
-        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var names = new List<string>();
-        var scopes = new Stack<INamedTypeSymbol>(_qualifiedScopes);
-        foreach (var used in _order.Append(_contract))
-        {
-            if (used.ContainingType is { } scope)
-                scopes.Push(scope);
-        }
-
-        while (scopes.Count > 0)
-        {
-            var type = scopes.Pop().OriginalDefinition;
-            if (!visited.Add(type) || !_values.Declares(type))
-                continue;
-
-            // Lookup in a handwritten base list can itself inherit a name from an enclosing class.
-            if (type.ContainingType is { } outer)
-                scopes.Push(outer);
-            if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
-            {
-                scopes.Push(parent);
-                foreach (var part in type.DeclaringSyntaxReferences)
-                {
-                    if (part.GetSyntax(_cancellationToken) is TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
-                    {
-                        foreach (var qualifier in Qualifiers(bases[0].Type))
-                            scopes.Push(qualifier);
-                    }
-                }
-            }
-            else if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
-                IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
-                names.Add(ExporterGenerator.MetadataName(type));
-        }
-
-        return [.. names.OrderBy(name => name, StringComparer.Ordinal)];
-    }
-
-    // A qualified name can inherit a member through a class outside the field's enclosing types.
-    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type)
-    {
-        foreach (var (name, model) in _lookup.Names(type))
-        {
-            if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name &&
-                model.GetSymbolInfo(qualified.Left, _cancellationToken).Symbol is INamedTypeSymbol scope)
-                yield return scope;
-        }
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -687,29 +569,6 @@ internal sealed partial class ContractModelBuilder
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
             if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || current.IsFileLocal)
-                return false;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Whether another source generator can write a part of the type that Oahu's generator does not see: whether the
-    /// compilation being read declares it, it is not file-local or in a file-local type, and every type it is nested in
-    /// is partial. A type of a referenced project has syntax too, in that project's compilation, where no generator of
-    /// this one writes. A file-local type's parts are all in one file, which no generator writes, and its metadata name
-    /// has its file's path in it. A part of a type nested in one that is not partial is in that type's one declaration,
-    /// which no generator writes either. The builder counts the interfaces this says, and the analyzer names them, and
-    /// compares a type's own declarations only where this says so.
-    /// </summary>
-    internal static bool CanHaveUnseenParts(INamedTypeSymbol type, ContractValues values, CancellationToken cancellationToken)
-    {
-        if (!values.Declares(type) || InFileLocalType(type))
-            return false;
-
-        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
-        {
-            if (!IsPartial(outer, cancellationToken))
                 return false;
         }
 
@@ -1018,7 +877,7 @@ internal sealed partial class ContractModelBuilder
             "Remove the ? to require a value, or remove [DisallowNull].", owner, Written: false));
 
     // A method's argument that disallows null on a nullable value: the method would get the null native code sends. Read
-    // by ReadMethod, and by ValueCodec for an argument read alone. [NotNull] on a value parameter is a postcondition: the
+    // by ReadMethod. [NotNull] on a value parameter is a postcondition: the
     // method itself refuses null, so it is not read. A parameter refused for its modifier is not read either.
     private void DisallowedNullArgument(IMethodSymbol method, IParameterSymbol parameter)
     {
@@ -1158,8 +1017,7 @@ internal sealed partial class ContractModelBuilder
 
         if (kept)
         {
-            members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
-                tokens.Length == 1));
+            members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask));
         }
 
         void TokenProblem(ISymbol on, string problem)
@@ -1243,10 +1101,6 @@ internal sealed partial class ContractModelBuilder
 
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
-        if (where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
-            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
-            _qualifiedScopes.UnionWith(Qualifiers(field));
-
         Meet(type, where);
         var value = ReadValue(type, where, 0, out var named);
 
@@ -1470,15 +1324,7 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        // A partial type's own declarations are counted even where none can be unseen, as in a type that is not partial:
-        // the count is what an edit that makes that type partial is compared with. The analyzer compares it only where
-        // another generator can write a part.
-        var parts = _values.Declares(type) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
-        var interfaces = type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-            .Where(each => CanHaveUnseenParts(each, _values, _cancellationToken) && IsPartial(each))
-            .Select(each => new InterfaceParts(ExporterGenerator.MetadataName(each), each.DeclaringSyntaxReferences.Length))
-            .OrderBy(each => each.Name, StringComparer.Ordinal).ToImmutableArray();
-        _reading.Push(new Reading(type, kind, IsKeyed(type), parts, interfaces, _values, QualifiedName(type)));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, QualifiedName(type)));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -1509,7 +1355,7 @@ internal sealed partial class ContractModelBuilder
     // order, and a union's are those of each of its cases, in order. Its name is the type's in generated C#, and a
     // case is named from it, where it is a member, so a case has a name when its union has.
     private sealed class Reading(
-        INamedTypeSymbol type, NamedKind kind, bool keyed, int parts, ImmutableArray<InterfaceParts> interfaces, ContractValues values, string name)
+        INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, string name)
     {
         // What has the fields: the record itself, or each of the union's cases that is read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -1554,9 +1400,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces)
+                keyed, name, type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces);
+                keyed, name, type.IsValueType);
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

@@ -183,6 +183,7 @@ public sealed partial class ContractModelTests
         var use = contract.GetMembers().SelectMany(member => member is IMethodSymbol method ? [.. method.Parameters] : new[] { member })
             .Single(member => member.Name == name);
         var builder = new ContractModelBuilder(contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
-        return (builder, use, ContractModelBuilder.ContractValueType(use)!);
+        var type = use is IParameterSymbol parameter ? parameter.Type : ((INamedTypeSymbol)((IPropertySymbol)use).Type).TypeArguments[0];
+        return (builder, use, type);
     }
 }

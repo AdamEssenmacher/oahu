@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.iossmoke</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <!-- Release links everything, as the registration probe does, so the run also checks what the linker keeps. -->
+        <TrimMode Condition="'$(Configuration)' == 'Release' and '$(SmokeAot)' != 'true'">full</TrimMode>
+        <PublishAot Condition="'$(SmokeAot)' == 'true'">true</PublishAot>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj" />
+    </ItemGroup>
+</Project>

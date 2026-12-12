@@ -4,6 +4,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+// What a generated model does for a state and an editable, with a StateFlow in place of its snapshot state, so the
+// connection's rules for streams that must replay can be tested here without Compose.
+
 /** An edit is a proposal. Only the exporter's stream can change the visible value. */
 internal class OahuEditable<T>(
     val flow: StateFlow<T>,
