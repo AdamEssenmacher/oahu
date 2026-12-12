@@ -28,31 +28,41 @@ public sealed interface Row {
 internal object RowCodec {
     fun read(reader: OahuReader): Row = reader.nested {
         when (reader.readIndex(2)) {
-            0 -> Row.Header(
-                reader.readString(),
-                reader.readString(),
-            )
-            else -> Row.Line(
-                reader.readString(),
-                reader.readString(),
-            )
+            0 -> readCase0(reader)
+            else -> readCase1(reader)
         }
     }
 
     fun write(writer: OahuWriter, value: Row) {
         writer.nested {
             when (value) {
-                is Row.Header -> {
-                    writer.writeIndex(0, 2)
-                    writer.writeString(value.key)
-                    writer.writeString(value.title)
-                }
-                is Row.Line -> {
-                    writer.writeIndex(1, 2)
-                    writer.writeString(value.key)
-                    writer.writeString(value.text)
-                }
+                is Row.Header -> writeCase0(writer, value)
+                is Row.Line -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase0(reader: OahuReader): Row.Header =
+        Row.Header(
+            reader.readString(),
+            reader.readString(),
+        )
+
+    private fun writeCase0(writer: OahuWriter, value: Row.Header) {
+        writer.writeIndex(0, 2)
+        writer.writeString(value.key)
+        writer.writeString(value.title)
+    }
+
+    private fun readCase1(reader: OahuReader): Row.Line =
+        Row.Line(
+            reader.readString(),
+            reader.readString(),
+        )
+
+    private fun writeCase1(writer: OahuWriter, value: Row.Line) {
+        writer.writeIndex(1, 2)
+        writer.writeString(value.key)
+        writer.writeString(value.text)
     }
 }

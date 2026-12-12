@@ -152,7 +152,10 @@ internal static class KotlinValueTypes
                 var @case = type.Cases[index];
                 var label = index == type.Cases.Length - 1 ? "else" : Number(index);
                 body.Append(Indent + Indent + Indent).Append(label).Append(" -> ");
-                ConstructInline(body, codec, Indent + Indent + Indent, self + "." + KotlinNames.Escaped(@case.Name), @case.Fields);
+                if (@case.Fields.IsEmpty)
+                    body.Append(self).Append('.').Append(KotlinNames.Escaped(@case.Name)).Append('\n');
+                else
+                    body.Append(CaseFunction("read", index)).Append("(reader)\n");
             }
 
             body.Append(Indent + Indent).Append("}\n");
@@ -166,23 +169,51 @@ internal static class KotlinValueTypes
         for (var index = 0; index < type.Cases.Length; index++)
         {
             var @case = type.Cases[index];
-            var writeIndex = $"writer.writeIndex({Number(index)}, {count})";
             body.Append(arm).Append("is ").Append(self).Append('.').Append(KotlinNames.Escaped(@case.Name)).Append(" -> ");
             if (@case.Fields.IsEmpty)
             {
-                body.Append(writeIndex).Append('\n');
-                continue;
+                body.Append(WriteIndex(index, count)).Append('\n');
             }
-
-            body.Append("{\n").Append(arm + Indent).Append(writeIndex).Append('\n');
-            foreach (var field in @case.Fields)
-                body.Append(arm + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)), 1)).Append('\n');
-            body.Append(arm).Append("}\n");
+            else if (type.Cases.Length > 1)
+            {
+                body.Append(CaseFunction("write", index)).Append("(writer, value)\n");
+            }
+            else
+            {
+                // One case, whose fields the data class's parameter limit bounds, is written where it is matched.
+                body.Append("{\n").Append(arm + Indent).Append(WriteIndex(index, count)).Append('\n');
+                foreach (var field in @case.Fields)
+                    body.Append(arm + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)), 1)).Append('\n');
+                body.Append(arm).Append("}\n");
+            }
         }
 
         body.Append(Indent + Indent + Indent).Append("}\n");
         body.Append(Indent + Indent).Append("}\n");
         body.Append(Indent).Append("}\n");
+
+        // Each case of fields is read and written by functions of its own, so the size of read and write grows with
+        // the cases alone, not with their fields as well, and the JVM's limit on a method's code is far off.
+        if (type.Cases.Length > 1)
+        {
+            for (var index = 0; index < type.Cases.Length; index++)
+            {
+                var @case = type.Cases[index];
+                if (@case.Fields.IsEmpty)
+                    continue;
+                var spelled = self + "." + KotlinNames.Escaped(@case.Name);
+                body.Append('\n').Append(Indent).Append("private fun ").Append(CaseFunction("read", index)).Append("(reader: ").Append(codec.Reader)
+                    .Append("): ").Append(spelled).Append(" =\n");
+                Construct(body, codec, Indent + Indent, spelled, @case.Fields);
+                body.Append('\n').Append(Indent).Append("private fun ").Append(CaseFunction("write", index)).Append("(writer: ").Append(codec.Writer)
+                    .Append(", value: ").Append(spelled).Append(") {\n");
+                body.Append(Indent + Indent).Append(WriteIndex(index, count)).Append('\n');
+                foreach (var field in @case.Fields)
+                    body.Append(Indent + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)), 1)).Append('\n');
+                body.Append(Indent).Append("}\n");
+            }
+        }
+
         codec.Helpers(body);
         body.Append("}\n");
     }
@@ -293,6 +324,11 @@ internal static class KotlinValueTypes
             : 1 + fields.Sum(field => !field.Type.IsNullable && field.Type.Kind is ValueKind.Long or ValueKind.Double ? 2 : 1) + (fields.Length + 31) / 32 + 1;
 
     private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
+
+    // The private function of a union's codec that reads or writes the case at this index.
+    private static string CaseFunction(string verb, int index) => verb + "Case" + Number(index);
+
+    private static string WriteIndex(int index, string count) => $"writer.writeIndex({Number(index)}, {count})";
 
     /// <summary>
     /// What one codec object, or one model, reads and writes values with, and the private helpers it needs for them. It

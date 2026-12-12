@@ -221,32 +221,42 @@ public sealed class KotlinEmitterTests
             internal object BoardRowCodec {
                 fun read(reader: OahuReader): BoardRow = reader.nested {
                     when (reader.readIndex(2)) {
-                        0 -> BoardRow.Header(
-                            reader.readString(),
-                            reader.readString(),
-                        )
-                        else -> BoardRow.Card(
-                            reader.readString(),
-                            reader.readString(),
-                        )
+                        0 -> readCase0(reader)
+                        else -> readCase1(reader)
                     }
                 }
 
                 fun write(writer: OahuWriter, value: BoardRow) {
                     writer.nested {
                         when (value) {
-                            is BoardRow.Header -> {
-                                writer.writeIndex(0, 2)
-                                writer.writeString(value.key)
-                                writer.writeString(value.title)
-                            }
-                            is BoardRow.Card -> {
-                                writer.writeIndex(1, 2)
-                                writer.writeString(value.key)
-                                writer.writeString(value.text)
-                            }
+                            is BoardRow.Header -> writeCase0(writer, value)
+                            is BoardRow.Card -> writeCase1(writer, value)
                         }
                     }
+                }
+
+                private fun readCase0(reader: OahuReader): BoardRow.Header =
+                    BoardRow.Header(
+                        reader.readString(),
+                        reader.readString(),
+                    )
+
+                private fun writeCase0(writer: OahuWriter, value: BoardRow.Header) {
+                    writer.writeIndex(0, 2)
+                    writer.writeString(value.key)
+                    writer.writeString(value.title)
+                }
+
+                private fun readCase1(reader: OahuReader): BoardRow.Card =
+                    BoardRow.Card(
+                        reader.readString(),
+                        reader.readString(),
+                    )
+
+                private fun writeCase1(writer: OahuWriter, value: BoardRow.Card) {
+                    writer.writeIndex(1, 2)
+                    writer.writeString(value.key)
+                    writer.writeString(value.text)
                 }
             }
 
@@ -381,7 +391,7 @@ public sealed class KotlinEmitterTests
         var results = File(emitted, "Results");
         Assert.Contains("\nimport conformance.names.Destination as NamesDestination\n", results, StringComparison.Ordinal);
         Assert.Contains("        @JvmJvmField public val where: NamesDestination,\n", results, StringComparison.Ordinal);
-        Assert.Contains("            0 -> Results.Destination(\n                DestinationCodec.read(reader),\n", results, StringComparison.Ordinal);
+        Assert.Contains("    private fun readCase0(reader: RuntimeOahuReader): Results.Destination =\n        Results.Destination(\n            DestinationCodec.read(reader),\n", results, StringComparison.Ordinal);
     }
 
     // The contract's rules refuse a case named as its union, but Kotlin takes it, and the emitter writes it so: the
@@ -394,7 +404,8 @@ public sealed class KotlinEmitterTests
         Assert.Contains("\nimport com.example.app.Box as AppBox\n", box, StringComparison.Ordinal);
         Assert.Contains("public sealed interface Box {\n    public data class Box(@JvmField public val size: Int) : AppBox\n\n    public data object Empty : AppBox\n", box, StringComparison.Ordinal);
         Assert.Contains("    fun read(reader: OahuReader): AppBox = reader.nested {\n", box, StringComparison.Ordinal);
-        Assert.Contains("            0 -> AppBox.Box(reader.readInt())\n", box, StringComparison.Ordinal);
+        Assert.Contains("            0 -> readCase0(reader)\n", box, StringComparison.Ordinal);
+        Assert.Contains("    private fun readCase0(reader: OahuReader): AppBox.Box =\n        AppBox.Box(reader.readInt())\n", box, StringComparison.Ordinal);
         Assert.Contains("                is AppBox.Empty -> writer.writeIndex(1, 2)\n", box, StringComparison.Ordinal);
     }
 

@@ -24,27 +24,37 @@ public sealed interface Shape {
 internal object ShapeCodec {
     fun read(reader: OahuReader): Shape = reader.nested {
         when (reader.readIndex(2)) {
-            0 -> Shape.Circle(
-                DoublePointCodec.read(reader),
-                reader.readDouble(),
-            )
-            else -> Shape.Group(reader.readList { ShapeCodec.read(reader) })
+            0 -> readCase0(reader)
+            else -> readCase1(reader)
         }
     }
 
     fun write(writer: OahuWriter, value: Shape) {
         writer.nested {
             when (value) {
-                is Shape.Circle -> {
-                    writer.writeIndex(0, 2)
-                    DoublePointCodec.write(writer, value.center)
-                    writer.writeDouble(value.radius)
-                }
-                is Shape.Group -> {
-                    writer.writeIndex(1, 2)
-                    writer.writeList(value.shapes) { _, item1 -> ShapeCodec.write(writer, item1) }
-                }
+                is Shape.Circle -> writeCase0(writer, value)
+                is Shape.Group -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase0(reader: OahuReader): Shape.Circle =
+        Shape.Circle(
+            DoublePointCodec.read(reader),
+            reader.readDouble(),
+        )
+
+    private fun writeCase0(writer: OahuWriter, value: Shape.Circle) {
+        writer.writeIndex(0, 2)
+        DoublePointCodec.write(writer, value.center)
+        writer.writeDouble(value.radius)
+    }
+
+    private fun readCase1(reader: OahuReader): Shape.Group =
+        Shape.Group(reader.readList { ShapeCodec.read(reader) })
+
+    private fun writeCase1(writer: OahuWriter, value: Shape.Group) {
+        writer.writeIndex(1, 2)
+        writer.writeList(value.shapes) { _, item1 -> ShapeCodec.write(writer, item1) }
     }
 }

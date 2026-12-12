@@ -27,31 +27,41 @@ public sealed interface Results {
 internal object ResultsCodec {
     fun read(reader: RuntimeOahuReader): Results = reader.nested {
         when (reader.readIndex(2)) {
-            0 -> Results.Destination(
-                DestinationCodec.read(reader),
-                reader.readString(),
-            )
-            else -> Results.Error(
-                reader.readString(),
-                reader.readNullable { DurationCodec.read(reader) },
-            )
+            0 -> readCase0(reader)
+            else -> readCase1(reader)
         }
     }
 
     fun write(writer: OahuWriter, value: Results) {
         writer.nested {
             when (value) {
-                is Results.Destination -> {
-                    writer.writeIndex(0, 2)
-                    DestinationCodec.write(writer, value.where)
-                    writer.writeString(value.kotlin)
-                }
-                is Results.Error -> {
-                    writer.writeIndex(1, 2)
-                    writer.writeString(value.message)
-                    writer.writeNullable(value.java) { _, item1 -> DurationCodec.write(writer, item1) }
-                }
+                is Results.Destination -> writeCase0(writer, value)
+                is Results.Error -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase0(reader: RuntimeOahuReader): Results.Destination =
+        Results.Destination(
+            DestinationCodec.read(reader),
+            reader.readString(),
+        )
+
+    private fun writeCase0(writer: OahuWriter, value: Results.Destination) {
+        writer.writeIndex(0, 2)
+        DestinationCodec.write(writer, value.where)
+        writer.writeString(value.kotlin)
+    }
+
+    private fun readCase1(reader: RuntimeOahuReader): Results.Error =
+        Results.Error(
+            reader.readString(),
+            reader.readNullable { DurationCodec.read(reader) },
+        )
+
+    private fun writeCase1(writer: OahuWriter, value: Results.Error) {
+        writer.writeIndex(1, 2)
+        writer.writeString(value.message)
+        writer.writeNullable(value.java) { _, item1 -> DurationCodec.write(writer, item1) }
     }
 }

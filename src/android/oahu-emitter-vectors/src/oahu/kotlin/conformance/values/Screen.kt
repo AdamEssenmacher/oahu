@@ -28,11 +28,8 @@ internal object ScreenCodec {
     fun read(reader: OahuReader): Screen = reader.nested {
         when (reader.readIndex(3)) {
             0 -> Screen.Loading
-            1 -> Screen.Failed(reader.readString())
-            else -> Screen.Ready(
-                PointCodec.read(reader),
-                reader.readList { reader.readInt() },
-            )
+            1 -> readCase1(reader)
+            else -> readCase2(reader)
         }
     }
 
@@ -40,16 +37,29 @@ internal object ScreenCodec {
         writer.nested {
             when (value) {
                 is Screen.Loading -> writer.writeIndex(0, 3)
-                is Screen.Failed -> {
-                    writer.writeIndex(1, 3)
-                    writer.writeString(value.message)
-                }
-                is Screen.Ready -> {
-                    writer.writeIndex(2, 3)
-                    PointCodec.write(writer, value.origin)
-                    writer.writeList(value.values) { _, item1 -> writer.writeInt(item1) }
-                }
+                is Screen.Failed -> writeCase1(writer, value)
+                is Screen.Ready -> writeCase2(writer, value)
             }
         }
+    }
+
+    private fun readCase1(reader: OahuReader): Screen.Failed =
+        Screen.Failed(reader.readString())
+
+    private fun writeCase1(writer: OahuWriter, value: Screen.Failed) {
+        writer.writeIndex(1, 3)
+        writer.writeString(value.message)
+    }
+
+    private fun readCase2(reader: OahuReader): Screen.Ready =
+        Screen.Ready(
+            PointCodec.read(reader),
+            reader.readList { reader.readInt() },
+        )
+
+    private fun writeCase2(writer: OahuWriter, value: Screen.Ready) {
+        writer.writeIndex(2, 3)
+        PointCodec.write(writer, value.origin)
+        writer.writeList(value.values) { _, item1 -> writer.writeInt(item1) }
     }
 }
