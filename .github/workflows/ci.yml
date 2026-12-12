@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,6 +23,7 @@ env:
 jobs:
   kotlin:
     name: Build and test the Kotlin runtime
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -120,6 +123,7 @@ jobs:
 
   android:
     name: Run the Android JNI smoke APK
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -252,6 +256,7 @@ jobs:
   # filter never starts leaves its checks pending.
   ios-changes:
     name: Decide whether the iOS simulator job runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -273,11 +278,13 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The iOS host and the Swift runtime with their tests, the probe and every project and vector it builds
-          # from, the core, the SDK and build settings, and this workflow. Git matches them as pathspecs, so a path
-          # it would print quoted, such as one with a non-ASCII character, a quote or a line break, is still seen.
+          # The iOS host, the source it shares with the Android host, the Swift runtime, their tests, the probe and
+          # every project and vector it builds from, the core, the SDK and build settings, and this workflow. Git
+          # matches them as pathspecs, so a path it would print quoted, such as one with a non-ASCII character, a
+          # quote or a line break, is still seen.
           inputs=(
             src/ios/
+            src/hosts/
             src/swift/
             tests/ios/
             src/core/
@@ -305,7 +312,7 @@ jobs:
           fi
 
   ios:
-    name: Run the registration probe on an iOS simulator
+    name: Run the iOS host smoke and the registration probe on a simulator
     needs: ios-changes
     if: needs.ios-changes.outputs.run == 'true'
     # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
@@ -314,6 +321,7 @@ jobs:
     timeout-minutes: 45
     env:
       PROBE: tests/analyzers/RegistrationProbe
+      SMOKE: tests/ios/AdamE.Oahu.iOS.Smoke
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -362,8 +370,24 @@ jobs:
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
+      # The iOS host's smoke app checks the main thread's loop. Its steps run whenever Xcode was selected, also after a
+      # failed probe step, so that neither hides the other.
+      - name: Build the iOS host smoke app for the simulator
+        id: smoke-app
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
+
+      - name: Run the iOS host smoke app on an iOS simulator
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host loop'
+
+      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+
   build:
     name: Build and test (${{ matrix.name }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -489,6 +513,7 @@ jobs:
 
   swiftui:
     name: Test the SwiftUI library on a simulator
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -711,6 +736,7 @@ jobs:
 
   format-and-pack:
     name: Format and pack
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

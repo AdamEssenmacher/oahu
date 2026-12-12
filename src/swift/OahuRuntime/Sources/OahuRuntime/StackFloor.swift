@@ -12,9 +12,8 @@ let stackReserve = 64 << 10
 struct StackFloor {
     // The thread the outermost value was entered on, and its stack's top and bottom. That value's own frame stays on
     // the thread until the value ends, so the thread cannot end, and its identity cannot pass to a new thread, before
-    // then. A reader copied out of a value outlives that frame, and a new thread can have the ended thread's
-    // identity, with its stack elsewhere: for it, the kept bounds are used only when they hold the position. A
-    // writer's bounds are its encode call's, kept while a value of the call is entered, so its thread is running.
+    // then. A reader or writer moved out of a value outlives that frame, and a new thread can have the ended
+    // thread's identity, with its stack elsewhere: for it, the kept bounds are used only when they hold the position.
     private var outerThread: pthread_t?
     private var outerTop: UInt = 0
     private var outerBottom: UInt = 0
