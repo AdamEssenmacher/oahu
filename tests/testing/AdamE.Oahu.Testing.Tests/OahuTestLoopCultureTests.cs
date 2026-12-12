@@ -328,6 +328,8 @@ public sealed class OahuTestLoopCultureTests
             var cancelled = Assert.IsType<TaskCanceledException>(thrown);
             Assert.Equal("A task was canceled.", message);
             Assert.Same(Assert.Single(reads), cancelled.InnerException);
+            Assert.Null(cancelled.Task);
+            Assert.Equal(CancellationToken.None, cancelled.CancellationToken);
             test.Finish();
         });
 

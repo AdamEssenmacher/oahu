@@ -23,6 +23,7 @@
         <None Include="../generator-example/*" Link="GeneratorExample/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../generator-built-in-values/*" Link="GeneratorBuiltInValues/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../docs/contracts.md" Link="Docs/contracts.md" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>
