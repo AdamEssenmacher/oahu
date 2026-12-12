@@ -271,7 +271,7 @@ internal sealed class EmitContext
     // The first line of an exception's message: cut at its first line break, a carriage return, a line feed, U+0085,
     // U+2028 or U+2029, and to its first MostMessage characters. A diagnostic writes any other control character in it
     // as an escape.
-    private static string Bounded(string? text)
+    internal static string Bounded(string? text)
     {
         var line = (text ?? "").AsSpan();
         var end = line.IndexOfAny("\r\n\u0085\u2028\u2029");
