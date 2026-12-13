@@ -125,7 +125,20 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Companion = "oahu 1 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested" };
+    /// <summary>
+    /// The contract of the recorded sessions in <c>tests/conformance/sessions</c>, as each session file gives its
+    /// signature; every file must give the same one. The module's session player plays each file through its model.
+    /// </summary>
+    internal static string Sessions()
+    {
+        var signatures = Directory.GetFiles(Path.Combine(Root, "tests", "conformance", "sessions"), "*.json")
+            .Select(path => string.Join("\n", JsonNode.Parse(File.ReadAllText(path))!["signature"]!.AsArray().Select(line => (string)line!)))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return Assert.Single(signatures);
+    }
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-sessions" };
 
     [Theory]
     [MemberData(nameof(Folders))]
@@ -135,7 +148,8 @@ public sealed class KotlinConformanceSourcesTests
         {
             "oahu" => (Set(), "conformance.values"),
             "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            _ => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            _ => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
         };
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);

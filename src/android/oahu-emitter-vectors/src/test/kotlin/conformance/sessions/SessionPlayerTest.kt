@@ -1,0 +1,307 @@
+@file:OptIn(OahuGeneratedApi::class)
+
+package conformance.sessions
+
+import com.adamessenmacher.oahu.abi.OahuPort
+import com.adamessenmacher.oahu.abi.OahuSink
+import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
+import com.adamessenmacher.oahu.runtime.OahuWriter
+import conformance.values.VectorPort
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.concurrent.Executor
+
+/**
+ * Plays each recorded session of tests/conformance/sessions, read in place, through the model the Kotlin emitter
+ * generated from the sessions contract, on a port that stands in for the exporter, as that folder's README says. The
+ * set of sessions is the folder's .json files: the run fails if it has none.
+ */
+@RunWith(Parameterized::class)
+class SessionPlayerTest(private val name: String) {
+    private val session = Session.read(File(folder, name))
+
+    @Test
+    fun the_hash_is_that_of_the_generated_model_s_signature() {
+        // The generated code carries no hash. Each generated file's header holds its lines of the signature it was
+        // generated from: the model's file the contract's, streams' and members' lines in order, and each type's file
+        // that type's line. The signature does not say the types' order, so their lines are compared as a set.
+        val headers = File(System.getProperty("oahu.sessions.generated")).listFiles { file -> file.name.endsWith(".kt") }!!.associate { file ->
+            file.name to file.readLines().drop(1).takeWhile { it.startsWith("// ") }.map { it.removePrefix("// ") }
+        }
+        val (types, model) = session.signature.partition { it.startsWith("type ") }
+        assertEquals("the model's signature lines", model, headers.getValue("SessionViewModel.kt"))
+        assertEquals("the types' signature lines", types.toSet(), (headers - "SessionViewModel.kt").values.flatten().toSet())
+        assertEquals("the types' files", types.size, headers.size - 1)
+        val digest = MessageDigest.getInstance("SHA-256").digest(session.signature.joinToString("\n").toByteArray(Charsets.UTF_8))
+        assertEquals(session.hash, digest.take(8).joinToString("") { "%02x".format(it) })
+    }
+
+    @Test
+    fun the_model_plays_the_session() {
+        Player(session).play()
+    }
+
+    companion object {
+        private val folder = File(System.getProperty("oahu.sessions"))
+
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun files(): List<String> {
+            val names = folder.listFiles { file -> file.isFile && file.name.endsWith(".json") }.orEmpty().map { it.name }.sorted()
+            check(names.isNotEmpty()) { "The folder $folder holds no session files." }
+            return names
+        }
+    }
+}
+
+/** A session file, as the README gives its format. */
+private class Session(val signature: List<String>, val hash: String, val streams: Map<Int, String>, val steps: List<Step>) {
+    companion object {
+        fun read(file: File): Session {
+            val root = JsonParser.parseString(file.readText()).asJsonObject
+            check(root["format"].asInt == 1) { "${file.name}: format ${root["format"]} is not 1." }
+            check(root["contract"].asString == "SessionViewModel") { "${file.name}: contract ${root["contract"]}." }
+            val streams = root["streams"].asJsonArray.associate { it.asJsonObject["number"].asInt to it.asJsonObject["kind"].asString }
+            val steps = root["steps"].asJsonArray.mapIndexed { index, element ->
+                Step(element.asJsonObject).also { check(it.index == index) { "${file.name}: step $index is numbered ${it.index}." } }
+            }
+            return Session(root["signature"].asJsonArray.map { it.asString }, root["hash"].asString, streams, steps)
+        }
+    }
+}
+
+private class Step(
+    val json: JsonObject,
+    // A probe's own bytes for a message, in place of the file's.
+    val bytes: ByteArray = hex(json["hex"]?.asString ?: ""),
+    val probe: Boolean = false,
+) {
+    val index = json["step"].asInt
+    val direction: String = json["direction"].asString
+    val action: String = json["action"].asString
+    val inside: Int? = json["inside"]?.takeUnless { it.isJsonNull }?.asInt
+    val stream get() = json["stream"].asInt
+    val member get() = json["member"].asInt
+    val value: JsonElement? get() = json["value"]
+    val refused: Int? get() = json["refused"]?.asJsonObject?.get("operation")?.asInt
+    val rows: List<Entry>? get() = json["rows"]?.asJsonArray?.map { entry(it.asJsonObject) }
+
+    init {
+        val known = mapOf("to-csharp" to setOf("subscribe", "unsubscribe", "call", "close"), "to-native" to setOf("message"), "native" to setOf("collect"), "view-model" to setOf("change"))
+        check(action in known[direction].orEmpty()) { "Step $index has a kind no player knows: $direction $action." }
+    }
+
+    fun withBytes(bytes: ByteArray, refused: Int?): Step {
+        val copy = json.deepCopy()
+        copy.remove("refused")
+        copy.remove("rows")
+        if (refused != null) copy.add("refused", JsonObject().apply { addProperty("operation", refused) })
+        return Step(copy, bytes, probe = true)
+    }
+}
+
+/**
+ * Stands in for the exporter. The player drives each top-level step; the port answers each port call the model makes
+ * by the step it expects next, and runs the steps inside it before it returns: a subscribe's or a call's messages, and
+ * a delivery's calls, which it makes the model run while the delivery is the running step. Collectors run on a queue
+ * the player drains after each top-level step, so a collector's call is never inside a delivery.
+ */
+private class Player(private val session: Session, private val probing: Boolean = false) : OahuPort {
+    private val steps = session.steps
+    private var next = 0
+    private val running = ArrayDeque<Step>()
+    private var sink: OahuSink? = null
+    private var model: SessionViewModel? = null
+    private val checks = ArrayDeque<() -> Unit>()
+    private val faults = mutableListOf<String>()
+    private var faultsAllowed = 0
+    private val queue = ArrayDeque<Runnable>()
+    private val scope = CoroutineScope(Executor { queue.addLast(it) }.asCoroutineDispatcher())
+    private val collected = mutableMapOf<Int, MutableList<String>>()
+
+    fun play() {
+        try {
+            while (next < steps.size) {
+                val step = steps[next]
+                when (step.action) {
+                    // A generated model subscribes every stream as it opens, in the order of their numbers.
+                    "subscribe" -> {
+                        check(model == null) { "Step ${step.index} subscribes after the model opened." }
+                        model = SessionViewModel(this)
+                    }
+                    "message" -> deliver(expect("message"))
+                    "call" -> {
+                        run(step)
+                        check(next > step.index) { "The model did not run the call of step ${step.index}." }
+                    }
+                    "close" -> within(expect("close")) { model().`_close`() }
+                    "collect" -> collect(expect("collect"))
+                    "change" -> expect("change")
+                }
+                check(running.isEmpty())
+                while (queue.isNotEmpty()) queue.removeFirst().run()
+                if (model != null) while (checks.isNotEmpty()) checks.removeFirst()()
+                check(faults.size <= faultsAllowed) { "The model reported a fault at step ${step.index}: ${faults.last()}" }
+            }
+            for ((stream, received) in collected) {
+                val sent = steps.filter { it.action == "message" && it.stream == stream }.map { hex(it.bytes) }
+                assertEquals("the events the first collector of stream $stream received", sent, received)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun model() = checkNotNull(model) { "Step ${steps[next].index}: the model has not opened." }
+
+    // The next step, which must be of this kind and inside the step running now.
+    private fun expect(action: String, matches: (Step) -> Boolean = { true }): Step {
+        val step = checkNotNull(steps.getOrNull(next)) { "The model made a port call ($action) after the session ended." }
+        check(step.action == action && matches(step)) { "Step ${step.index} is ${step.action}, but the model made a port call: $action." }
+        check(step.inside == running.lastOrNull()?.index) {
+            "Step ${step.index} is inside ${step.inside}, but arrived inside ${running.lastOrNull()?.index}."
+        }
+        next++
+        return step
+    }
+
+    // Runs [action] as [step], then each step inside it that the port does not answer, and checks none is left.
+    private fun within(step: Step, action: () -> Unit = {}) {
+        running.addLast(step)
+        try {
+            action()
+            while (steps.getOrNull(next)?.inside == step.index) {
+                val inner = steps[next]
+                when (inner.action) {
+                    "message" -> deliver(expect("message"))
+                    // A call inside a delivery: the port makes the model run it before the delivery returns.
+                    "call" -> {
+                        check(step.action == "message") { "Step ${inner.index} is a call inside step ${step.index}, which is not a delivery." }
+                        run(inner)
+                        check(next > inner.index) { "The model did not run the call of step ${inner.index} within the delivery of step ${step.index}." }
+                    }
+                    else -> error("Step ${inner.index} is a ${inner.action} inside step ${step.index}, which the model did not make.")
+                }
+            }
+        } finally {
+            running.removeLast()
+        }
+    }
+
+    private fun deliver(step: Step) {
+        val faultsBefore = faults.size
+        val refused = step.refused
+        if (refused != null) faultsAllowed++
+        within(step) { checkNotNull(sink).receive(step.stream, ByteBuffer.wrap(step.bytes)) }
+        if (refused != null) {
+            assertEquals("faults reported for the refused batch of step ${step.index}", faultsBefore + 1, faults.size)
+            if (!probing) refusedAt(step, refused)
+        }
+        // Each value is checked once the model has opened, so a replay is checked after the opening.
+        when (val kind = session.streams[step.stream]) {
+            "state" -> checks.addLast { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { ReadingCodec.write(it, model().level) })) }
+            "editable" -> checks.addLast { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { it.writeString(model().title) })) }
+            "list" -> {
+                checkNotNull(step.json["rows"] ?: if (step.probe) JsonObject() else null) { "Step ${step.index}, a keyed list's message, has no rows." }
+                step.rows?.let { rows -> checks.addLast { assertEquals("rows after step ${step.index}", rows, model().entries) } }
+            }
+            "events" -> Unit
+            else -> error("Step ${step.index} names stream ${step.stream}, of kind $kind.")
+        }
+    }
+
+    // The batch is refused at the operation the file names: in a model that played the session to here, the
+    // operations before it apply with no fault, and those up to it fault.
+    private fun refusedAt(step: Step, operation: Int) {
+        val operations = step.value!!.asJsonArray.map { it.asJsonObject }
+        assertEquals("the batch of step ${step.index}, written again", hex(step.bytes), hex(batch(operations)))
+        val before = steps.take(step.index)
+        if (operation > 0) Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(operations.take(operation)), null)), probing = true).play()
+        Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(operations.take(operation + 1)), operation)), probing = true).play()
+    }
+
+    private fun run(step: Step) {
+        val model = model()
+        val value = step.value
+        when (step.member) {
+            0 -> model.title = value!!.asString
+            1 -> model.reset()
+            2 -> model.choose(value?.takeUnless { it.isJsonNull }?.let { Shade.valueOf(it.asString) })
+            3 -> model.load(value!!.asJsonObject.let { Query(it["Text"].asString, it["Limit"].asInt) })
+            4 -> model.fail()
+            else -> error("Step ${step.index} calls member ${step.member}, which the contract does not have.")
+        }
+    }
+
+    private fun collect(step: Step) {
+        val received = collected.getOrPut(step.stream) { mutableListOf() }
+        val model = model()
+        scope.launch {
+            when (step.stream) {
+                2 -> model.notices.collect { notice -> received.add(hex(encode { NoticeCodec.write(it, notice) })) }
+                3 -> model.pings.collect { received.add("") }
+                else -> error("Step ${step.index} collects stream ${step.stream}, which is not an events stream.")
+            }
+        }
+    }
+
+    override fun connect(sink: OahuSink) {
+        this.sink = sink
+    }
+
+    override fun subscribe(stream: Int) = within(expect("subscribe") { it.stream == stream })
+
+    override fun unsubscribe(stream: Int) {
+        expect("unsubscribe") { it.stream == stream }
+    }
+
+    override fun run(member: Int, argument: ByteBuffer) {
+        val bytes = ByteArray(argument.remaining()).also { argument.get(it) }
+        val step = expect("call") { it.member == member }
+        assertArrayEquals("the bytes of the call of step ${step.index}", step.bytes, bytes)
+        within(step)
+    }
+
+    override fun reportFault(message: String) {
+        faults.add(message)
+    }
+}
+
+// A keyed-list batch, as the wire format writes one: its count, then each operation's index of kind and its fields.
+private fun batch(operations: List<JsonObject>): ByteArray = encode { writer ->
+    writer.writeIndex(operations.size, Int.MAX_VALUE)
+    for (operation in operations) {
+        val (kind, fields) = operation.entrySet().single()
+        val field = fields.asJsonObject
+        when (kind) {
+            "insert" -> { writer.writeIndex(0, 5); writer.writeIndex(field["index"].asInt, Int.MAX_VALUE); EntryCodec.write(writer, entry(field["item"].asJsonObject)) }
+            "remove" -> { writer.writeIndex(1, 5); writer.writeIndex(field["index"].asInt, Int.MAX_VALUE) }
+            "move" -> { writer.writeIndex(2, 5); writer.writeIndex(field["from"].asInt, Int.MAX_VALUE); writer.writeIndex(field["to"].asInt, Int.MAX_VALUE) }
+            "replace" -> { writer.writeIndex(3, 5); writer.writeIndex(field["index"].asInt, Int.MAX_VALUE); EntryCodec.write(writer, entry(field["item"].asJsonObject)) }
+            "clear" -> writer.writeIndex(4, 5)
+            else -> error("A batch has an operation no player knows: $kind.")
+        }
+    }
+}
+
+private fun entry(json: JsonObject) = Entry(json["Key"].asString, json["Text"].asString, json["Rank"].asInt)
+
+private fun hex(text: String): ByteArray = ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+// The bytes [write] writes, through a connection's call, as the other conformance tests write values.
+private fun encode(write: (OahuWriter) -> Unit): ByteArray = VectorPort.write(write).getOrThrow()

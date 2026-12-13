@@ -27,6 +27,7 @@ kotlin {
         kotlin.srcDir("src/oahu/kotlin")
         kotlin.srcDir("src/oahu-names/kotlin")
         kotlin.srcDir("src/oahu-nested/kotlin")
+        kotlin.srcDir("src/oahu-sessions/kotlin")
     }
 }
 
@@ -41,4 +42,13 @@ dependencies {
 
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
+}
+
+// The session player reads the recorded sessions in place, and the signature lines of the files generated for its contract.
+tasks.test {
+    val sessions = rootProject.file("../../tests/conformance/sessions")
+    val generated = file("src/oahu-sessions/kotlin/conformance/sessions")
+    inputs.dir(sessions).withPropertyName("sessions")
+    systemProperty("oahu.sessions", sessions.absolutePath)
+    systemProperty("oahu.sessions.generated", generated.absolutePath)
 }
