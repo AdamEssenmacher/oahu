@@ -65,6 +65,8 @@ case "$*" in
             registration:1|ends_bound:1) echo "I/am_proc_bound: [0,99,$EXPECT_PACKAGE]" ;;
             # Another activity manager entry that names the package, its tag padded as logcat pads a short one.
             stale_kill:1) echo "I/am_kill : [0,77,$EXPECT_PACKAGE,0,stop $EXPECT_PACKAGE]" ;;
+            # An entry that names the package only as a component of it.
+            stale_component:1) echo "I/am_restart_activity: [0,77,44,$EXPECT_PACKAGE/.Main]" ;;
         esac
         # Entries an earlier run of this app does not leave.
         echo "I/am_proc_bound: [0,98,$EXPECT_PACKAGE.other]"
@@ -74,7 +76,7 @@ case "$*" in
         perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
         read -r clears < "$CLEAR_COUNT_FILE"
         case "$SMOKE_CASE:$clears" in
-            stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1|stale_kill:1)
+            stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1|stale_kill:1|stale_component:1)
                 echo 'Error: launched before the clear removed the earlier run'"'"'s entry.' >&2
                 exit 0
                 ;;
@@ -113,6 +115,7 @@ case "$*" in
         if [[ $SMOKE_CASE != no_events ]]; then
             echo "12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,$EXPECT_PACKAGE,activity,$EXPECT_PACKAGE/.Main]"
             echo "12-12 10:00:00.500 I/am_kill (  600): [0,1234,$EXPECT_PACKAGE,0,simulated reason]"
+            echo "12-12 10:00:00.520 I/am_restart_activity(  600): [0,123,45,$EXPECT_PACKAGE/.Main]"
             echo "12-12 10:00:00.550 I/am_anr  (  600): [0,1235,$EXPECT_PACKAGE:remote,0,simulated anr]"
         fi
         # More entries than the report prints.
@@ -196,7 +199,7 @@ case "$*" in
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0|stale_kill:0) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0|stale_kill:0|stale_component:0) echo PASS ;;
             # An old PASS that the failed clear, or the clear whose scan failed, left in the log.
             uncleared_log:*|scan_error:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
@@ -289,14 +292,14 @@ check() {
             no_events)
                 [[ $output != *'at most the last 30'* ]] || events_error='printed a heading for no events'
                 ;;
-            # 35 entries name the package: the report prints the last 30, extra 3 to extra 32.
+            # 36 entries name the package: the report prints the last 30, extra 3 to extra 32.
             many_events)
                 [[ $output == *"at most the last 30:"$'\n'"12-12 10:00:01.103 I/am_kill (  600): [0,2003,${app[0]},0,extra 3]"$'\n'* &&
                     $output == *"[0,2032,${app[0]},0,extra 32]"* && $output != *'extra 2]'* && $output != *'simulated anr'* ]] ||
                     events_error='did not print exactly the last 30 events'
                 ;;
             *)
-                [[ $output == *"The activity manager's events for ${app[0]} since the launch, at most the last 30:"$'\n'"12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,${app[0]},activity,${app[0]}/.Main]"$'\n'"12-12 10:00:00.500 I/am_kill (  600): [0,1234,${app[0]},0,simulated reason]"$'\n'"12-12 10:00:00.550 I/am_anr  (  600): [0,1235,${app[0]}:remote,0,simulated anr]"* ]] ||
+                [[ $output == *"The activity manager's events for ${app[0]} since the launch, at most the last 30:"$'\n'"12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,${app[0]},activity,${app[0]}/.Main]"$'\n'"12-12 10:00:00.500 I/am_kill (  600): [0,1234,${app[0]},0,simulated reason]"$'\n'"12-12 10:00:00.520 I/am_restart_activity(  600): [0,123,45,${app[0]}/.Main]"$'\n'"12-12 10:00:00.550 I/am_anr  (  600): [0,1235,${app[0]}:remote,0,simulated anr]"* ]] ||
                     events_error="did not print the activity manager's events for the package"
                 ;;
         esac
@@ -329,6 +332,7 @@ check stale_first_clear 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # A clear that answers success and leaves an earlier run's activity manager entry for the app is repeated, so a failure
 # report gives only this run's.
 check stale_kill 0 'com.adamessenmacher.oahu.jnismoke passed.'
+check stale_component 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # Every clear answers success and leaves the earlier run's PASS.
 check stale_log 1 'Could not clear the main and event logs before launch.'
 # The scan of the cleared log fails every time, with an earlier run's PASS in the log: the run must not pass on it.
