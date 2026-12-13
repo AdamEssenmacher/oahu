@@ -438,6 +438,34 @@ public sealed class ConnectedKeyedListTests
     }
 
     [Fact]
+    public void A_dead_connection_does_not_read_its_input_and_still_refuses_null()
+    {
+        using var host = new LoopHarness();
+        var store = new Store(A);
+        var source = store.Source();
+        source.Subscribe(new RecordingObserver<Batch>()).Dispose();
+        var dead = store.LastConnection!;
+        using var again = source.Subscribe(new RecordingObserver<Batch>());
+
+        // Work queued before the disconnect, whose batch and rows read a store the old adapter has disposed since.
+        dead.Apply(new Reading(() => throw new ObjectDisposedException("store"), new Op.Insert(1, B)));
+        dead.Reconcile(GoneRows());
+
+        Assert.Equal("batch", Assert.Throws<ArgumentNullException>(() => dead.Apply(null!)).ParamName);
+        Assert.Equal("rows", Assert.Throws<ArgumentNullException>(() => dead.Reconcile(null!)).ParamName);
+        Assert.Equal([A], source.Items);
+        Assert.Empty(host.Sink.Faults);
+
+        static IEnumerable<Row> GoneRows()
+        {
+            throw new ObjectDisposedException("store");
+#pragma warning disable CS0162 // An iterator needs a yield.
+            yield break;
+#pragma warning restore CS0162
+        }
+    }
+
+    [Fact]
     public void A_change_made_as_the_connection_is_disposed_is_ignored()
     {
         using var host = new LoopHarness();

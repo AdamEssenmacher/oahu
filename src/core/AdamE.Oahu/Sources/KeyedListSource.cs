@@ -818,8 +818,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// source, with every rule of those. Once the source has disconnected, or <c>connect</c> threw, it is dead: a call
     /// on another thread than the loop's is still a fault, and otherwise the call changes nothing and throws nothing,
     /// as a change on its way then, such as work posted to the loop before the disconnect, is for rows that are no
-    /// longer this connection's. The batch or the rows are read before it checks that it is live, so a change whose
-    /// reading ends the connection, by disposing the source's last subscription, is ignored too.
+    /// longer this connection's. A dead connection does not read the batch or the rows at all, as what they read may
+    /// be gone by then. A live one reads them first and then checks again that it is live, so a change whose reading
+    /// ends the connection, by disposing the source's last subscription, is ignored too. A null argument throws, live
+    /// or dead.
     /// </remarks>
     public sealed class Connection
     {
@@ -868,10 +870,14 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         {
             ArgumentNullException.ThrowIfNull(batch);
             CheckThread();
+
+            // Dead already: the batch is not read, as it may read what the system let go as the source disconnected.
+            if (_dead)
+                return;
             _source.ThrowIfBusy();
 
-            // Copied before the check that it is live: reading the batch runs the caller's code, which can end this
-            // connection, and a later one, whose rows were read afresh, must not receive the change.
+            // Copied before the second check that it is live: reading the batch runs the caller's code, which can end
+            // this connection, and a later one, whose rows were read afresh, must not receive the change.
             var operations = ImmutableArray.CreateRange(batch);
             if (!_dead)
                 _source.ApplyCopied(operations);
@@ -899,9 +905,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         {
             ArgumentNullException.ThrowIfNull(rows);
             CheckThread();
+
+            // Dead already: the rows are not read, as Apply does not read its batch.
+            if (_dead)
+                return;
             _source.ThrowIfBusy();
 
-            // Read before the check that it is live, as Apply copies its batch.
+            // Read before the second check that it is live, as Apply copies its batch.
             List<T> read = [.. rows];
             if (!_dead)
                 _source.ReconcileRead(read);
