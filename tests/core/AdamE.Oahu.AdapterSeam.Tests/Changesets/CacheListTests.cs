@@ -6,14 +6,15 @@ namespace AdamE.Oahu.AdapterSeam.Tests.Changesets;
 public sealed class CacheListTests
 {
     [Fact]
-    public void Change_sets_reach_an_observer_as_batches()
+    public void Change_sets_reach_an_observer_as_batches_that_pass_the_check()
     {
         using var test = new OahuTestLoop();
         var cache = new KeyedCache<Row>();
         cache.AddOrUpdate(new Row("a", "A"));
-        var list = new CacheList<Row>(cache);
+        var list = CacheList.From(cache);
         var observer = new Recording<IReadOnlyList<ListOp<Row>>>();
         using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         test.Run(() =>
         {
@@ -32,6 +33,8 @@ public sealed class CacheListTests
             ],
             observer.Values[1]);
         Assert.Equal([new Row("b", "B")], list.Items);
+        check.VerifyMatchesItems();
+        Assert.Equal([new Row("b", "B")], check.Rows);
         test.Finish();
     }
 
@@ -40,8 +43,8 @@ public sealed class CacheListTests
     {
         using var test = new OahuTestLoop();
         var cache = new KeyedCache<Row>();
-        var list = new CacheList<Row>(cache);
-        using var early = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+        var list = CacheList.From(cache);
+        using var early = OahuKeyedListCheck<Row>.Attach(list);
         test.Run(() => cache.AddOrUpdate(new Row("a", "A"), new Row("b", "B")));
 
         var late = new Recording<IReadOnlyList<ListOp<Row>>>();
@@ -56,19 +59,21 @@ public sealed class CacheListTests
                 ],
             ],
             late.Values);
+        early.VerifyMatchesItems();
         test.Finish();
     }
 
     [Fact]
-    public void It_connects_to_the_cache_only_while_it_is_observed()
+    public void It_connects_to_the_cache_only_while_it_is_observed_and_replays_afresh_when_it_connects_again()
     {
         using var test = new OahuTestLoop();
         var cache = new KeyedCache<Row>();
-        var list = new CacheList<Row>(cache);
+        cache.AddOrUpdate(new Row("a", "A"));
+        var list = CacheList.From(cache);
         Assert.Equal(0, cache.ConnectionCount);
 
-        var first = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
-        var second = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+        var first = OahuKeyedListCheck<Row>.Attach(list);
+        var second = OahuKeyedListCheck<Row>.Attach(list);
         Assert.Equal(1, cache.ConnectionCount);
         first.Dispose();
         first.Dispose();
@@ -77,11 +82,17 @@ public sealed class CacheListTests
         Assert.Equal(0, cache.ConnectionCount);
 
         // Changed while nothing observed it: the rows and a new observer's replay see it all the same.
-        cache.AddOrUpdate(new Row("a", "A"));
-        Assert.Equal([new Row("a", "A")], list.Items);
-        var late = new Recording<IReadOnlyList<ListOp<Row>>>();
-        using var third = list.Subscribe(late);
-        Assert.Equal([[new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, new Row("a", "A"))]], late.Values);
+        cache.AddOrUpdate(new Row("b", "B"));
+        cache.Remove("a");
+        Assert.Equal([new Row("b", "B")], list.Items);
+        Assert.Equal(0, list.IndexOf("b"));
+        Assert.Equal(-1, list.IndexOf("a"));
+        using var third = OahuKeyedListCheck<Row>.Attach(list);
+        Assert.Equal([new Row("b", "B")], third.Rows);
+        Assert.Equal(1, cache.ConnectionCount);
+
+        test.Run(() => cache.AddOrUpdate(new Row("c", "C")));
+        third.VerifyMatchesItems();
         test.Finish();
     }
 
@@ -90,14 +101,15 @@ public sealed class CacheListTests
     {
         using var test = new OahuTestLoop();
         var cache = new KeyedCache<Row>();
-        var list = new CacheList<Row>(cache);
-        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+        var list = CacheList.From(cache);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         var thrown = OtherThread.Catch(() => cache.AddOrUpdate(new Row("a", "A")));
 
         Assert.IsType<OahuFaultException>(thrown);
         Assert.Throws<OahuFaultException>(test.Finish);
-        Assert.Empty(list.Items);
+        Assert.Empty(check.Rows);
+        Assert.Null(check.FirstFault);
     }
 
     public sealed record Row(string Key, string Text) : IOahuKeyed;
