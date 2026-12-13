@@ -69,6 +69,121 @@ public static class OahuKeyedList
             source => new CollectionConnection<TItem, TRow>(collection, notifying, row, source));
     }
 
+    /// <summary>
+    /// A keyed-list source over a collection a property of <paramref name="owner"/> holds, which the owner may replace
+    /// whole, as a view model does with <c>Items = new(loaded)</c>: each item is a row, as <paramref name="row"/> maps
+    /// it, in the collection's order.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The collection.</b> <paramref name="read"/> gives the collection the property holds now; null is an empty
+    /// list. While the source has an observer, it follows that collection as
+    /// <see cref="FromCollection{TItem, TRow}(IReadOnlyList{TItem}, Func{TItem, TRow})"/> does, its items included,
+    /// and every rule of that source holds. A collection that does not implement
+    /// <see cref="INotifyCollectionChanged"/>, such as a <see cref="List{T}"/>, is followed as a snapshot: its items
+    /// are followed, but a change to the collection itself is seen only when the property is set again.
+    /// </para>
+    /// <para>
+    /// <b>Replacing it.</b> A <see cref="INotifyPropertyChanged.PropertyChanged"/> for the property, compared
+    /// ordinally, or with a null or empty name, reads the property again. The source then stops listening to the old
+    /// collection and its items, starts listening to the new ones, and reconciles its rows to the new collection, as
+    /// <see cref="KeyedListSource{T}.Reconcile"/> does, so the rows whose keys stay keep their identity. The same
+    /// collection read again is reconciled too, and stays listened to. The old collection's later changes change
+    /// nothing. The event raised on another thread than the loop's is a fault, thrown to the code that raised it, and
+    /// a new collection with a row that is not valid is a fault as a change to the collection is.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
+    /// <typeparam name="TRow">The type of a row: a record, or a union of records, with a key.</typeparam>
+    /// <param name="owner">The object that raises the event for the property.</param>
+    /// <param name="propertyName">The name of the property, as the event gives it.</param>
+    /// <param name="read">Gives the collection the property holds now, or null for none.</param>
+    /// <param name="row">Maps an item to its row. It must only read.</param>
+    /// <returns>The source.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="propertyName"/> is empty.</exception>
+    public static KeyedListSource<TRow> FromCollection<TItem, TRow>(
+        INotifyPropertyChanged owner, string propertyName, Func<IReadOnlyList<TItem>?> read, Func<TItem, TRow> row)
+        where TRow : IOahuKeyed
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentException.ThrowIfNullOrEmpty(propertyName);
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(row);
+
+        return KeyedListSource<TRow>.FromConnection(
+            () => CollectionConnection<TItem, TRow>.Map(read() ?? [], row),
+            source => new PropertyConnection<TItem, TRow>(owner, propertyName, read, row, source));
+    }
+
+    // The handler on the owner's PropertyChanged, and the connection to the collection the property holds now, while a
+    // source made with FromCollection over a property has an observer.
+    private sealed class PropertyConnection<TItem, TRow> : IDisposable
+        where TRow : IOahuKeyed
+    {
+        private const string OwnerOffThreadMessage =
+            "The owner of a keyed list made with OahuKeyedList.FromCollection raised PropertyChanged off its loop's " +
+            "thread. A collection a screen shows is replaced only on the UI thread.";
+
+        private readonly INotifyPropertyChanged _owner;
+        private readonly string _propertyName;
+        private readonly Func<IReadOnlyList<TItem>?> _read;
+        private readonly Func<TItem, TRow> _row;
+        private readonly KeyedListSource<TRow> _source;
+        private IReadOnlyList<TItem> _collection;
+        private CollectionConnection<TItem, TRow> _connection;
+
+        public PropertyConnection(
+            INotifyPropertyChanged owner, string propertyName, Func<IReadOnlyList<TItem>?> read, Func<TItem, TRow> row,
+            KeyedListSource<TRow> source)
+        {
+            _owner = owner;
+            _propertyName = propertyName;
+            _read = read;
+            _row = row;
+            _source = source;
+            _collection = read() ?? [];
+            _connection = new(_collection, _collection as INotifyCollectionChanged, row, source);
+            owner.PropertyChanged += OnOwnerChanged;
+            try
+            {
+                // The source read the property as it connected; a read that gave another collection now is followed.
+                _connection.MapAgain();
+            }
+            catch
+            {
+                // Nothing stays connected when connecting throws.
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            _owner.PropertyChanged -= OnOwnerChanged;
+            _connection.Dispose();
+        }
+
+        private void OnOwnerChanged(object? sender, PropertyChangedEventArgs change)
+        {
+            if (!string.IsNullOrEmpty(change.PropertyName) &&
+                !string.Equals(change.PropertyName, _propertyName, StringComparison.Ordinal))
+                return;
+
+            _source.CheckThread(OwnerOffThreadMessage);
+            var collection = _read() ?? [];
+            if (!ReferenceEquals(collection, _collection))
+            {
+                // The old collection and its items are let go first, so nothing they raise from now on changes the rows.
+                _connection.Dispose();
+                _collection = collection;
+                _connection = new(collection, collection as INotifyCollectionChanged, _row, _source);
+            }
+
+            _connection.MapAgain();
+        }
+    }
+
     // The handlers on a collection and its items while a source made with FromCollection has an observer.
     private sealed class CollectionConnection<TItem, TRow> : IDisposable
         where TRow : IOahuKeyed
@@ -86,7 +201,7 @@ public static class OahuKeyedList
             "valid. The rows stay as they were before that change.";
 
         private readonly IReadOnlyList<TItem> _collection;
-        private readonly INotifyCollectionChanged _notifying;
+        private readonly INotifyCollectionChanged? _notifying;
         private readonly Func<TItem, TRow> _row;
         private readonly KeyedListSource<TRow> _source;
 
@@ -97,17 +212,23 @@ public static class OahuKeyedList
         private bool _diverged;
 
         public CollectionConnection(
-            IReadOnlyList<TItem> collection, INotifyCollectionChanged notifying, Func<TItem, TRow> row,
+            IReadOnlyList<TItem> collection, INotifyCollectionChanged? notifying, Func<TItem, TRow> row,
             KeyedListSource<TRow> source)
         {
             _collection = collection;
             _notifying = notifying;
             _row = row;
             _source = source;
-            notifying.CollectionChanged += OnCollectionChanged;
+
+            // A collection that does not tell of its changes is a snapshot: only its items are followed.
+            if (notifying is not null)
+                notifying.CollectionChanged += OnCollectionChanged;
             foreach (var item in collection)
                 Follow(item);
         }
+
+        // Maps the whole collection again and reconciles the rows to it. A row that is not valid is a fault.
+        public void MapAgain() => Change(null);
 
         public static List<TRow> Map(IReadOnlyList<TItem> collection, Func<TItem, TRow> row)
         {
@@ -119,7 +240,8 @@ public static class OahuKeyedList
 
         public void Dispose()
         {
-            _notifying.CollectionChanged -= OnCollectionChanged;
+            if (_notifying is not null)
+                _notifying.CollectionChanged -= OnCollectionChanged;
             foreach (var item in _followed.Keys)
                 item.PropertyChanged -= OnItemChanged;
             _followed.Clear();

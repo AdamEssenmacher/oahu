@@ -195,6 +195,16 @@ public sealed class EndProcessTests
             output);
     }
 
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_keyed_list_over_a_collection_property_follows_its_replacement(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a collection property");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(["Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }"], output);
+    }
+
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 

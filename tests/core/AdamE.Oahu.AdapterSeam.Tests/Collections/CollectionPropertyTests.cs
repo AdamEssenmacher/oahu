@@ -1,0 +1,313 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using AdamE.Oahu.Testing;
+using Xunit;
+using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.AdapterSeam.Tests.Collections.CollectionListTests.Row>>;
+using Item = AdamE.Oahu.AdapterSeam.Tests.Collections.CollectionListTests.Item;
+using Op = AdamE.Oahu.ListOp<AdamE.Oahu.AdapterSeam.Tests.Collections.CollectionListTests.Row>;
+using Row = AdamE.Oahu.AdapterSeam.Tests.Collections.CollectionListTests.Row;
+
+namespace AdamE.Oahu.AdapterSeam.Tests.Collections;
+
+public sealed class CollectionPropertyTests
+{
+    [Fact]
+    public void A_null_or_empty_argument_throws_and_names_it()
+    {
+        var owner = new Owner();
+
+        Assert.Equal("owner", Assert.Throws<ArgumentNullException>(
+            () => OahuKeyedList.FromCollection<Item, Row>(null!, "Items", () => null, ToRow)).ParamName);
+        Assert.Equal("propertyName", Assert.Throws<ArgumentNullException>(
+            () => OahuKeyedList.FromCollection<Item, Row>(owner, null!, () => null, ToRow)).ParamName);
+        Assert.Equal("propertyName", Assert.Throws<ArgumentException>(
+            () => OahuKeyedList.FromCollection<Item, Row>(owner, "", () => null, ToRow)).ParamName);
+        Assert.Equal("read", Assert.Throws<ArgumentNullException>(
+            () => OahuKeyedList.FromCollection<Item, Row>(owner, "Items", null!, ToRow)).ParamName);
+        Assert.Equal("row", Assert.Throws<ArgumentNullException>(
+            () => OahuKeyedList.FromCollection<Item, Row>(owner, "Items", () => null, null!)).ParamName);
+    }
+
+    [Fact]
+    public void A_new_collection_that_shares_keys_is_reconciled_and_the_rows_whose_keys_stay_keep_their_identity()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a"), new("b"), new("c")]) };
+        var list = owner.List();
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => owner.Items = new Counting([new("c"), new("a", "A2"), new("d")]));
+
+        check.VerifyMatchesItems();
+        Assert.Equal([new Row("c", ""), new Row("a", "A2"), new Row("d", "")], list.Items);
+        var batch = observer.Values[1];
+        Assert.DoesNotContain(batch, op => op is Op.Clear);
+        // a and c stay: neither is removed, and nothing but d is inserted.
+        Assert.Equal(["d"], batch.OfType<Op.Insert>().Select(insert => insert.Item.Key));
+        Assert.Equal([1], batch.OfType<Op.Remove>().Select(_ => 1));
+        test.Finish();
+    }
+
+    [Fact]
+    public void The_old_collection_and_its_items_are_let_go_and_their_later_changes_change_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var oldItem = new Item("a");
+        var old = new Counting([oldItem]);
+        var newItem = new Item("b");
+        var replacement = new Counting([newItem]);
+        var owner = new Owner { Items = old };
+        var list = owner.List();
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        Assert.Equal((1, 1, 0, 0), (old.Handlers, oldItem.Handlers, replacement.Handlers, newItem.Handlers));
+
+        test.Run(() => owner.Items = replacement);
+        Assert.Equal((0, 0, 1, 1), (old.Handlers, oldItem.Handlers, replacement.Handlers, newItem.Handlers));
+
+        var batches = observer.Values.Count;
+        test.Run(() =>
+        {
+            old.Add(new("x"));
+            oldItem.Text = "A2";
+        });
+        Assert.Equal(batches, observer.Values.Count);
+
+        test.Run(() => replacement.Add(new("c")));
+        check.VerifyMatchesItems();
+        Assert.Equal(["b", "c"], list.Items.Select(row => row.Key));
+        test.Finish();
+    }
+
+    [Fact]
+    public void Null_is_an_empty_list_and_a_collection_after_it_is_followed()
+    {
+        using var test = new OahuTestLoop();
+        var first = new Counting([new("a")]);
+        var owner = new Owner { Items = first };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => owner.Items = null);
+        Assert.Empty(list.Items);
+        Assert.Equal(0, first.Handlers);
+
+        var second = new Counting([new("b")]);
+        test.Run(() => owner.Items = second);
+        test.Run(() => second.Add(new("c")));
+
+        check.VerifyMatchesItems();
+        Assert.Equal(["b", "c"], check.Rows.Select(row => row.Key));
+        test.Finish();
+    }
+
+    [Fact]
+    public void The_same_collection_assigned_again_stays_followed_once_and_changes_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var items = new Counting([new("a")]);
+        var owner = new Owner { Items = items };
+        var list = owner.List();
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => owner.Items = items);
+        test.Run(() => owner.Raise(null));
+
+        Assert.Equal(1, items.Handlers);
+        Assert.Single(observer.Values);
+        test.Run(() => items.Add(new("b")));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void An_event_with_no_property_name_reads_the_property_again(string? name)
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a")]) };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        owner.SetSilently(new Counting([new("b")]));
+        test.Run(() => owner.Raise(name));
+
+        check.VerifyMatchesItems();
+        Assert.Equal(["b"], check.Rows.Select(row => row.Key));
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_event_for_another_property_reads_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a")]) };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var reads = owner.Reads;
+
+        test.Run(() => owner.Raise("Title"));
+
+        Assert.Equal(reads, owner.Reads);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Replaced_while_it_is_not_observed_its_rows_and_its_next_replay_are_the_new_collections()
+    {
+        using var test = new OahuTestLoop();
+        var old = new Counting([new("a")]);
+        var owner = new Owner { Items = old };
+        var list = owner.List();
+        OahuKeyedListCheck<Row>.Attach(list).Dispose();
+
+        owner.Items = new Counting([new("b")]);
+
+        Assert.Equal(0, old.Handlers);
+        Assert.Equal([new Row("b", "")], list.Items);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        Assert.Equal([new Row("b", "")], check.Rows);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_collection_that_does_not_notify_is_a_snapshot_until_the_property_is_set_again()
+    {
+        using var test = new OahuTestLoop();
+        var item = new Item("a");
+        var loaded = new List<Item> { item };
+        var owner = new Owner { Items = loaded };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        // Its items are followed.
+        test.Run(() => item.Text = "A2");
+        Assert.Equal([new Row("a", "A2")], list.Items);
+
+        // A change to the list itself is not seen until the property is set again.
+        loaded.Add(new("b"));
+        test.Run(() => { });
+        Assert.Equal([new Row("a", "A2")], list.Items);
+        test.Run(() => owner.Items = loaded.ToList());
+
+        check.VerifyMatchesItems();
+        Assert.Equal(["a", "b"], check.Rows.Select(row => row.Key));
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_new_collection_with_a_row_that_is_not_valid_is_a_fault_and_a_valid_one_after_it_is_followed()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a")]) };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var thrown = Record.Exception(() => owner.Items = new Counting([new("b"), new("b")]));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Equal(["a"], list.Items.Select(row => row.Key));
+
+        owner.Items = new Counting([new("c")]);
+        Assert.Equal(["c"], list.Items.Select(row => row.Key));
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void The_property_set_off_the_loops_thread_is_a_fault_that_changes_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var old = new Counting([new("a")]);
+        var owner = new Owner { Items = old };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var thrown = OtherThread.Catch(() => owner.Items = new Counting([new("b")]));
+
+        var fault = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("raised PropertyChanged off its loop's thread", fault.Message, StringComparison.Ordinal);
+        Assert.Equal(["a"], list.Items.Select(row => row.Key));
+        Assert.Equal(1, old.Handlers);
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void Its_handler_on_the_owner_is_there_only_while_it_is_observed()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a")]) };
+        var list = owner.List();
+        Assert.Equal(0, owner.Handlers);
+
+        var check = OahuKeyedListCheck<Row>.Attach(list);
+        Assert.Equal(1, owner.Handlers);
+        check.Dispose();
+
+        Assert.Equal(0, owner.Handlers);
+        Assert.Equal(0, ((Counting)owner.Items!).Handlers);
+        test.Finish();
+    }
+
+    private static Row ToRow(Item item) => new(item.Key, item.Text);
+
+    // A view model whose Items property it replaces whole.
+    private sealed class Owner : INotifyPropertyChanged
+    {
+        private IReadOnlyList<Item>? _items;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public int Handlers => PropertyChanged?.GetInvocationList().Length ?? 0;
+
+        public int Reads { get; private set; }
+
+        public IReadOnlyList<Item>? Items
+        {
+            get => _items;
+            set
+            {
+                _items = value;
+                Raise(nameof(Items));
+            }
+        }
+
+        public KeyedListSource<Row> List() => OahuKeyedList.FromCollection(this, nameof(Items), Read, ToRow);
+
+        public void SetSilently(IReadOnlyList<Item>? items) => _items = items;
+
+        public void Raise(string? name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+        private IReadOnlyList<Item>? Read()
+        {
+            Reads++;
+            return _items;
+        }
+    }
+
+    // An observable collection that says how many handlers it has.
+    private sealed class Counting(IEnumerable<Item> items) : ObservableCollection<Item>(items)
+    {
+        public int Handlers { get; private set; }
+
+        public override event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add
+            {
+                base.CollectionChanged += value;
+                Handlers++;
+            }
+            remove
+            {
+                base.CollectionChanged -= value;
+                Handlers--;
+            }
+        }
+    }
+}
