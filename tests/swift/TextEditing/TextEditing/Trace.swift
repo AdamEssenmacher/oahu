@@ -15,7 +15,8 @@ import SwiftUI
 @MainActor
 final class Trace {
     static let shared = Trace()
-    static let limit = 80
+    // One key typed into a wrapped field makes about thirty entries, most of them reads: this keeps six keys.
+    static let limit = 200
 
     private let start = ContinuousClock.now
     private var entries: [(milliseconds: Int64, event: String, count: Int)] = []
