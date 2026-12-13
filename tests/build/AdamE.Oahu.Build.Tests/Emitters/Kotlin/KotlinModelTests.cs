@@ -247,6 +247,42 @@ public sealed class KotlinModelTests
             StringComparison.Ordinal);
     }
 
+    // A keyed list's preview changes its rows by a batch of operations, on the list's stream, with the runtime's ListOp.
+    [Fact]
+    public void A_preview_updates_a_keyed_list_by_a_batch_of_operations_on_its_stream()
+    {
+        var board = Model(Run(Vector("keyed-lists-and-unions")), "BoardViewModel");
+        var second = Model(Run("oahu 1 contract Screen\nstream 0 state Title: string\nstream 1 list Rows: Row\ntype Row = keyed record {Key: string}"), "Screen");
+
+        Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp\n", board, StringComparison.Ordinal);
+        Assert.Contains(
+            "/**\n         * Changes the keyed list Tasks by one batch of operations, checked against its rows as a device checks a batch: one " +
+            "that breaks a rule throws and leaves the rows unchanged. Seed the rows with setTasks first. Once the model is built and " +
+            "collects the list, the batch is delivered to it.\n         */\n        public fun updateTasks(",
+            board.Replace("\n         * ", " ", StringComparison.Ordinal).Replace("/** ", "/**\n         * ", StringComparison.Ordinal),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "\n        public fun updateTasks(operations: List<ListOp<TaskRow>>) {\n" +
+            "            _port.updateList(0, operations)\n" +
+            "        }\n",
+            board,
+            StringComparison.Ordinal);
+        Assert.Contains("\n        public fun updateRows(operations: List<ListOp<Row>>) {\n            _port.updateList(1, operations)\n", second, StringComparison.Ordinal);
+    }
+
+    // A contract's type named ListOp keeps its name; the model's file imports the runtime's under an alias.
+    [Fact]
+    public void A_type_named_ListOp_is_the_contract_s_and_the_runtime_s_is_imported_under_an_alias()
+    {
+        var text = Model(
+            Run("oahu 1 contract Screen\nstream 0 state Last: ListOp\nstream 1 list Rows: Row\ntype ListOp = record {Size: int}\ntype Row = keyed record {Key: string}"),
+            "Screen");
+
+        Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp as RuntimeListOp\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n        public fun updateRows(operations: List<RuntimeListOp<Row>>) {\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n        public fun setLast(value: ListOp) {\n", text, StringComparison.Ordinal);
+    }
+
     // A duration's helpers are in the companion object, where the model and its preview both reach them.
     [Fact]
     public void A_duration_s_helpers_are_in_the_companion_object()
@@ -277,7 +313,7 @@ public sealed class KotlinModelTests
     [Theory]
     [InlineData("state Title: string", "setTitle")]
     [InlineData("events Saved: unit", "emitSaved")]
-    [InlineData("list Rows: Row", "setRows")]
+    [InlineData("list Rows: Row", "setRows updateRows")]
     public void A_preview_s_function_is_its_prefix_and_the_contract_s_name(string stream, string expected)
     {
         var row = stream.Contains("Row", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
@@ -285,7 +321,7 @@ public sealed class KotlinModelTests
 
         Assert.Null(problem);
 
-        Assert.Equal([expected, "onGo"], KotlinModel.PreviewNames(model!).Select(each => each.Name));
+        Assert.Equal([.. expected.Split(' '), "onGo"], KotlinModel.PreviewNames(model!).Select(each => each.Name));
     }
 
     // Two names that differ in the case of their first letters alone are two members, uRLString and urlString, and

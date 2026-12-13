@@ -1,7 +1,7 @@
 # iOS simulator checks
 
-CI runs these checks in the `Run the iOS host smoke and the registration probe on a simulator` job. The job does not run on pull requests, so run these checks locally before you open one that changes the iOS host. It runs on `main` when one of these changed since it last passed there: the iOS host, the source it shares with the Android host in `src/hosts`, the Swift runtime, their tests, the core, the probe or a project or vector it builds from, the SDK or build settings, the CI workflow, or the script in `tests/ci/` that decides this. It also runs when the workflow is started by hand. Otherwise its check reports that it was skipped. After a run on `main` in which it failed or was cancelled, the next push runs it whatever that push changes; while that run is waiting or running, a further push starts it only when the push changes one of these. The job installs the iOS workload, selects the Xcode whose version the workload recommends, and fails if the runner has none. Each app is built for `iossimulator-arm64` with full trimming and run with `run-probe.sh`, and its device build is compiled with NativeAOT, without signing or an IPA. A device build cannot run on the runner, so that step checks only that it compiles. A failed step for one app does not skip the other's.
-After building the apps and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact.
+CI runs these checks in the `Run the iOS host smoke and the registration probe on a simulator` job. The job does not run on pull requests, so run these checks locally before you open one that changes the iOS host. It runs on `main` when one of these changed since it last passed there: the iOS host, the source it shares with the Android host in `src/hosts`, the Swift runtime, the build tool and its targets in `src/build`, their tests, the core, the probe or a project or vector it builds from, the SDK or build settings, the CI workflow, or the script in `tests/ci/` that decides this. It also runs when the workflow is started by hand. Otherwise its check reports that it was skipped. After a run on `main` in which it failed or was cancelled, the next push runs it whatever that push changes; while that run is waiting or running, a further push starts it only when the push changes one of these. The job installs the iOS workload, selects the Xcode whose version the workload recommends, and fails if the runner has none. Each app is built for `iossimulator-arm64` with full trimming and run with `run-probe.sh`, and its device build is compiled with NativeAOT, without signing or an IPA. A device build cannot run on the runner, so that step checks only that it compiles. A failed step for one app does not skip the other's.
+After building the apps and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact. It then builds and checks the [Swift package app](#swift-package-app) with them.
 
 To run them locally, use Apple silicon with the .NET 11 SDK, the iOS workload, the Xcode it recommends and that Xcode's iOS simulator runtime, and run the commands below from the repository root. The runner leaves your own simulators alone.
 
@@ -49,6 +49,19 @@ bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.i
 bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.iossmoke \
     'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 dotnet publish "$smoke" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+```
+
+## Swift package app
+
+The [Swift package app](SwiftPackageApp) is an app with its own Swift package, `App/Screens`, built by `AdamE.Oahu.Build`'s targets from this checkout, with the generator its build makes. Its contract is in a library of its own, and its Swift screen calls the view model's `Appeared` as it appears, which prints `PASS the Swift package's screen appeared` and exits. [check-build.sh](SwiftPackageApp/check-build.sh) builds it for the simulator and checks the Swift build's steps, each on the build before it: a cold build that embeds and links the package's framework and the runtime's two, an incremental build that skips the archive and leaves the framework, a runtime framework's slice changed in place that archives again, a renamed contract whose framework has the new provider class and not the old, a generation error that runs no xcodebuild and leaves the framework, and a Swift error that is the build's error at its file and line. It builds and edits a copy of the app in the folder it is given, which must not exist, with the checkout's build settings and a copy of the runtime, so it writes nothing of the checkout but the build output of the checkout's projects the app references; each step's log is in the copy's `logs` folder, and a failed step prints its log. It last builds the copy as it is checked in. The job runs it after building the XCFrameworks, which are the app's runtime, and then runs the app on the simulator.
+
+```sh
+xcframeworks=$(mktemp -d)
+bash src/swift/build-xcframeworks.sh "$xcframeworks"
+copy=$(mktemp -d)/swift-package-app
+bash tests/ios/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy"
+bash tests/ios/run-probe.sh "$copy/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" \
+    com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
 ```
 
 ## Registration probe

@@ -1,9 +1,9 @@
 package com.adamessenmacher.oahu.runtime
 
 /**
- * Marks the runtime surface that generated models call: the connection, the wire reader and writer, and the
- * keyed-list operations. Generated files opt in with `@file:OptIn(OahuGeneratedApi::class)`. A hand-written screen
- * uses its generated model instead.
+ * Marks the runtime surface that generated models call: the connection and the wire reader and writer. Generated files
+ * opt in with `@file:OptIn(OahuGeneratedApi::class)`. A hand-written screen uses its generated model instead. The
+ * keyed-list operations, [ListOp], are not marked: a preview changes a list with them.
  */
 @RequiresOptIn(
     message = "This Oahu runtime API is for generated code and may change without notice. " +

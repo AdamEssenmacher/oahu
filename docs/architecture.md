@@ -343,7 +343,7 @@ If an operation fails, the port receives the stream number, the zero-based posit
 
 #### What generated Kotlin calls
 
-A generated model lives in the app's own Gradle module, so what it calls in the runtime is public, in two tiers. A screen can use `OahuColor`, `OahuPreviewPort` and `OahuFormatException`, and the public types of the [Compose library](#presenting-a-screen-in-compose). What only generated code calls is marked with [`OahuGeneratedApi`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuGeneratedApi.kt), an opt-in that is an error to leave out: the connection with `subscribe`, `openSubscription`, `bindEdit` and `call`, the extensions `subscribeEvents` and `subscribeKeyedList`, `OahuReader`, `OahuWriter`, `ListOp`, and the preview port's members that take a reader or a writer. Every generated file starts with `@file:OptIn(OahuGeneratedApi::class)`. A hand-written screen that calls the connection does not compile, and the error says that the API is for generated code.
+A generated model lives in the app's own Gradle module, so what it calls in the runtime is public, in two tiers. A screen can use `OahuColor`, `OahuPreviewPort`, `ListOp` and `OahuFormatException`, and the public types of the [Compose library](#presenting-a-screen-in-compose). What only generated code calls is marked with [`OahuGeneratedApi`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuGeneratedApi.kt), an opt-in that is an error to leave out: the connection with `subscribe`, `openSubscription`, `bindEdit` and `call`, the extensions `subscribeEvents` and `subscribeKeyedList`, `OahuReader`, `OahuWriter`, and the preview port's members that take a reader or a writer. Every generated file starts with `@file:OptIn(OahuGeneratedApi::class)`. A hand-written screen that calls the connection does not compile, and the error says that the API is for generated code.
 
 A generated model keeps each state, editable and keyed list in Compose snapshot state, so a composable reads a plain property. The runtime itself has no Compose or Android dependency. For a state or an editable the model opens a subscription that must replay, creates its snapshot state from the replayed value and sets it on each later message, and binds the editable's edit member with `bindEdit`. For a keyed list it takes the replayed rows from the flow `subscribeKeyedList` returns, and each later snapshot from the batch callback. Events stay a `Flow`. The runtime's public surface is pinned by a checked-in ABI dump, so a change to it is a visible diff.
 
@@ -356,6 +356,8 @@ Every active collector has its own buffer for the newest 64 unread occurrences. 
 #### Previewing a Kotlin screen without .NET
 
 The [preview port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuPreviewPort.kt) plays the exporter for one screen on its UI thread. A preview seeds state and rows, configures member handlers, and constructs the same connection its model will use on a device. The connection keeps this Kotlin port alive until close. No Android SDK, emulator or managed exporter is needed for a JVM test.
+
+A generated model's `preview { }` builds it over a new port, and its `Preview` has a function for each stream and method. For a keyed list `X` it has `setX(rows)`, which seeds or replaces the rows, and `updateX(operations: List<ListOp<Row>>)`. `updateX` changes the rows by one batch, which is checked against them as a device checks a batch: a batch that breaks a rule throws and leaves the rows unchanged. Seed the rows with `setX` first. Called in `configure`, the batch changes what the model replays when it is built. Called later, the batch is delivered to the model. `ListOp` is plain public API, so a preview needs no opt-in to call it.
 
 For example, the following test setup, in a file that opts in to `OahuGeneratedApi` as a generated preview does, trims edits before publishing the accepted name back to a generated model whose editable `name` is stream 0 with edit member 2.
 
@@ -412,7 +414,7 @@ A check answers whether a write would change anything. A file the generator did 
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
-The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. The Kotlin emitter is not compiled in yet; it comes with milestone 16 of the [roadmap](roadmap.md). Until then, asking for Kotlin is `OAHU212`, exit 2, and no folder of the run is touched, the Swift one included.
+Both emitters are compiled into the tool. `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. `--kotlin-out` and `--kotlin-package` write each contract's value types with their codecs, and its model with its preview, in that package, one file to a type or a model in the package's folders under the output folder: a type `T` of the package `a.b.c` is `a/b/c/T.kt`. A package that is not names set apart by dots, each an ASCII letter or an underscore and then ASCII letters, digits and underscores, or that has a segment made only of underscores or one that is a Kotlin hard keyword, or that is `kotlin` or `java` or a package inside them, such as `kotlin.app`, is `OAHU205`, exit 2. A build of the tool that lacks a language's emitter answers a run that asks for that language with `OAHU212`, exit 2, and touches no folder of the run.
 
 ### In an app's build
 
@@ -432,7 +434,46 @@ The generator's diagnostics are the build's, each with the assembly at fault as 
 
 `OahuCheckNative`, run on request as `dotnet msbuild -t:OahuCheckNative`, checks that each language's files are what a build would write, and writes nothing, for a CI that builds no app. Each difference is one line, and then `OAHU217` fails the check. A project with several target frameworks runs it for the one whose build writes the files, as `dotnet msbuild -t:OahuCheckNative -p:TargetFramework=net11.0-ios`: the package's targets are imported in each framework's own build and not in the build of the project as a whole, which has no `OahuCheckNative`.
 
-An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. Building the package into the app comes next in milestone 10 of the [roadmap](roadmap.md). An Android build will add `kotlin` the same way, with milestone 16.
+An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. An Android build will add `kotlin` the same way, with milestone 16.
+
+`OahuBuildSwiftPackage` then builds the package into the app. It runs after `Compile`, depends on `OahuGenerateNative`, and like it is a public name that does not change. The package is the app's own: its `Package.swift` declares a dynamic library product named as the module, whose target holds the app's screens and the generated folder, and depends on the Oahu runtime through `.package(path: ".oahu/OahuRuntime")`. The build writes that package under the app's package folder on each build: a `Package.swift` of two binary targets, links to `OahuRuntime.xcframework` and `OahuSwiftUI.xcframework` in the folder that `OahuSwiftRuntimeFolder` names, and a `.gitignore` that leaves `.oahu` out of source control. The `AdamE.Oahu.iOS` package will set `OahuSwiftRuntimeFolder`; until then it is the output of [build-xcframeworks.sh](../src/swift/build-xcframeworks.sh). Unset, or a folder without both XCFrameworks, it is `OAHU220`.
+
+The target archives the package with `xcodebuild archive`, for the build's runtime identifier alone: `iossimulator-arm64`, `iossimulator-x64` or `ios-arm64`, with the Debug configuration for a Debug build and Release otherwise, the app's `SupportedOSPlatformVersion` as the deployment target, and no signing, as the app signs what it embeds. It makes `<module>.xcframework` under `oahu/swift` in the project's intermediate folder, with xcodebuild's derived data, package cache and log, `xcodebuild.log`. The framework's bundle identifier is `$(ApplicationId).<module>`, each character a bundle identifier cannot hold, as the `_` of a module name, made a hyphen, as Xcode makes one; and its versions are the app's `ApplicationDisplayVersion` and `ApplicationVersion`. It archives again only when an input changed: any file of the package's folder, wherever its targets' sources are, but for what tools write there and no build reads: `.build`, `.swiftpm` and `.oahu`, which SwiftPM, Xcode and the targets write, Xcode's `xcuserdata`, Finder's `.DS_Store`, and `.git`, `.vs` and `.idea`, for a package that is the project's folder or the repository's root; the generated folder, also outside the package; an `OahuSwiftInput` item, as a local package the app's package depends on; any file of the runtime's XCFrameworks, each slice's binary and module interfaces; the Xcode in use; the targets and their script; or a setting of the build: the runtime identifier, the configuration, the iOS version, the module, the bundle identifier and versions, and the runtime's folder. A remote package's change that its `Package.resolved` pin does not show is not seen. A file there records the settings with the inputs' paths, and is rewritten only when it changes, so a file added, removed or renamed is a change too. Whether it archived or not, it adds the app's framework and the runtime's two as `NativeReference` items, which the SDK embeds in the app and links it with. A target that makes it run after the SDK read the native references, in `_ExpandNativeReferences`, is `OAHU224`.
+
+A generation error stops the build before `OahuBuildSwiftPackage`, so no xcodebuild runs and the last framework stays. When xcodebuild fails, each error of the log that names a file, Swift's or C's, is the build's error at that file, line and column, once, and `OAHU223` names the log. Nothing else of the log is an error. An app that supports an iOS before 17 is `OAHU221`, and a runtime identifier other than the three is `OAHU222`. A build for several runtime identifiers at once, with `RuntimeIdentifiers`, is `OAHU218` for now: build for one, as with `-r iossimulator-arm64`. A build that is not on macOS generates the Swift, then warns, `OAHU219`, and builds none: the app it makes has no native screens.
+
+#### Your first build
+
+An iOS app with Oahu's screens keeps its contracts in a library that references `AdamE.Oahu`, and references that library, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. Its Swift package sits in the app's folder, here `Screens`:
+
+```xml
+<PropertyGroup>
+  <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+</PropertyGroup>
+<ItemGroup>
+  <OahuSwiftPackage Include="Screens" />
+</ItemGroup>
+```
+
+```swift
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "Screens",
+    platforms: [.iOS(.v17)],
+    products: [.library(name: "Screens", type: .dynamic, targets: ["Screens"])],
+    dependencies: [.package(path: ".oahu/OahuRuntime")],
+    targets: [
+        .target(name: "Screens", dependencies: [
+            .product(name: "OahuRuntime", package: "OahuRuntime"),
+            .product(name: "OahuSwiftUI", package: "OahuRuntime"),
+        ]),
+    ]
+)
+```
+
+For each contract, the app writes its screen in `Screens/Sources/Screens`: a SwiftUI view named after the contract's native name with `Screen` added, as `CounterViewModelScreen` for `ICounterViewModel`, with `init(model: CounterViewModel)`. The first build, as `dotnet build -r iossimulator-arm64`, writes the generated Swift into `Screens/Sources/Screens/Generated` and the runtime's package into `Screens/.oahu`, archives the package and embeds it. The [Swift package app](../tests/ios/SwiftPackageApp) of the iOS tests is such an app.
 
 ## Layers
 
@@ -466,7 +507,7 @@ Three properties hold across the layers:
 | Package | Holds |
 | --- | --- |
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
-| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift emitter, and the build targets that run it. |
+| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it and build the app's Swift package into the app. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule. It brings the core, with its analyzer and C# generator. |
 
