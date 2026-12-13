@@ -14,6 +14,7 @@
   <Folder Name="/tests/analyzers/">
     <Project Path="tests/analyzers/AdamE.Oahu.Analyzers.Tests/AdamE.Oahu.Analyzers.Tests.csproj" />
     <Project Path="tests/analyzers/AdamE.Oahu.Generated.Example/AdamE.Oahu.Generated.Example.csproj" />
+    <Project Path="tests/analyzers/AdamE.Oahu.Generated.Sessions/AdamE.Oahu.Generated.Sessions.csproj" />
     <Project Path="tests/analyzers/AdamE.Oahu.Generated.Tests/AdamE.Oahu.Generated.Tests.csproj" />
     <Project Path="tests/analyzers/AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
     <Project Path="tests/analyzers/RegistrationProbe/RegistrationProbe.csproj" />
