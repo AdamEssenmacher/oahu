@@ -1040,7 +1040,7 @@ public abstract class OahuExporter : IDisposable
         EditedSender(stream, editable);
         if (editable is IOahuBuiltInEditable source && source.BindForEdit() != _loop)
             throw new OahuFaultException(
-                $"Stream {Number(stream)} cannot edit an editable source bound to a different loop. " +
+                $"Stream {Number(stream)} cannot edit {source.Kind} bound to a different loop. " +
                 "Create the view model again for the new screen.");
 
         try

@@ -25,20 +25,24 @@ public static class OahuEditable
     /// setter raised the event or not: the proposal, another value, such as trimmed text, or the value it held, if the
     /// setter refused the proposal. A setter that raises the event as well is delivered once. When the value read back
     /// is equal to the one an observer last received, nothing is delivered to it. A setter that throws is signalled
-    /// for all the same, so what it changed before it threw is delivered, and then what it threw goes to the code that
-    /// edited.
+    /// for all the same, and what it threw goes to the code that edited at once; the delivery reads the property when
+    /// the loop next drains, so it delivers what the setter changed before it threw. From a screen, the exporter
+    /// reports the failure before the outer native call drains, and the screen then receives that value.
     /// </para>
     /// <para>
-    /// <b>A setter that applies the value later</b>, after an <see langword="await"/>, a timer or a posted callback,
-    /// is not caught by any check, the settlement check of <c>AdamE.Oahu.VerifyEditSettlement</c> included: the value
-    /// is read back as the setter left it, which is the value the property held, and the screen is sent that. If the
-    /// setter raises the event as it applies the value, the screen then shows the old value, and then the new one, as
-    /// a later change. If it does not, the screen shows the old value until the next signal.
+    /// <b>A setter that applies the value later</b> is not reliably caught, the settlement check of
+    /// <c>AdamE.Oahu.VerifyEditSettlement</c> included: the editable reads back the value the property holds at its
+    /// delivery. If the value lands later in the same delivery turn, after that delivery, as from an observer that the
+    /// setter set off, the check sees the property differ from the value sent and faults. If it lands in a later turn,
+    /// after an <see langword="await"/>, a timer or a posted callback, the check compares the value sent with the
+    /// property as it still is, and passes: the screen is sent the old value. If the setter raises the event as it
+    /// applies the value, the screen then shows the new one as a later change; if it does not, the screen shows the
+    /// old value until the next signal.
     /// </para>
     /// <para>
     /// <b>In a graph and on a screen.</b> A contract property typed <see cref="IOahuEditable{T}"/> may return it. The
     /// exporter checks its loop, as it does for an <see cref="EditableSource{T}"/>, and an edit from a screen of
-    /// another loop is a fault raised before <paramref name="write"/> runs.
+    /// another loop is a fault, which names the factory, raised before <paramref name="write"/> runs.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.</typeparam>
@@ -71,6 +75,8 @@ public static class OahuEditable
         private const string EditedOffThreadMessage =
             "An editable made with OahuEditable.FromProperty was edited off its loop's thread. It is edited only on " +
             "the thread of the loop it is bound to: the UI thread.";
+
+        public string Kind => "an editable made with OahuEditable.FromProperty";
 
         public void Edit(T value)
         {

@@ -111,7 +111,7 @@ public sealed class PropertyEditableTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_setter_that_throws_is_read_back_and_what_it_threw_goes_to_the_editor(bool changedFirst)
+    public void What_a_setter_throws_goes_to_the_editor_at_once_and_the_delivery_reads_back_what_it_changed(bool changedFirst)
     {
         using var host = new LoopHarness();
         var failure = new WriteFailed();
@@ -121,6 +121,7 @@ public sealed class PropertyEditableTests
         using var subscription = editable.Subscribe(observer);
 
         Assert.Same(failure, Assert.Throws<WriteFailed>(() => editable.Edit(2)));
+        Assert.Equal([1], observer.Values);
         host.Dispatcher.RunPosted();
 
         // What it changed before it threw is delivered; if it changed nothing, nothing is.
@@ -269,7 +270,7 @@ public sealed class PropertyEditableTests
     [InlineData(true)]
     [InlineData(false)]
     [Trait("EditSettlement", "RequiresVerification")]
-    public void A_setter_that_applies_the_value_later_is_not_caught_and_the_screen_shows_the_old_value_first(bool raisesWhenApplied)
+    public void A_setter_that_applies_the_value_in_a_later_turn_is_not_caught_and_the_screen_shows_the_old_value_first(bool raisesWhenApplied)
     {
         using var host = new LoopHarness();
         var owner = new Owner { Value = 1, Raises = raisesWhenApplied, ApplyLater = action => host.Dispatcher.TryPost(action) };
@@ -290,6 +291,29 @@ public sealed class PropertyEditableTests
             Assert.Equal([1], screen.Sink.Values);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void A_setter_whose_value_lands_later_in_the_same_turn_is_caught_by_the_settlement_check()
+    {
+        using var host = new LoopHarness();
+        var owner = new Owner { Value = 1, Raises = false };
+        var x = new StateSource<int>(1);
+        var y = new StateSource<int>(1);
+        // The setter sets x; x's observer sets y; y's observer assigns the property, without raising. The editable is
+        // queued after x and before y, so it delivers the old value, and the property changes later in that turn.
+        using var fromX = x.Subscribe(new RecordingObserver<int>(then: y.Set));
+        using var fromY = y.Subscribe(new RecordingObserver<int>(then: value => owner.Value = value));
+        var screen = new Screen(OahuEditable.FromProperty(owner, nameof(Owner.Value), () => owner.Value, x.Set));
+        screen.Exporter.Subscribe(0);
+
+        screen.Exporter.Run(0, IntBytes(2));
+
+        Assert.Equal(2, owner.Value);
+        Assert.Equal([1], screen.Sink.Values);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("before its value settled", fault.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -322,8 +346,41 @@ public sealed class PropertyEditableTests
         screen.Exporter.Run(0, IntBytes(3));
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(replacement.Sink.Faults));
-        Assert.Contains("bound to a different loop", fault.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "cannot edit an editable made with OahuEditable.FromProperty bound to a different loop", fault.Message,
+            StringComparison.Ordinal);
         Assert.Equal([2], owner.Writes);
+    }
+
+    [Fact]
+    public void An_edit_from_a_screen_of_another_loop_of_an_editable_source_names_an_editable_source()
+    {
+        var editable = new EditableSource<int>(1);
+        using (new LoopHarness())
+            editable.Edit(2);
+
+        using var replacement = new LoopHarness();
+        var screen = new Screen(editable);
+        screen.Exporter.Run(0, IntBytes(3));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(replacement.Sink.Faults));
+        Assert.Contains("cannot edit an editable source bound to a different loop", fault.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_edit_of_an_editable_observed_only_through_a_derived_state_reaches_it_when_the_setter_does_not_raise()
+    {
+        using var host = new LoopHarness();
+        var owner = new Owner { Value = 1, Raises = false };
+        var editable = owner.Editable();
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(editable, value => value * 10).Subscribe(observer);
+
+        editable.Edit(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([10, 20], observer.Values);
+        Assert.Empty(host.Sink.Faults);
     }
 
     private static byte[] IntBytes(int value) =>

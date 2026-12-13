@@ -85,6 +85,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
 
     Hosting.OahuLoop IOahuBuiltInEditable.BindForEdit() => BindForEdit();
 
+    string IOahuBuiltInEditable.Kind => "an editable source";
+
     /// <summary>
     /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous
     /// replay and delivery-limit rules as <see cref="StateSource{T}.Subscribe"/>.

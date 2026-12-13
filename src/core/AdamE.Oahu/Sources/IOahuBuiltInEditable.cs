@@ -9,4 +9,7 @@ internal interface IOahuBuiltInEditable
     // Binds the editable to the calling thread's loop, unless it is bound, and returns the loop it is bound to.
     // Throws an InvalidOperationException on a thread with no loop while it is unbound.
     OahuLoop BindForEdit();
+
+    // What it is, for a fault's message: "an editable source", or "an editable made with OahuEditable.FromProperty".
+    string Kind { get; }
 }
