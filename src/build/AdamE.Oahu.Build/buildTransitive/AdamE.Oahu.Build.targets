@@ -1,0 +1,135 @@
+<Project>
+    <!--
+        Native code generation, in an app's build. Each language the app is built with is one OahuNativeLanguage item:
+
+            <OahuNativeLanguage Include="swift" Folder="Screens/Sources/Screens/Generated" Name="Screens" />
+
+        Its Folder is the folder the generator owns for it, relative to the project's folder; its Name is the Swift module
+        or the Kotlin package the files are of. OahuGenerateNative writes every language in one run of the generator,
+        before the compiler runs. A target that needs the generated files, as one that builds them, orders itself after
+        OahuGenerateNative by that name, which stays as it is.
+
+        An iOS build adds swift itself when the project declares its Swift package, the folder of its Package.swift:
+
+            <OahuSwiftPackage Include="Screens" />
+
+        The module is the folder's name unless OahuSwiftModule names it, and the files go to
+        <package>/Sources/<module>/Generated unless OahuSwiftGeneratedFolder says where. OahuSwift set to false leaves
+        Swift out.
+    -->
+
+    <!-- The iOS build's Swift language, from the project's Swift package. -->
+    <Target Name="_OahuAddSwiftLanguage"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
+        <Error Code="OAHU216" Condition="'@(OahuSwiftPackage->Count())' != '1'"
+               Text="The project declares more than one OahuSwiftPackage, @(OahuSwiftPackage->'%(Identity)', ', '), and an app has one Swift package." />
+        <PropertyGroup>
+            <_OahuSwiftPackage>@(OahuSwiftPackage)</_OahuSwiftPackage>
+            <_OahuSwiftPackageFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackage)'))</_OahuSwiftPackageFolder>
+            <OahuSwiftModule Condition="'$(OahuSwiftModule)' == ''">$([System.IO.Path]::GetFileName($([System.IO.Path]::TrimEndingDirectorySeparator('$(_OahuSwiftPackageFolder)'))))</OahuSwiftModule>
+            <OahuSwiftGeneratedFolder Condition="'$(OahuSwiftGeneratedFolder)' == ''">$(_OahuSwiftPackageFolder)Sources/$(OahuSwiftModule)/Generated</OahuSwiftGeneratedFolder>
+        </PropertyGroup>
+        <Error Code="OAHU216" Condition="!Exists('$(_OahuSwiftPackageFolder)Package.swift')"
+               Text="The OahuSwiftPackage @(OahuSwiftPackage) is not a Swift package: there is no Package.swift in $(_OahuSwiftPackageFolder)." />
+        <ItemGroup>
+            <OahuNativeLanguage Include="swift" Folder="$(OahuSwiftGeneratedFolder)" Name="$(OahuSwiftModule)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        The generator's arguments, in a response file that is written only when they change. The assemblies it reads are
+        every assembly the project references, of which those that register no contract are no warning; or the
+        OahuContractAssembly items, when the project names its contracts' assemblies itself.
+    -->
+    <Target Name="_OahuNativeArguments" DependsOnTargets="ResolveReferences;_OahuAddSwiftLanguage">
+        <!--
+            Batching over an empty list still runs the task once, with every metadata empty, so the check is of a list
+            that has items.
+        -->
+        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and ('%(OahuNativeLanguage.Folder)' == '' or '%(OahuNativeLanguage.Name)' == '')"
+               Text="The OahuNativeLanguage %(OahuNativeLanguage.Identity) needs a Folder and a Name." />
+        <Error Code="OAHU215" Condition="'@(OahuNativeLanguage)' != '' and !Exists('$(OahuNativeToolPath)')"
+               Text="The native code generator is not at $(OahuNativeToolPath)." />
+        <PropertyGroup>
+            <_OahuNativeResponseFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'oahu-native.rsp'))</_OahuNativeResponseFile>
+            <_OahuDotnetHost>$(DOTNET_HOST_PATH)</_OahuDotnetHost>
+            <_OahuDotnetHost Condition="'$(_OahuDotnetHost)' == ''">dotnet</_OahuDotnetHost>
+            <_OahuNativeCommand>"$(_OahuDotnetHost)" exec "$(OahuNativeToolPath)" "@$(_OahuNativeResponseFile)"</_OahuNativeCommand>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuNativeLanguage Include="@(OahuNativeLanguage)">
+                <NameOption>name</NameOption>
+                <NameOption Condition="'%(Identity)' == 'swift'">module</NameOption>
+                <NameOption Condition="'%(Identity)' == 'kotlin'">package</NameOption>
+            </_OahuNativeLanguage>
+            <_OahuNativeArgument Include="@(OahuContractAssembly->'--assembly &quot;%(FullPath)&quot;')" />
+            <_OahuNativeArgument Include="@(ReferencePath->'--reference &quot;%(FullPath)&quot;')" Condition="'@(OahuContractAssembly)' == ''" />
+            <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-out &quot;%(Folder)&quot;')" />
+            <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-%(NameOption) &quot;%(Name)&quot;')" />
+        </ItemGroup>
+        <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_OahuNativeResponseFile)'))" />
+        <WriteLinesToFile File="$(_OahuNativeResponseFile)" Lines="@(_OahuNativeArgument)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <FileWrites Include="$(_OahuNativeResponseFile)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        Writes each language's files. The tool writes UTF-8 whatever the console's code page, and both Exec tasks read it
+        so, as Windows would otherwise read it in its OEM code page. It runs on every build, and the generator rewrites only the files that changed and
+        deletes those no contract makes any more. Its diagnostics are the build's, and an error stops the build before
+        the compiler. A design-time build never runs it.
+    -->
+    <Target Name="OahuGenerateNative"
+            DependsOnTargets="_OahuNativeArguments"
+            BeforeTargets="CoreCompile"
+            Condition="'$(DesignTimeBuild)' != 'true'">
+        <Exec Condition="'@(OahuNativeLanguage)' != ''"
+              Command="$(_OahuNativeCommand)"
+              WorkingDirectory="$(MSBuildProjectDirectory)"
+              StandardOutputImportance="normal"
+              IgnoreExitCode="true"
+              StdOutEncoding="utf-8"
+              StdErrEncoding="utf-8"
+              ConsoleToMSBuild="true">
+            <Output TaskParameter="ExitCode" PropertyName="_OahuNativeExitCode" />
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OahuNativeOutput" />
+        </Exec>
+        <!--
+            The generator's own errors are the build's already, but they do not stop it: this does, before the compiler
+            and every target after this one. An exit with no error of the generator's, as of a host that cannot run it,
+            says so.
+        -->
+        <Error Code="OAHU215" Condition="'$(_OahuNativeExitCode)' != '' and '$(_OahuNativeExitCode)' != '0' and $(_OahuNativeOutput.Contains(': error OAHU'))"
+               Text="The native code generator reported errors, so the build stops." />
+        <Error Code="OAHU215" Condition="'$(_OahuNativeExitCode)' != '' and '$(_OahuNativeExitCode)' != '0' and !$(_OahuNativeOutput.Contains(': error OAHU'))"
+               Text="The native code generator exited with $(_OahuNativeExitCode) and no error of its own: $(_OahuNativeCommand)" />
+    </Target>
+
+    <!--
+        Checks that each language's files are what a build would write, and writes nothing: for a CI that builds no app,
+        run as dotnet msbuild -t:OahuCheckNative. A file that differs, is missing or is no longer made is one line, and
+        the check fails.
+    -->
+    <Target Name="OahuCheckNative" DependsOnTargets="_OahuNativeArguments">
+        <Message Condition="'@(OahuNativeLanguage)' == ''" Importance="high"
+                 Text="$(MSBuildProjectName) generates no native language, so there is nothing to check." />
+        <Exec Condition="'@(OahuNativeLanguage)' != ''"
+              Command="$(_OahuNativeCommand) --check"
+              WorkingDirectory="$(MSBuildProjectDirectory)"
+              StandardOutputImportance="high"
+              IgnoreExitCode="true"
+              StdOutEncoding="utf-8"
+              StdErrEncoding="utf-8"
+              ConsoleToMSBuild="true">
+            <Output TaskParameter="ExitCode" PropertyName="_OahuNativeCheckExitCode" />
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OahuNativeCheckOutput" />
+        </Exec>
+        <Error Code="OAHU215" Condition="'$(_OahuNativeCheckExitCode)' == '2' and $(_OahuNativeCheckOutput.Contains(': error OAHU'))"
+               Text="The native code generator reported errors, so the check stops." />
+        <Error Code="OAHU217" Condition="'$(_OahuNativeCheckExitCode)' == '1'"
+               Text="The generated native code of $(MSBuildProjectName) is not current. Build the project to write it." />
+        <Error Code="OAHU215" Condition="'$(_OahuNativeCheckExitCode)' != '' and '$(_OahuNativeCheckExitCode)' != '0' and '$(_OahuNativeCheckExitCode)' != '1' and !$(_OahuNativeCheckOutput.Contains(': error OAHU'))"
+               Text="The native code generator exited with $(_OahuNativeCheckExitCode) and no error of its own: $(_OahuNativeCommand) --check" />
+    </Target>
+</Project>

@@ -6,7 +6,9 @@ namespace AdamE.Oahu.Build;
 /// </summary>
 internal static class NativeRules
 {
-    /// <summary>An assembly registers no contract. A warning.</summary>
+    /// <summary>
+    /// An assembly registers no contract; or, when a run is given only references, none of them does. A warning.
+    /// </summary>
     internal const string NoContracts = "OAHU200";
 
     /// <summary>A contract's registration has no signature, as one built with an older AdamE.Oahu has not.</summary>
@@ -71,4 +73,19 @@ internal static class NativeRules
 
     /// <summary>The run was cancelled, as by Ctrl+C. What it had begun to write, the next run repairs.</summary>
     internal const string Cancelled = "OAHU214";
+
+    /// <summary>
+    /// The build targets' own: the generator reported errors, which stops the build before the compiler; or it exited with
+    /// none of its own, as when the host cannot run it; or it is not where the targets look for it.
+    /// </summary>
+    internal const string BuildStopped = "OAHU215";
+
+    /// <summary>
+    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>, or an app
+    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>.
+    /// </summary>
+    internal const string LanguageInvalid = "OAHU216";
+
+    /// <summary>The build targets' own: <c>OahuCheckNative</c> found generated files that a build would change.</summary>
+    internal const string NotCurrent = "OAHU217";
 }

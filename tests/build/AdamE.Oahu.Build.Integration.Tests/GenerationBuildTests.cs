@@ -1,0 +1,126 @@
+using Xunit;
+
+namespace AdamE.Oahu.Build.Integration.Tests;
+
+/// <summary>
+/// The package's build targets in an app's build: generation before the compiler on every build, a build that rewrites
+/// nothing when nothing changed, no stale file after a contract's rename, an error that stops the build, no generation in
+/// a design-time build, and the check that writes nothing.
+/// </summary>
+public sealed class GenerationBuildTests : IDisposable
+{
+    private readonly AppBuild _app = new();
+
+    public void Dispose() => _app.Dispose();
+
+    // Every file of the generated folder, with its last write time.
+    private Dictionary<string, DateTime> Written() =>
+        Directory.EnumerateFiles(_app.Swift, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.GetLastWriteTimeUtc);
+
+    [Fact]
+    public void A_cold_build_generates_each_contracts_files_and_a_target_ordered_after_OahuGenerateNative_finds_them()
+    {
+        _app.Build().Succeeded();
+
+        Assert.Equal(["CounterViewModel.swift", "CounterViewModelScreenProvider.swift"], _app.SwiftFiles);
+        Assert.True(File.Exists(Path.Combine(_app.Swift, ".oahu-generated")));
+        Assert.Equal(["True"], File.ReadAllLines(_app.AfterGeneration));
+        Assert.True(File.Exists(_app.Compiled));
+    }
+
+    [Fact]
+    public void A_build_that_changes_nothing_rewrites_no_file()
+    {
+        _app.Build().Succeeded();
+        var before = Written();
+        var arguments = Path.Combine(Path.GetDirectoryName(_app.AfterGeneration)!, "oahu-native.rsp");
+        var argumentsWritten = File.GetLastWriteTimeUtc(arguments);
+
+        _app.Build().Succeeded();
+
+        Assert.Equal(before, Written());
+        Assert.Equal(argumentsWritten, File.GetLastWriteTimeUtc(arguments));
+    }
+
+    [Fact]
+    public void A_renamed_contract_leaves_no_file_of_its_old_name()
+    {
+        _app.Build().Succeeded();
+
+        _app.WriteContract(AppBuild.Counter.Replace("ICounterViewModel", "ITallyViewModel", StringComparison.Ordinal));
+        _app.Build().Succeeded();
+
+        Assert.Equal(["TallyViewModel.swift", "TallyViewModelScreenProvider.swift"], _app.SwiftFiles);
+        Assert.DoesNotContain("Counter", File.ReadAllText(Path.Combine(_app.Swift, ".oahu-generated")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_generation_error_fails_the_build_before_the_compiler_and_before_any_target_after_generation()
+    {
+        var run = _app.Build("-p:SwiftModule=SwiftUI");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("oahu-native : error OAHU300: [swift] the option module cannot be \"SwiftUI\"", run.Output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(_app.Swift));
+        Assert.False(File.Exists(_app.AfterGeneration));
+        Assert.False(File.Exists(_app.Compiled));
+    }
+
+    // As Visual Studio and Rider build a project to read its references and compiler options, on every edit.
+    [Fact]
+    public void A_design_time_build_generates_nothing()
+    {
+        _app.Build("-t:Restore").Succeeded();
+
+        _app.MSBuild(
+            "-t:Compile", "-p:DesignTimeBuild=true", "-p:BuildingProject=false",
+            "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true").Succeeded();
+
+        Assert.False(Directory.Exists(_app.Swift));
+        Assert.False(File.Exists(_app.AfterGeneration));
+    }
+
+    [Fact]
+    public void The_check_passes_after_a_build_and_fails_on_a_missing_file_without_writing_it()
+    {
+        _app.Build().Succeeded();
+        _app.MSBuild("-t:OahuCheckNative").Succeeded();
+        var provider = Path.Combine(_app.Swift, "CounterViewModelScreenProvider.swift");
+        File.Delete(provider);
+
+        var run = _app.MSBuild("-t:OahuCheckNative");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains($"swift: missing {provider}", run.Output, StringComparison.Ordinal);
+        Assert.Contains("error OAHU217: The generated native code of App is not current.", run.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(provider));
+    }
+
+    [Fact]
+    public void A_project_that_names_its_contracts_assembly_reads_that_one_and_no_reference()
+    {
+        using var app = new AppBuild(appItems: $"""
+            <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="Screens" />
+            <OahuContractAssembly Include="../Contracts/bin/Debug/net{Environment.Version.Major}.0/Contracts.dll" />
+            """);
+
+        app.Build().Succeeded();
+
+        Assert.Equal(["CounterViewModel.swift", "CounterViewModelScreenProvider.swift"], app.SwiftFiles);
+        var arguments = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(app.AfterGeneration)!, "oahu-native.rsp"));
+        Assert.Equal(
+            [$"--assembly \"{Path.Combine(app.Root, "Contracts", "bin", "Debug", $"net{Environment.Version.Major}.0", "Contracts.dll")}\""],
+            arguments.Where(line => line.StartsWith("--assembly", StringComparison.Ordinal) || line.StartsWith("--reference", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_language_without_a_name_is_an_error_that_names_it()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" />""");
+
+        var run = app.MSBuild("-restore", "-t:_OahuNativeArguments");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU216: The OahuNativeLanguage swift needs a Folder and a Name.", run.Output, StringComparison.Ordinal);
+    }
+}
