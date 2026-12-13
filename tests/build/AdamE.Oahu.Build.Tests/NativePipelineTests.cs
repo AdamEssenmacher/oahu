@@ -258,6 +258,84 @@ public sealed class NativePipelineTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(real));
     }
 
+    // Windows takes a ".." in a link's target from the link's folder as text, before it follows the link before the "..":
+    // Alias, whose target is Hop/../Out, leads to the Out beside Hop, and its folder is the Kotlin folder.
+    [Fact]
+    public void On_Windows_a_folder_through_a_link_whose_target_goes_up_through_a_link_is_the_folder_beside_that_link()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows takes a \"..\" in a link's target as text.");
+        var (kotlin, swift, beside, through) = UpThroughALink();
+
+        var result = Run(Request(false, SwiftAt(swift), KotlinAt(kotlin)));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains("are one folder, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(beside));
+        Assert.Empty(Directory.GetFileSystemEntries(through));
+    }
+
+    // Other systems take a ".." in a link's target from where the part before it leads: Alias, whose target is Hop/../Out,
+    // leads to the Out beside Hop's own target, and its folder is apart from the Kotlin folder.
+    [Fact]
+    public void Elsewhere_a_folder_through_a_link_whose_target_goes_up_through_a_link_is_the_folder_beside_that_links_target()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("Windows takes a \"..\" in a link's target as text.");
+        var (kotlin, swift, beside, through) = UpThroughALink();
+
+        var result = Run(Request(false, SwiftAt(swift), KotlinAt(kotlin)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["Gen"], Directory.GetFileSystemEntries(beside).Select(Path.GetFileName));
+        Assert.Equal(["Gen"], Directory.GetFileSystemEntries(through).Select(Path.GetFileName));
+        Assert.True(File.Exists(Path.Combine(beside, "Gen", ".oahu-generated")));
+        Assert.True(File.Exists(Path.Combine(through, "Gen", ".oahu-generated")));
+    }
+
+    // Windows follows a link's target that is not fully qualified with no part trimmed: Alias, whose target is "Out.",
+    // leads to a folder "Out." beside Out, as a folder made from WSL or Git may be named, and not to Out, which
+    // Path.GetFullPath would make of it (review raf:b68944fe63).
+    [Fact]
+    public void On_Windows_a_folder_through_a_link_whose_target_ends_in_a_dot_is_not_the_folder_without_it()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows trims a trailing dot from a path.");
+        var plain = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Out")).FullName;
+        // A name that ends in a dot is made, listed and removed through the \\?\ prefix, which leaves it as given.
+        var dotted = @"\\?\" + Path.Combine(_directory.FullName, "Out.");
+        Directory.CreateDirectory(dotted);
+        try
+        {
+            Linked(Path.Combine(_directory.FullName, "Alias"), "Out.");
+
+            var result = Run(Request(false, SwiftAt(Path.Combine(_directory.FullName, "Alias", "Gen")), KotlinAt(Path.Combine(plain, "Gen"))));
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.True(File.Exists(Path.Combine(plain, "Gen", ".oahu-generated")));
+            Assert.True(File.Exists(Path.Combine(dotted, "Gen", ".oahu-generated")));
+        }
+        finally
+        {
+            Directory.Delete(dotted, recursive: true);
+        }
+    }
+
+    // Hop leads to Real/Nested, and Alias to Hop/../Out, both as relative targets; Out is beside Hop, and Real/Out beside
+    // Hop's target. The Kotlin folder is Out/Gen, the Swift folder Alias/Gen.
+    private (string Kotlin, string Swift, string Beside, string Through) UpThroughALink()
+    {
+        var separator = Path.DirectorySeparatorChar;
+        var beside = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Out")).FullName;
+        Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real", "Nested"));
+        var through = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real", "Out")).FullName;
+        Linked(Path.Combine(_directory.FullName, "Hop"), Path.Combine("Real", "Nested"));
+        Linked(Path.Combine(_directory.FullName, "Alias"), $"Hop{separator}..{separator}Out");
+        return (Path.Combine(beside, "Gen"), Path.Combine(_directory.FullName, "Alias", "Gen"), beside, through);
+    }
+
     // Each state of the table of OwnedFolder's remarks that fails a step of Swift's write, beside a fresh Kotlin folder:
     // the run refuses before either folder is touched (reviews raf:5e9c4e2f60, raf:2b23a3e3ff, raf:bc697cb8db).
     [Theory]
