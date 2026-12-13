@@ -63,6 +63,8 @@ case "$*" in
             ends_expected:1|ends_backslash:1) echo "E/DOTNET  : $EXPECT_END_LINE" ;;
             # A process start for the package.
             registration:1|ends_bound:1) echo "I/am_proc_bound: [0,99,$EXPECT_PACKAGE]" ;;
+            # Another activity manager entry that names the package, its tag padded as logcat pads a short one.
+            stale_kill:1) echo "I/am_kill : [0,77,$EXPECT_PACKAGE,0,stop $EXPECT_PACKAGE]" ;;
         esac
         # Entries an earlier run of this app does not leave.
         echo "I/am_proc_bound: [0,98,$EXPECT_PACKAGE.other]"
@@ -72,7 +74,7 @@ case "$*" in
         perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
         read -r clears < "$CLEAR_COUNT_FILE"
         case "$SMOKE_CASE:$clears" in
-            stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1)
+            stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1|stale_kill:1)
                 echo 'Error: launched before the clear removed the earlier run'"'"'s entry.' >&2
                 exit 0
                 ;;
@@ -100,15 +102,24 @@ case "$*" in
                 events_report_stalls) exec sleep 20 ;;
             esac
         fi
-        # Entries the report leaves out: another app's, the app's own lifecycle callbacks, a tag outside the activity
-        # manager's that names the package, and a line that is not an entry.
+        # Entries the report leaves out: another app's, one of an app whose name starts with the package's, the app's own
+        # lifecycle callbacks, a tag outside the activity manager's that names the package, and a line that is not an
+        # entry. logcat pads a tag shorter than eight characters with spaces, as in "am_kill (".
         echo '--------- beginning of events'
-        echo '12-12 10:00:00.100 I/am_kill(  600): [0,999,com.example.other,900,empty #17]'
+        echo '12-12 10:00:00.100 I/am_kill (  600): [0,999,com.example.other,900,empty #17]'
+        echo "12-12 10:00:00.150 I/am_proc_start(  600): [0,1301,10074,$EXPECT_PACKAGE.other,activity,$EXPECT_PACKAGE.other/.Main]"
         echo "12-12 10:00:00.200 I/am_on_resume_called( 1234): [0,$EXPECT_PACKAGE.ProbeActivity,RESUME_ACTIVITY]"
         echo "12-12 10:00:00.300 I/sysui_action(  700): [$EXPECT_PACKAGE]"
         if [[ $SMOKE_CASE != no_events ]]; then
             echo "12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,$EXPECT_PACKAGE,activity,$EXPECT_PACKAGE/.Main]"
-            echo "12-12 10:00:00.500 I/am_kill(  600): [0,1234,$EXPECT_PACKAGE,0,simulated reason]"
+            echo "12-12 10:00:00.500 I/am_kill (  600): [0,1234,$EXPECT_PACKAGE,0,simulated reason]"
+            echo "12-12 10:00:00.550 I/am_anr  (  600): [0,1235,$EXPECT_PACKAGE:remote,0,simulated anr]"
+        fi
+        # More entries than the report prints.
+        if [[ $SMOKE_CASE == many_events ]]; then
+            for extra in $(seq 1 32); do
+                echo "12-12 10:00:01.$((100 + extra)) I/am_kill (  600): [0,$((2000 + extra)),$EXPECT_PACKAGE,0,extra $extra]"
+            done
         fi
         # The process starts, as the runner's poll finds them.
         bound() { echo "12-12 10:00:00.600 I/am_proc_bound(  600): $1"; }
@@ -185,7 +196,7 @@ case "$*" in
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0|stale_kill:0) echo PASS ;;
             # An old PASS that the failed clear, or the clear whose scan failed, left in the log.
             uncleared_log:*|scan_error:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
@@ -278,12 +289,18 @@ check() {
             no_events)
                 [[ $output != *'at most the last 30'* ]] || events_error='printed a heading for no events'
                 ;;
+            # 35 entries name the package: the report prints the last 30, extra 3 to extra 32.
+            many_events)
+                [[ $output == *"at most the last 30:"$'\n'"12-12 10:00:01.103 I/am_kill (  600): [0,2003,${app[0]},0,extra 3]"$'\n'* &&
+                    $output == *"[0,2032,${app[0]},0,extra 32]"* && $output != *'extra 2]'* && $output != *'simulated anr'* ]] ||
+                    events_error='did not print exactly the last 30 events'
+                ;;
             *)
-                [[ $output == *"The activity manager's events for ${app[0]} since the launch, at most the last 30:"$'\n'"12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,${app[0]},activity,${app[0]}/.Main]"$'\n'"12-12 10:00:00.500 I/am_kill(  600): [0,1234,${app[0]},0,simulated reason]"* ]] ||
+                [[ $output == *"The activity manager's events for ${app[0]} since the launch, at most the last 30:"$'\n'"12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,${app[0]},activity,${app[0]}/.Main]"$'\n'"12-12 10:00:00.500 I/am_kill (  600): [0,1234,${app[0]},0,simulated reason]"$'\n'"12-12 10:00:00.550 I/am_anr  (  600): [0,1235,${app[0]}:remote,0,simulated anr]"* ]] ||
                     events_error="did not print the activity manager's events for the package"
                 ;;
         esac
-        [[ $output != *'com.example.other'* && $output != *am_on_resume_called* && $output != *sysui_action* && $output != *'beginning of events'* ]] ||
+        [[ $output != *'com.example.other'* && $output != *"${app[0]}.other"* && $output != *am_on_resume_called* && $output != *sysui_action* && $output != *'beginning of events'* ]] ||
             events_error='printed an event the report leaves out'
     elif [[ $output == *'activity manager'* ]]; then
         events_error='printed the activity manager events without a failure report'
@@ -309,6 +326,9 @@ check busy_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check uncleared_log 1 'Could not clear the main and event logs before launch.'
 # A clear that answers success and leaves an earlier run's PASS is repeated.
 check stale_first_clear 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# A clear that answers success and leaves an earlier run's activity manager entry for the app is repeated, so a failure
+# report gives only this run's.
+check stale_kill 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # Every clear answers success and leaves the earlier run's PASS.
 check stale_log 1 'Could not clear the main and event logs before launch.'
 # The scan of the cleared log fails every time, with an earlier run's PASS in the log: the run must not pass on it.
@@ -356,6 +376,7 @@ SMOKE_TIMEOUT_SECONDS=3 check other_tag 1 'com.adamessenmacher.oahu.jnismoke did
 # The events are read again for the report; a failed or stalled read leaves the failure as reported.
 check events_report_fails 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
 check events_report_stalls 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+SMOKE_TIMEOUT_SECONDS=3 check many_events 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 SMOKE_TIMEOUT_SECONDS=3 check no_events 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' \
     'The activity manager logged no events for com.adamessenmacher.oahu.jnismoke since the launch.'
 

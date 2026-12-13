@@ -35,16 +35,30 @@ shift 5
 run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
+# An awk function: whether an activity manager entry's message names the package, as one of its fields: the package,
+# one of its processes, such as "$package:remote", or one of its components, such as "$package/.Main". Another app whose
+# name only starts with the package's, such as "$package.other", is not named.
+names_package_awk='
+    function names_package(message,    fields, count, i) {
+        count = split(message, fields, /[][,]/)
+        for (i = 1; i <= count; i++) {
+            if (fields[i] == ENVIRON["SMOKE_PACKAGE"] || index(fields[i], ENVIRON["SMOKE_PACKAGE"] ":") == 1 ||
+                index(fields[i], ENVIRON["SMOKE_PACKAGE"] "/") == 1) return 1
+        }
+        return 0
+    }'
+
 # Clearing the logs just after boot can fail while logd is busy, so retry it. A clear can also answer success and leave
 # the entries: on API 28 one issued within about three seconds of an earlier run did. So a clear counts only once a read
-# after it finds none of what an earlier run of this app leaves: an entry under its tag, a process start for its
-# package, or, with --ends-the-process, the pass line under any tag. An uncleared main log could hold an old PASS, and
-# an uncleared event log an old process's start, so the run stops if every attempt fails, a scan that fails included.
+# after it finds none of what an earlier run of this app leaves: an entry under its tag, an activity manager entry that
+# names its package, such as a process start or kill, or, with --ends-the-process, the pass line under any tag. An
+# uncleared main log could hold an old PASS, an uncleared event log an old process's start, and either would put an
+# earlier run's entries in a failure report, so the run stops if every attempt fails, a scan that fails included.
 # The values reach awk through the environment, as awk -v would rewrite backslash escapes in them.
 log_is_clear() {
     # Each line is "P/tag: message", the tag padded with spaces. Status 0 only for a scan that read every line and
     # found nothing stale: 1 for a stale entry, and awk's own status for an error.
-    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk '
+    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk "$names_package_awk"'
         {
             at = index($0, ": ")
             if (at == 0) next
@@ -53,8 +67,7 @@ log_is_clear() {
             message = substr($0, at + 2)
             if (entry_tag == ENVIRON["SMOKE_TAG"]) stale = 1
             if (ENVIRON["SMOKE_ANY_TAG"] != "" && message == ENVIRON["SMOKE_PASS_LINE"]) stale = 1
-            if (entry_tag == "am_proc_bound" && split(message, f, /[][,]/) == 5 &&
-                f[4] == ENVIRON["SMOKE_PACKAGE"]) stale = 1
+            if (entry_tag ~ /^am_/ && names_package(message)) stale = 1
         }
         END { exit stale ? 1 : 0 }'
 }
@@ -85,13 +98,13 @@ printf '%s\n' "$launch"
 # The activity manager's event-log entries that name the package, in the order logged, with their times: among them
 # each process's start (am_proc_start, am_proc_bound), its end and the reason (am_kill, am_proc_died, am_crash, am_anr)
 # and each relaunch of the activity (am_restart_activity). The app's own lifecycle callbacks, am_on_*, are left out.
-# The arguments are the command that makes the adb call with its time bound. The logs were cleared before the
-# launch, so the entries are this run's.
+# The arguments are the command that makes the adb call with its time bound. The clear before the launch left no entry
+# that names the package, so the entries are this run's.
 app_events() {
     local entries
     entries=$("$@" logcat -b events -d -v time) || return
-    # Each line is "MM-DD HH:MM:SS.mmm P/tag( PID): message".
-    SMOKE_PACKAGE=$package awk '
+    # Each line is "MM-DD HH:MM:SS.mmm P/tag( PID): message", a tag shorter than eight characters padded with spaces.
+    SMOKE_PACKAGE=$package awk "$names_package_awk"'
         {
             at = index($0, "): ")
             if (at == 0) next
@@ -99,9 +112,9 @@ app_events() {
             slash = index(header, "/")
             paren = index(header, "(")
             if (slash == 0 || paren < slash) next
+            # Only the start of the tag is matched, so the padding of a short tag, as "am_kill (", needs no trimming.
             entry_tag = substr(header, slash + 1, paren - slash - 1)
-            sub(/ +$/, "", entry_tag)
-            if (entry_tag ~ /^am_/ && entry_tag !~ /^am_on_/ && index(substr($0, at + 3), ENVIRON["SMOKE_PACKAGE"]))
+            if (entry_tag ~ /^am_/ && entry_tag !~ /^am_on_/ && names_package(substr($0, at + 3)))
                 print
         }' <<< "$entries"
 }
