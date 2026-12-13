@@ -62,6 +62,35 @@ public sealed class NameTableTests
             emitted.Diagnostics);
     }
 
+    // A name declared with what it is says so, as the later name and as the first: the subject is that name, and the first
+    // name is said to be that one. A name declared without, as above, keeps the generated name's words.
+    [Fact]
+    public void A_name_declared_with_what_it_is_says_so_in_a_clash()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var clock = context.Contracts.Contracts[0];
+                context.Names.Open("module App", ["Oahu"], ignoreCase: false);
+                context.Names.Declare("module App", "ClockScreen", new ModelRef(clock, "Time"));
+                context.Names.Declare("module App", "ClockScreen", new ModelRef(clock), "the screen the app writes for contract Clock");
+                context.Names.Declare("module App", "ClockFace", new ModelRef(clock), "the face of contract Clock");
+                context.Names.Declare("module App", "ClockFace", new ModelRef(clock, "Time"));
+                context.Names.Declare("module App", "Oahu", new ModelRef(clock), "the face of contract Oahu");
+            }),
+            Set(("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            [
+                "[swift] contract App.IClockViewModel: the name ClockScreen of the screen the app writes for contract Clock is, in module App, " +
+                "the name ClockScreen too, generated for contract App.IClockViewModel, type Time",
+                "[swift] contract App.IClockViewModel, type Time: the generated name ClockFace is, in module App, the name ClockFace too, " +
+                "the name of the face of contract Clock, generated for contract App.IClockViewModel",
+                "[swift] contract App.IClockViewModel: the name Oahu of the face of contract Oahu is reserved in module App",
+            ],
+            emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+
     // Two contracts that use one type, by one signature line, share it: the set takes them, and the fake declares the
     // type once, as an emitter declares each thing it generates once in each scope.
     [Fact]

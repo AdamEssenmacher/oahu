@@ -119,8 +119,8 @@ public sealed class NativeToolTests : IDisposable
     }
 
     // The tool built as it ships, run with dotnet exec in another current folder: its streams are UTF-8 with no byte
-    // order mark and line feeds only. With no emitter compiled in yet, a run that reaches the pipeline is exit 2 too;
-    // exits 0 and 1 are shown in process above.
+    // order mark and line feeds only. Kotlin has no emitter compiled in yet, so a run of it is exit 2; exits 0 and 1 are
+    // shown in process above, and a Swift run in NativeToolSwiftTests, with the emitter the tool ships.
     [Theory]
     [InlineData("usage")]
     [InlineData("no emitter")]
@@ -130,7 +130,7 @@ public sealed class NativeToolTests : IDisposable
         File.Copy(Assembly, Path.Combine(folder, "App.Contracts.dll"));
         string[] args = what == "usage"
             ? ["--assembly", "App.Contracts.dll", "--swift-out", "Swift"]
-            : ["--assembly", "App.Contracts.dll", "--swift-out", "Swift", "--swift-module", "App"];
+            : ["--assembly", "App.Contracts.dll", "--kotlin-out", "Kotlin", "--kotlin-package", "app.screens"];
 
         var (exit, output, error) = Exec(folder, args);
 
@@ -148,13 +148,14 @@ public sealed class NativeToolTests : IDisposable
         else
         {
             // The process's current folder is the folder with its links resolved, as /private/var for /var on macOS.
-            Assert.StartsWith("oahu-native : error OAHU212: [swift] this build of the tool has no swift emitter, so it cannot generate the swift output for ", line, StringComparison.Ordinal);
+            Assert.StartsWith("oahu-native : error OAHU212: [kotlin] this build of the tool has no kotlin emitter, so it cannot generate the kotlin output for ", line, StringComparison.Ordinal);
             Assert.EndsWith(
-                $"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Swift. Leave the swift output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.",
+                $"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Kotlin. Leave the kotlin output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.",
                 line, StringComparison.Ordinal);
         }
 
         Assert.False(Directory.Exists(Path.Combine(folder, "Swift")));
+        Assert.False(Directory.Exists(Path.Combine(folder, "Kotlin")));
     }
 
     private static (int Exit, byte[] Output, byte[] Error) Exec(string currentFolder, string[] args)
