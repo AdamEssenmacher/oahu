@@ -31,23 +31,24 @@ public sealed class SwiftScreenProviderTests
     }
 
     // A type named as a contract's screen or provider clashes with it, and the contract's model and provider are not
-    // planned; the type is, as it was declared first.
+    // planned; the type is, as it was declared first. The message says which name the second one is.
     [Theory]
-    [InlineData("ClockScreen")]
-    [InlineData("ClockScreenProvider")]
-    public void A_type_named_as_a_contract_s_screen_or_provider_clashes_and_the_model_is_not_planned(string type)
+    [InlineData("ClockScreen", "the screen the app writes for contract Clock")]
+    [InlineData("ClockScreenProvider", "the screen provider of contract Clock")]
+    public void A_type_named_as_a_contract_s_screen_or_provider_clashes_and_the_model_is_not_planned(string type, string described)
     {
         var emitted = SwiftEmitterTests.Run(SwiftEmitterTests.Unchecked(
             ("App.IClock", $"oahu 1 contract Clock\nstream 0 state Now: {type}\ntype {type} = record {{Hour: int}}")));
 
         Assert.Equal(
-            [SwiftEmitterTests.Error(EmitRules.NameClash, $"contract App.IClock: the generated name {type} is, in the Swift module, the name {type} too, generated for contract App.IClock, type {type}")],
+            [SwiftEmitterTests.Error(EmitRules.NameClash, $"contract App.IClock: the name {type} of {described} is, in the Swift module, the name {type} too, generated for contract App.IClock, type {type}")],
             emitted.Diagnostics);
         Assert.Equal([$"{type}.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
     // A contract named as another's screen clashes with that screen, which the other contract, first in the set's order,
-    // declared: one diagnostic, and the second contract has no model and no provider.
+    // declared: one diagnostic, which says the first name is the screen, and the second contract has no model and no
+    // provider.
     [Fact]
     public void A_contract_named_as_another_s_screen_clashes()
     {
@@ -56,7 +57,7 @@ public sealed class SwiftScreenProviderTests
             ("App.IClockScreen", "oahu 1 contract ClockScreen\nstream 0 state Hour: int")));
 
         Assert.Equal(
-            [SwiftEmitterTests.Error(EmitRules.NameClash, "contract App.IClockScreen: the generated name ClockScreen is, in the Swift module, the name ClockScreen too, generated for contract App.IClock")],
+            [SwiftEmitterTests.Error(EmitRules.NameClash, "contract App.IClockScreen: the generated name ClockScreen is, in the Swift module, the name ClockScreen too, the name of the screen the app writes for contract Clock, generated for contract App.IClock")],
             emitted.Diagnostics);
         Assert.Equal(["Clock.swift", "ClockScreenProvider.swift"], emitted.Files.Select(file => file.Path.Relative));
     }

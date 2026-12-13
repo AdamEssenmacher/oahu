@@ -100,8 +100,10 @@ internal sealed class SwiftEmitter : INativeEmitter
 
             // The screen and the provider are declared with the model, as the provider's file writes both names.
             if (context.Names.Declare(ModuleScope, model.NativeName, origin) &&
-                context.Names.Declare(ModuleScope, SwiftScreenProvider.ScreenName(model.NativeName), origin) &&
-                context.Names.Declare(ModuleScope, SwiftScreenProvider.ClassName(model.NativeName), origin) &&
+                context.Names.Declare(
+                    ModuleScope, SwiftScreenProvider.ScreenName(model.NativeName), origin, $"the screen the app writes for contract {model.NativeName}") &&
+                context.Names.Declare(
+                    ModuleScope, SwiftScreenProvider.ClassName(model.NativeName), origin, $"the screen provider of contract {model.NativeName}") &&
                 DeclareModel(context, contract) && model.Types.All(written.Contains))
                 models.Add((new SwiftModel(model), model.NativeName, origin, contract));
         }

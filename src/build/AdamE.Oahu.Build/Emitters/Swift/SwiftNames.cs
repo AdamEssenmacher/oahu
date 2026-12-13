@@ -62,7 +62,7 @@ internal static class SwiftNames
     internal const string SwiftUILibraryModule = "OahuSwiftUI";
 
     /// <summary>
-    /// The modules generated code names, in ordinal order: a type of one of these names would hide the module, and
+    /// The modules generated code, or the app's screens in the same module, name, in ordinal order: a type of one of these names would hide the module, and
     /// <c>Swift.String</c> would then mean a member of the type.
     /// </summary>
     internal static readonly IReadOnlyList<string> Modules = ["Foundation", "OahuRuntime", "OahuSwiftUI", "Observation", "Swift", "SwiftUI"];
@@ -151,8 +151,8 @@ internal static class SwiftNames
     /// <summary>
     /// Why the text cannot be the name of the Swift module the files are generated into, or null when it can be: it is
     /// an ASCII letter or an underscore and then ASCII letters, digits and underscores, it is not a Swift keyword, which
-    /// takes in <c>_</c>, <c>Any</c> and <c>Self</c>, and it is not one of <see cref="Modules"/>, which generated code
-    /// names and so imports. A contextual word, such as <c>actor</c> or <c>some</c>, is a module name an import takes.
+    /// takes in <c>_</c>, <c>Any</c> and <c>Self</c>, and it is not one of <see cref="Modules"/>, which generated code,
+    /// or the app's screens in the same module, name. A contextual word, such as <c>actor</c> or <c>some</c>, is a module name an import takes.
     /// </summary>
     /// <param name="module">The module's name, as a run gives it.</param>
     internal static string? ModuleProblem(string module)
@@ -163,7 +163,7 @@ internal static class SwiftNames
             return "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword";
         }
 
-        return Modules.Contains(module) ? $"generated code imports the module {module}, so the generated files cannot be in a module of that name" : null;
+        return Modules.Contains(module) ? $"generated code, or the app's screens in the same module, name the module {module}, so the generated files cannot be in a module of that name" : null;
     }
 
     /// <summary>The message for a member whose Swift name is <c>self</c>.</summary>

@@ -127,12 +127,12 @@ public sealed class SwiftEmitterTests
     [InlineData("class", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
     [InlineData("Self", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
     [InlineData("Any", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
-    [InlineData("Swift", "generated code imports the module Swift, so the generated files cannot be in a module of that name")]
-    [InlineData("Foundation", "generated code imports the module Foundation, so the generated files cannot be in a module of that name")]
-    [InlineData("Observation", "generated code imports the module Observation, so the generated files cannot be in a module of that name")]
-    [InlineData("OahuRuntime", "generated code imports the module OahuRuntime, so the generated files cannot be in a module of that name")]
-    [InlineData("OahuSwiftUI", "generated code imports the module OahuSwiftUI, so the generated files cannot be in a module of that name")]
-    [InlineData("SwiftUI", "generated code imports the module SwiftUI, so the generated files cannot be in a module of that name")]
+    [InlineData("Swift", "generated code, or the app's screens in the same module, name the module Swift, so the generated files cannot be in a module of that name")]
+    [InlineData("Foundation", "generated code, or the app's screens in the same module, name the module Foundation, so the generated files cannot be in a module of that name")]
+    [InlineData("Observation", "generated code, or the app's screens in the same module, name the module Observation, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuRuntime", "generated code, or the app's screens in the same module, name the module OahuRuntime, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuSwiftUI", "generated code, or the app's screens in the same module, name the module OahuSwiftUI, so the generated files cannot be in a module of that name")]
+    [InlineData("SwiftUI", "generated code, or the app's screens in the same module, name the module SwiftUI, so the generated files cannot be in a module of that name")]
     public void The_module_is_checked_by_the_core_with_OAHU300(string escaped, string? reason)
     {
         var module = System.Text.RegularExpressions.Regex.Unescape(escaped);
