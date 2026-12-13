@@ -454,6 +454,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The iOS package, packed with the XCFrameworks above, which its pack refuses if they are missing or stamped with
+      # another version, and checked: the host, both frameworks with their device and simulator slices, the Swift
+      # sources of both packages, and the props that give an app's build the frameworks' folder, evaluated by MSBuild.
+      - name: Pack the iOS package
+        id: ios-pack
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet pack src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj -c Release "-p:OahuXCFrameworksFolder=$RUNNER_TEMP/xcframeworks" -o "$RUNNER_TEMP/ios-package"
+
+      - name: Check the iOS package's layout
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        run: python3 tests/ios/package/check_package.py "$RUNNER_TEMP"/ios-package/AdamE.Oahu.iOS.*.nupkg
+
       # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
       # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a
       # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, and a Swift

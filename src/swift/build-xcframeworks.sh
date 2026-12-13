@@ -10,9 +10,12 @@ set -euo pipefail
 # public and private interfaces and the documentation, and no binary module, which only the compiler that wrote it
 # reads, and no package interface, which no client of a binary framework uses.
 #
-# The bundle identifiers are AdamE.Oahu.OahuRuntime and AdamE.Oahu.OahuSwiftUI, and the version is the NuGet package
-# version, read from MSBuild's Version property, so Directory.Build.props stays its one source. A bundle version holds
-# only numbers, so a prerelease suffix is left out of it. The frameworks are not signed: the app signs what it embeds.
+# The bundle identifiers are AdamE.Oahu.OahuRuntime and AdamE.Oahu.OahuSwiftUI, and the version is the version of the
+# AdamE.Oahu.iOS package that ships them: VERSION when it is given, as a pack with another version gives it, or else
+# MSBuild's Version property, so Directory.Build.props stays its one source. A bundle version holds only numbers, so a
+# prerelease suffix is left out of it. Each framework's Info.plist is written as XML, so that the package's pack, on
+# any system, can read the version and refuse frameworks stamped with another. The frameworks are not signed: the app
+# signs what it embeds.
 #
 # The compilers write the checkout into the debug information as /oahu, so the dSYMs do not name it. The build's work
 # folder is left as it is, a new folder under the temporary folder: dsymutil reads the precompiled modules there by the
@@ -27,11 +30,11 @@ set -euo pipefail
 #   machine ships. The dSYMs name the work folder, so a temporary folder inside the home folder fails the build;
 # - a client compiled from the interfaces alone, for every slice and architecture, builds and links.
 #
-# Usage: build-xcframeworks.sh OUTPUT_DIR
+# Usage: build-xcframeworks.sh OUTPUT_DIR [VERSION]
 # OUTPUT_DIR gets OahuRuntime.xcframework and OahuSwiftUI.xcframework, replacing any already there. The build's own
 # work goes in a new directory, removed when the run ends.
-if (( $# != 1 )) || [[ -z $1 ]]; then
-    echo 'Usage: build-xcframeworks.sh OUTPUT_DIR' >&2
+if (( $# < 1 || $# > 2 )) || [[ -z $1 ]]; then
+    echo 'Usage: build-xcframeworks.sh OUTPUT_DIR [VERSION]' >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -47,7 +50,11 @@ fail() {
 
 modules=(OahuRuntime OahuSwiftUI)
 
-version=$(dotnet msbuild "$root/src/core/AdamE.Oahu/AdamE.Oahu.csproj" -getProperty:Version)
+if (( $# == 2 )); then
+    version=$2
+else
+    version=$(dotnet msbuild "$root/src/core/AdamE.Oahu/AdamE.Oahu.csproj" -getProperty:Version)
+fi
 bundle_version=${version%%[-+]*}
 [[ $bundle_version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "The package version $version has no numeric version for a bundle."
 
@@ -89,6 +96,7 @@ for entry in "${destinations[@]}"; do
         plutil -replace CFBundleIdentifier -string "AdamE.Oahu.$module" "$plist"
         plutil -replace CFBundleShortVersionString -string "$bundle_version" "$plist"
         plutil -replace CFBundleVersion -string "$bundle_version" "$plist"
+        plutil -convert xml1 "$plist"
     done
 done
 

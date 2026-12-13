@@ -1,7 +1,7 @@
 # iOS simulator checks
 
 CI runs these checks in the `Run the iOS host smoke and the registration probe on a simulator` job. The job does not run on pull requests, so run these checks locally before you open one that changes the iOS host. It runs on `main` when one of these changed since it last passed there: the iOS host, the source it shares with the Android host in `src/hosts`, the Swift runtime, the build tool and its targets in `src/build`, their tests, the core, the probe or a project or vector it builds from, the SDK or build settings, the CI workflow, or the script in `tests/ci/` that decides this. It also runs when the workflow is started by hand. Otherwise its check reports that it was skipped. After a run on `main` in which it failed or was cancelled, the next push runs it whatever that push changes; while that run is waiting or running, a further push starts it only when the push changes one of these. The job installs the iOS workload, selects the Xcode whose version the workload recommends, and fails if the runner has none. Each app is built for `iossimulator-arm64` with full trimming and run with `run-probe.sh`, and its device build is compiled with NativeAOT, without signing or an IPA. A device build cannot run on the runner, so that step checks only that it compiles. A failed step for one app does not skip the other's.
-After building the apps and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact. It then builds and checks the [Swift package app](#swift-package-app) with them.
+After building the apps and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact. It packs the `AdamE.Oahu.iOS` package with them and checks the package with [check_package.py](package/check_package.py), then builds and checks the [Swift package app](#swift-package-app) with them.
 
 To run them locally, use Apple silicon with the .NET 11 SDK, the iOS workload, the Xcode it recommends and that Xcode's iOS simulator runtime, and run the commands below from the repository root. The runner leaves your own simulators alone.
 
@@ -62,6 +62,22 @@ copy=$(mktemp -d)/swift-package-app
 bash tests/ios/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy"
 bash tests/ios/run-probe.sh "$copy/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" \
     com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
+```
+
+## iOS package
+
+Packing `AdamE.Oahu.iOS` needs the XCFrameworks, stamped with the package's version, in the folder `OahuXCFrameworksFolder` names.
+[check_package.py](package/check_package.py) then reads the package: the host's assembly and documentation, the dependency on `AdamE.Oahu` at the same version, both XCFrameworks with a device slice of arm64 and a simulator slice of arm64 and x86_64, each framework's binary, module interfaces, dSYM, bundle identifier and version, the Swift sources of both packages without what tools leave in their folders, and nothing else.
+It reads the package alone, so it runs on any system with Python 3; with `dotnet` on the path it also extracts the package and has MSBuild evaluate its props, which must give `OahuSwiftRuntimeFolder` as the package's `xcframeworks` folder.
+The job does not yet build an app from the packed package: the Swift package app builds from the checkout with the XCFrameworks' folder.
+
+```sh
+xcframeworks=$(mktemp -d)
+version=$(dotnet msbuild src/ios/AdamE.Oahu.iOS -getProperty:Version)
+bash src/swift/build-xcframeworks.sh "$xcframeworks" "$version"
+package=$(mktemp -d)
+dotnet pack src/ios/AdamE.Oahu.iOS -c Release "-p:OahuXCFrameworksFolder=$xcframeworks" -o "$package"
+python3 tests/ios/package/check_package.py "$package"/AdamE.Oahu.iOS.*.nupkg
 ```
 
 ## Registration probe
