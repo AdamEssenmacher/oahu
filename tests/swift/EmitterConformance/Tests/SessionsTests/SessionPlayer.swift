@@ -135,6 +135,13 @@ final class SessionPlayer {
         let step = steps[cursor]
         guard step.direction == "to-csharp", step.action == action, step.stream == stream, step.member == member, step.bytes == bytes else {
             problem("step \(step.index): expected \(step.direction) \(step.action) \(step.stream ?? step.member ?? -1) \(step.bytes), and the model made \(action) \(stream ?? member ?? -1) \(bytes)")
+            // A stream subscribed out of order still gets its recorded replay, so the model opens and the test reports
+            // the order instead of stopping on a stream with no value.
+            if action == "subscribe", let subscribe = steps.first(where: { $0.action == "subscribe" && $0.stream == stream }) {
+                for message in steps where message.isMessage && message.inside == subscribe.index {
+                    deliver(message)
+                }
+            }
             return
         }
         cursor += 1
