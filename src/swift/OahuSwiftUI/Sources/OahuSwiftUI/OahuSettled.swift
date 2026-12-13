@@ -36,6 +36,14 @@ import SwiftUI
 ///   refused edit, a key typed within the hold is proposed on top of the refused text, so the view model refuses it
 ///   too and the field ends showing the settled value: the key is lost. A cut or a dropped character loses nothing.
 ///   Typed after the hold, the same key is a new edit, and reaches the view model.
+/// - The view's field reports a change of its text (see "Which field is this view's" below) that SwiftUI did not
+///   set: its text is neither the last proposal nor the model's value. It is an edit all the same, proposed and held
+///   as a set's text would be, and SwiftUI is told to read the binding again. Keys that reach the field just after a
+///   release, while SwiftUI has read the settled value and not yet given it to the field, are not set, and that
+///   later write of the settled value replaced them; read again, SwiftUI gives the field the held text instead
+///   (measured on iOS 27.2 with the main thread kept busy after the first key). A text SwiftUI set was proposed by
+///   that set, which comes before the report, and is not proposed again; a text equal to the model's value changes
+///   nothing, so a write of that value is never taken for an edit.
 /// - The view model changes the value by itself: the field is given the new value at once, except during a hold,
 ///   which shows it when it ends, and during a composition.
 /// - The field has marked text (an input method is composing): it is given its own text, so no value, settled or
@@ -105,13 +113,19 @@ public struct OahuSettled<Content: View>: View {
 
     public var body: some View {
         let settled = settled
+        content(shown())
+            .onDisappear { settled.reset() }
+    }
+
+    /// The binding the control is given, after telling the view's state which binding it shows.
+    private func shown() -> Binding<String> {
+        let settled = settled
         let text = text
-        let shown = Binding<String>(
+        settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
+        return Binding<String>(
             get: { settled.read(text.wrappedValue) },
             set: { typed in
                 settled.set(typed, read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
             })
-        content(shown)
-            .onDisappear { settled.reset() }
     }
 }
