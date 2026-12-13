@@ -185,6 +185,18 @@ public sealed class EndProcessTests
 
     [Theory]
     [MemberData(nameof(Runtimes))]
+    public void A_keyed_list_over_an_observable_collection_follows_it_and_its_items(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "an observable collection");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(
+            ["Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }, Remove { Index = 0 } Insert { Index = 0, Item = c }"],
+            output);
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
     public void A_state_over_a_property_and_one_over_a_command_deliver_their_changes(string runtime)
     {
         var (exitCode, output, error) = RunProbe(runtime, "a property and a command");
