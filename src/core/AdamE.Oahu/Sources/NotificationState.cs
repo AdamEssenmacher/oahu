@@ -12,34 +12,8 @@ namespace AdamE.Oahu;
 // Not sealed: an editable over a property is one, with an edit of its own.
 internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuReleasing, IOahuExporterSource<T>
 {
-    private const string NoLoopMessage =
-        "A state made with OahuState.FromNotification was subscribed to on a thread that has no Oahu loop. It binds " +
-        "to the loop of the thread it is first subscribed to on: subscribe on the UI thread.";
-
-    private const string SubscribedOffThreadMessage =
-        "A state made with OahuState.FromNotification was subscribed to off its loop's thread. It is subscribed to " +
-        "only on the thread of the loop it is bound to: the UI thread.";
-
-    private const string DisposedOffThreadMessage =
-        "A subscription to a state made with OahuState.FromNotification was disposed off its loop's thread. A " +
-        "subscription is disposed only on the thread of the loop its state is bound to: the UI thread.";
-
-    private const string SignalOffThreadMessage =
-        "A state made with OahuState.FromNotification was signalled off its loop's thread. A state changes only on " +
-        "the thread of the loop it is bound to: the UI thread. Move the notification to the UI thread before it " +
-        "reaches the state.";
-
-    private const string BusyMessage =
-        "A state made with OahuState.FromNotification was subscribed to while it was starting or stopping to listen. " +
-        "Its listen function, and the disposable that function returns, must not subscribe to the state.";
-
-    private const string NullListenerMessage =
-        "The listen function of a state made with OahuState.FromNotification returned null. It must return the " +
-        "disposable that stops the notifications.";
-
-    private const string AbandonedMessage =
-        "An exception interrupted a state made with OahuState.FromNotification while it stopped listening. " +
-        "Observers can miss its changes.";
+    // The fault and refusal messages, which name the factory that made the state.
+    private readonly NotificationMessages _messages;
 
     private readonly Func<T> _read;
     private readonly Func<Action, IDisposable> _listen;
@@ -86,11 +60,12 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     // observer.
     private int _subscribing;
 
-    internal NotificationState(Func<T> read, Func<Action, IDisposable> listen)
+    internal NotificationState(Func<T> read, Func<Action, IDisposable> listen, NotificationMessages? messages = null)
     {
         _read = read;
         _listen = listen;
-        _observers = new StateObservers<T>(DisposedOffThreadMessage, this, TakeListenerIfUnused);
+        _messages = messages ?? NotificationMessages.FromNotification;
+        _observers = new StateObservers<T>(_messages.DisposedOffThread, this, TakeListenerIfUnused);
     }
 
     /// <summary>Whether the state listens now. For tests.</summary>
@@ -200,7 +175,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         watch = null;
         var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true);
         if (loop is null)
-            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(NoLoopMessage));
+            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(_messages.NoLoop));
 
         try
         {
@@ -223,10 +198,10 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     {
         var loop = Bind();
         stream?.CheckLoop(loop);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        loop.CheckThread(_messages.SubscribedOffThread);
     }
 
-    private OahuLoop Bind() => Bind(NoLoopMessage);
+    private OahuLoop Bind() => Bind(_messages.NoLoop);
 
     // Binds the state, as its first subscribe does; on a thread with no loop, before it is bound, throws an
     // InvalidOperationException with the message.
@@ -246,9 +221,9 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     // After the thread check: only the owning thread writes _switching.
     private void CheckThreadAndIdle(OahuLoop loop)
     {
-        loop.CheckThread(SubscribedOffThreadMessage);
+        loop.CheckThread(_messages.SubscribedOffThread);
         if (_switching)
-            throw new InvalidOperationException(BusyMessage);
+            throw new InvalidOperationException(_messages.Busy);
     }
 
     // Starts listening, unless the state listens already. Returns null, or what the listen function threw, and then
@@ -296,7 +271,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         if (listener is null)
         {
             registration.Stale = true;
-            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(NullListenerMessage));
+            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(_messages.NullListener));
         }
 
         _registration = registration;
@@ -314,7 +289,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     {
         // Listening starts only once the state is bound, so a registration always has a loop.
         var loop = Volatile.Read(ref _loop)!;
-        loop.CheckThread(SignalOffThreadMessage);
+        loop.CheckThread(_messages.SignalOffThread);
         if (registration.Stale)
             return;
 
@@ -411,13 +386,13 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         var loop = _loop!;
         try
         {
-            loop.RaiseTraced(AbandonedMessage);
+            loop.RaiseTraced(_messages.Abandoned);
         }
         catch (Exception)
         {
             try
             {
-                loop.FailFast(AbandonedMessage);
+                loop.FailFast(_messages.Abandoned);
             }
             catch (Exception)
             {
@@ -529,7 +504,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         {
             next = null;
             nextInputs = null;
-            loop.CheckThread(DisposedOffThreadMessage);
+            loop.CheckThread(state._messages.DisposedOffThread);
             if (_disposed)
                 return;
 

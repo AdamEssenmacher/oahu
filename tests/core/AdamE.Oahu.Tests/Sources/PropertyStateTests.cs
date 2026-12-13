@@ -154,9 +154,44 @@ public sealed class PropertyStateTests
 
         Assert.IsType<OahuFaultException>(thrown);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Contains("signalled off its loop's thread", fault.Message, StringComparison.Ordinal);
+        Assert.StartsWith(
+            "A state made with OahuState.FromProperty was signalled off its loop's thread", fault.Message,
+            StringComparison.Ordinal);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal(2, doubled.Current);
+    }
+
+    [Fact]
+    public void An_event_for_another_property_raised_off_the_loops_thread_is_no_fault()
+    {
+        using var host = new LoopHarness();
+        var owner = new Owner { Value = 1 };
+        var observer = new RecordingObserver<int>();
+        using var subscription = owner.State().Subscribe(observer);
+
+        Assert.Null(OtherThread.Catch(() => owner.Raise(nameof(Owner.Other))));
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([1], observer.Values);
+    }
+
+    [Fact]
+    public void A_fault_names_the_factory_that_made_the_state()
+    {
+        var owner = new Owner();
+        var fromProperty = owner.State();
+        var fromCanExecute = OahuState.FromCanExecute(new Command());
+
+        // Subscribed on a thread with no loop: the refusal names the factory too.
+        Assert.StartsWith(
+            "A state made with OahuState.FromProperty was subscribed to on a thread that has no Oahu loop",
+            Assert.Throws<InvalidOperationException>(() => fromProperty.Subscribe(new RecordingObserver<int>())).Message,
+            StringComparison.Ordinal);
+        Assert.StartsWith(
+            "A state made with OahuState.FromCanExecute was subscribed to on a thread that has no Oahu loop",
+            Assert.Throws<InvalidOperationException>(() => fromCanExecute.Subscribe(new RecordingObserver<bool>())).Message,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -285,7 +320,10 @@ public sealed class PropertyStateTests
         var thrown = OtherThread.Catch(() => command.Change(true));
 
         Assert.IsType<OahuFaultException>(thrown);
-        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(
+            "A state made with OahuState.FromCanExecute was signalled off its loop's thread", fault.Message,
+            StringComparison.Ordinal);
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
