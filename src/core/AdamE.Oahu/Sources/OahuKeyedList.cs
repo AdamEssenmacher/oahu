@@ -77,7 +77,7 @@ public static class OahuKeyedList
 
         return KeyedListSource<TRow>.FromConnection(
             () => CollectionConnection<TItem, TRow>.Map(collection, row),
-            source => new CollectionConnection<TItem, TRow>(collection, notifying, row, source));
+            connection => new CollectionConnection<TItem, TRow>(collection, notifying, row, connection));
     }
 
     // The handlers on a collection and its items while a source made with FromCollection has an observer.
@@ -106,6 +106,8 @@ public static class OahuKeyedList
         private readonly IReadOnlyList<TItem> _collection;
         private readonly INotifyCollectionChanged _notifying;
         private readonly Func<TItem, TRow> _row;
+        // The source's connection, which changes the rows, and ignores a change once the source has disconnected.
+        private readonly KeyedListSource<TRow>.Connection _connection;
         private readonly KeyedListSource<TRow> _source;
 
         // Each followed item, by reference, and how many places of the collection hold it.
@@ -115,19 +117,20 @@ public static class OahuKeyedList
         private bool _diverged;
 
         // Set when the source disconnects. An event that was being raised as it did can still call a handler removed
-        // then, as an event calls the handlers it had when it was raised: such a call does nothing, since the source
-        // refuses changes while it is not connected, and the source may since have connected again by another
-        // connection, which follows the change itself.
+        // then, as an event calls the handlers it had when it was raised: such a call does nothing. Its connection is
+        // dead and would ignore a change, but the call would still follow the event's new items, adding handlers that
+        // nothing removes; the source may since have connected again by another connection, which follows them itself.
         private bool _disposed;
 
         public CollectionConnection(
             IReadOnlyList<TItem> collection, INotifyCollectionChanged notifying, Func<TItem, TRow> row,
-            KeyedListSource<TRow> source)
+            KeyedListSource<TRow>.Connection connection)
         {
             _collection = collection;
             _notifying = notifying;
             _row = row;
-            _source = source;
+            _connection = connection;
+            _source = connection.Source;
             notifying.CollectionChanged += OnCollectionChanged;
             try
             {
@@ -217,7 +220,7 @@ public static class OahuKeyedList
 
             // Each place of the item, in the collection, whose rows are those of the source. A replace, or a remove
             // and an insert, leaves the count as it is.
-            var rows = _source.Items;
+            var rows = _connection.Items;
             var batch = new List<ListOp<TRow>>();
             for (var index = 0; index < _collection.Count && index < rows.Count; index++)
             {
@@ -265,7 +268,7 @@ public static class OahuKeyedList
                         replacing.Count != replaced.Count || change.NewStartingIndex < 0 ||
                         change.OldStartingIndex != change.NewStartingIndex)
                         return null;
-                    var rows = _source.Items;
+                    var rows = _connection.Items;
                     for (var i = 0; i < replacing.Count; i++)
                     {
                         var index = change.NewStartingIndex + i;
@@ -313,7 +316,7 @@ public static class OahuKeyedList
         // moves only.
         private bool LeavesCount(List<ListOp<TRow>> batch)
         {
-            var count = _source.Items.Count;
+            var count = _connection.Items.Count;
             foreach (var operation in batch)
             {
                 if (operation is ListOp<TRow>.Insert)
@@ -333,7 +336,7 @@ public static class OahuKeyedList
 
             try
             {
-                _source.Apply(batch);
+                _connection.Apply(batch);
                 return true;
             }
             catch (ArgumentException)
@@ -355,7 +358,7 @@ public static class OahuKeyedList
             var rows = Map(_collection, _row);
             try
             {
-                _source.Reconcile(rows);
+                _connection.Reconcile(rows);
             }
             catch (ArgumentException notValid)
             {

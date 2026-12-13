@@ -830,6 +830,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
         internal Connection(KeyedListSource<T> source) => _source = source;
 
+        // For Oahu's own adapters, which check the thread and raise faults on the source's loop.
+        internal KeyedListSource<T> Source => _source;
+
         /// <summary>
         /// Whether it is live: from the call to <c>connect</c>, during which it is, until the source disconnects or
         /// <c>connect</c> throws.
