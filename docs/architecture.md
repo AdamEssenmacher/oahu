@@ -250,6 +250,30 @@ Both libraries are dynamic, and the SwiftUI library links the runtime library ra
 - The `AdamE.Oahu.iOS` package, which [milestone 11](roadmap.md#ios) packs with the Swift runtime, will ship the Swift sources as `swift/OahuRuntime` and `swift/OahuSwiftUI`, side by side, so the path will still hold. Nothing packs them yet. An app's package that refers to both by path will resolve one runtime package, because SwiftPM names a path package by its folder; it must refer to the shipped folder, as a second folder named `OahuRuntime` is a conflicting package.
 - The XCFrameworks that [milestone 8](roadmap.md#ios) lists, which are not built yet, will build from the same packages: the SwiftUI framework will record a load command for the runtime framework, by `@rpath`, and the app will embed both.
 
+#### The generated Swift model
+
+The Swift emitter writes a model for each contract, in a file named after the contract's native name, as `DownloadViewModel.swift`, beside its value types. It is code of the app's module, `internal` like everything the emitter writes, and needs only `OahuRuntime` and `Observation`. The model is a `final class` on the main actor that conforms to `Observation.Observable`. It calls the registrar itself rather than using the `@Observable` macro, which cannot expand a property whose name is a keyword.
+
+| Contract | Swift | Runtime call |
+| --- | --- | --- |
+| state `FileName: string` | `private(set) var fileName: Swift.String` | `openState`; each change sets the property |
+| editable `Note: string` | `var note: Swift.String` | `openState`; the setter runs the edit member |
+| events `Messages: string` | `let messages: OahuRuntime.OahuEvents<Swift.String>`, or `<Swift.Void>` for `unit` | `openEvents` |
+| list `Parts: PartRow` | `private(set) var parts: OahuRuntime.OahuKeyedList<PartRow>` | `openList` |
+| method `SaveTo(destination: Destination)` | `func saveTo(_ destination: Destination)`, with no argument label | `run`; the result comes back as state |
+
+`init(connection:)` opens every stream in stream order, then stores the replayed values, then registers the change handlers, which hold the model weakly. `_close()` closes the connection. Setting an editable proposes a value: the view model has settled before the setter returns, and the getter gives the settled value. When that value is not the one proposed, the setter notifies observers once more, so a control reads the value again. An edit made while another message is being applied settles in the same way, but its settled value is applied after the current apply, so until then the getter gives the old value. The codecs are `nonisolated static` functions of the model, named by number, such as `_readStream1` and `_writeMember2`. A keyed list's rows use their own type's codec. The model's own members start with an underscore, and its storage with two, so they never meet a contract name, which starts with a letter. Of a contract's names, Swift refuses only `self` for a stream or a method (`OAHU303`).
+
+`static func preview(...)` makes the model on an `OahuPreviewPort`, for a SwiftUI preview or a test, as the [preview port](#the-swift-connection) above describes. It takes a value for each state, editable and keyed list, labelled with the stream's name. A nullable value defaults to `nil`, and a list or keyed list to `[]`. Its last parameter is a closure that configures the handle. The handle is `Preview`, a struct nested in the model. It has `setX` for a state, an editable or a keyed list, `emitX` for events, `updateX` for a keyed list, and `onX` for a method or an edit. Until the closure says otherwise, an edit is accepted as proposed and a method does nothing:
+
+```swift
+let model = DownloadViewModel.preview(fileName: "a.pdf", status: .waiting, note: "") { preview in
+    preview.onSaveTo { preview, destination in preview.setStatus(.running(fraction: 0.5, attempt: 1)) }
+}
+```
+
+Inside the model, `Preview` names the handle, so a contract type named `Preview` is named there through `_OahuOuter_Preview`. That alias is declared in the type's own file, as a row's `ID` is.
+
 #### Text fields in SwiftUI
 
 A SwiftUI text field bound straight to an editable does not show a settled value that differs from what was typed while the field has focus, and before iOS 18 not after editing ends either, so the field and the model stay apart. It also pushes a change from the view model into a composition, which ends it. The SwiftUI library's [`OahuSettled`](../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/OahuSettled.swift) wraps the control and gives it a binding that keeps these promises, measured by the [text-editing harness](../tests/swift/TextEditing) on iOS 17.5, 18.6 and 27.2:
