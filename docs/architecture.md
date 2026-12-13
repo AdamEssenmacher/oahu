@@ -398,7 +398,7 @@ A check answers whether a write would change anything. A file the generator did 
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
-The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module the generated code imports, such as `SwiftUI`, is `OAHU300`, exit 2. The Kotlin emitter is not compiled in yet; it comes with milestone 16 of the [roadmap](roadmap.md). Until then, asking for Kotlin is `OAHU212`, exit 2, and no folder of the run is touched, the Swift one included.
+The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. The Kotlin emitter is not compiled in yet; it comes with milestone 16 of the [roadmap](roadmap.md). Until then, asking for Kotlin is `OAHU212`, exit 2, and no folder of the run is touched, the Swift one included.
 
 ## Layers
 

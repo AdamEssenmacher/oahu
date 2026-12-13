@@ -78,7 +78,7 @@ public sealed class NativeToolSwiftTests : IDisposable
     // A module the generated code cannot be in is refused by the core's option check, with the Swift emitter's ID, before
     // any folder is touched.
     [Theory]
-    [InlineData("SwiftUI", "generated code imports the module SwiftUI, so the generated files cannot be in a module of that name")]
+    [InlineData("SwiftUI", "generated code, or the app's screens in the same module, name the module SwiftUI, so the generated files cannot be in a module of that name")]
     [InlineData("App-Screens", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
     public void A_module_the_generated_code_cannot_be_in_is_OAHU300_and_writes_nothing(string module, string reason)
     {
