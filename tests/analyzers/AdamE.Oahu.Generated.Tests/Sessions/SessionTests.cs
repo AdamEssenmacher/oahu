@@ -80,8 +80,6 @@ public sealed class SessionTests
     {
         var model = new SessionModel();
         using var recorder = Recorder(model);
-        var load = new List<Task>();
-        model.Loaded = load.Add;
 
         // The opening: a native model subscribes each stream when it opens, in the order of their numbers.
         model.EntriesSource.Apply([new ListOp<Entry>.Insert(0, new Entry("a", "first", 1)), new ListOp<Entry>.Insert(1, new Entry("b", "second", 2))]);
@@ -125,7 +123,7 @@ public sealed class SessionTests
         recorder.Call(Fail, null, CallOutcome.Failed, "A method that throws: the core reports the failure to the host. The screen hears nothing of it, and the session goes on.");
         recorder.Call(Reset, null, CallOutcome.Returned, "The ping it publishes is sent before the call returns, as the outermost native call delivers what it changed.");
 
-        recorder.Close(load, "The native side closes the screen. It unsubscribes each stream, then the host disposes the exporter, which cancels the call still running and reports nothing.");
+        recorder.Close("The native side closes the screen. It unsubscribes each stream, then the host disposes the exporter, which cancels the call still running and reports nothing.");
         return recorder.Text("lifecycle", About);
     }
 
@@ -155,11 +153,16 @@ public sealed class SessionTests
         var loop = new OahuTestLoop();
         SessionViewModelExporter? exporter = null;
         loop.Run(() => exporter = new SessionViewModelExporter(model));
-        return new SessionRecorder(loop, exporter!, SessionContract.Of<ISessionViewModel>(exporter!), stream =>
-        {
-            Assert.Equal(Entries, stream);
-            return model.Entries.Items.Select(row => (JsonNode?)new JsonObject { ["Key"] = row.Key, ["Text"] = row.Text, ["Rank"] = row.Rank });
-        });
+        return new SessionRecorder(
+            loop,
+            exporter!,
+            SessionContract.Of<ISessionViewModel>(exporter!),
+            stream =>
+            {
+                Assert.Equal(Entries, stream);
+                return model.Entries.Items.Select(row => (JsonNode?)new JsonObject { ["Key"] = row.Key, ["Text"] = row.Text, ["Rank"] = row.Rank });
+            },
+            () => model.Started);
     }
 
     private static string Root { get; } =
@@ -178,7 +181,8 @@ public sealed class SessionTests
             int.MaxValue, long.MinValue, double.NaN, "naïve ☃ \U0001D11E", DateTimeOffset.FromUnixTimeMilliseconds(253402300799999),
             TimeSpan.MaxValue, new OahuColor(255, 128, 1, 255), true, Shade.Light, ["x", ""]);
 
-        public Action<Task>? Loaded { get; set; }
+        /// <summary>Every task a method returned, in order, which the recorder reads to see what a call did.</summary>
+        public List<Task> Started { get; } = [];
 
         public StateSource<Reading> LevelSource { get; } = new(Lows);
 
@@ -208,7 +212,7 @@ public sealed class SessionTests
         {
             var done = new TaskCompletionSource();
             cancellation.Register(() => done.TrySetCanceled(cancellation));
-            Loaded?.Invoke(done.Task);
+            Started.Add(done.Task);
             return done.Task;
         }
 
