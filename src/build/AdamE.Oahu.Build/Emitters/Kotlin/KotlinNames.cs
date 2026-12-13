@@ -46,8 +46,8 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 //   cannot clash; it is kept so that every class the emitter declares is declared. A provider's imports are aliased
 //   past the run's providers: A_contract_named_as_another_s_provider_is_imported_under_an_alias.
 //
-// Not a scope, and how each is kept: the run's package, refused as OAHU205 when it is no Kotlin package or is kotlin or
-// java or inside them, and as OAHU401 when it is com.adamessenmacher.oahu or inside it in any letter case
+// Not a scope, and how each is kept: the run's package, refused as OAHU205 when it is no Kotlin package or is kotlin,
+// java, android, androidx or kotlinx or inside one, and as OAHU401 when it is com.adamessenmacher.oahu or inside it in any letter case
 // (A_package_that_is_or_is_inside_Oahu_s_is_refused, A_package_of_the_Kotlin_library_or_the_JVM_is_refused,
 // A_package_that_is_not_a_Kotlin_package_name_is_refused); the model's own members, nested classes and locals, which start
 // with an underscore or are Preview and Companion, whose package types of those names are aliased; a provider's
@@ -135,7 +135,10 @@ internal static class KotlinNames
     /// Why the text is not a package the generated files can be in, with the rule's ID, or null when it is one: names
     /// set apart by dots, each an ASCII letter or underscore and then ASCII letters, digits and underscores, not made only
     /// of underscores, which Kotlin reserves, and not a hard keyword; and not <c>kotlin</c> or <c>java</c> or inside
-    /// either, which the Kotlin compiler and the JVM keep for their own classes, as <see cref="NativeRules.OptionInvalid"/>;
+    /// either, which the Kotlin compiler and the JVM keep for their own classes, nor <c>android</c>, <c>androidx</c> or
+    /// <c>kotlinx</c> or inside one, the libraries whose classes generated files import by name, so that a generated
+    /// type never has the full name of one, as <see cref="NativeRules.OptionInvalid"/>. These compare with letter case,
+    /// as the JVM's packages do, and a class of the run is in the app's output, not the library's;
     /// and not <see cref="OahuPackage"/> or inside it, compared ignoring ASCII letter case, as
     /// <see cref="KotlinRules.PackageInsideOahu"/>. Oahu's packages hold its runtime's, its Compose library's and the
     /// screen providers' classes, whose names generated types would share, and in other letter case they are one folder
@@ -159,6 +162,14 @@ internal static class KotlinNames
 
         if (segments[0] is "kotlin" or "java")
             return (NativeRules.OptionInvalid, $"the package {segments[0]} and the packages inside it are the Kotlin standard library's and the JVM's own");
+
+        if (segments[0] is "android" or "androidx" or "kotlinx")
+        {
+            return (NativeRules.OptionInvalid,
+                $"the package {segments[0]} and the packages inside it are Android's, AndroidX's and the Kotlin libraries' own, " +
+                "whose classes the generated files import, and a generated class could have one's full name: choose a " +
+                "package of the app's own, such as its application ID, com.example.app");
+        }
 
         if (package.Equals(OahuPackage, StringComparison.OrdinalIgnoreCase) || package.StartsWith(OahuPackage + ".", StringComparison.OrdinalIgnoreCase))
         {

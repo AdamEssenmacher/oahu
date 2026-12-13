@@ -61,6 +61,43 @@ public sealed class KotlinEmitterTests
         Assert.EndsWith("are the Kotlin standard library's and the JVM's own.", refused.Message, StringComparison.Ordinal);
     }
 
+    // The libraries generated files import names from are refused, the package itself and every package inside it, as a
+    // generated class could have the full name of one the file imports; a name that only starts as one does, and one of
+    // other letter case, which the JVM keeps apart, are other packages.
+    [Theory]
+    [InlineData("android", false)]
+    [InlineData("android.app", false)]
+    [InlineData("androidx", false)]
+    [InlineData("androidx.compose.runtime", false)]
+    [InlineData("kotlinx", false)]
+    [InlineData("kotlinx.coroutines.flow", false)]
+    [InlineData("androidxyz", true)]
+    [InlineData("androidapp.screens", true)]
+    [InlineData("kotlinx_app", true)]
+    [InlineData("AndroidX.compose", true)]
+    [InlineData("com.example.androidx", true)]
+    public void A_package_of_a_library_the_generated_files_import_is_refused(string package, bool accepted)
+    {
+        var emitted = Run(EmitContextTests.Clock, package);
+
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.NotEmpty(emitted.Files);
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(NativeRules.OptionInvalid, refused.Id);
+        var root = package.Split('.')[0];
+        Assert.Equal(
+            $"[kotlin] the option package cannot be \"{package}\": the package {root} and the packages inside it are Android's, " +
+            "AndroidX's and the Kotlin libraries' own, whose classes the generated files import, and a generated class could " +
+            "have one's full name: choose a package of the app's own, such as its application ID, com.example.app.",
+            refused.Message);
+    }
+
     // Oahu's package and every package inside it, in any letter case, are Oahu's own: OAHU401. A sibling and a package
     // around Oahu's are other packages, whose files sit beside the providers' folders without clashing.
     [Theory]
@@ -101,7 +138,7 @@ public sealed class KotlinEmitterTests
     [InlineData("app", "app")]
     [InlineData("com.example.app", "com/example/app")]
     [InlineData("_internal.v2.App", "_internal/v2/App")]
-    [InlineData("kotlinx.app", "kotlinx/app")]
+    [InlineData("kotlinxyz.app", "kotlinxyz/app")]
     [InlineData("javax.app", "javax/app")]
     [InlineData("com.value.data", "com/value/data")]
     public void Each_file_is_in_its_package_s_folders_and_named_after_its_type(string package, string folders)
