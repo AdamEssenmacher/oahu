@@ -554,16 +554,19 @@ struct SettledTextTests {
         #expect(harness.shown == "ABC")
     }
 
-    // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed again.
+    // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed again,
+    // and does not have SwiftUI read the binding again.
     @available(macOS 14, *)
     @Test func aChangeSwiftUISetIsProposedOnce() {
         let harness = Harness()
         harness.answer = { $0.uppercased() }
         harness.fieldText = "a"
         harness.keystroke("a")
+        let revision = harness.settled.revision
         harness.fieldText = "ab"
         harness.keystroke("ab")
         #expect(harness.proposals == ["a", "ab"])
+        #expect(harness.settled.revision == revision)
     }
 
     // A report of the model's value is not an edit: were SwiftUI's write of the settled value reported, it would not be
