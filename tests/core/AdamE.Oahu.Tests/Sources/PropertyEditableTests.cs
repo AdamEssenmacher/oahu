@@ -318,6 +318,28 @@ public sealed class PropertyEditableTests
 
     [Fact]
     [Trait("EditSettlement", "RequiresVerification")]
+    public void A_setter_whose_value_lands_later_in_the_same_turn_with_the_event_is_delivered_again_and_passes_the_check()
+    {
+        using var host = new LoopHarness();
+        var owner = new Owner { Value = 1, Raises = false };
+        var x = new StateSource<int>(1);
+        var y = new StateSource<int>(1);
+        // As above, but y's observer changes the property with the event: another round of the turn delivers it, so
+        // the last value sent is the property's once the turn has finished.
+        using var fromX = x.Subscribe(new RecordingObserver<int>(then: y.Set));
+        using var fromY = y.Subscribe(new RecordingObserver<int>(then: owner.Change));
+        var screen = new Screen(OahuEditable.FromProperty(owner, nameof(Owner.Value), () => owner.Value, x.Set));
+        screen.Exporter.Subscribe(0);
+
+        screen.Exporter.Run(0, IntBytes(2));
+
+        Assert.Equal(2, owner.Value);
+        Assert.Equal([1, 2], screen.Sink.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_setter_that_throws_from_a_screen_is_a_failure_and_what_it_changed_reaches_the_screen()
     {
         using var host = new LoopHarness();

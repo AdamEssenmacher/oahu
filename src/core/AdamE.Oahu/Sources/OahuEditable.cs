@@ -32,8 +32,10 @@ public static class OahuEditable
     /// <para>
     /// <b>A setter that applies the value later</b> is not reliably caught, the settlement check of
     /// <c>AdamE.Oahu.VerifyEditSettlement</c> included: the editable reads back the value the property holds at its
-    /// delivery. If the value lands later in the same delivery turn, after that delivery, as from an observer that the
-    /// setter set off, the check sees the property differ from the value sent and faults. If it lands in a later turn,
+    /// delivery. The check faults only if, once every delivery round of the turn has finished, the last value sent
+    /// still differs from the property. A value that lands later in the same turn, as from an observer the setter set
+    /// off, faults when it is assigned without the event, as nothing then sends it; assigned with the event, it is
+    /// delivered in another round of that turn, and the check passes. If it lands in a later turn,
     /// after an <see langword="await"/>, a timer or a posted callback, the check compares the value sent with the
     /// property as it still is, and passes: the screen is sent the old value. If the setter raises the event as it
     /// applies the value, the screen then shows the new one as a later change; if it does not, the screen shows the
