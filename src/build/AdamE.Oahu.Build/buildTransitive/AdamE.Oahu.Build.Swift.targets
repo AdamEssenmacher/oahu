@@ -15,11 +15,11 @@
         OahuBuildSwiftPackage runs after Compile, and archives the package with xcodebuild for the build's runtime
         identifier alone: the simulator's arm64 or x86_64, or a device's arm64. It makes <Module>.xcframework in the
         project's intermediate folder, under oahu/swift, whose bundle identifier is $(ApplicationId).<Module> and whose
-        versions are the app's. It runs again only when an input changed: a file under the package's Sources, its
-        Package.swift or Package.resolved, an OahuSwiftInput item, the runtime's XCFrameworks, the Xcode in use, or a
-        setting of the build, which a file in that folder records with the list of the inputs, so that a file added,
-        removed or renamed is a change too. Each time, up to date or not, it adds the app's framework and the runtime's
-        two as native references, which the SDK embeds in the app.
+        versions are the app's. It runs again only when an input changed: a file of the package or of the generated folder,
+        an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a setting of
+        the build, which a file in that folder records with the list of the inputs, so that a file added, removed or
+        renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
+        and the runtime's two as native references, which the SDK embeds in the app.
 
         A build that is not on macOS generates, and then warns that it builds no Swift. A build for several runtime
         identifiers at once is not supported yet.
@@ -68,6 +68,8 @@
             <_OahuSwiftConfiguration Condition="'$(Configuration)' == 'Debug'">Debug</_OahuSwiftConfiguration>
             <_OahuSwiftBundleId>$(ApplicationId).$(OahuSwiftModule)</_OahuSwiftBundleId>
             <_OahuSwiftBundleId Condition="'$(ApplicationId)' == ''">$(OahuSwiftModule)</_OahuSwiftBundleId>
+            <!-- A bundle identifier holds letters, digits, hyphens and periods: any other character is a hyphen, as Xcode's rfc1034identifier makes it. -->
+            <_OahuSwiftBundleId>$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuSwiftBundleId)', '[^A-Za-z0-9.-]', '-'))</_OahuSwiftBundleId>
             <_OahuSwiftWrapper>$(_OahuSwiftPackageFolder).oahu/OahuRuntime/</_OahuSwiftWrapper>
         </PropertyGroup>
     </Target>
@@ -100,7 +102,24 @@ let package = Package(
               WorkingDirectory="$(_OahuSwiftWrapper)" EchoOff="true" />
     </Target>
 
-    <!-- The inputs of the archive, and a file of the build's settings and of their paths, rewritten only when it changes. -->
+    <!--
+        The inputs of the archive, and a file of the build's settings and of their paths, rewritten only when it changes.
+        The archive is of everything here, and of nothing else:
+        - every file of the package's folder, wherever its targets' sources are, but for the folders SwiftPM, Xcode and
+          this file write into it, .build, .swiftpm and .oahu, the project's own bin and obj when the package is the
+          project's folder, and Finder's .DS_Store;
+        - the generated folder, also when it is outside the package's folder;
+        - every file of the runtime's two XCFrameworks, each slice's binary, headers and module interfaces;
+        - the OahuSwiftInput items, as a local package the app's package depends on;
+        - the Xcode in use, by its version.plist and its path;
+        - this file and the script it runs;
+        - and the settings the script is given, which settings.txt holds: the runtime identifier, so the destination
+          and the architecture, the configuration, the iOS version, the module, the bundle identifier and versions, the
+          runtime's folder, and the path of every input, so that a file added, removed or renamed is a change too.
+        A remote package the app's package depends on is its Package.resolved's pin, and a package's own cache is in
+        the intermediate folder: a change of a branch or of a package outside these is not seen until one of them
+        changes, or the intermediate folder is cleaned.
+    -->
     <Target Name="_OahuSwiftInputs" DependsOnTargets="_OahuSwiftSettings" Condition="'$(_OahuSwiftBuildHere)' == 'true'">
         <PropertyGroup>
             <_OahuXcode>$(DEVELOPER_DIR)</_OahuXcode>
@@ -109,12 +128,13 @@ let package = Package(
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
         </Exec>
         <ItemGroup>
-            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Sources/**/*" />
-            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Package.swift" />
-            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Package.resolved" Condition="Exists('$(_OahuSwiftPackageFolder)Package.resolved')" />
+            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)**/*"
+                             Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
+            <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
             <_OahuSwiftInput Include="@(OahuSwiftInput)" />
-            <_OahuSwiftInput Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist" />
+            <_OahuSwiftInput Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework/**/*;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/**/*" />
             <_OahuSwiftInput Include="$(_OahuXcode)/../version.plist" Condition="Exists('$(_OahuXcode)/../version.plist')" />
+            <_OahuSwiftInput Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)oahu-swift-build.sh" />
             <_OahuSwiftSetting Include="runtime identifier: $(RuntimeIdentifier)" />
             <_OahuSwiftSetting Include="configuration: $(_OahuSwiftConfiguration)" />
             <_OahuSwiftSetting Include="iOS: $(SupportedOSPlatformVersion)" />

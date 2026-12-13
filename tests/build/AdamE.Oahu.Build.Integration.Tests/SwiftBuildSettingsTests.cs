@@ -106,4 +106,52 @@ public sealed class SwiftBuildSettingsTests : IDisposable
 
         Assert.Equal("true", run.Output.Trim());
     }
+
+    [Fact]
+    public void A_module_name_with_a_character_a_bundle_identifier_cannot_hold_is_a_hyphen_in_the_frameworks_identifier()
+    {
+        var run = Settings("-p:OahuSwiftModule=App_Screens", "-p:ApplicationId=com.example.app", "-getProperty:_OahuSwiftBundleId").Succeeded();
+
+        using var json = System.Text.Json.JsonDocument.Parse(run.Output[run.Output.IndexOf('{', StringComparison.Ordinal)..]);
+        Assert.Equal("com.example.app.App-Screens", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBundleId").GetString());
+    }
+
+    // What the archive is built again for: a file of the package wherever its target's sources are, as a generated folder
+    // outside Sources; the generated folder also where it is outside the package, as one a link in the package leads to;
+    // a file inside a runtime framework's slice; and the targets and their script. And not what SwiftPM, Xcode and the
+    // targets themselves write into the package.
+    [Fact]
+    public void The_archives_inputs_are_every_file_it_depends_on_and_none_that_a_build_writes()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var package = Path.Combine(_app.Root, "App", "Screens");
+        var interface_ = Path.Combine(Runtime, "OahuRuntime.xcframework", "ios-arm64", "OahuRuntime.framework", "Modules", "OahuRuntime.swiftmodule", "arm64-apple-ios.swiftinterface");
+        string[] wanted =
+        [
+            Path.Combine(package, "UI", "Screen.swift"), Path.Combine(package, "UI", "Generated", "Model.swift"),
+            Path.Combine(_app.Root, "App", "Shared", "Generated", "Model.swift"), interface_,
+        ];
+        string[] unwanted = [Path.Combine(package, ".build", "x.o"), Path.Combine(package, ".swiftpm", "xcode", "x"), Path.Combine(package, ".oahu", "OahuRuntime", "Package.swift"), Path.Combine(package, "UI", ".DS_Store")];
+        foreach (var file in wanted.Concat(unwanted))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "");
+        }
+
+        var run = _app.MSBuild(
+        [
+            "-t:_OahuSwiftSettings;_OahuSwiftInputs", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+            "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-p:OahuSwiftGeneratedFolder=Shared/Generated",
+            "-getItem:_OahuSwiftInput",
+        ]).Succeeded();
+
+        using var json = System.Text.Json.JsonDocument.Parse(run.Output[run.Output.IndexOf('{', StringComparison.Ordinal)..]);
+        var inputs = json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftInput").EnumerateArray()
+            .Select(item => item.GetProperty("FullPath").GetString()!).ToHashSet(StringComparer.Ordinal);
+        Assert.All(wanted, file => Assert.Contains(file, inputs));
+        Assert.All(unwanted, file => Assert.DoesNotContain(file, inputs));
+        Assert.Contains(inputs, input => input.EndsWith("AdamE.Oahu.Build.Swift.targets", StringComparison.Ordinal));
+        Assert.Contains(inputs, input => input.EndsWith("oahu-swift-build.sh", StringComparison.Ordinal));
+        Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
+    }
 }
