@@ -60,3 +60,5 @@ enum Preview: Swift.Equatable, Swift.Hashable, Swift.Sendable, OahuRuntime.OahuK
         }
     }
 }
+
+typealias _OahuOuter_Preview = Preview
