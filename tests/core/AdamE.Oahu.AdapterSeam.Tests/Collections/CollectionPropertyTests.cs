@@ -379,6 +379,43 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    // raf:c770d173f9: a remove that throws every time goes to the setter once; the next event connects the new
+    // collection, and the remove is tried once more at disconnect, where it is a fault.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_old_collection_whose_remove_always_throws_does_not_stop_the_new_one_being_followed(bool item)
+    {
+        using var test = new OahuTestLoop();
+        var refusing = new CollectionListTests.Refusing("r");
+        var old = new CollectionListTests.Counted<INotifyPropertyChanged>([refusing]);
+        var owner = new AnyOwner { Items = old };
+        var list = owner.List();
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
+        if (item)
+            refusing.RemoveThrows = true;
+        else
+            old.RemoveFailures = int.MaxValue;
+
+        var a = new Item("a");
+        var replacing = new CollectionListTests.Counted<INotifyPropertyChanged>([a]);
+        Assert.Throws<CollectionListTests.RefusedException>(() => owner.Items = replacing);
+        Assert.Equal(["r"], list.Items.Select(row => row.Key));
+
+        owner.Raise(nameof(AnyOwner.Items));
+        Assert.Equal((1, 1), (replacing.Handlers, a.Handlers));
+        Assert.Equal(["a"], list.Items.Select(row => row.Key));
+        replacing.Add(new Item("b"));
+        Assert.Equal(["a", "b"], list.Items.Select(row => row.Key));
+
+        var attempts = old.RemoveFailures;
+        subscription.Dispose();
+        Assert.Equal((0, 0), (replacing.Handlers, a.Handlers));
+        if (!item)
+            Assert.Equal(attempts - 1, old.RemoveFailures);
+        Assert.IsType<CollectionListTests.RefusedException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+    }
+
     // raf:445c05d0e9: a new collection whose add keeps the handler and throws is let go, and changes nothing after.
     [Theory]
     [InlineData(false)]
