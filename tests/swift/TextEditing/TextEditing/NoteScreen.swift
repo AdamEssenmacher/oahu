@@ -19,8 +19,9 @@ import UIKit
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's focused field holds into
 /// the `state` label, `field=<text> caret=<offset or -> marked=<bool> title=<model's title>`, and every edit of the
 /// title proposed into the `proposals` label, `<count> [<first>|<second>|…]`, and the subtitle and the number of its
-/// proposals into the `subtitleState` label. The app shows, below the screen, the edits UIKit made to any text field
-/// (see `KeyLog`).
+/// proposals into the `subtitleState` label, and copies the app's trace of the title into the `trace` label (see
+/// `Trace`). The app shows, below the screen, the edits UIKit made to any text field (see `KeyLog`). Each wrapped
+/// title's binding, as `OahuSettled` is given it and as it gives it to the field, is traced.
 struct NoteScreen: View {
     @Bindable var model: Note
     let exporter: Exporter
@@ -36,12 +37,13 @@ struct NoteScreen: View {
 
     var body: some View {
         // The revisions are read so that a settled value that differs from the proposal draws the screen again.
-        let _ = model.titleRevision
+        let titleRevision = model.titleRevision
+        let _ = Trace.shared.record("body titleRevision=\(titleRevision)")
         let _ = model.notifyRevision
         let _ = model.subtitleRevision
         if form.contains("-search") {
             NavigationStack {
-                OahuSettled($model.title) { text in
+                OahuSettled(Trace.traced($model.title, "model")) { text in
                     List {
                         TextField("Row", text: $rowText)
                             .autocorrectionDisabled()
@@ -50,14 +52,15 @@ struct NoteScreen: View {
                         controls
                     }
                     // Always shown: before iOS 18 the drawer hides the field until the list scrolls.
-                    .searchable(text: text, placement: .navigationBarDrawer(displayMode: .always))
+                    .searchable(
+                        text: Trace.traced(text, "field"), placement: .navigationBarDrawer(displayMode: .always))
                 }
                 .buttonStyle(.borderless)
                 .navigationTitle("Search")
             }
         } else if form.contains("-sheet") {
             Form {
-                OahuSettled($model.title) { titleField(text: $0) }
+                OahuSettled(Trace.traced($model.title, "model")) { titleField(text: Trace.traced($0, "field")) }
                 Button("Open") { showsSheet = true }.accessibilityIdentifier("open")
             }
             .sheet(isPresented: $showsSheet) {
@@ -77,12 +80,14 @@ struct NoteScreen: View {
                 if form.contains("-plain") {
                     titleField(text: $model.title)
                 } else if form.contains("-switch") {
-                    OahuSettled(editsSubtitle ? $model.subtitle : $model.title) { titleField(text: $0) }
+                    OahuSettled(Trace.traced(editsSubtitle ? $model.subtitle : $model.title, "model")) {
+                        titleField(text: Trace.traced($0, "field"))
+                    }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
                 } else {
-                    OahuSettled($model.title) { text in
+                    OahuSettled(Trace.traced($model.title, "model")) { text in
                         HStack {
-                            titleField(text: text)
+                            titleField(text: Trace.traced(text, "field"))
                             // Writes through the wrapper's binding by code, as an app's clear button would.
                             Button("Clear") { text.wrappedValue = "" }.accessibilityIdentifier("clear")
                         }
@@ -192,6 +197,7 @@ struct NoteScreen: View {
             "field=\(field.text(in: all) ?? "") caret=\(caret) marked=\(field.markedTextRange != nil) "
             + "title=\(model.title)"
         proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
+        TraceSnapshot.shared.update()
     }
 
     private func moveCaret(to offset: Int) {
@@ -242,6 +248,7 @@ final class KeyLog {
 
     private func record(_ text: String) {
         texts.append(text)
+        Trace.shared.record("UIKit edit \(Trace.quoted(text))")
         label = "\(texts.count) [\(texts.joined(separator: "|"))]"
     }
 }
@@ -252,6 +259,7 @@ final class KeyLog {
 struct KeyLogLabel: View {
     var body: some View {
         Text(verbatim: KeyLog.shared.label).accessibilityIdentifier("keys")
+            .overlay(alignment: .topLeading) { TraceLabel() }
     }
 }
 

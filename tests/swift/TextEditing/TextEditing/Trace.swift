@@ -1,0 +1,83 @@
+import Observation
+import SwiftUI
+
+/// What the harness saw happen to the title, in order, for a failure to explain itself: each read and set of the
+/// wrapped field's binding as SwiftUI makes them, with the text read or set, each read and set of the model's title
+/// that `OahuSettled` makes, each settled answer, each change from the view model, each evaluation of the screen's body
+/// with the title's revision, and each edit UIKit made to a text field. Each entry has the time since launch, in
+/// milliseconds. Only the last `limit` entries are kept, and a run of identical entries is one entry with its count.
+///
+/// A hold's release in `OahuSettled` shows as a `field get` that gives another text than the set before it: the
+/// library's own state, such as what it holds or whether a set was proposed, is not visible here.
+///
+/// Recording reads nothing that SwiftUI observes and changes nothing it observes, so the app draws and re-renders as
+/// it would without it. What it recorded is shown only when `Read` is tapped, which copies it into `TraceLabel`.
+@MainActor
+final class Trace {
+    static let shared = Trace()
+    static let limit = 80
+
+    private let start = ContinuousClock.now
+    private var entries: [(milliseconds: Int64, event: String, count: Int)] = []
+
+    private init() {}
+
+    func record(_ event: String) {
+        let elapsed = ContinuousClock.now - start
+        let milliseconds = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+        // A repeat of the last event, such as SwiftUI reading the binding again, keeps the first one's time.
+        if let last = entries.last, last.event == event {
+            entries[entries.count - 1].count += 1
+            return
+        }
+        entries.append((milliseconds, event, 1))
+        if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
+    }
+
+    /// The entries, oldest first, each `+<ms> <event>`, with `×<count>` after a repeated one, set apart by `; `.
+    var text: String {
+        entries.map { "+\($0.milliseconds) \($0.event)" + ($0.count > 1 ? " ×\($0.count)" : "") }
+            .joined(separator: "; ")
+    }
+
+    /// `binding`, recording each read with what it gave and each set with the text set, under `name`.
+    static func traced(_ binding: Binding<String>, _ name: String) -> Binding<String> {
+        Binding(
+            get: {
+                let value = binding.wrappedValue
+                Trace.shared.record("\(name) get \(quoted(value))")
+                return value
+            },
+            set: { value in
+                Trace.shared.record("\(name) set \(quoted(value))")
+                binding.wrappedValue = value
+            })
+    }
+
+    static func quoted(_ text: String) -> String { "\"\(text)\"" }
+}
+
+/// The trace as `Read` last copied it, for `TraceLabel`.
+@MainActor
+@Observable
+final class TraceSnapshot {
+    static let shared = TraceSnapshot()
+    private(set) var text = ""
+
+    private init() {}
+
+    func update() {
+        text = Trace.shared.text
+    }
+}
+
+/// The trace as `Read` last copied it, in a label the UI tests read. It is one point in size, over the key log, so it
+/// takes no room on the screen; its text still reaches the tests through accessibility.
+struct TraceLabel: View {
+    var body: some View {
+        Text(verbatim: TraceSnapshot.shared.text)
+            .accessibilityIdentifier("trace")
+            .frame(width: 1, height: 1)
+            .clipped()
+    }
+}

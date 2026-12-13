@@ -43,8 +43,9 @@ final class TextEditingUITests: XCTestCase {
     /// Waits up to fifteen seconds for `element` to show `value`, the hold being 50 ms. The limit is for a hosted
     /// runner, where finding the element once took from one to twelve seconds, so two seconds allowed a single look,
     /// which could come before the answer showed. A failure also gives the title's proposals and the focused field's
-    /// state, which tell a proposal the wrapper dropped from a key that never reached the field, and the edits UIKit
-    /// made, which tell a key UIKit never received from one it put in the field and the binding then lost.
+    /// state, which tell a proposal the wrapper dropped from a key that never reached the field, the edits UIKit made,
+    /// which tell a key UIKit never received from one it put in the field and the binding then lost, and the app's
+    /// timed trace of the title (see `Trace` in the app), which tells in what order those happened.
     private func waitFor(
         _ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -56,9 +57,14 @@ final class TextEditingUITests: XCTestCase {
         if app.buttons["read"].isHittable { app.buttons["read"].tap() }
         XCTFail(
             "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
-                + "\(app.staticTexts["state"].label); UIKit edits \(keysLabel.exists ? keysLabel.label : "not shown")",
+                + "\(app.staticTexts["state"].label); UIKit edits \(keysLabel.exists ? keysLabel.label : "not shown"); "
+                + "trace \(traceLabel.exists ? traceLabel.label : "not shown")",
             file: file, line: line)
     }
+
+    /// The `trace` label, over the `keys` label: what the app recorded of the title, as `Read` last copied it (see
+    /// `Trace`).
+    private var traceLabel: XCUIElement { app.staticTexts["trace"].firstMatch }
 
     /// The `keys` label, below the screen: `<count> [<field's text after each edit UIKit made>|…]`.
     private var keysLabel: XCUIElement { app.staticTexts["keys"].firstMatch }
