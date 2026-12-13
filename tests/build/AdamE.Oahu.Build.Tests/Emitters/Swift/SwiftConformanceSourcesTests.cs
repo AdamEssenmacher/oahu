@@ -12,9 +12,11 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 /// record, union and enum of <c>tests/conformance/wire-format/vectors.json</c> and which the package runs that file's
 /// vectors through, beside those of <see cref="Names"/> and the model of <see cref="Hostile"/>, which the package plays
 /// on a preview port; <c>Sources/Results/Generated</c>, the types and model of <see cref="Lookup"/>, in a module of its
-/// own named as one of them; and <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
-/// the handle it holds, in a module of its own. Each contract's model is in its folder too, as the emitter writes one for
-/// every contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
+/// own named as one of them; <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
+/// the handle it holds, in a module of its own; and <c>Sources/Sessions/Generated</c>, the contract of the recorded
+/// sessions of <c>tests/conformance/sessions</c>, from <see cref="SessionsSignature"/>, which the package plays them
+/// through. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
+/// contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
 /// change; under CI, where the variable could only hide a difference, it fails instead of writing.
 /// </summary>
 public sealed class SwiftConformanceSourcesTests
@@ -139,7 +141,23 @@ public sealed class SwiftConformanceSourcesTests
 
     private static string Upper(string word) => $"{char.ToUpperInvariant(word[0])}{word[1..]}";
 
-    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results", "PreviewModel" };
+    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results", "PreviewModel", "Sessions" };
+
+    /// <summary>
+    /// The signature of the recorded sessions' contract, as the session file <c>SessionViewModel.lifecycle.json</c>
+    /// records it: the recorder reads it from the generated C# exporter, so the Swift the package plays the sessions
+    /// through is generated from the one signature the sessions were recorded with.
+    /// </summary>
+    internal static string SessionsSignature()
+    {
+        // Another project's test writes the session files, so this one only reads them, in either mode.
+        var path = Path.Combine(Root, "tests", "conformance", "sessions", "SessionViewModel.lifecycle.json");
+        Assert.True(
+            File.Exists(path),
+            $"{path} is missing. Write it first with OAHU_WRITE_SESSIONS=1 and the tests of AdamE.Oahu.Generated.Tests, then review it.");
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        return string.Join("\n", file["signature"]!.AsArray().Select(line => line!.GetValue<string>()));
+    }
 
     [Theory]
     [MemberData(nameof(Targets))]
@@ -150,7 +168,8 @@ public sealed class SwiftConformanceSourcesTests
             "EmitterVectors" => EmitContextTests.Set(
                 ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile)),
             "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
-            _ => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
+            "PreviewModel" => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
+            _ => EmitContextTests.Set(("Sessions.ISessionViewModel", SessionsSignature())),
         };
         var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
