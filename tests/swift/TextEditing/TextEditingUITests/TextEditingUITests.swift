@@ -244,14 +244,19 @@ final class TextEditingUITests: XCTestCase {
     private static var stall: String { ProcessInfo.processInfo.environment["STALL"] ?? "80" }
 
     /// Types "abc" in one go, without typing again keys the field did not show, waits for "ABC", and checks that the
-    /// view model's last edits were "a", "ab" and "abc", one each (the tap that focuses the field may set "" first).
+    /// view model's last three edits were the three keys, one each (the tap that focuses the field may set "" first).
+    /// Which case they have depends on the run: keys that come before SwiftUI gives the field "A" are proposed as
+    /// typed, `a|ab|abc`, and a key that comes after it is typed into "A", as in `a|Ab|ABc`; nothing is lost either
+    /// way.
     private func checkKeysAfterARelease(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         element.typeText("abc")
         waitFor(element, toShow: "ABC", file: file, line: line)
         _ = proposalCount()
         let proposals = app.staticTexts["proposals"].label
-        let ended = proposals.hasSuffix("[a|ab|abc]") || proposals.hasSuffix("|a|ab|abc]")
-        XCTAssertTrue(ended, proposals, file: file, line: line)
+        let edits = proposals.firstIndex(of: "[").map { proposals[proposals.index(after: $0)...].dropLast() }
+            .map { $0.split(separator: "|", omittingEmptySubsequences: false).map { $0.lowercased() } } ?? []
+        XCTAssertEqual(Array(edits.suffix(3)), ["a", "ab", "abc"], proposals, file: file, line: line)
+        XCTAssertTrue(edits.dropLast(3).allSatisfy(\.isEmpty), proposals, file: file, line: line)
     }
 
     func testARefusedEditShowsTheSettledTextWhileEditing() {
