@@ -27,6 +27,7 @@ file Keyword.swift
 file Keywords.swift
 file Link.swift
 file Marked.swift
+file Names.swift
 file Node.swift
 file Numbers.swift
 file OahuColor.swift
@@ -60,4 +61,5 @@ file TaskRow.swift
 file Tree.swift
 file Type.swift
 file Wide.swift
+file WireValues.swift
 file Wrapper.swift
