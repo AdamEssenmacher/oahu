@@ -261,7 +261,7 @@ internal sealed class KotlinEmitter : INativeEmitter
             // neither its screen nor its provider; both are checked, so that each is told.
             var fits = ClassFilesFit(context, directories, origin, model.NativeName, KotlinClassFiles.Of(model).Select(name => (name, (string?)null)));
             fits &= ClassFilesFit(
-                context, KotlinScreenProvider.Package.Split('.').ToImmutableArray(), origin, KotlinScreenProvider.ClassName(model.NativeName),
+                context, screens, origin, provider,
                 KotlinClassFiles.OfProvider(model).Select(name => (name, (string?)null)));
             if (!fits)
                 continue;
@@ -271,7 +271,6 @@ internal sealed class KotlinEmitter : INativeEmitter
             // declaration fails here: the providers' scope holds only providers, each of a model whose name is unique in
             // the package ignoring case; a type or a model of the screen's name is told above, and every other name of
             // the package ends in a word of its own, Codec or ScreenProvider.
-            var provider = KotlinScreenProvider.ClassName(model.NativeName);
             if (!Declare(context, screensScope, provider, origin, providers))
                 continue;
             if (!Declare(context, packageScope, screenName, origin, generated))
