@@ -327,6 +327,44 @@ public sealed class PropertyStateTests
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
+    [Fact]
+    public void A_state_over_a_command_typed_over_a_value_type_is_false_as_it_is_asked_with_null()
+    {
+        using var host = new LoopHarness();
+        var command = new Typed<int>(_ => true);
+        var observer = new RecordingObserver<bool>();
+
+        using var subscription = OahuState.FromCanExecute(command).Subscribe(observer);
+        command.Change();
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([false], observer.Values);
+        Assert.Equal(0, command.Asked);
+    }
+
+    // A command typed over its parameter, as CommunityToolkit's RelayCommand<T> is: a null for a value type is false,
+    // and its predicate is not asked.
+    private sealed class Typed<T>(Func<T?, bool> canExecute) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged;
+
+        public int Asked { get; private set; }
+
+        public bool CanExecute(object? parameter)
+        {
+            if (parameter is null && default(T) is not null)
+                return false;
+            Asked++;
+            return canExecute((T?)parameter);
+        }
+
+        public void Execute(object? parameter)
+        {
+        }
+
+        public void Change() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private sealed class ReadFailed : Exception;
 
     private sealed class Owner : INotifyPropertyChanged
