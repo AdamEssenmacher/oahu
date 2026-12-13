@@ -177,6 +177,14 @@ A class of that name that does not adopt the protocol, itself or through a super
 One helper builds every lookup message from the contract's native name, so each names the contract and the class.
 The argument, thread and ownership rules are Android's: a null argument or a call off the main thread throws before anything is taken, and after those checks `owned` is the host's and is disposed on any failure, with what it throws going to `OnFailure`, or to the unified log if creating the loop is what failed.
 
+`OahuScreens.Mount<TContract>(viewModel)`, and its overload that also takes `owned`, registers a screen as a mount for the app's SwiftUI hierarchy to draw with `OahuMountView(id:)`.
+It finds the provider and creates the screen as `CreateContainer` does, then calls `RegisterMount` on the owner with the class methods `registerScreen:` and `unregisterMount:` of `OAHUMounts`, found with `objc_getClass`, and returns the core's `OahuMount` unchanged.
+The SwiftUI library's registry issues the ID, so two mounts never share one, and the overloads, rather than an optional parameter, let `OahuScreens.Mount<TChild>` convert to `Func<TChild, OahuMount>` for a view model that composes child screens.
+Disposing the mount closes the screen in the core's order: the ID is removed, then the handle's `close`, the port, the exporter and `owned`.
+The argument, thread and ownership rules are the container's, with registration in the place of reading the view controller.
+Unlike Android's, the registry cannot refuse a screen with an exception: Swift cannot throw to .NET, so a handle it refuses, which only a hand-written provider can return, such as one that is not an `OahuScreen` or already has a container, ends the process with `fatalError` and a message that names the rule.
+Its IDs are positive by construction, so the host has no check of its own; an app without `OAHUMounts`, because `OahuSwiftUI` is not built into it, gets an `InvalidOperationException` after the screen is created, and the core closes the screen as for a container whose view controller cannot be read.
+
 ### The Swift fixed interface
 
 The [Swift package](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuPort.swift) declares the port and the sink as Objective-C protocols. Their Objective-C names are fixed, because the .NET host binds them by those names. Both refine the `NSObject` protocol (`NSObjectProtocol` in Swift). Stream and member numbers are `Int32`; a message's bytes are a pointer and an `Int` length, valid only during the call. The length is never negative, and the pointer may be null only when the length is zero; a null pointer with a nonzero length is a fault.
