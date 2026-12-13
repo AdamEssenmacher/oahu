@@ -537,6 +537,56 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData("an add")]
+    [InlineData("an item's change")]
+    [InlineData("the property raised with the same collection")]
+    public void A_collection_replaced_by_the_row_function_as_it_maps_changes_nothing_through_the_old_connection(
+        string change)
+    {
+        using var test = new OahuTestLoop();
+        var x = new Item("x");
+        var old = new Counting(change == "an add" ? [new("a")] : [new("a"), x]);
+        var replacing = new Counting([new("r")]);
+        var owner = new Owner { Items = old };
+        var armed = false;
+        // Not a row function that only reads: mapping x replaces the property, which disposes the old connection.
+        var list = OahuKeyedList.FromCollection(owner, nameof(Owner.Items), () => owner.Items, item =>
+        {
+            if (armed && ReferenceEquals(item, x))
+            {
+                armed = false;
+                owner.Items = replacing;
+            }
+
+            return ToRow(item);
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        armed = true;
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "an add":
+                    old.Add(x);
+                    break;
+                case "an item's change":
+                    x.Text = "X2";
+                    break;
+                default:
+                    owner.Raise(nameof(Owner.Items));
+                    break;
+            }
+        });
+
+        Assert.False(armed);
+        Assert.Equal(["r"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner, check);
+        Assert.Equal((0, 0, 1), (x.Handlers, old.Handlers, replacing.Handlers));
+        test.Finish();
+    }
+
     private static void VerifyMatches(KeyedListSource<Row> list, Owner owner, OahuKeyedListCheck<Row>? check = null) =>
         CollectionListTests.VerifyMatches(list, owner.Items ?? [], check);
 
