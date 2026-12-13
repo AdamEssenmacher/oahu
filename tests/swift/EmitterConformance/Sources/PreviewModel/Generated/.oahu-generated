@@ -2,3 +2,4 @@ oahu-generated 2
 tool AdamE.Oahu.Build
 language swift
 file Preview.swift
+file PreviewScreenProvider.swift

@@ -152,7 +152,7 @@ public sealed class SwiftConformanceSourcesTests
             "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
             _ => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
         };
-        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
         var folder = Path.Combine(Root, "tests", "swift", "EmitterConformance", "Sources", target, "Generated");

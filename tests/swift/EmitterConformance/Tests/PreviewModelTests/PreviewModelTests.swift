@@ -1,3 +1,5 @@
+import Foundation
+import OahuSwiftUI
 @testable import PreviewModel
 import Testing
 
@@ -21,5 +23,11 @@ struct PreviewModelTests {
         model.rename("v")
         #expect(model.title == "v")
         #expect(renamed == ["v"])
+    }
+
+    // The provider of a model named Preview is found by the Objective-C name the host looks up.
+    @Test func theHostFindsTheProviderOfAModelNamedPreview() throws {
+        let found: AnyClass = try #require(NSClassFromString("OAHUPreviewScreenProvider"))
+        #expect(class_conformsToProtocol(found, objc_getProtocol("OAHUScreenProvider")))
     }
 }

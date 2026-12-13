@@ -635,9 +635,10 @@ jobs:
         run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 
       # The Swift emitter's output, checked in under the package's Generated folders, compiled with warnings as errors
-      # and run through the wire vectors, the name-lookup client and the models' preview tests. One debug build and
-      # run: it proves both that the generated code has no warnings and that its codecs pass the vectors, the deepest
-      # ones on a test thread's stack in the build whose frames are largest. It reads src/swift/OahuRuntime, tests/swift/EmitterConformance and
+      # and run through the wire vectors, the name-lookup client, the models' preview tests and the screen providers'
+      # lookup by their Objective-C names. One debug build and run: it proves both that the generated code has no
+      # warnings and that its codecs pass the vectors, the deepest ones on a test thread's stack in the build whose
+      # frames are largest. It reads src/swift/OahuRuntime, src/swift/OahuSwiftUI, tests/swift/EmitterConformance and
       # tests/conformance/wire-format, which the step deciding whether the Swift steps run watches.
       - name: Test the Swift emitter's output
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
