@@ -173,6 +173,16 @@ public sealed class EndProcessTests
         Assert.Equal(["draft draft 1", "published published 2"], output);
     }
 
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_state_over_a_property_and_one_over_a_command_deliver_their_changes(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a property and a command");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(["count 0, can 0, count 3, can 1"], output);
+    }
+
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 
