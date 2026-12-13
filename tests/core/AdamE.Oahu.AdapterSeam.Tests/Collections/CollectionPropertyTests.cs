@@ -569,11 +569,14 @@ public sealed class CollectionPropertyTests
                 };
                 break;
             default:
-                var a = new CollectionListTests.Hooked("a") { OnAdd = (item, _) =>
+                var a = new CollectionListTests.Hooked("a")
                 {
-                    item.OnAdd = null;
-                    owner.Items = incoming;
-                } };
+                    OnAdd = (item, _) =>
+                    {
+                        item.OnAdd = null;
+                        owner.Items = incoming;
+                    },
+                };
                 set = new CollectionListTests.Counted<INotifyPropertyChanged>([a]);
                 c.OnAdd = End;
                 break;
