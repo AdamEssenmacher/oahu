@@ -6,7 +6,9 @@ namespace AdamE.Oahu.Build;
 /// </summary>
 internal static class NativeRules
 {
-    /// <summary>An assembly registers no contract. A warning.</summary>
+    /// <summary>
+    /// An assembly registers no contract; or, when a run is given only references, none of them does. A warning.
+    /// </summary>
     internal const string NoContracts = "OAHU200";
 
     /// <summary>A contract's registration has no signature, as one built with an older AdamE.Oahu has not.</summary>

@@ -95,6 +95,41 @@ public sealed class NativePipelineTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Kotlin, "Oahu.kt")));
     }
 
+    private string Plain => field ??= _stamps.Build("App.Plain", ["namespace App; public sealed class Plain;"], generate: false).ImplementationPath;
+
+    // A build gives every assembly its project references, most of which register no contract.
+    [Fact]
+    public void A_reference_that_registers_no_contract_is_no_warning_and_one_that_does_is_generated_from()
+    {
+        var result = Run(new PipelineRequest([], ImmutableArray.Create(SwiftAt(Swift)), false, ImmutableArray.Create(Plain, Assembly)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal([$"swift: 4 written, 0 deleted, 0 unchanged in {Swift}"], result.Lines);
+    }
+
+    [Fact]
+    public void An_assembly_that_registers_no_contract_is_a_warning_though_it_is_also_a_reference()
+    {
+        var result = Run(new PipelineRequest(ImmutableArray.Create(Plain, Assembly), ImmutableArray.Create(SwiftAt(Swift)), false, ImmutableArray.Create(Plain)));
+
+        var warning = Assert.Single(result.Diagnostics);
+        Assert.Equal((NativeRules.NoContracts, Plain), (warning.Id, warning.Assembly));
+    }
+
+    [Fact]
+    public void References_of_which_none_registers_a_contract_are_one_warning_of_the_tool()
+    {
+        var result = Run(new PipelineRequest([], ImmutableArray.Create(SwiftAt(Swift)), false, ImmutableArray.Create(Plain)));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "oahu-native : warning OAHU200: None of the 1 referenced assemblies registers a contract, so there is no native " +
+            "code to generate. A contract is registered by the exporter Oahu's generator writes for it, in a project that " +
+            "references AdamE.Oahu; reference that project.",
+            Assert.Single(result.Diagnostics).ToString());
+    }
+
     [Fact]
     public void A_second_run_on_the_same_input_writes_nothing_and_counts_its_files_unchanged()
     {
