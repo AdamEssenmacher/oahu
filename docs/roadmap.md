@@ -20,7 +20,7 @@ A checked box means the work is merged to `main`.
 
 ## The core
 
-The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers](architecture.md#layers), in the same order. None of them needs a device. The property-change adapter, also in `AdamE.Oahu`, comes after the iOS host (milestone 12).
+The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers](architecture.md#layers), in the same order. None of them needs a device. The property-change adapter, also in `AdamE.Oahu`, is milestone 12, listed with the iOS milestones below.
 
 - [x] **1. Wire format.** The reader and writer for every value kind: booleans, `int`, `long`, `double`, strings, instants, durations, enums, records, unions, nullable values and lists, and the limit on nesting depth. The format's test vectors, which every later implementation must pass. The first test project.
 - [x] **2. Contract vocabulary.** `[OahuContract]`; the four stream interfaces, including the editable stream `IOahuEditable<T>`; keyed rows and list operations, and the encoding of a keyed-list batch; the no-value type `OahuUnit`; the list type `OahuList<T>` and structural equality for contract values; methods, what one may return and take and what calling one means; and the written rules a contract follows, for the interface, its members and their names, and its values, which the analyzer enforces.
