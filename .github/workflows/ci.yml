@@ -941,11 +941,12 @@ jobs:
       - name: Verify packages
         shell: python
         run: |
+          import json
           from pathlib import Path
           from xml.etree import ElementTree
           from zipfile import ZipFile
 
-          missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Testing"}
+          missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Build", "AdamE.Oahu.Testing"}
           errors = []
           for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
               with ZipFile(package) as archive:
@@ -977,6 +978,28 @@ jobs:
                           remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
                           if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
                               errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
+                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on the
+                  # newest .NET the machine has. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
+                  if package_id == "AdamE.Oahu.Build":
+                      names = archive.namelist()
+                      tool = "tools/net11.0/any/"
+                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json"]:
+                          if tool + name not in names:
+                              errors.append(f"Missing {tool}{name} in {package.name}")
+                      for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets"]:
+                          if name not in names:
+                              errors.append(f"Missing {name} in {package.name}")
+                      if any(name.startswith(("lib/", "ref/")) for name in names):
+                          errors.append(f"A library in {package.name}, whose tool no project should reference")
+                      if nuspec.find(".//{*}dependencies") is not None:
+                          errors.append(f"Dependencies in {package.name}, which an app would get with the build targets")
+                      if nuspec.findtext("{*}metadata/{*}developmentDependency") != "true":
+                          errors.append(f"{package.name} is not a development dependency, so an app's dependents would get it")
+                      if tool + "AdamE.Oahu.Build.runtimeconfig.json" in names:
+                          runtime = json.loads(archive.read(tool + "AdamE.Oahu.Build.runtimeconfig.json"))
+                          if runtime["runtimeOptions"].get("rollForward") != "Major":
+                              errors.append(f"The tool in {package.name} does not roll forward to a newer major .NET")
+                      continue
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 
@@ -1035,6 +1058,54 @@ jobs:
           dotnet build -c Release --no-restore > build.log 2>&1 || { cat build.log; exit 1; }
           cat build.log
           grep -E 'Mount\.cs\([^)]*\): warning OAHU100:' build.log
+
+      # An app's build runs the packed generator from the packed targets: it writes the files, a check of them passes,
+      # and a generation error fails the build.
+      - name: Check the packed build targets generate native code
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/build-consumer"
+          mkdir -p "$consumer/Contracts" "$consumer/App"
+          cd "$consumer"
+          cat > Contracts/Contracts.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup>
+            <ItemGroup><PackageReference Include="AdamE.Oahu" Version="*-*" /></ItemGroup>
+          </Project>
+          XML
+          cat > Contracts/Contract.cs <<'CS'
+          using AdamE.Oahu;
+          [OahuContract]
+          public interface ICounterViewModel { IOahuState<int> Count { get; } void Increment(); }
+          CS
+          cat > App/App.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="AdamE.Oahu.Build" Version="*-*" />
+              <ProjectReference Include="../Contracts/Contracts.csproj" />
+              <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
+            </ItemGroup>
+          </Project>
+          XML
+          echo 'internal static class Program { private static void Main() { } }' > App/Program.cs
+          dotnet restore App/App.csproj --source "$packages" --packages "$consumer/packages"
+          dotnet build App/App.csproj -c Release --no-restore
+          ls -la App/Swift/Generated
+          test -f App/Swift/Generated/CounterViewModel.swift
+          dotnet msbuild App/App.csproj -t:OahuCheckNative -p:Configuration=Release
+          if dotnet build App/App.csproj -c Release --no-restore -p:SwiftModule=SwiftUI > invalid.log 2>&1; then
+            cat invalid.log
+            echo "::error::The packed build targets built an app whose Swift module the generator refuses"
+            exit 1
+          fi
+          cat invalid.log
+          grep -E 'oahu-native : error OAHU300:' invalid.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
