@@ -68,6 +68,19 @@ public sealed class NativeToolKotlinTests : IDisposable
                 .ToDictionary(path => Path.GetRelativePath(folder, path).Replace('\\', '/'), File.ReadAllText),
             StringComparer.Ordinal);
 
+    // The files of the checked-in folder that the tool writes, by path, with their bytes: those its marker lists, the
+    // marker and the folder's .gitattributes. A file Git ignores there, such as Finder's .DS_Store, is not the tool's.
+    // A run's own output is compared whole, so a file a run writes and the checked-in folder lacks still fails.
+    private static SortedDictionary<string, string> Generated(string folder) =>
+        new(
+            File.ReadAllLines(Path.Combine(folder, OwnedFolder.Marker))
+                .Where(line => line.StartsWith("file ", StringComparison.Ordinal))
+                .Select(line => line["file ".Length..])
+                .Append(OwnedFolder.Marker)
+                .Append(".gitattributes")
+                .ToDictionary(path => path, path => File.ReadAllText(Path.Combine(folder, path))),
+            StringComparer.Ordinal);
+
     [Fact]
     public void The_registry_has_the_Kotlin_emitter()
     {
@@ -89,7 +102,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Equal(0, exit);
         Assert.Equal("", error);
         Assert.Equal($"kotlin: 3 written, 0 deleted, 0 unchanged in {Out}\n", output);
-        Assert.Equal(Files(CheckedIn), Files(Out));
+        Assert.Equal(Generated(CheckedIn), Files(Out));
     }
 
     // A second run of the same contracts writes nothing, and leaves every file as it was; a check of the folder then is
@@ -145,7 +158,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Equal(2, lines.Length);
         Assert.Single(lines, line => line.StartsWith("kotlin: ", StringComparison.Ordinal) && line.EndsWith($" in {Out}", StringComparison.Ordinal));
         Assert.Single(lines, line => line.StartsWith("swift: ", StringComparison.Ordinal) && line.EndsWith($" in {swift}", StringComparison.Ordinal));
-        Assert.Equal(Files(CheckedIn), Files(Out));
+        Assert.Equal(Generated(CheckedIn), Files(Out));
         Assert.True(File.Exists(Path.Combine(swift, ".oahu-generated")));
     }
 

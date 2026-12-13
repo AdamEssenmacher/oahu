@@ -86,6 +86,28 @@ public sealed class NativeToolTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "Swift")));
     }
 
+    // A build of the tool without a language's emitter refuses a run that asks for that language as the tool prints it:
+    // OAHU212 on one line, exit 2, nothing on standard output, and no folder of the run touched, the other language's
+    // included.
+    [Fact]
+    public void A_run_that_asks_for_a_language_the_build_lacks_is_OAHU212_and_exit_2()
+    {
+        var emitters = new Dictionary<string, Func<INativeEmitter>>(StringComparer.Ordinal) { ["swift"] = () => new FakeEmitter() };
+        var kotlin = Path.Combine(_directory.FullName, "Kotlin");
+
+        var (exit, output, error) = Run(emitters, TestContext.Current.CancellationToken,
+            "--assembly", Assembly, "--swift-out", "Swift", "--swift-module", "App", "--kotlin-out", "Kotlin", "--kotlin-package", "app");
+
+        Assert.Equal(2, exit);
+        Assert.Equal("", output);
+        Assert.Equal(
+            $"oahu-native : error OAHU212: [kotlin] this build of the tool has no kotlin emitter, so it cannot generate the kotlin output for {kotlin}. " +
+            "Leave the kotlin output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.\n",
+            error);
+        Assert.False(Directory.Exists(kotlin));
+        Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "Swift")));
+    }
+
     [Fact]
     public void A_cancelled_run_is_one_diagnostic_and_exit_2()
     {
