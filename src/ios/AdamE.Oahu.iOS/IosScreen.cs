@@ -27,6 +27,21 @@ internal sealed class IosScreen
 
     // OahuSwiftUI's mount registry, looked up when first used.
     private static IntPtr s_mounts;
+    private static string s_mountsClassName = "OAHUMounts";
+
+    /// <summary>
+    /// The registry's Objective-C class name, which the smoke app sets to a name no class has, to check a mount in an
+    /// app without the registry. Setting it forgets the class looked up. Main thread.
+    /// </summary>
+    internal static string MountsClassName
+    {
+        get => s_mountsClassName;
+        set
+        {
+            s_mountsClassName = value;
+            s_mounts = IntPtr.Zero;
+        }
+    }
 
     /// <summary>
     /// Registers the handle with OahuSwiftUI's mount registry, <c>OAHUMounts</c>, and returns the ID it issued. Main
@@ -48,7 +63,7 @@ internal sealed class IosScreen
         {
             if (s_mounts == IntPtr.Zero)
             {
-                s_mounts = ObjectiveC.Class("OAHUMounts");
+                s_mounts = ObjectiveC.Class(s_mountsClassName);
                 if (s_mounts == IntPtr.Zero)
                 {
                     throw new InvalidOperationException(

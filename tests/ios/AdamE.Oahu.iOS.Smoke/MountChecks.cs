@@ -24,6 +24,7 @@ internal static class MountChecks
         passed &= await HostLoopChecks.Check("two mounts get distinct IDs that draw their own screens", async () => lastId = await VerifyDistinctMountsAsync());
         passed &= await HostLoopChecks.Check("a mount that fails registers nothing and disposes owned", () => VerifyFailuresLeaveNothingRegistered(lastId));
         passed &= await HostLoopChecks.Check("what owned throws after a failed mount reaches OnFailure", () => VerifyThrowingOwnedIsReported(failures));
+        passed &= await HostLoopChecks.Check("an app without the registry gets an exception, and the created screen closes", () => VerifyMissingRegistryClosesScreenAsync(failures));
         passed &= await HostLoopChecks.Check("a child mount disposed inside a native call is unregistered at once and closes later", VerifyChildDisposedInsideNativeCallAsync);
         return passed;
     }
@@ -213,6 +214,59 @@ internal static class MountChecks
         if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw after a failed mount did not reach OnFailure once.");
         ExpectLog(log, "owned", "after owned threw for a mount");
+    }
+
+    // In an app without OAHUMounts, the one failure after the screen exists, the core closes the created screen in
+    // teardown order before the exception leaves: the screen closes once, the port and the handle are released, and
+    // owned is disposed last. The host keeps no provider, and once the registry is back a mount works.
+    private static async Task VerifyMissingRegistryClosesScreenAsync(List<(Exception Failure, bool OnMain)> failures)
+    {
+        Screens.Reset();
+        var failuresBefore = failures.Count;
+        var log = new List<string>();
+        Exception? failure;
+        IosScreen.MountsClassName = "OAHUSmokeNoMounts";
+        try
+        {
+            using (new NSAutoreleasePool())
+                failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(new GreetingModel(log, "Unmounted"), new Owned(log)));
+        }
+        finally
+        {
+            IosScreen.MountsClassName = "OAHUMounts";
+        }
+
+        try
+        {
+            if (failure is not InvalidOperationException ||
+                failure.Message != "The app has no OAHUMounts class, so it cannot mount a screen. Oahu's SwiftUI library " +
+                "may not be built into the app.")
+                throw new InvalidOperationException("A mount without the registry did not throw the host's exception.", failure);
+            ExpectLog(log, "subscribe|unsubscribe|owned", "after a mount without the registry");
+            if (Screens.CloseCount() != 1)
+                throw new InvalidOperationException("The screen created for a mount without the registry did not close once: " + Screens.CloseCount());
+            if (Screens.LastPort() is not null)
+                throw new InvalidOperationException("The port outlived a mount without the registry.");
+            await WaitForAsync(() => !Screens.HasHandle(), "the handle of a mount without the registry to be released");
+            ExpectNoLiveProvider("after a mount without the registry");
+            if (failures.Count != failuresBefore)
+                throw new InvalidOperationException("The close after a mount without the registry reported a failure: " + failures[^1].Failure);
+
+            var next = OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Next"));
+            try
+            {
+                if (next.Id <= 0 || !Screens.Resolves(next.Id))
+                    throw new InvalidOperationException("A mount after the registry was restored is not registered: " + next.Id);
+            }
+            finally
+            {
+                next.Dispose();
+            }
+        }
+        finally
+        {
+            Screens.Reset();
+        }
     }
 
     // A child mount disposed inside a native call, here its parent's member call, is removed from the registry at once,

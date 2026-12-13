@@ -30,12 +30,13 @@ They check that a mount gets a positive ID that the registry resolves, and that 
 They check that disposing the mount unregisters the ID, closes the native screen once, releases the port and the handle, and then disposes `owned`, that a new placement of the ID then draws nothing, and that a second dispose does nothing.
 They check that two mounts, one made through the delegate, get distinct IDs that each draw their own screen.
 They check that a missing provider, a class that is not a provider and a hash mismatch each throw, dispose `owned` once, keep no provider and register nothing, as the next mount's ID, one past the last, shows; and that what `owned` throws after a failed mount reaches `OnFailure`.
+They check that in an app without `OAHUMounts`, which the host's internal registry class name stands in for, a mount throws the host's message after closing the created screen once, releasing the port and the handle and disposing `owned`, keeps no provider, and that a mount works once the name is restored.
 Last, they check that a child mount disposed inside its parent's member call is unregistered at once and reads `Closing` with its screen still open, and closes once, disposing `owned`, on a later pass.
 The registry's broken rules end the process, so no check breaks one.
 
 The app prints a line starting with `PASS` or `FAIL` for each check, then `PASS iOS host smoke` only if all passed, and exits. Launched with the argument `disposed-port`, it instead keeps a port strongly in the fixture, as a native screen must not, disposes it and calls it, which must end the process with the port's fixed message; the runner's `--ends-the-process` option requires that message in place of a PASS line.
 Launched with `rejected-batch`, it has the keyed list send that batch to a connection that stops as in an app, under a host with the default handlers, which must end the process with the loop's message carrying Swift's report, before Swift's own stop.
-The app adopts the scene life cycle, without which an app built with the iOS 27 SDK does not launch, and shows nothing.
+The app adopts the scene life cycle, without which an app built with the iOS 27 SDK does not launch, and shows nothing except the mount checks' placements, each in a key, visible window of its own on the app's scene, which is why those checks wait for the scene to connect.
 
 ```sh
 smoke=tests/ios/AdamE.Oahu.iOS.Smoke
