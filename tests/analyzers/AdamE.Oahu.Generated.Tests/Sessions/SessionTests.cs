@@ -48,6 +48,22 @@ public sealed class SessionTests
             $"{path} is not what the recorder writes. Run the tests with {WriteVariable}=1 to write it, then review the change.");
     }
 
+    // A player whose generated code does not carry the hash computes it as the README says: the first 8 bytes, big-endian,
+    // of the SHA-256 of the signature's lines joined by line feeds, with none at the end.
+    [Theory]
+    [MemberData(nameof(Sessions))]
+    public void The_recorded_hash_is_the_hash_of_the_recorded_signature_as_the_README_computes_it(string session)
+    {
+        var path = Path.Combine(Root, "tests", "conformance", "sessions", $"SessionViewModel.{session}.json");
+        var file = JsonNode.Parse(File.ReadAllText(path))!;
+        var signature = string.Join("\n", file["signature"]!.AsArray().Select(line => line!.GetValue<string>()));
+
+        var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(signature));
+
+        // The file's hash is the exporter's, as the check of the file against the recorder holds.
+        Assert.Equal(Convert.ToHexStringLower(digest.AsSpan(0, 8)), file["hash"]!.GetValue<string>());
+    }
+
     // Recording twice gives the same text: nothing in a file depends on the time, the machine or the order of a hash.
     [Fact]
     public void Recording_is_deterministic()
@@ -57,7 +73,7 @@ public sealed class SessionTests
     }
 
     // The session that covers each kind of stream and member: replay and later messages, edge values, each keyed-list
-    // operation, a call made during a replay, edits settled as proposed and otherwise, events before and after the native
+    // operation, a call made during the delivery of a message, edits settled as proposed and otherwise, events before and after the native
     // side collects, an optional argument absent and present, a call that fails, one cancelled by the close, and the
     // unsubscribes and close that end it.
     private static string Lifecycle()
@@ -67,26 +83,25 @@ public sealed class SessionTests
         var load = new List<Task>();
         model.Loaded = load.Add;
 
+        // The opening: a native model subscribes each stream when it opens, in the order of their numbers.
+        model.EntriesSource.Apply([new ListOp<Entry>.Insert(0, new Entry("a", "first", 1)), new ListOp<Entry>.Insert(1, new Entry("b", "second", 2))]);
         recorder.Subscribe(Level, "The state replays its value, of edge values, before the subscribe returns.");
         recorder.Subscribe(Title, "The editable replays its settled value.");
-
-        recorder.ViewModel("The view model publishes a notice while no one observes the events: it is not sent.", () => model.NoticesSource.Publish(new Notice.Lost()));
         recorder.Subscribe(Notices, "Events replay nothing.");
-        recorder.ViewModel("A notice, published before the native side collects the events.", () => model.NoticesSource.Publish(new Notice.Saved("first", 1)));
-        recorder.NativeOnly("collect", Notices, "The native side starts to collect the events: its first collector receives the notice that arrived before, then this one's.");
-        recorder.ViewModel("A notice, published after the native side collects the events.", () => model.NoticesSource.Publish(new Notice.Saved("second", -1)));
         recorder.Subscribe(Pings);
-        recorder.NativeOnly("collect", Pings, "The native side collects the unit events.");
+        recorder.Subscribe(Entries, "The keyed list replays its rows as one batch: a clear, then an insert of each row.");
 
-        model.EntriesSource.Apply([new ListOp<Entry>.Insert(0, new Entry("a", "first", 1)), new ListOp<Entry>.Insert(1, new Entry("b", "second", 2))]);
+        recorder.ViewModel("A notice, published before the native side collects the events.", () => model.NoticesSource.Publish(new Notice.Saved("first", 1)));
+        recorder.NativeOnly("collect", Notices, "The native side starts to collect the events.");
+        recorder.NativeOnly("collect", Pings, "The native side collects the unit events.");
         recorder.OnMessage((stream, _) =>
         {
-            if (stream != Entries)
+            if (stream != Notices)
                 return;
             recorder.OnMessage(null);
-            recorder.Call(Reset, null, CallOutcome.Returned, "The native side calls a member while the keyed list's replay is delivered.");
+            recorder.Call(Reset, null, CallOutcome.Returned, "The native side calls a member while an events message is delivered. The ping it publishes is sent after the delivery returns.");
         });
-        recorder.Subscribe(Entries, "The keyed list replays its rows as one batch: a clear, then an insert of each row.");
+        recorder.ViewModel("A notice, published after the native side collects the events.", () => model.NoticesSource.Publish(new Notice.Saved("second", -1)));
 
         recorder.ViewModel("The state changes to other edge values; the change is sent in a later pass of the loop.", () => model.LevelSource.Set(SessionModel.Highs));
         recorder.ViewModel("An insert.", () => model.EntriesSource.Apply([new ListOp<Entry>.Insert(1, new Entry("c", "third", 3))]));
@@ -140,7 +155,11 @@ public sealed class SessionTests
         var loop = new OahuTestLoop();
         SessionViewModelExporter? exporter = null;
         loop.Run(() => exporter = new SessionViewModelExporter(model));
-        return new SessionRecorder(loop, exporter!, SessionContract.Of<ISessionViewModel>(exporter!));
+        return new SessionRecorder(loop, exporter!, SessionContract.Of<ISessionViewModel>(exporter!), stream =>
+        {
+            Assert.Equal(Entries, stream);
+            return model.Entries.Items.Select(row => (JsonNode?)new JsonObject { ["Key"] = row.Key, ["Text"] = row.Text, ["Rank"] = row.Rank });
+        });
     }
 
     private static string Root { get; } =

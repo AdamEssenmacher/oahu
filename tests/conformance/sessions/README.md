@@ -8,10 +8,11 @@ The C# test [`SessionTests`](../../analyzers/AdamE.Oahu.Generated.Tests/Sessions
 
 `SessionViewModel.lifecycle.json` covers each kind of stream and member:
 
-- the replay of a state, an editable and a keyed list, and later messages;
+- the opening: a subscribe of each stream in the order of their numbers, with the replays of the state, the editable and the keyed list, and nothing else between;
+- later messages;
 - edge values of each type, such as the smallest `int`, the largest `long`, a NaN, negative zero, an empty string, text outside the Basic Multilingual Plane, the first and last instants and the shortest and longest durations;
 - each keyed-list operation, a clear, and two batches sent as one message;
-- a member called while the keyed list's replay is being delivered;
+- a member called while an events message is being delivered;
 - an edit the view model settles otherwise, and one it settles as proposed;
 - events sent before the native side collects them, and after;
 - unit events;
@@ -32,7 +33,7 @@ A file is JSON in ASCII, laid out as the wire format's `vectors.json` is: every 
 | `format` | The format's version, `1`. A player refuses a version it does not know. |
 | `session` | The session's name, as in the file's name. |
 | `contract` | The contract's native name. |
-| `hash` | The contract's hash, as 16 lowercase hex digits. A player checks that its generated code has the same hash. |
+| `hash` | The contract's hash, as 16 lowercase hex digits: the first 8 bytes of the SHA-256 of the `signature` lines joined by `\n`, with no line feed at the end, as UTF-8. A player checks that its generated code has the same hash, or computes it so when its generated code does not carry it. |
 | `signature` | The contract's [canonical signature](../../../docs/contract-model.md#the-canonical-signature), one line to an element. |
 | `streams` | Each stream: its `number`, its `kind` (`state`, `editable`, `events` or `list`), its `name` and the `type` of its messages. |
 | `members` | Each member: its `number`, its `kind` (`edit` or `method`), its `name`, the `type` of its argument, or `null` for a method with no value, and for an edit the stream it `edits`. |
@@ -53,29 +54,31 @@ Each step has a `step`, its index in the array, a `direction` and an `action`. I
 | `to-csharp` | `unsubscribe` | `stream`, `name`, `inside` | The native side unsubscribed. A close unsubscribes each stream, inside the close, in the order of their numbers. |
 | `to-csharp` | `call` | `member`, `name`, `edits` for an edit, `inside`, `hex`, `value` unless the member takes no value, `outcome` | The native side ran the member with these bytes. |
 | `to-csharp` | `close` | `inside`, `cancels` | The native side closed the screen: it unsubscribed each stream, which the steps inside the close are, and then the host disposed the exporter. |
-| `to-native` | `message` | `stream`, `name`, `inside`, `hex`, `value`, and `refused` for a batch a runtime refuses | The exporter sent these bytes on the stream. |
+| `to-native` | `message` | `stream`, `name`, `inside`, `hex`, `value`; for a keyed list, `rows`, and `refused` for a batch a runtime refuses | The exporter sent these bytes on the stream. |
 | `native` | `collect` | `stream`, `name` | The native side started to collect an events stream. Nothing crosses. |
 | `view-model` | `change` | `note` | The view model changed something on the C# side. Nothing crosses; what it sent follows as messages. |
 
 - **`hex`** is the bytes, as lowercase hex with no separators. `""` is no bytes: a member with no value, or a unit event.
 - **`value`** is the value the bytes hold, as a vector of `vectors.json` writes a value of the step's type: a long as a decimal string, a double as its bit pattern, a batch as its operations, and so on. A player that cannot read JSON values does not need to. It can decode `hex` with its generated codec, write the value again and compare the bytes. A batch's value is a list of operations, so a player can check that each was applied.
-- **`inside`** is the index of the step that was still running when this one happened, or `null`. A message is inside the subscribe or call that sent it before returning, as a replay is. A call is inside the message whose delivery made it, as a call the native side makes while it applies a replay is. A message sent in a later pass of the C# loop is inside nothing. A player that cannot make a call inside a delivery, as when the delivery is a replay inside the model's opening, makes it right after.
+- **`inside`** is the index of the step that was still running when this one happened, or `null`. A message is inside the subscribe or call that sent it before returning, as a replay is. A call is inside the message whose delivery made it: the native side makes it from a collector of an events message, after the opening. A message sent in a later pass of the C# loop, or after the delivery that made it returned, is inside nothing.
 - **`outcome`** is what the call did on the C# side when it returned: `returned`, `failed` or `running`. A method that throws is `failed`: the core reports the failure to the app's host, and the screen hears nothing of it, so the session goes on. A method whose task has not ended is `running`. What a call changed and sent before it returned follows it as messages inside it, such as the settled value of an edit.
 - **`cancels`** lists the calls still running at a close, by step. The close cancels each. A cancellation the close caused is not reported anywhere, so the screen sees nothing of it either.
-- **`refused`** marks a keyed-list batch that a native runtime must refuse whole: `operation`, the index in the batch of the first operation that is not valid where it applies, `reason`, a sentence for people, and `rows`, the rows the list still holds, which are the rows it had before the batch. The runtime applies none of the batch and reports a fault to the port, as [Batches](../../../docs/contracts.md#batches) says.
+- **`rows`**, on each message of a keyed list, is the rows the list holds after the message, in order, each as a value of the row's type. The recorder keeps the list as a native runtime does, and the test checks that its rows are the view model's own at that step.
+- **`refused`** marks a keyed-list batch that a native runtime must refuse whole: `operation`, the index in the batch of the first operation that is not valid where it applies, and `reason`, a sentence for people. The runtime applies none of the batch and reports a fault to the port, as [Batches](../../../docs/contracts.md#batches) says, so the message's `rows` are the rows the list had before it.
 
 ### Events and collectors
 
-An events message has no replay. A message that arrives before the native side collects the stream waits for the first collector, as the [Kotlin collectors' rules](../../../docs/architecture.md#collecting-events-in-kotlin), which Swift follows too, say. So at a `collect` step the player starts its first collector, and that collector receives each events message of the stream since the subscribe, in order, then each later one. A notice the view model published before the native side subscribed was not sent, as events replay nothing: a `view-model` step says so, and no message follows it.
+An events stream has no replay: the exporter sends a message for each event the view model publishes while the stream is subscribed, and a `view-model` step whose event was published while the stream was not subscribed has no message after it. A `collect` step says when the native side starts to collect the stream. Messages that arrive before it are the runtime's to keep or drop, by its own rules: in Kotlin and in Swift, the first collector receives the newest 64 since the subscribe. In these sessions every message arrives within those 64, so a player's first collector receives each events message of the stream in order.
 
 ## What a player checks
 
 For each file, through its generated model on a test port:
 
 1. The hash is the hash of its generated code.
-2. At each `subscribe` and `unsubscribe`, its model made that port call, and at each `call` it ran that member with exactly those bytes. A generated model subscribes every stream when it opens, in the order of their numbers, and both sessions start so. At a `close`, the player closes the model, which makes the unsubscribes inside it.
-3. At each `message`, the port delivers the bytes. The model decodes them without an error and with no bytes left over. Writing the property again with the generated writer gives the same bytes, and for a keyed list each row of the batch is applied in order.
+2. At each `subscribe` and `unsubscribe`, its model made that port call, and at each `call` it ran that member with exactly those bytes. A generated model subscribes every stream when it opens, in the order of their numbers, and both sessions open so: their first steps are those subscribes and their replays alone. At a `close`, the player closes the model, which makes the unsubscribes inside it.
+3. At each `message`, the port delivers the bytes, and the model decodes them without an error and with no bytes left over. For a state or an editable, writing the property again with the generated writer gives the same bytes. For a keyed list, the list holds `rows`; writing the batch again is not needed.
 4. At a `refused` message, the model reports a fault to the port, and the list still holds `rows`.
+5. A call's `outcome` and a close's `cancels` are for people and for C#: a generated model's methods return nothing, so a player does not see them.
 
 ## What the files do not cover
 

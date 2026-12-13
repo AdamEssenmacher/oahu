@@ -42,12 +42,21 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     private readonly Dictionary<int, List<(string Key, JsonNode? Row)>> _lists = [];
     private readonly Dictionary<int, int> _running = [];
     private readonly SortedSet<int> _subscribed = [];
+    private readonly Func<int, IEnumerable<JsonNode?>> _items;
     private Action<int, int>? _onMessage;
 
-    public SessionRecorder(OahuTestLoop loop, OahuExporter exporter, SessionContract contract)
+    /// <param name="loop">The loop the exporter runs on.</param>
+    /// <param name="exporter">The exporter, not yet connected.</param>
+    /// <param name="contract">Its contract.</param>
+    /// <param name="items">
+    /// The rows a keyed list of the view model holds, by its stream, as value trees: after each message of the list, the
+    /// rows the recorder keeps for it must be these, so that the rows a file records are the view model's.
+    /// </param>
+    public SessionRecorder(OahuTestLoop loop, OahuExporter exporter, SessionContract contract, Func<int, IEnumerable<JsonNode?>> items)
     {
         _loop = loop;
         _exporter = exporter;
+        _items = items;
         Contract = contract;
         _loop.Run(() => _exporter.Connect(this));
     }
@@ -240,11 +249,22 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
         return fields;
     }
 
-    // Applies a batch to the list as a native runtime keeps it: all of it or none. The first operation that is not valid
-    // where it applies marks the message, with the rows that stay.
+    // Applies a batch to the list as a native runtime keeps it, all of it or none, and records the rows the list holds
+    // after the message, which must be the view model's own. The first operation that is not valid where it applies marks
+    // the message as refused, and the rows are then those it had before.
     private void Apply(int stream, JsonObject step, JsonArray batch)
     {
+        ApplyBatch(stream, step, batch);
+        var rows = new JsonArray([.. _lists[stream].Select(each => each.Row?.DeepClone())]);
+        var items = new JsonArray([.. _items(stream)]);
+        Assert.True(JsonNode.DeepEquals(rows, items), $"The rows kept for stream {stream} are {rows.ToJsonString()}, and the view model's are {items.ToJsonString()}.");
+        step["rows"] = rows;
+    }
+
+    private void ApplyBatch(int stream, JsonObject step, JsonArray batch)
+    {
         var rows = _lists.TryGetValue(stream, out var kept) ? kept : [];
+        _lists[stream] = rows;
         var next = rows.ToList();
         var row = ((BatchType)Contract.Stream(stream).Type).Row;
         for (var at = 0; at < batch.Count; at++)
@@ -266,7 +286,6 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
                 {
                     ["operation"] = at,
                     ["reason"] = problem,
-                    ["rows"] = new JsonArray([.. rows.Select(each => each.Row?.DeepClone())]),
                 };
                 return;
             }
