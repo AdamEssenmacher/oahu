@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using AdamE.Oahu;
@@ -58,6 +60,26 @@ if (scenario == "a connected keyed list")
     dispatcher.RunPosted();
     connection.Dispose();
     received.Add(added is null ? "disconnected" : "connected");
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "an observable collection")
+{
+    // A keyed list over a collection and its items' change notifications takes delegates only, so it runs as it is
+    // after trimming.
+    var first = new Tag("a");
+    var tags = new ObservableCollection<Tag> { first };
+    var received = new List<string>();
+    var list = OahuKeyedList.FromCollection(tags, tag => new Row(tag.Name));
+    using (list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch)))))
+    {
+        tags.Add(new Tag("b"));
+        dispatcher.RunPosted();
+        first.Name = "c";
+        dispatcher.RunPosted();
+    }
+
     Output.Say(string.Join(", ", received));
     return 0;
 }
@@ -424,5 +446,23 @@ internal sealed class BatchObserver(Action<IReadOnlyList<ListOp<Row>>> onNext) :
 
     public void OnError(Exception error)
     {
+    }
+}
+
+// An item view model whose name tells of its changes.
+internal sealed class Tag(string name) : INotifyPropertyChanged
+{
+    private string _name = name;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            _name = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+        }
     }
 }

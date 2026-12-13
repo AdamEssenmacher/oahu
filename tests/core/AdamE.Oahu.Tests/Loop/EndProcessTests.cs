@@ -183,6 +183,18 @@ public sealed class EndProcessTests
         Assert.Equal(["Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }, disconnected"], output);
     }
 
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_keyed_list_over_an_observable_collection_follows_it_and_its_items(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "an observable collection");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(
+            ["Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }, Remove { Index = 0 } Insert { Index = 0, Item = c }"],
+            output);
+    }
+
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 
