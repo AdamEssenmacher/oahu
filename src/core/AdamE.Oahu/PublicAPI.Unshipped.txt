@@ -244,6 +244,7 @@ static AdamE.Oahu.ListOp<T>.Replace.operator !=(AdamE.Oahu.ListOp<T>.Replace? le
 static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
 static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
+static AdamE.Oahu.OahuEditable.FromProperty<T>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<T>! read, System.Action<T>! write) -> AdamE.Oahu.IOahuEditable<T>!
 static AdamE.Oahu.OahuList.Create<T>(params System.ReadOnlySpan<T> items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.CreateRange<T>(System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.ToOahuList<T>(this System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
@@ -273,6 +274,7 @@ AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyL
 AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
 AdamE.Oahu.KeyedListSource<T>.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
 AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!
+AdamE.Oahu.OahuEditable
 AdamE.Oahu.OahuState
 static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, System.Func<T, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
