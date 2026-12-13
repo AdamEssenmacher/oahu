@@ -35,12 +35,17 @@ public sealed class CollectionListTests
 
         // One run for each change, so that each reaches the observer as a batch of its own.
         test.Run(() => collection.Add(new("d")));
+        VerifyMatches(list, collection, check);
         test.Run(() => collection.Insert(0, new("e")));
+        VerifyMatches(list, collection, check);
         test.Run(() => collection.RemoveAt(2));
+        VerifyMatches(list, collection, check);
         test.Run(() => collection[1] = new("a", "A2"));
+        VerifyMatches(list, collection, check);
         test.Run(() => collection[1] = new("f"));
+        VerifyMatches(list, collection, check);
         test.Run(() => collection.Move(0, 3));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
 
         Assert.Equal(
             [
@@ -67,14 +72,14 @@ public sealed class CollectionListTests
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         test.Run(() => collection.ResetTo([new("c"), new("d"), new("a", "A2")]));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
 
         // No clear: the rows a and c stay, so a native list keeps them.
         Assert.DoesNotContain(observer.Values[1], op => op is Op.Clear);
         Assert.Equal([new Row("c", ""), new Row("d", ""), new Row("a", "A2")], list.Items);
 
         test.Run(() => collection.ResetTo([]));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         Assert.Empty(list.Items);
         test.Finish();
     }
@@ -90,7 +95,7 @@ public sealed class CollectionListTests
         test.Run(collection.Clear);
         test.Run(() => collection.Add(new("c")));
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         Assert.Equal([new Row("c", "")], check.Rows);
         test.Finish();
     }
@@ -108,7 +113,9 @@ public sealed class CollectionListTests
         test.Run(() =>
         {
             collection.Add(new("b"));
+            VerifyMatches(list, collection);
             collection.RemoveAt(0);
+            VerifyMatches(list, collection);
             collection.Add(new("c"));
         });
 
@@ -116,7 +123,7 @@ public sealed class CollectionListTests
         Assert.Equal(
             [new Op.Insert(1, new Row("b", "")), new Op.Remove(0), new Op.Insert(1, new Row("c", ""))],
             observer.Values[1]);
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         test.Finish();
     }
 
@@ -166,8 +173,7 @@ public sealed class CollectionListTests
             }
         });
 
-        check.VerifyMatchesItems();
-        Assert.Equal(collection.Select(item => item.Key), list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection, check);
         Assert.Equal(2, observer.Values.Count);
         test.Finish();
     }
@@ -200,8 +206,7 @@ public sealed class CollectionListTests
             }
         });
 
-        check.VerifyMatchesItems();
-        Assert.Equal(collection.Select(item => item.Key), list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection, check);
         test.Finish();
     }
 
@@ -216,11 +221,13 @@ public sealed class CollectionListTests
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         test.Run(() => collection.AddRange(3, [x, y], reportedCount: 1));
+        VerifyMatches(list, collection);
         test.Run(() => y.Text = "Y2");
+        VerifyMatches(list, collection);
 
         Assert.Equal(new Row("y", "Y2"), list.Items[4]);
         Assert.Equal((1, 1), (x.Handlers, y.Handlers));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         test.Finish();
     }
 
@@ -276,7 +283,7 @@ public sealed class CollectionListTests
         Assert.Empty(test.TakeFailures());
         throws = null;
         collection.Add(new("d"));
-        Assert.Equal(collection.Select(item => item.Key), list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection);
         test.RunPosted();
         test.Finish();
     }
@@ -318,7 +325,7 @@ public sealed class CollectionListTests
         var b = new Item("b");
         collection.Add(b);
         Assert.Equal((1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers));
-        Assert.Equal(["a", "r", "b"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection, ToAnyRow);
         test.RunPosted();
         test.Finish();
     }
@@ -352,10 +359,11 @@ public sealed class CollectionListTests
         test.Run(() =>
         {
             inner.Add(new("b"));
+            VerifyMatches(list, inner);
             inner.Move(1, 0);
         });
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, inner, check);
         Assert.Equal(["b", "a"], check.Rows.Select(row => row.Key));
         test.Finish();
     }
@@ -373,7 +381,9 @@ public sealed class CollectionListTests
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         test.Run(() => b.Text = "B2");
+        VerifyMatches(list, collection, check);
         test.Run(() => a.Key = "z");
+        VerifyMatches(list, collection, check);
         // A change that leaves the row equal delivers nothing.
         test.Run(() => a.Raise(nameof(Item.Text)));
 
@@ -383,7 +393,7 @@ public sealed class CollectionListTests
                 [new Op.Remove(0), new Op.Insert(0, new Row("z", ""))],
             ],
             observer.Values.Skip(1));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         test.Finish();
     }
 
@@ -403,16 +413,19 @@ public sealed class CollectionListTests
         Assert.Equal((1, 1, 1), (collection.Handlers, a.Handlers, b.Handlers));
 
         test.Run(() => collection.Add(c));
+        VerifyMatches(list, collection);
         Assert.Equal(1, c.Handlers);
         test.Run(() => collection.RemoveAt(0));
+        VerifyMatches(list, collection);
         Assert.Equal(0, a.Handlers);
         test.Run(() => collection.Replace(0, a));
+        VerifyMatches(list, collection);
         Assert.Equal((1, 0), (a.Handlers, b.Handlers));
 
         // A reset follows what the collection holds then, and nothing else.
         test.Run(() => collection.ResetTo([b]));
         Assert.Equal((1, 0, 1, 0), (collection.Handlers, a.Handlers, b.Handlers, c.Handlers));
-        first.VerifyMatchesItems();
+        VerifyMatches(list, collection, first);
 
         first.Dispose();
         Assert.Equal((1, 1), (collection.Handlers, b.Handlers));
@@ -447,7 +460,7 @@ public sealed class CollectionListTests
         // Removing one place leaves the item followed, and maps the collection again.
         collection.RemoveAt(1);
         Assert.Equal(1, a.Handlers);
-        Assert.Equal([new Row("a", "")], list.Items);
+        VerifyMatches(list, collection);
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
@@ -476,8 +489,9 @@ public sealed class CollectionListTests
 
         // A later change, of any kind, maps the collection again, and the rows follow it once it is valid.
         collection.RemoveAt(1);
+        VerifyMatches(list, collection);
         collection.Add(new("c"));
-        Assert.Equal(["a", "b", "c"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection);
         Assert.Null(check.FirstFault);
         Assert.Throws<OahuFaultException>(test.Finish);
     }
@@ -503,10 +517,11 @@ public sealed class CollectionListTests
         // maps it all again.
         b.Text = "B2";
         Assert.Equal([new Row("x", ""), new Row("b", "B2")], list.Items);
+        VerifyMatches(list, collection);
 
         // And follows the collection's items again: the new item is heard, and the replaced one is let go.
         x.Text = "X2";
-        Assert.Equal([new Row("x", "X2"), new Row("b", "B2")], list.Items);
+        VerifyMatches(list, collection);
         Assert.Equal((0, 1, 1), (a.Handlers, b.Handlers, x.Handlers));
         Assert.Throws<OahuFaultException>(test.Finish);
     }
@@ -534,8 +549,7 @@ public sealed class CollectionListTests
         // A change elsewhere, with as many rows, maps the collection again and brings in the row that threw.
         collection[1] = new("d");
         test.Run(() => { });
-        Assert.Equal(["c", "d"], list.Items.Select(row => row.Key));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, collection, check);
         test.Finish();
     }
 
@@ -638,6 +652,263 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_move_whose_item_an_earlier_handler_edits_is_applied_once(bool keyChanges)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var b = new Item("b");
+        var c = new Item("c");
+        var collection = new ObservableCollection<Item>([a, b, c]);
+        // Added before the list's handler: the item's event reaches the list before the move does.
+        collection.CollectionChanged += (_, _) =>
+        {
+            if (keyChanges)
+                a.Key = "z";
+            else
+                a.Text = "A2";
+        };
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => collection.Move(0, 2));
+
+        Assert.Equal(["b", "c", keyChanges ? "z" : "a"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_remove_whose_reported_index_holds_another_item_maps_the_collection_again()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new RangeCollection([new("a"), new("b"), new("c")]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => collection.RemoveRange(0, 1, reportedIndex: 1));
+
+        Assert.Equal(["b", "c"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, collection, check);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData("add", "remove")]
+    [InlineData("add", "replace")]
+    [InlineData("add", "add")]
+    [InlineData("remove", "add")]
+    [InlineData("replace", "remove")]
+    [InlineData("move", "replace")]
+    [InlineData("move", "add")]
+    public void A_change_an_earlier_handler_makes_inside_the_event_is_followed_and_the_late_event_too(
+        string change, string inside)
+    {
+        using var test = new OahuTestLoop();
+        var collection = new RangeCollection([new("a"), new("b"), new("c")]);
+        var changed = false;
+        KeyedListSource<Row>? list = null;
+        // Added before the list's handler: its change, and its event, reach the list before the event it handles.
+        collection.CollectionChanged += (_, _) =>
+        {
+            if (changed)
+                return;
+            changed = true;
+            switch (inside)
+            {
+                case "remove":
+                    collection.RemoveRange(0, 1);
+                    break;
+                case "replace":
+                    collection.ReplaceRange(0, [new("r")]);
+                    break;
+                default:
+                    collection.AddRange(0, [new("y")]);
+                    break;
+            }
+
+            // The list has not heard of the outer change yet: the rows match the collection only once it has.
+        };
+        list = OahuKeyedList.FromCollection(collection, ToRow);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "add":
+                    collection.AddRange(1, [new("x")]);
+                    break;
+                case "remove":
+                    collection.RemoveRange(1, 1);
+                    break;
+                case "replace":
+                    collection.ReplaceRange(1, [new("x")]);
+                    break;
+                default:
+                    collection.MoveRange(0, 2, 1);
+                    break;
+            }
+
+            VerifyMatches(list, collection);
+        });
+
+        VerifyMatches(list, collection, check);
+        Assert.All(collection, item => Assert.Equal(1, item.Handlers));
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData("an add of another item")]
+    [InlineData("a replace whose old item is not at the index")]
+    [InlineData("a move of an item that moved already")]
+    [InlineData("a remove of an item at the index that is another")]
+    public void An_event_with_the_right_count_and_the_wrong_items_maps_the_collection_again(string change)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var b = new Item("b");
+        var c = new Item("c");
+        var x = new Item("x");
+        var collection = new RangeCollection([a, b, c]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "an add of another item":
+                    collection.Silently.Insert(0, x);
+                    collection.Raise(new(NotifyCollectionChangedAction.Add, new List<Item> { new("y") }, 0));
+                    break;
+                case "a replace whose old item is not at the index":
+                    collection.Silently[1] = x;
+                    collection.Raise(new(NotifyCollectionChangedAction.Replace, new List<Item> { x }, new List<Item> { a }, 1));
+                    break;
+                case "a move of an item that moved already":
+                    collection.MoveRange(0, 2, 1);
+                    VerifyMatches(list, collection);
+                    collection.Raise(new(NotifyCollectionChangedAction.Move, new List<Item> { a }, 2, 0));
+                    break;
+                default:
+                    collection.Silently.Remove(c);
+                    collection.Raise(new(NotifyCollectionChangedAction.Remove, new List<Item> { c }, 0));
+                    break;
+            }
+
+            VerifyMatches(list, collection);
+        });
+
+        VerifyMatches(list, collection, check);
+        Assert.Equal(0, collection.Contains(a) ? a.Handlers - 1 : a.Handlers);
+        Assert.Equal(collection.Contains(x) ? 1 : 0, x.Handlers);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData("an add")]
+    [InlineData("a replace")]
+    [InlineData("a reset")]
+    [InlineData("an item's change")]
+    public void A_row_function_that_raises_an_items_change_as_it_maps_leaves_the_rows_those_of_the_collection(string change)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var x = new Item("x");
+        var collection = new ResettingCollection(change == "a replace" ? [a, new("x")] : [a]);
+        var raises = false;
+        // The first time it maps x, it changes a, whose event resyncs inside the mapping of the change.
+        var list = OahuKeyedList.FromCollection(collection, item =>
+        {
+            if (raises && ReferenceEquals(item, x))
+            {
+                raises = false;
+                a.Text = "A2";
+            }
+
+            return ToRow(item);
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        if (change == "an item's change")
+            test.Run(() => collection.Add(x));
+
+        raises = true;
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "an add":
+                    collection.Add(x);
+                    break;
+                case "a replace":
+                    collection.Replace(1, x);
+                    break;
+                case "a reset":
+                    collection.ResetTo([a, x]);
+                    break;
+                default:
+                    x.Text = "X2";
+                    break;
+            }
+        });
+
+        Assert.False(raises);
+        Assert.Equal(new Row("a", "A2"), list.Items[0]);
+        VerifyMatches(list, collection, check);
+        Assert.Equal((1, 1), (a.Handlers, x.Handlers));
+
+        // The resync inside the mapping followed x once, and the change that gave way to it did not count it again.
+        test.Run(() => collection.RemoveAt(1));
+        VerifyMatches(list, collection, check);
+        Assert.Equal(0, x.Handlers);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_that_raises_its_change_with_another_sender_is_mapped_again()
+    {
+        using var test = new OahuTestLoop();
+        var forwarding = new Forwarding("f");
+        var collection = new Counted<INotifyPropertyChanged>([forwarding]);
+        var list = OahuKeyedList.FromCollection(
+            collection, item => new Row(((Forwarding)item).Key, ((Forwarding)item).Text));
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+
+        test.Run(() => forwarding.Text = "F2");
+
+        Assert.Equal([new Row("f", "F2")], list.Items);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_whose_handler_cannot_be_removed_fails_one_resync_and_the_next_change_follows_the_collection()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new Refusing("r");
+        var collection = new Counted<INotifyPropertyChanged>([a, refusing]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+
+        // A reset lets every followed item go: the refused remove is thrown once all the others are removed.
+        refusing.RemoveThrows = true;
+        var b = new Item("b");
+        Assert.Throws<RefusedException>(() => collection.ResetTo([a, refusing, b]));
+        Assert.Equal((0, 0), (a.Handlers, b.Handlers));
+
+        // The next change maps the collection again, and meets no remove that throws.
+        var c = new Item("c");
+        collection.Add(c);
+        VerifyMatches(list, collection, ToAnyRow);
+        Assert.Equal((1, 1, 1), (a.Handlers, b.Handlers, c.Handlers));
+        test.RunPosted();
+        refusing.RemoveThrows = false;
+        test.Finish();
+    }
+
     [Fact]
     public void Unobserved_its_rows_map_the_collection_at_each_read()
     {
@@ -680,7 +951,22 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
-    private static Row ToRow(Item item) => new(item.Key, item.Text);
+    // Compares the list's rows directly with the collection, as the row function maps it now, and then, given a check,
+    // the rows the check received with the list's. The check alone compares only what the list delivered with what it
+    // holds, so a list whose rows disagree with its collection passes it.
+    internal static void VerifyMatches<TItem, TRow>(
+        KeyedListSource<TRow> list, IEnumerable<TItem> collection, Func<TItem, TRow> row, OahuKeyedListCheck<TRow>? check = null)
+        where TRow : IOahuKeyed
+    {
+        Assert.Equal(collection.Select(row), list.Items);
+        check?.VerifyMatchesItems();
+    }
+
+    internal static void VerifyMatches(
+        KeyedListSource<Row> list, IEnumerable<Item> collection, OahuKeyedListCheck<Row>? check = null) =>
+        VerifyMatches(list, collection, ToRow, check);
+
+    internal static Row ToRow(Item item) => new(item.Key, item.Text);
 
     internal static AnyRow ToAnyRow(INotifyPropertyChanged item) =>
         new(item is Item known ? known.Key : ((Refusing)item).Key);
@@ -823,6 +1109,9 @@ public sealed class CollectionListTests
 
         public Item this[int index] => _items[index];
 
+        // Its items, to change without an event.
+        public List<Item> Silently => _items;
+
         public IEnumerator<Item> GetEnumerator() => _items.GetEnumerator();
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -857,7 +1146,44 @@ public sealed class CollectionListTests
             Raise(new(NotifyCollectionChangedAction.Move, moved, newIndex, index));
         }
 
-        private void Raise(NotifyCollectionChangedEventArgs change) => CollectionChanged?.Invoke(this, change);
+        public void Raise(NotifyCollectionChangedEventArgs change) => CollectionChanged?.Invoke(this, change);
+    }
+
+    // An item view model that forwards its event to the model it wraps: a handler is called with the model as sender.
+    private sealed class Forwarding(string key) : INotifyPropertyChanged
+    {
+        private readonly Model _model = new();
+
+        public string Key { get; } = key;
+
+        public string Text
+        {
+            get => _model.Text;
+            set => _model.Text = value;
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => _model.PropertyChanged += value;
+            remove => _model.PropertyChanged -= value;
+        }
+
+        private sealed class Model : INotifyPropertyChanged
+        {
+            private string _text = "";
+
+            public event PropertyChangedEventHandler? PropertyChanged;
+
+            public string Text
+            {
+                get => _text;
+                set
+                {
+                    _text = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+                }
+            }
+        }
     }
 
     private sealed class RowsExporter(IOahuKeyedList<Row> rows) : OahuExporter("RowsViewModel", 0x524F5753564D31UL)

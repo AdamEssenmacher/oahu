@@ -41,7 +41,7 @@ public sealed class CollectionPropertyTests
 
         test.Run(() => owner.Items = new Counting([new("c"), new("a", "A2"), new("d")]));
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         Assert.Equal([new Row("c", ""), new Row("a", "A2"), new Row("d", "")], list.Items);
         var batch = observer.Values[1];
         Assert.DoesNotContain(batch, op => op is Op.Clear);
@@ -67,6 +67,7 @@ public sealed class CollectionPropertyTests
         Assert.Equal((1, 1, 0, 0), (old.Handlers, oldItem.Handlers, replacement.Handlers, newItem.Handlers));
 
         test.Run(() => owner.Items = replacement);
+        VerifyMatches(list, owner);
         Assert.Equal((0, 0, 1, 1), (old.Handlers, oldItem.Handlers, replacement.Handlers, newItem.Handlers));
 
         var batches = observer.Values.Count;
@@ -76,9 +77,10 @@ public sealed class CollectionPropertyTests
             oldItem.Text = "A2";
         });
         Assert.Equal(batches, observer.Values.Count);
+        VerifyMatches(list, owner);
 
         test.Run(() => replacement.Add(new("c")));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         Assert.Equal(["b", "c"], list.Items.Select(row => row.Key));
         test.Finish();
     }
@@ -93,14 +95,15 @@ public sealed class CollectionPropertyTests
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
         test.Run(() => owner.Items = null);
-        Assert.Empty(list.Items);
+        VerifyMatches(list, owner);
         Assert.Equal(0, first.Handlers);
 
         var second = new Counting([new("b")]);
         test.Run(() => owner.Items = second);
+        VerifyMatches(list, owner);
         test.Run(() => second.Add(new("c")));
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         Assert.Equal(["b", "c"], check.Rows.Select(row => row.Key));
         test.Finish();
     }
@@ -118,14 +121,16 @@ public sealed class CollectionPropertyTests
 
         var (adds, removes) = (items.Adds, items.Removes);
         test.Run(() => owner.Items = items);
+        VerifyMatches(list, owner);
         test.Run(() => owner.Raise(null));
+        VerifyMatches(list, owner);
 
         // Its handler stays: it is not removed and added again.
         Assert.Equal((adds, removes), (items.Adds, items.Removes));
         Assert.Equal(1, items.Handlers);
         Assert.Single(observer.Values);
         test.Run(() => items.Add(new("b")));
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         test.Finish();
     }
 
@@ -142,7 +147,7 @@ public sealed class CollectionPropertyTests
         owner.SetSilently(new Counting([new("b")]));
         test.Run(() => owner.Raise(name));
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         Assert.Equal(["b"], check.Rows.Select(row => row.Key));
         test.Finish();
     }
@@ -193,7 +198,7 @@ public sealed class CollectionPropertyTests
 
         // Its items are followed.
         test.Run(() => item.Text = "A2");
-        Assert.Equal([new Row("a", "A2")], list.Items);
+        VerifyMatches(list, owner);
 
         // A change to the list itself is not seen until the property is set again.
         loaded.Add(new("b"));
@@ -201,7 +206,7 @@ public sealed class CollectionPropertyTests
         Assert.Equal([new Row("a", "A2")], list.Items);
         test.Run(() => owner.Items = loaded.ToList());
 
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         Assert.Equal(["a", "b"], check.Rows.Select(row => row.Key));
         test.Finish();
     }
@@ -220,7 +225,7 @@ public sealed class CollectionPropertyTests
         Assert.Equal(["a"], list.Items.Select(row => row.Key));
 
         owner.Items = new Counting([new("c")]);
-        Assert.Equal(["c"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner);
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
@@ -303,7 +308,7 @@ public sealed class CollectionPropertyTests
 
         // The next change of the new collection maps it again.
         replacing.Add(new("y"));
-        Assert.Equal(["x", "y"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner);
         test.RunPosted();
         test.Finish();
     }
@@ -380,12 +385,12 @@ public sealed class CollectionPropertyTests
 
         loaded.Add(b);
         test.Run(() => owner.Raise(nameof(Owner.Items)));
-        Assert.Equal(["a", "b"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner);
         test.Run(() => b.Text = "B2");
 
         Assert.Equal(new Row("b", "B2"), list.Items[1]);
         Assert.Equal(1, b.Handlers);
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         test.Finish();
     }
 
@@ -407,9 +412,9 @@ public sealed class CollectionPropertyTests
 
         // Raised with the same collection: copied again, and the removed item let go.
         test.Run(() => owner.Raise(nameof(Owner.Items)));
-        Assert.Equal([new Row("a", "")], list.Items);
+        VerifyMatches(list, owner);
         Assert.Equal(0, b.Handlers);
-        check.VerifyMatchesItems();
+        VerifyMatches(list, owner, check);
         test.Finish();
     }
 
@@ -428,7 +433,7 @@ public sealed class CollectionPropertyTests
         var c = new Item("c");
         test.Run(() => old.Add(c));
 
-        Assert.Equal(["b"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner);
         Assert.Equal(0, c.Handlers);
         Assert.Equal((1, 1), (old.Handlers, replacing.Handlers));
         test.Finish();
@@ -487,20 +492,53 @@ public sealed class CollectionPropertyTests
     }
 
     [Fact]
-    public void An_item_that_raises_its_change_with_another_sender_is_mapped_again()
+    public void A_move_after_an_earlier_handler_raised_the_owner_for_the_same_collection_is_applied_once()
     {
         using var test = new OahuTestLoop();
-        var forwarding = new Forwarding("f");
-        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([forwarding]) };
-        var list = OahuKeyedList.FromCollection(
-            owner, nameof(AnyOwner.Items), () => owner.Items, item => new Row(((Forwarding)item).Key, ((Forwarding)item).Text));
-        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+        var items = new Counting([new("a"), new("b"), new("c")]);
+        var owner = new Owner { Items = items };
+        // Added before the list's handler: the owner's event resyncs the rows before the move reaches the list.
+        items.CollectionChanged += (_, _) => owner.Raise(nameof(Owner.Items));
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
 
-        test.Run(() => forwarding.Text = "F2");
+        test.Run(() => items.Move(0, 2));
 
-        Assert.Equal([new Row("f", "F2")], list.Items);
+        Assert.Equal(["b", "c", "a"], list.Items.Select(row => row.Key));
+        VerifyMatches(list, owner, check);
         test.Finish();
     }
+
+    [Fact]
+    public void A_replace_after_an_earlier_handler_raised_the_owner_follows_the_new_item_once()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var b = new Item("b");
+        var items = new Counting([a]);
+        var owner = new Owner { Items = items };
+        // Added before the list's handler, and raises the owner's event on a Replace only.
+        items.CollectionChanged += (_, change) =>
+        {
+            if (change.Action == NotifyCollectionChangedAction.Replace)
+                owner.Raise(nameof(Owner.Items));
+        };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => items[0] = b);
+        VerifyMatches(list, owner, check);
+        Assert.Equal((0, 1), (a.Handlers, b.Handlers));
+
+        test.Run(() => items.RemoveAt(0));
+        VerifyMatches(list, owner, check);
+        Assert.Empty(list.Items);
+        Assert.Equal(0, b.Handlers);
+        test.Finish();
+    }
+
+    private static void VerifyMatches(KeyedListSource<Row> list, Owner owner, OahuKeyedListCheck<Row>? check = null) =>
+        CollectionListTests.VerifyMatches(list, owner.Items ?? [], check);
 
     private static Row ToRow(Item item) => new(item.Key, item.Text);
 
@@ -532,43 +570,6 @@ public sealed class CollectionPropertyTests
         }
 
         public KeyedListSource<Row> List() => OahuKeyedList.FromCollection(this, nameof(Items), () => Items, ToRow);
-    }
-
-    // An item view model that forwards its event to the model it wraps: a handler is called with the model as sender.
-    private sealed class Forwarding(string key) : INotifyPropertyChanged
-    {
-        private readonly Model _model = new();
-
-        public string Key { get; } = key;
-
-        public string Text
-        {
-            get => _model.Text;
-            set => _model.Text = value;
-        }
-
-        public event PropertyChangedEventHandler? PropertyChanged
-        {
-            add => _model.PropertyChanged += value;
-            remove => _model.PropertyChanged -= value;
-        }
-
-        private sealed class Model : INotifyPropertyChanged
-        {
-            private string _text = "";
-
-            public event PropertyChangedEventHandler? PropertyChanged;
-
-            public string Text
-            {
-                get => _text;
-                set
-                {
-                    _text = value;
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
-                }
-            }
-        }
     }
 
     // A view model whose Items property holds items of any kind that tells of its changes.
