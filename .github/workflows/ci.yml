@@ -978,8 +978,8 @@ jobs:
                           remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
                           if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
                               errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
-                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on the
-                  # newest .NET the machine has. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
+                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on .NET 11,
+                  # or on the lowest later major version when 11 is missing. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
                   if package_id == "AdamE.Oahu.Build":
                       names = archive.namelist()
                       tool = "tools/net11.0/any/"

@@ -402,7 +402,7 @@ The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` 
 
 ### In an app's build
 
-The `AdamE.Oahu.Build` package runs the generator in an app's build. It is a development dependency: an app references it, and the app's own dependents do not get it. It holds the generator under `tools/net11.0/any/`, framework-dependent and one for every system, run as `"$(DOTNET_HOST_PATH)" exec`, with the `dotnet` on the path when the build gives no host. It rolls forward to the newest .NET the machine has, from 11 on. Its build targets are in `buildTransitive/`.
+The `AdamE.Oahu.Build` package runs the generator in an app's build. It is a development dependency: an app references it, and the app's own dependents do not get it. It holds the generator under `tools/net11.0/any/`, framework-dependent and one for every system, run as `"$(DOTNET_HOST_PATH)" exec`, with the `dotnet` on the path when the build gives no host. It runs on .NET 11 when the machine has it, and otherwise rolls forward to the lowest later major version the machine has, as `RollForward` `Major` does. Its build targets are in `buildTransitive/`.
 
 Each language the app is built with is one `OahuNativeLanguage` item. Its `Folder` is the folder the generator owns for that language, relative to the project's folder, and its `Name` is the Swift module or the Kotlin package of the files:
 
