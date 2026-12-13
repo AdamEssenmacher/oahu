@@ -123,7 +123,11 @@ internal sealed class KotlinEmitter : INativeEmitter
         // - A model member's name clashes: its getter, setter, JVM method and parameter are not declared.
         // - A model's members fail: its preview's functions are not declared, and its screen and provider are not, so
         //   that a contract named as that screen keeps its model.
-        // - A model's screen clashes: its provider is not declared, and the model is not generated.
+        // - A model that is not generated reserves its own name and nothing it derives, its screen or its provider, so that
+        //   no later contract is refused for a screen or a provider that is not generated. It is not generated when: its
+        //   name is an app's screen's or clashes, and then it reserves nothing more; its members' names fail; a type it
+        //   uses is not generated; or its screen is a type's or a model's name. Its provider's name cannot clash, as
+        //   OAHU401 keeps the providers' package from the run's.
         // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
         //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
         //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
@@ -189,6 +193,12 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!DeclareModel(context, $"{package}.{model.NativeName}", contract))
                 continue;
 
+            // A model whose types are not all generated is not generated either, as its file names them: it declares
+            // neither its screen nor its provider, as a model whose names fail, and its types' diagnostics are the
+            // run's.
+            if (!model.Types.All(written.Contains))
+                continue;
+
             // The app's screen, in the package, and the provider, in the fixed package, which OAHU401 keeps apart from
             // the run's, in any letter case. A type or a model of the screen's name is told as a clash with the screen
             // the provider calls, which the app writes.
@@ -206,13 +216,18 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
-            var declared = Declare(context, packageScope, screenName, origin, generated);
-            if (declared)
-                appScreens[screenName] = (screenName, model.NativeName, origin);
-            declared &= Declare(context, screensScope, KotlinScreenProvider.ClassName(model.NativeName), origin, providers);
-
-            if (declared && model.Types.All(written.Contains))
-                models.Add((model, origin));
+            // The provider before the screen, so that a model whose provider is not declared declares no screen; and the
+            // screen is one a later contract is told about only once the provider that calls it is declared. Neither
+            // declaration fails here: the providers' scope holds only providers, each of a model whose name is unique in
+            // the package ignoring case; a type or a model of the screen's name is told above, and every other name of
+            // the package ends in a word of its own, Codec or ScreenProvider.
+            var provider = KotlinScreenProvider.ClassName(model.NativeName);
+            if (!Declare(context, screensScope, provider, origin, providers))
+                continue;
+            if (!Declare(context, packageScope, screenName, origin, generated))
+                continue;
+            appScreens[screenName] = (screenName, model.NativeName, origin);
+            models.Add((model, origin));
         }
 
         foreach (var (type, origin) in types)
