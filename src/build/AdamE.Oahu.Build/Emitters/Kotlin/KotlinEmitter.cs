@@ -118,9 +118,12 @@ internal sealed class KotlinEmitter : INativeEmitter
         //
         // What an earlier failure skips, so that one problem is one diagnostic and costs no other declaration:
         // - A type's name clashes: its codec, its members and its JVM limit are not declared, nor its file planned.
+        // - A type is past a size limit, OAHU404: its codec, its members and its cases' OAHU403 and OAHU400 are not
+        //   declared or checked, and it is not generated.
         // - A union case's name clashes: its fields and its JVM limit are not declared, and the union is not generated.
         // - A model's name clashes, with a type, another model or an app's screen: nothing more of the contract is.
         // - A model member's name clashes: its getter, setter, JVM method and parameter are not declared.
+        // - A model is past its size limit, OAHU404: its members, screen and provider are not declared.
         // - A model's members fail: its preview's functions are not declared, and its screen and provider are not, so
         //   that a contract named as that screen keeps its model.
         // - A model's screen clashes: its provider is not declared, and the model is not generated.
@@ -151,6 +154,14 @@ internal sealed class KotlinEmitter : INativeEmitter
                 if (!Declare(context, packageScope, type.Name, origin, generated))
                     continue;
                 declaredTypes[type.Name] = origin;
+
+                // A type past a size limit declares nothing more, so that it is one diagnostic, not also its members'.
+                if (KotlinLimits.Problem(type) is { } typeTooLarge)
+                {
+                    context.Report(KotlinRules.TooLarge, origin, typeTooLarge);
+                    continue;
+                }
+
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
                 declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
                 declared &= ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case)));
@@ -184,6 +195,14 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!Declare(context, packageScope, model.NativeName, origin, generated))
                 continue;
             declaredModels[model.NativeName] = origin;
+
+            // A model past its size limit is not generated and declares nothing more, as a model whose names fail.
+            if (KotlinLimits.Problem(model) is { } modelTooLarge)
+            {
+                context.Report(KotlinRules.TooLarge, origin, modelTooLarge);
+                continue;
+            }
+
 
             // A model whose names fail is not generated, and declares neither its screen nor its provider, so that one
             // failure is one diagnostic and no other contract loses its model to it.

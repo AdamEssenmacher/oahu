@@ -56,12 +56,19 @@ internal object ResultsCodec {
     private fun readCase1(reader: RuntimeOahuReader): Results.Error =
         Results.Error(
             reader.readString(),
-            reader.readNullable { DurationCodec.read(reader) },
+            readValue0(reader),
         )
 
     private fun writeCase1(writer: OahuWriter, value: Results.Error) {
         writer.writeIndex(1, 2)
         writer.writeString(value.message)
-        writer.writeNullable(value.java) { _, item1 -> DurationCodec.write(writer, item1) }
+        writeValue0(writer, value.java)
+    }
+
+    private fun readValue0(reader: RuntimeOahuReader): Duration? =
+        reader.readNullable { DurationCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: Duration?) {
+        writer.writeNullable(value) { _, item1 -> DurationCodec.write(writer, item1) }
     }
 }

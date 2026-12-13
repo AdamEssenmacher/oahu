@@ -24,4 +24,11 @@ internal static class KotlinRules
     /// have, as <see cref="KotlinValueTypes.ParameterSlots"/> counts them: it compiles, and its class fails to load.
     /// </summary>
     internal const string TooManyParameterSlots = "OAHU403";
+
+    /// <summary>
+    /// A contract or a type has more of something than <see cref="KotlinLimits"/> lets the emitter generate: a model's
+    /// streams and members, an enum's entries, a union's cases or its cases' fields. Its class would pass a JVM limit
+    /// on a method's code or a class's constants, or come near it, and fail to compile. None of its files is written.
+    /// </summary>
+    internal const string TooLarge = "OAHU404";
 }

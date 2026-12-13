@@ -184,7 +184,7 @@ internal static class KotlinModel
                 case StreamKind.State or StreamKind.Editable:
                     Doc(body, Body, $"Seeds the {(stream.Kind == StreamKind.State ? "state" : "editable")} {stream.Name}, or publishes it once the model is built.");
                     body.Append(Body).Append("public fun set").Append(capitalized).Append("(value: ").Append(type).Append(") {\n")
-                        .Append(Inner).Append("_port.setState(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value", 1)).Append(" }\n")
+                        .Append(Inner).Append("_port.setState(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value")).Append(" }\n")
                         .Append(Body).Append("}\n");
                     if (stream.Kind == StreamKind.State)
                         break;
@@ -193,7 +193,7 @@ internal static class KotlinModel
                     Doc(body, Body, $"Answers each edit of {stream.Name}: what settle returns for the proposed value is published as the settled value; return the current value to refuse it.");
                     body.Append(Body).Append("public fun on").Append(capitalized).Append("(settle: (").Append(type).Append(") -> ").Append(type).Append(") {\n")
                         .Append(Inner).Append("_port.onEdit(").Append(Number(edit.Number)).Append(", ").Append(number)
-                        .Append(", { _reader -> ").Append(codec.Read(stream.Type)).Append(" }, { _writer, _value -> ").Append(codec.Write(stream.Type, "_value", 1)).Append(" }, settle)\n")
+                        .Append(", { _reader -> ").Append(codec.Read(stream.Type)).Append(" }, { _writer, _value -> ").Append(codec.Write(stream.Type, "_value")).Append(" }, settle)\n")
                         .Append(Body).Append("}\n");
                     break;
                 case StreamKind.Events:
@@ -206,7 +206,7 @@ internal static class KotlinModel
                     else
                     {
                         body.Append(Body).Append("public fun emit").Append(capitalized).Append("(value: ").Append(type).Append(") {\n")
-                            .Append(Inner).Append("_port.publish(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value", 1)).Append(" }\n");
+                            .Append(Inner).Append("_port.publish(").Append(number).Append(") { _writer -> ").Append(codec.Write(stream.Type, "value")).Append(" }\n");
                     }
 
                     body.Append(Body).Append("}\n");
@@ -215,7 +215,7 @@ internal static class KotlinModel
                     Doc(body, Body, $"Seeds the keyed list {stream.Name} with these rows, or replaces its rows with them, as one batch, once the model is built.");
                     body.Append(Body).Append("public fun set").Append(capitalized).Append("(rows: ").Append(imports.External(KotlinSymbol.List)).Append('<').Append(type).Append(">) {\n")
                         .Append(Inner).Append("_port.setList(").Append(number).Append(", rows, { _row -> _row.key }, { _reader -> ").Append(codec.Read(stream.Type))
-                        .Append(" }) { _writer, _row -> ").Append(codec.Write(stream.Type, "_row", 1)).Append(" }\n")
+                        .Append(" }) { _writer, _row -> ").Append(codec.Write(stream.Type, "_row")).Append(" }\n")
                         .Append(Body).Append("}\n");
                     break;
                 default:
@@ -276,7 +276,7 @@ internal static class KotlinModel
                     NestedEdit);
                 body.Append(Indent).Append("public var ").Append(property).Append(": ").Append(type)
                     .Append(" by _Editable<").Append(type).Append(">(_connection, ").Append(number).Append(", ").Append(Number(member.Number)).Append(", ")
-                    .Append(read).Append(") { _writer, _value -> ").Append(codec.Write(stream.Type, "_value", 1)).Append(" }\n");
+                    .Append(read).Append(") { _writer, _value -> ").Append(codec.Write(stream.Type, "_value")).Append(" }\n");
                 break;
             case StreamKind.Events:
                 Doc(
@@ -313,7 +313,7 @@ internal static class KotlinModel
             var parameter = KotlinNames.Escaped(KotlinNames.Member(value.Name));
             body.Append(parameter).Append(": ").Append(KotlinValueTypes.Spell(codec.Imports, value.Type)).Append(") {\n")
                 .Append(Indent + Indent).Append("_connection.call(").Append(Number(member.Number)).Append(") { _writer -> ")
-                .Append(codec.Write(value.Type, parameter, 1)).Append(" }\n");
+                .Append(codec.Write(value.Type, parameter)).Append(" }\n");
         }
 
         body.Append(Indent).Append("}\n");

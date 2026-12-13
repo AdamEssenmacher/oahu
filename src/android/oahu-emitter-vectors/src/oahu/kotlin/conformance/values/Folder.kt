@@ -15,12 +15,19 @@ public data class Folder(@JvmField public val nodes: List<Node>?)
 
 internal object FolderCodec {
     fun read(reader: OahuReader): Folder = reader.nested {
-        Folder(reader.readNullable { reader.readList { NodeCodec.read(reader) } })
+        Folder(readValue0(reader))
     }
 
     fun write(writer: OahuWriter, value: Folder) {
         writer.nested {
-            writer.writeNullable(value.nodes) { _, item1 -> writer.writeList(item1) { _, item2 -> NodeCodec.write(writer, item2) } }
+            writeValue0(writer, value.nodes)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): List<Node>? =
+        reader.readNullable { reader.readList { NodeCodec.read(reader) } }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Node>?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeList(item1) { _, item2 -> NodeCodec.write(writer, item2) } }
     }
 }

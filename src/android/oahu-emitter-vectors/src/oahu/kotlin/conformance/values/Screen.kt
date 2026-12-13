@@ -54,12 +54,19 @@ internal object ScreenCodec {
     private fun readCase2(reader: OahuReader): Screen.Ready =
         Screen.Ready(
             PointCodec.read(reader),
-            reader.readList { reader.readInt() },
+            readValue0(reader),
         )
 
     private fun writeCase2(writer: OahuWriter, value: Screen.Ready) {
         writer.writeIndex(2, 3)
         PointCodec.write(writer, value.origin)
-        writer.writeList(value.values) { _, item1 -> writer.writeInt(item1) }
+        writeValue0(writer, value.values)
+    }
+
+    private fun readValue0(reader: OahuReader): List<Int> =
+        reader.readList { reader.readInt() }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Int>) {
+        writer.writeList(value) { _, item1 -> writer.writeInt(item1) }
     }
 }

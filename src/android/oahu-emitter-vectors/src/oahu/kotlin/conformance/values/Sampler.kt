@@ -46,8 +46,8 @@ internal object SamplerCodec {
             readDuration(reader),
             PriorityCodec.read(reader),
             ScreenCodec.read(reader),
-            reader.readList { reader.readNullable { ItemCodec.read(reader) } },
-            reader.readNullable { reader.readList { reader.readInt() } },
+            readValue0(reader),
+            readValue1(reader),
             TaggedCodec.read(reader),
         )
     }
@@ -63,10 +63,24 @@ internal object SamplerCodec {
             writeDuration(writer, value.took)
             PriorityCodec.write(writer, value.level)
             ScreenCodec.write(writer, value.state)
-            writer.writeList(value.items) { _, item1 -> writer.writeNullable(item1) { _, item2 -> ItemCodec.write(writer, item2) } }
-            writer.writeNullable(value.extra) { _, item1 -> writer.writeList(item1) { _, item2 -> writer.writeInt(item2) } }
+            writeValue0(writer, value.items)
+            writeValue1(writer, value.extra)
             TaggedCodec.write(writer, value.tag)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): List<Item?> =
+        reader.readList { reader.readNullable { ItemCodec.read(reader) } }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Item?>) {
+        writer.writeList(value) { _, item1 -> writer.writeNullable(item1) { _, item2 -> ItemCodec.write(writer, item2) } }
+    }
+
+    private fun readValue1(reader: OahuReader): List<Int>? =
+        reader.readNullable { reader.readList { reader.readInt() } }
+
+    private fun writeValue1(writer: OahuWriter, value: List<Int>?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeList(item1) { _, item2 -> writer.writeInt(item2) } }
     }
 
     // A duration is a count of 100-nanosecond ticks.

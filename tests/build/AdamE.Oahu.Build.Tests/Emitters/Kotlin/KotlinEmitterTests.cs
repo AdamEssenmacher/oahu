@@ -352,6 +352,7 @@ public sealed class KotlinEmitterTests
     public void Each_kind_of_value_is_its_Kotlin_type()
     {
         var everything = File(Run(Vector("every-value-kind")), "Everything");
+        var owned = 0;
 
         foreach (var (field, type, read, write) in new[]
         {
@@ -376,15 +377,43 @@ public sealed class KotlinEmitterTests
         })
         {
             Assert.Contains($"\n    @JvmField public val {field}: {type},\n", everything, StringComparison.Ordinal);
-            Assert.Contains($"\n            {read},\n", everything, StringComparison.Ordinal);
-            Assert.Contains($"\n            {write}\n", everything, StringComparison.Ordinal);
+            if (!read.StartsWith("reader.readNullable", StringComparison.Ordinal) && !read.StartsWith("reader.readList", StringComparison.Ordinal))
+            {
+                Assert.Contains($"\n            {read},\n", everything, StringComparison.Ordinal);
+                Assert.Contains($"\n            {write}\n", everything, StringComparison.Ordinal);
+                continue;
+            }
+
+            // A list or a nullable value is read and written by functions of its own, numbered in the order of the fields.
+            var number = string.Create(CultureInfo.InvariantCulture, $"{owned++}");
+            Assert.Contains($"\n            readValue{number}(reader),\n", everything, StringComparison.Ordinal);
+            Assert.Contains($"\n            writeValue{number}(writer, value.{field})\n", everything, StringComparison.Ordinal);
+            Assert.Contains($"\n    private fun readValue{number}(reader: OahuReader): {type} =\n        {read}\n", everything, StringComparison.Ordinal);
+            Assert.Contains(
+                $"\n    private fun writeValue{number}(writer: OahuWriter, value: {type}) {{\n        {write.Replace($"(value.{field})", "(value)", StringComparison.Ordinal)}\n    }}\n",
+                everything,
+                StringComparison.Ordinal);
         }
+
+        Assert.Equal(6, owned);
 
         Assert.Contains("import java.time.Duration\nimport java.time.Instant\n", everything, StringComparison.Ordinal);
         Assert.Contains("import com.adamessenmacher.oahu.runtime.OahuColor\n", everything, StringComparison.Ordinal);
         Assert.Contains("import kotlin.collections.List\n", everything, StringComparison.Ordinal);
         Assert.Contains("    private fun readDuration(reader: OahuReader): Duration {\n", everything, StringComparison.Ordinal);
         Assert.DoesNotContain("readDuration", File(Run(Vector("every-value-kind")), "Point"), StringComparison.Ordinal);
+    }
+
+    // Fields of one list or nullable type share its functions; a type that differs only in being nullable has its own.
+    [Fact]
+    public void Fields_of_one_list_or_nullable_type_share_its_functions()
+    {
+        var text = File(Run("oahu 1 contract Shared\nstream 0 state Row: Row\ntype Row = record {A: list<int>, B: int?, C: list<int>, D: list<int>?, E: int?}"), "Row");
+
+        Assert.Contains("        Row(\n            readValue0(reader),\n            readValue1(reader),\n            readValue0(reader),\n            readValue2(reader),\n            readValue1(reader),\n        )\n", text, StringComparison.Ordinal);
+        Assert.Contains("            writeValue0(writer, value.c)\n", text, StringComparison.Ordinal);
+        Assert.Contains("    private fun readValue2(reader: OahuReader): List<Int>? =\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("readValue3", text, StringComparison.Ordinal);
     }
 
     // Each name generated code refers to is imported by name; one that a generated name has is imported under an alias.
@@ -756,6 +785,84 @@ public sealed class KotlinEmitterTests
             return (EmitContext.Run(new KotlinEmitter(), set, App, TestContext.Current.CancellationToken), set);
         }
     }
+
+    // Each count KotlinLimits limits, at its limit and one past it. The limits are pinned here as numbers: a probe compiled
+    // each, at its most expensive, once, and KotlinLimits' table says what failed and where.
+    public static TheoryData<string, string, bool> Sizes => new()
+    {
+        { Lists(1600), "the model has 1600 streams and members, more than the 1600", true },
+        { Lists(1601), "the model has 1601 streams and members, more than the 1600", false },
+        { Edits(800), "", true },
+        { Edits(800) + "\nmember 800 method Go()", "the model has 1601 streams and members, more than the 1600", false },
+        { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2800).Select(Name("E"))) + "}"), "", true },
+        { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2801).Select(Name("E"))) + "}"), "the enum T has 2801 entries, more than the 2800", false },
+        { Typed(Union(1900, 1, filled: 1200)), "", true },
+        { Typed(Union(1901, 1, filled: 1200)), "the union T has 1901 cases, more than the 1900", false },
+        { Typed(Union(24, 50)), "", true },
+        { Typed(Union(24, 50)[..^1] + ", Last {A: int}}"), "the union T has 1201 fields in its cases, more than the 1200", false },
+    };
+
+    // Past a size limit, a model or a type is OAHU404 alone, and none of its files is written.
+    [Theory]
+    [MemberData(nameof(Sizes))]
+    public void A_contract_or_a_type_past_a_size_limit_is_refused(string signature, string counted, bool accepted)
+    {
+        var emitted = Run(signature);
+
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Contains(emitted.Files, file => file.Path.Stem == "Big");
+            return;
+        }
+
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.TooLarge, NativeSeverity.Error), (refused.Id, refused.Severity));
+        var (origin, what, remedy) = counted.StartsWith("the model", StringComparison.Ordinal)
+            ? ("", "a model's constructor", "split the contract")
+            : counted.StartsWith("the enum", StringComparison.Ordinal)
+                ? (", type T", "an enum's static initialiser", "split the enum")
+                : counted.Contains("fields", StringComparison.Ordinal)
+                    ? (", type T", "a union codec's constants", "move some cases' fields into records of their own")
+                    : (", type T", "a union codec's write", "split the union");
+        Assert.Equal(
+            $"[kotlin] contract App.IBigViewModel{origin}: {counted} the Kotlin emitter generates, as {what} must fit the JVM's " +
+            $"limits with room to spare: {remedy}",
+            refused.Message);
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem is "Big" or "T" or "TCodec" or "BigScreenProvider");
+    }
+
+    // A refused type declares nothing more, so a case of it past its parameter slots is not also OAHU403, and a refused
+    // model's clash of a method with a stream's getter is not also OAHU231.
+    [Fact]
+    public void A_contract_or_a_type_past_a_size_limit_is_one_diagnostic()
+    {
+        var wide = string.Join(", ", Numbered("I", "int", 246));
+        var union = Unchecked(("App.IBigViewModel", $"oahu 1 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
+        var model = Run(Lists(1600).Replace("\ntype Row", "\nstream 1600 state Title: string\nmember 0 method GetTitle()\ntype Row", StringComparison.Ordinal));
+
+        Assert.Equal([KotlinRules.TooLarge], union.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal([KotlinRules.TooLarge], model.Diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    private static Func<int, string> Name(string prefix) => index => string.Create(CultureInfo.InvariantCulture, $"{prefix}{index}");
+
+    private static string Lists(int count) =>
+        "oahu 1 contract Big\n" + string.Join("\n", Enumerable.Range(0, count).Select(Name("stream "))
+            .Select((stream, index) => string.Create(CultureInfo.InvariantCulture, $"{stream} list L{index}: Row"))) + "\ntype Row = keyed record {Key: string}";
+
+    private static string Edits(int count) =>
+        "oahu 1 contract Big\n" +
+        string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"stream {index} editable E{index}: int"))) + "\n" +
+        string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"member {index} edit E{index}: stream {index}")));
+
+    private static string Typed(string type) => $"oahu 1 contract Big\nstream 0 state S: T\ntype T = {type}";
+
+    // A union of cases named C0, C1 and on, the first `filled` of them with fields of an int each, the rest empty.
+    private static string Union(int cases, int fields, int? filled = null) =>
+        "union {" + string.Join(", ", Enumerable.Range(0, cases).Select(index =>
+            string.Create(CultureInfo.InvariantCulture, $"C{index} {{") +
+            (index < (filled ?? cases) ? string.Join(", ", Numbered($"F{index}x", "int", fields)) : "") + "}")) + "}";
 
     // The core names the file of a type Windows reserves for a device; the emitter declares the type as it is named.
     [Fact]

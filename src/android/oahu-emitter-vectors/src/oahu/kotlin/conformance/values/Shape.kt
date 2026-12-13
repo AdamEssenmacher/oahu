@@ -51,10 +51,17 @@ internal object ShapeCodec {
     }
 
     private fun readCase1(reader: OahuReader): Shape.Group =
-        Shape.Group(reader.readList { ShapeCodec.read(reader) })
+        Shape.Group(readValue0(reader))
 
     private fun writeCase1(writer: OahuWriter, value: Shape.Group) {
         writer.writeIndex(1, 2)
-        writer.writeList(value.shapes) { _, item1 -> ShapeCodec.write(writer, item1) }
+        writeValue0(writer, value.shapes)
+    }
+
+    private fun readValue0(reader: OahuReader): List<Shape> =
+        reader.readList { ShapeCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Shape>) {
+        writer.writeList(value) { _, item1 -> ShapeCodec.write(writer, item1) }
     }
 }
