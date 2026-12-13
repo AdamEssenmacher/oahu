@@ -248,7 +248,13 @@ Both libraries are dynamic, and the SwiftUI library links the runtime library ra
 
 - This repository's tests build each package from `src/swift`, and the SwiftUI library's tests resolve the runtime from its sibling folder, with `swift test` and with `xcodebuild` on a simulator.
 - The `AdamE.Oahu.iOS` package, which [milestone 11](roadmap.md#ios) packs with the Swift runtime, will ship the Swift sources as `swift/OahuRuntime` and `swift/OahuSwiftUI`, side by side, so the path will still hold. Nothing packs them yet. An app's package that refers to both by path will resolve one runtime package, because SwiftPM names a path package by its folder; it must refer to the shipped folder, as a second folder named `OahuRuntime` is a conflicting package.
-- The XCFrameworks that [milestone 8](roadmap.md#ios) lists, which are not built yet, will build from the same packages: the SwiftUI framework will record a load command for the runtime framework, by `@rpath`, and the app will embed both.
+- The XCFrameworks that [milestone 8](roadmap.md#ios) lists build from the same packages, with [build-xcframeworks.sh](../src/swift/build-xcframeworks.sh): one `xcodebuild archive` of the SwiftUI library for each destination builds both frameworks, for devices and for the simulator on arm64 and x86_64, with library evolution.
+  The SwiftUI framework records a load command for the runtime framework, by `@rpath`, and the app embeds both.
+  The script fails if the SwiftUI framework does not load the runtime from `@rpath/OahuRuntime.framework/OahuRuntime`, imports nothing from it, or exports any of its symbols, so a framework that holds a copy of the runtime is caught where it is built.
+  Each framework carries its public and private module interfaces and documentation, and no binary module, so an app built with the same or a newer Swift compiler reads it; the script compiles a client from the interfaces alone for each slice.
+  The bundle identifiers are `AdamE.Oahu.OahuRuntime` and `AdamE.Oahu.OahuSwiftUI`, and the bundle version is the numeric part of the NuGet package version.
+  The frameworks are not signed: the app signs what it embeds.
+  The iOS job in continuous integration runs the script, and main keeps the two XCFrameworks as an artifact.
 
 #### The generated Swift model
 
