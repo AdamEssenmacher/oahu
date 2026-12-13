@@ -7,7 +7,9 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 
 /// <summary>
 /// The model the Swift emitter writes for each contract: its class, codecs and preview handle, as text, and the names
-/// Swift refuses in it. That the text compiles, and that a preview plays the view model, the conformance package checks.
+/// Swift refuses in it. That the text compiles with warnings as errors, and that a model plays on a preview port, the
+/// conformance package <c>tests/swift/EmitterConformance</c> checks, with the models of
+/// <see cref="SwiftConformanceSourcesTests.Hostile"/> and <see cref="SwiftConformanceSourcesTests.SelfNamed"/>.
 /// </summary>
 public sealed class SwiftModelTests
 {
