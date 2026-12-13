@@ -3,8 +3,9 @@ namespace AdamE.Oahu.AdapterSeam.Tests.Changesets;
 /// <summary>
 /// A change-set adapter, as a package of its own would write it: a keyed cache seen as a keyed list. It is a
 /// <see cref="KeyedListSource{T}"/> made with <see cref="KeyedListSource{T}.FromConnection"/>, which connects to the
-/// cache only while the list has an observer and applies each change set the cache sends to it as one batch, so the
-/// source's checks, delivery, replay and thread rules are the adapter's, and a screen checks its loop.
+/// cache only while the list has an observer and applies each change set the cache sends to it as one batch, through
+/// the connection it is given, so the source's checks, delivery, replay and thread rules are the adapter's, and a
+/// screen checks its loop.
 /// </summary>
 public static class CacheList
 {
@@ -14,16 +15,16 @@ public static class CacheList
         ArgumentNullException.ThrowIfNull(cache);
         return KeyedListSource<T>.FromConnection(
             () => cache.Items,
-            source =>
+            connection =>
             {
                 // The cache replays its rows as adds as it connects. The source has no observer yet and queues
                 // nothing, so clearing what it read first is not seen by anyone, and the replay gives the rows.
-                source.Reconcile([]);
-                return cache.Connect().Subscribe(new Applier<T>(source));
+                connection.Reconcile([]);
+                return cache.Connect().Subscribe(new Applier<T>(connection));
             });
     }
 
-    private sealed class Applier<T>(KeyedListSource<T> source) : IObserver<IReadOnlyList<Change<T>>>
+    private sealed class Applier<T>(KeyedListSource<T>.Connection connection) : IObserver<IReadOnlyList<Change<T>>>
         where T : IOahuKeyed
     {
         public void OnNext(IReadOnlyList<Change<T>> changes)
@@ -40,8 +41,9 @@ public static class CacheList
                 };
             }
 
-            // On another thread than the source's loop this is a fault, as any change of a bound source there is.
-            source.Apply(batch);
+            // On another thread than the source's loop this is a fault, as any change of a bound source there is. Once
+            // the source has disconnected, it changes nothing.
+            connection.Apply(batch);
         }
 
         public void OnCompleted()

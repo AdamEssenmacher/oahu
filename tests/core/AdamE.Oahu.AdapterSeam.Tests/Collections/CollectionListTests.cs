@@ -632,6 +632,9 @@ public sealed class CollectionListTests
         item.Text = "A3";
 
         Assert.Equal([new Row("a", "A3")], list.Items);
+
+        // Only the handler added before the list's stays: the call to the removed one followed nothing again.
+        Assert.Equal(1, item.Handlers);
         test.Finish();
     }
 

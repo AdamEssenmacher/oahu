@@ -65,10 +65,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         "A keyed-list source made with KeyedListSource<T>.FromConnection was subscribed to by its own read or connect " +
         "function, or by the disposal of what connect returned. They must not subscribe to the source.";
 
-    private const string ChangedUnconnectedMessage =
-        "A keyed-list source made with KeyedListSource<T>.FromConnection was changed while it was not connected. Its " +
-        "rows are the other system's until an observer connects it: change it only from its connect function, or " +
-        "from what that function starts, while it is connected.";
+    private const string ChangedDirectlyMessage =
+        "A keyed-list source made with KeyedListSource<T>.FromConnection was changed through Apply or Reconcile of " +
+        "the source itself. Its rows are the other system's: change them through the KeyedListSource<T>.Connection " +
+        "that its connect function is given.";
 
     private const string ReadReenteredMessage =
         "A keyed-list source made with KeyedListSource<T>.FromConnection was read by its own read function. That " +
@@ -114,11 +114,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     // loop's thread once it is bound.
     private int _busyThread;
 
-    // Set for a source made with FromConnection. _connection is what connect returned while the source has observers,
-    // and _connecting is set while read, connect or that disposable's Dispose runs. The loop's thread only.
+    // Set for a source made with FromConnection. While the source has observers, _connection is the connection connect
+    // was given and _stop what connect returned; _connecting is set while read, connect or _stop's Dispose runs. The
+    // loop's thread only.
     private readonly Func<IEnumerable<T>>? _read;
-    private readonly Func<KeyedListSource<T>, IDisposable>? _connect;
-    private IDisposable? _connection;
+    private readonly Func<Connection, IDisposable>? _connect;
+    private Connection? _connection;
+    private IDisposable? _stop;
     private bool _connecting;
 
     // The sources made with FromConnection whose read function this thread is running for Items or IndexOf, which
@@ -132,7 +134,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     {
     }
 
-    private KeyedListSource(Func<IEnumerable<T>> read, Func<KeyedListSource<T>, IDisposable> connect)
+    private KeyedListSource(Func<IEnumerable<T>> read, Func<Connection, IDisposable> connect)
     {
         _read = read;
         _connect = connect;
@@ -141,17 +143,18 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// <summary>
     /// A keyed-list source over rows another system holds, which it connects to only while it has an observer:
     /// <paramref name="read"/> gives the rows now, and <paramref name="connect"/> starts applying each change of the
-    /// other system to the source, as batches, and returns what stops it.
+    /// other system to the source, as batches, through the <see cref="Connection"/> it is given, and returns what stops
+    /// it.
     /// </summary>
     /// <remarks>
     /// <para>
     /// <b>Connecting.</b> At its first subscription, and at the first after the last one was disposed, the source
     /// reconciles its rows to what <paramref name="read"/> returns, as <see cref="Reconcile"/> does, and then calls
-    /// <paramref name="connect"/> with itself, before it replays the rows to the new observer. A batch that
-    /// <paramref name="connect"/> applies is in that replay, so a system that replays its rows as it connects can clear
-    /// the source and apply them. When the last subscription is disposed, the source disposes what
-    /// <paramref name="connect"/> returned; a later subscription reads and connects again, and replays the rows as they
-    /// are then. While it has no subscription, <see cref="Items"/> and <see cref="IndexOf"/> call
+    /// <paramref name="connect"/> with a new <see cref="Connection"/>, before it replays the rows to the new observer.
+    /// A batch that <paramref name="connect"/> applies is in that replay, so a system that replays its rows as it
+    /// connects can clear the source and apply them. When the last subscription is disposed, the connection goes dead,
+    /// and then the source disposes what <paramref name="connect"/> returned; a later subscription reads and connects
+    /// again, with another connection, and replays the rows as they are then. While it has no subscription, <see cref="Items"/> and <see cref="IndexOf"/> call
     /// <paramref name="read"/> each time, on the thread that reads, and check its rows as <see cref="Reconcile"/>
     /// does.
     /// </para>
@@ -160,7 +163,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// <paramref name="read"/> and the call to <paramref name="connect"/>. A system changed on another thread can
     /// change in that gap, and the change is told to no one: such a <paramref name="connect"/> closes the gap itself,
     /// by starting to listen and then reconciling the source to the rows as they are then, with
-    /// <see cref="Reconcile"/>.
+    /// <see cref="Connection.Reconcile"/>. If the system's changes reach the source by a post to the loop, a change
+    /// posted before that snapshot was taken arrives after it, and applied as a delta it would be applied twice: such
+    /// a system either reconciles to a fresh snapshot at each notice, in place of applying deltas, or drops a delta
+    /// sent before its snapshot was taken.
     /// </para>
     /// <para>
     /// <b>Rules.</b> Every rule of a keyed-list source holds for it: it binds at its first subscription, every batch is
@@ -168,19 +174,20 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// it. A screen checks its loop, as it does for any keyed-list source.
     /// </para>
     /// <para>
-    /// <b>Changed only while connected.</b> While it is not connected, its rows are the other system's, and
-    /// <see cref="Apply"/> and <see cref="Reconcile"/> refuse with an <see cref="InvalidOperationException"/>, before
-    /// they check or bind anything: a change then would be to rows no reader sees. A change from
-    /// <paramref name="connect"/>, from what it starts while the source is connected, or from the disposal of what it
-    /// returned, is applied as on any source.
+    /// <b>Changed only through its connection.</b> Its rows are the other system's, so <see cref="Apply"/> and
+    /// <see cref="Reconcile"/> of the source itself always refuse with an <see cref="InvalidOperationException"/>, before
+    /// they check or bind anything. A change goes through the <see cref="Connection"/>, which applies it while it is
+    /// connected and ignores it once it is dead: a change on its way as the source disconnected, such as work posted to
+    /// the loop before then, does not reach a later connection, whose rows were read afresh and may hold it already.
     /// </para>
     /// <para>
     /// <b>Failures.</b> What <paramref name="read"/> or <paramref name="connect"/> throws, a row of
     /// <paramref name="read"/> that is not valid, and a <paramref name="read"/> or <paramref name="connect"/> that
     /// returns null, which is refused with an <see cref="InvalidOperationException"/>, go to the code that subscribed,
     /// and nothing is subscribed or stays connected. While the source has no subscription, the same failures of
-    /// <paramref name="read"/> go to the code that reads <see cref="Items"/> or calls <see cref="IndexOf"/>. A disposable that throws when it is disposed is a fault of the loop, never thrown to the code
-    /// that disposed the last subscription. <paramref name="read"/>, <paramref name="connect"/> and the disposable must
+    /// <paramref name="read"/> go to the code that reads <see cref="Items"/> or calls <see cref="IndexOf"/>. A
+    /// disposable that throws when it is disposed is a fault of the loop, never thrown to the code that disposed the
+    /// last subscription. <paramref name="read"/>, <paramref name="connect"/> and the disposable must
     /// not subscribe to the source: such a subscribe throws an <see cref="InvalidOperationException"/>, as does a read
     /// of <see cref="Items"/> or <see cref="IndexOf"/> by <paramref name="read"/> while those call it, and nothing is
     /// subscribed or connected.
@@ -188,13 +195,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </remarks>
     /// <param name="read">Gives the rows now.</param>
     /// <param name="connect">
-    /// Starts applying the other system's changes to the source it is given, and returns what stops it when it is
-    /// disposed.
+    /// Starts applying the other system's changes through the connection it is given, and returns what stops it when it
+    /// is disposed.
     /// </param>
     /// <returns>The source.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     public static KeyedListSource<T> FromConnection(
-        Func<IEnumerable<T>> read, Func<KeyedListSource<T>, IDisposable> connect)
+        Func<IEnumerable<T>> read, Func<Connection, IDisposable> connect)
     {
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(connect);
@@ -232,7 +239,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
     // A source made with FromConnection that is not connected, and so is not told of changes: its rows are read
     // afresh. While it connects or disconnects, its own rows stand.
-    private bool IsUnconnected => _read is not null && _connection is null && !_connecting;
+    private bool IsUnconnected => _read is not null && _stop is null && !_connecting;
 
     // Reads the rows, on whichever thread reads the source. The read function, the enumeration of what it returns, and
     // the rows' keys run the app's code, which must not subscribe to the source, or read it, on this thread: a
@@ -320,7 +327,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch; or
-    /// the source was made with <see cref="FromConnection"/> and is not connected. Nothing changes.
+    /// the source was made with <see cref="FromConnection"/>, whose rows change only through its
+    /// <see cref="Connection"/>. Nothing changes.
     /// </exception>
     /// <exception cref="OverflowException">
     /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
@@ -333,10 +341,22 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     {
         ArgumentNullException.ThrowIfNull(batch);
         CheckCanChange();
+        ApplyCore(batch);
+    }
+
+    private void ApplyCore(IReadOnlyList<ListOp<T>> batch)
+    {
         ThrowIfBusy();
 
         // Copied first: reading the batch runs the caller's code, and the source may be bound by the time it returns.
         Change(ImmutableArray.CreateRange(batch), rows: null);
+    }
+
+    // For a connection, which copies the batch itself, and then checks that it is still live.
+    private void ApplyCopied(ImmutableArray<ListOp<T>> operations)
+    {
+        ThrowIfBusy();
+        Change(operations, rows: null);
     }
 
     /// <summary>
@@ -363,7 +383,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch; or
-    /// the source was made with <see cref="FromConnection"/> and is not connected. Nothing changes.
+    /// the source was made with <see cref="FromConnection"/>, whose rows change only through its
+    /// <see cref="Connection"/>. Nothing changes.
     /// </exception>
     /// <exception cref="OverflowException">
     /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
@@ -376,28 +397,31 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     {
         ArgumentNullException.ThrowIfNull(rows);
         CheckCanChange();
+        ReconcileCore(rows);
+    }
+
+    private void ReconcileCore(IEnumerable<T> rows)
+    {
         ThrowIfBusy();
 
         // Read first: reading the rows runs the caller's code, and the source may be bound by the time it returns.
         Change(default, [.. rows]);
     }
 
-    // A bound source is changed on its loop's thread only. A source made with FromConnection is changed only while it
-    // connects, is connected or disconnects: one that is not bound has never been connected, and the check of one that
-    // is reads fields of the loop's thread, so it comes after the thread check.
+    // For a connection, which reads the rows itself, and then checks that it is still live.
+    private void ReconcileRead(List<T> rows)
+    {
+        ThrowIfBusy();
+        Change(default, rows);
+    }
+
+    // A bound source is changed on its loop's thread only, so the thread check comes first. A source made with
+    // FromConnection is changed only through its connection.
     private void CheckCanChange()
     {
-        var loop = Volatile.Read(ref _loop);
-        if (loop is null)
-        {
-            if (_read is not null)
-                throw new InvalidOperationException(ChangedUnconnectedMessage);
-            return;
-        }
-
-        loop.CheckThread(AppliedOffThreadMessage);
-        if (IsUnconnected)
-            throw new InvalidOperationException(ChangedUnconnectedMessage);
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        if (_read is not null)
+            throw new InvalidOperationException(ChangedDirectlyMessage);
     }
 
     // Changes the rows by the operations, or, when rows is given, by the batch that leads to those rows. The path is
@@ -585,10 +609,18 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     private void Connect()
     {
         _connecting = true;
+        var connection = new Connection(this);
         try
         {
-            Reconcile(Read());
-            _connection = _connect!(this) ?? throw new InvalidOperationException(NullConnectionMessage);
+            ReconcileCore(Read());
+            _stop = _connect!(connection) ?? throw new InvalidOperationException(NullConnectionMessage);
+            _connection = connection;
+        }
+        catch
+        {
+            // Nothing stays connected: what connect started can no longer change the source.
+            connection.Die();
+            throw;
         }
         finally
         {
@@ -598,15 +630,18 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
     private void Disconnect()
     {
-        if (_connection is not { } connection)
+        if (_stop is not { } stop)
             return;
 
-        // Cleared first: what its disposal does is the connection's own, and it is not disposed twice.
+        // Cleared first: what its disposal does is the connection's own, and it is not disposed twice. The connection
+        // dies before the disposal, so a change made then, which no observer is left to receive, is ignored.
+        _stop = null;
+        _connection!.Die();
         _connection = null;
         _connecting = true;
         try
         {
-            connection.Dispose();
+            stop.Dispose();
         }
         catch (Exception fault)
         {
@@ -771,5 +806,110 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
             Observer = null;
             source.Remove(this);
         }
+    }
+
+    /// <summary>
+    /// The way a <see cref="FromConnection"/> source's <c>connect</c> function changes the source: one for each time the
+    /// source connects, live until the source disconnects.
+    /// </summary>
+    /// <remarks>
+    /// While it is connected, <see cref="Apply"/> and <see cref="Reconcile"/> change the source as
+    /// <see cref="KeyedListSource{T}.Apply"/> and <see cref="KeyedListSource{T}.Reconcile"/> change any keyed-list
+    /// source, with every rule of those. Once the source has disconnected, or <c>connect</c> threw, it is dead: a call
+    /// on another thread than the loop's is still a fault, and otherwise the call changes nothing and throws nothing,
+    /// as a change on its way then, such as work posted to the loop before the disconnect, is for rows that are no
+    /// longer this connection's. The batch or the rows are read before it checks that it is live, so a change whose
+    /// reading ends the connection, by disposing the source's last subscription, is ignored too.
+    /// </remarks>
+    public sealed class Connection
+    {
+        private readonly KeyedListSource<T> _source;
+
+        // The loop's thread only.
+        private bool _dead;
+
+        internal Connection(KeyedListSource<T> source) => _source = source;
+
+        // For Oahu's own adapters, which check the thread and raise faults on the source's loop.
+        internal KeyedListSource<T> Source => _source;
+
+        /// <summary>
+        /// Whether it is live: from the call to <c>connect</c>, during which it is, until the source disconnects or
+        /// <c>connect</c> throws.
+        /// </summary>
+        public bool IsConnected => !_dead;
+
+        /// <summary>
+        /// The source's rows, as <see cref="KeyedListSource{T}.Items"/> gives them: while it is live, the rows its
+        /// changes have left; once it is dead, the rows any reader of the source sees.
+        /// </summary>
+        public IReadOnlyList<T> Items => _source.Items;
+
+        /// <summary>
+        /// While it is live, applies <paramref name="batch"/> to the source as <see cref="KeyedListSource{T}.Apply"/>
+        /// does; once it is dead, does nothing.
+        /// </summary>
+        /// <param name="batch">The operations.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="batch"/> is null.</exception>
+        /// <exception cref="ArgumentException">
+        /// While it is live, an operation is null or not valid where it applies, as for
+        /// <see cref="KeyedListSource{T}.Apply"/>.
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// While it is live, it was called by a row's own code while the source was working out or checking a batch.
+        /// </exception>
+        /// <exception cref="OverflowException">
+        /// While it is live, queuing the batch would exceed <see cref="int.MaxValue"/> pending operations.
+        /// </exception>
+        /// <exception cref="OahuFaultException">
+        /// The caller is not on the loop's thread, live or dead. The fault is reported too, and nothing changes.
+        /// </exception>
+        public void Apply(IReadOnlyList<ListOp<T>> batch)
+        {
+            ArgumentNullException.ThrowIfNull(batch);
+            CheckThread();
+            _source.ThrowIfBusy();
+
+            // Copied before the check that it is live: reading the batch runs the caller's code, which can end this
+            // connection, and a later one, whose rows were read afresh, must not receive the change.
+            var operations = ImmutableArray.CreateRange(batch);
+            if (!_dead)
+                _source.ApplyCopied(operations);
+        }
+
+        /// <summary>
+        /// While it is live, changes the source's rows to <paramref name="rows"/> as
+        /// <see cref="KeyedListSource{T}.Reconcile"/> does; once it is dead, does nothing.
+        /// </summary>
+        /// <param name="rows">The rows the list should have.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="rows"/> is null.</exception>
+        /// <exception cref="ArgumentException">
+        /// While it is live, a row is not valid, as for <see cref="KeyedListSource{T}.Reconcile"/>.
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// While it is live, it was called by a row's own code while the source was working out or checking a batch.
+        /// </exception>
+        /// <exception cref="OverflowException">
+        /// While it is live, queuing the batch would exceed <see cref="int.MaxValue"/> pending operations.
+        /// </exception>
+        /// <exception cref="OahuFaultException">
+        /// The caller is not on the loop's thread, live or dead. The fault is reported too, and nothing changes.
+        /// </exception>
+        public void Reconcile(IEnumerable<T> rows)
+        {
+            ArgumentNullException.ThrowIfNull(rows);
+            CheckThread();
+            _source.ThrowIfBusy();
+
+            // Read before the check that it is live, as Apply copies its batch.
+            List<T> read = [.. rows];
+            if (!_dead)
+                _source.ReconcileRead(read);
+        }
+
+        internal void Die() => _dead = true;
+
+        // A connection exists only once the source is bound: the thread is checked first, live or dead.
+        private void CheckThread() => _source._loop!.CheckThread(AppliedOffThreadMessage);
     }
 }
