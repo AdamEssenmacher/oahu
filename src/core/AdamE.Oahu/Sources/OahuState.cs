@@ -418,8 +418,9 @@ public static class OahuState
         return new NotificationState<bool>(() => command.CanExecute(null), signal => new CanExecuteListener(command, signal));
     }
 
-    // A handler on PropertyChanged for the time a state made with FromProperty listens.
-    private sealed class PropertyListener : IDisposable
+    // A handler on PropertyChanged for the time a state made with FromProperty, or an editable made with
+    // OahuEditable.FromProperty, listens.
+    internal sealed class PropertyListener : IDisposable
     {
         private readonly INotifyPropertyChanged _owner;
         private readonly string _propertyName;

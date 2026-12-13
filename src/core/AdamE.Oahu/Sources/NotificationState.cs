@@ -9,7 +9,8 @@ namespace AdamE.Oahu;
 /// queues its delivery and the derived states over it inside the signal, as a set of a state source does. It listens
 /// only while it has an observer or a watcher.
 /// </summary>
-internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuReleasing, IOahuExporterSource<T>
+// Not sealed: an editable over a property is one, with an edit of its own.
+internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuReleasing, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "A state made with OahuState.FromNotification was subscribed to on a thread that has no Oahu loop. It binds " +
@@ -225,10 +226,22 @@ internal sealed class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOah
         loop.CheckThread(SubscribedOffThreadMessage);
     }
 
-    private OahuLoop Bind() =>
+    private OahuLoop Bind() => Bind(NoLoopMessage);
+
+    // Binds the state, as its first subscribe does; on a thread with no loop, before it is bound, throws an
+    // InvalidOperationException with the message.
+    private protected OahuLoop Bind(string noLoopMessage) =>
         Volatile.Read(ref _loop)
         ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
-        ?? throw new InvalidOperationException(NoLoopMessage);
+        ?? throw new InvalidOperationException(noLoopMessage);
+
+    // A signal of the state's own, as after an edit: a signal through the registration it listens with, and nothing
+    // while it does not listen, when no observer or watcher can have kept a value. On the loop's thread.
+    private protected void SignalItself()
+    {
+        if (_registration is { Stale: false } registration)
+            Signal(registration);
+    }
 
     // After the thread check: only the owning thread writes _switching.
     private void CheckThreadAndIdle(OahuLoop loop)
