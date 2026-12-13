@@ -379,8 +379,8 @@ public static class OahuState
     /// <paramref name="propertyName"/>, compared ordinally, is a signal, and so is one whose name is null or empty,
     /// which says that every property may have changed. An event for any other name is not. Pass the name with
     /// <c>nameof</c>. The state reads nothing as the event is raised: its delivery calls <paramref name="read"/>,
-    /// later in the turn. An event raised on another thread than the loop's is a fault, thrown to the code that
-    /// raised it, as a signal there is.
+    /// later in the turn. An event that is a signal, raised on another thread than the loop's, is a fault, thrown to the
+    /// code that raised it, as a signal there is. An event for another property is not looked at, on any thread.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
@@ -395,7 +395,8 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentException.ThrowIfNullOrEmpty(propertyName);
         ArgumentNullException.ThrowIfNull(read);
-        return new NotificationState<T>(read, signal => new PropertyListener(owner, propertyName, signal));
+        return new NotificationState<T>(
+            read, signal => new PropertyListener(owner, propertyName, signal), NotificationMessages.FromProperty);
     }
 
     /// <summary>
@@ -406,8 +407,8 @@ public static class OahuState
     /// The state is one made with <see cref="FromNotification{T}"/>, and every rule of that state holds for it. It
     /// listens by adding a handler to <see cref="ICommand.CanExecuteChanged"/> of <paramref name="command"/> only while
     /// it is observed or watched, and removes it when the last observer or watch leaves. What
-    /// <see cref="ICommand.CanExecute"/> throws goes where a throw of the read goes. An event raised on another thread
-    /// than the loop's is a fault, thrown to the code that raised it.
+    /// <see cref="ICommand.CanExecute"/> throws goes where a throw of the read goes. Each event is a signal, and one raised
+    /// on another thread than the loop's is a fault, thrown to the code that raised it.
     /// </remarks>
     /// <param name="command">The command.</param>
     /// <returns>The state.</returns>
@@ -415,7 +416,9 @@ public static class OahuState
     public static IOahuState<bool> FromCanExecute(ICommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return new NotificationState<bool>(() => command.CanExecute(null), signal => new CanExecuteListener(command, signal));
+        return new NotificationState<bool>(
+            () => command.CanExecute(null), signal => new CanExecuteListener(command, signal),
+            NotificationMessages.FromCanExecute);
     }
 
     // A handler on PropertyChanged for the time a state made with FromProperty listens.
