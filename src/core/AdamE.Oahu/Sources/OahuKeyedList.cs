@@ -38,11 +38,10 @@ public static class OahuKeyedList
     /// <b>Items.</b> While the source has an observer, it follows each item that implements
     /// <see cref="INotifyPropertyChanged"/> and is not a value: a <see cref="INotifyPropertyChanged.PropertyChanged"/> of any property
     /// maps the item again, and a row that is not equal to the one it had replaces it, by a remove and an insert if its
-    /// key changed. An item's event changes the rows of the places the item had among the items the rows came from. An
-    /// event whose sender is no item of the collection, as from an item that forwards its event to the object it
-    /// wraps, maps the whole collection again. It adds its handler to an item as the item enters the collection or the
-    /// source connects, and
-    /// removes it as the last place of that item leaves the collection or the source disconnects. An event that
+    /// key changed. An item's event changes the rows of the places the item had among the items the rows came from.
+    /// Each item gets a handler of its own, which knows the item, so the event's sender is not looked at: an item that
+    /// forwards its event to the object it wraps, which is then the sender, still maps its own row. It adds that
+    /// handler to an item as the item enters the collection or the source connects, and removes it as the last place of that item leaves the collection or the source disconnects. An event that
     /// disconnects the source still calls the handlers the source had when the event was raised; such a call changes
     /// nothing. An item that is a value, such as a struct that implements <see cref="INotifyPropertyChanged"/>, is
     /// mapped but not followed, also when <typeparamref name="TItem"/> is an interface or <see cref="object"/>: each
@@ -110,8 +109,7 @@ public static class OahuKeyedList
     /// came from, which the source keeps for any collection: a copy of its items, their membership and order, taken as
     /// the collection is mapped. The rows, the items followed and an item's row all come from the copy, so a change
     /// made to the collection in place is seen only when the collection is mapped again: when the property is raised
-    /// again, with the same collection or another, or when an item's event cannot be placed in the copy or follows a
-    /// change that failed.
+    /// again, with the same collection or another, or when an item's event follows a change that failed.
     /// </para>
     /// <para>
     /// <b>Replacing it.</b> A <see cref="INotifyPropertyChanged.PropertyChanged"/> for the property, compared
@@ -127,8 +125,8 @@ public static class OahuKeyedList
     /// with the new collection's items followed and the rows as they were. A new collection whose item refuses its
     /// handler throws to that code too, leaves nothing followed, and is connected again at the next event for the
     /// property. An old collection whose handler's remove throws as it is replaced throws to that code as well; its
-    /// remove is tried again at the next event for the property, which then connects the new collection, and as the
-    /// source disconnects.
+    /// remove is tried again at the next event for the property, which lets go what it throws then and connects the
+    /// new collection, and as the source disconnects.
     /// </para>
     /// </remarks>
     /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
@@ -187,6 +185,9 @@ public static class OahuKeyedList
         // Whether the owner's handler counts as attached, by the rule at CollectionConnection.
         private bool _ownerAttached;
 
+        // Connections let go whose removes still throw, tried again as the source disconnects.
+        private readonly List<CollectionConnection<TItem, TRow>> _left = [];
+
         public PropertyConnection(
             INotifyPropertyChanged owner, string propertyName, Func<IReadOnlyList<TItem>?> read, Func<TItem, TRow> row,
             KeyedListSource<TRow>.Connection link)
@@ -232,6 +233,12 @@ public static class OahuKeyedList
             }
 
             Release(ref failures, _connection.Dispose);
+            foreach (var left in _left)
+            {
+                if (left != _connection)
+                    Release(ref failures, left.Dispose);
+            }
+
             ThrowIfAny(failures);
         }
 
@@ -250,9 +257,21 @@ public static class OahuKeyedList
             if (!ReferenceEquals(collection, _collection) || _connection.IsDisposed)
             {
                 // The old collection and its items are let go first, so nothing they raise from now on changes the rows.
-                // A disposed connection tries again only the removes that threw; if one throws again, it stays the
-                // connection, to be tried again at the next event and as the source disconnects.
-                _connection.Dispose();
+                // What the first remove throws goes to the raiser, and the disposed connection stays. At a later event,
+                // its removes that threw are tried again, and what they throw is let go, as at a resync: the new
+                // collection is connected, and a connection that still holds a handler is kept to try at disconnect.
+                if (_connection.IsDisposed)
+                {
+                    List<Exception>? again = null;
+                    Release(ref again, _connection.Dispose);
+                    if (_connection.HoldsHandlers && !_left.Contains(_connection))
+                        _left.Add(_connection);
+                }
+                else
+                {
+                    _connection.Dispose();
+                }
+
                 _collection = collection;
                 _connection = Connect(collection);
             }
@@ -275,7 +294,10 @@ public static class OahuKeyedList
     // property, for the collection's handler) and as the source disconnects; one that has returned is never made
     // again. Whether a call to a handler does anything is a separate matter: once the connection is disposed, a call
     // does nothing, attached or not. An item that is a value, even one that implements INotifyPropertyChanged, gets no
-    // handler: each event gives a new box of it, which no handler could be found by again.
+    // handler: each event gives a new box of it, which no handler could be found by again. Each followed item gets a
+    // handler of its own, which knows the item it was added to, and that very handler is removed: the event's sender
+    // is never used to find the item, so an item that forwards another's event, with that other as the sender, maps
+    // its own row. It costs one delegate for each followed item.
     //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
@@ -315,13 +337,14 @@ public static class OahuKeyedList
         private readonly KeyedListSource<TRow>.Connection _connection;
         private readonly KeyedListSource<TRow> _source;
 
-        // Each followed item, by reference, and how many places of the mirror hold it.
-        private readonly Dictionary<INotifyPropertyChanged, int> _followed = new(ReferenceEqualityComparer.Instance);
+        // Each followed item, by reference, with the handler added to it and how many places of the mirror hold it.
+        private readonly Dictionary<INotifyPropertyChanged, Follower> _followed = new(ReferenceEqualityComparer.Instance);
 
-        // Each item whose handler's remove threw, so the handler may still be on it. Its remove is tried again before
-        // the items are followed again and at disposal; an item followed again while it is here keeps that handler
-        // rather than getting a second one.
-        private readonly HashSet<INotifyPropertyChanged> _stuck = new(ReferenceEqualityComparer.Instance);
+        // Each item whose handler's remove threw, so the handler may still be on it, with that handler. Its remove is
+        // tried again before the items are followed again and at disposal; an item followed again while it is here
+        // keeps that handler rather than getting a second one.
+        private readonly Dictionary<INotifyPropertyChanged, PropertyChangedEventHandler> _stuck =
+            new(ReferenceEqualityComparer.Instance);
 
         // The items the committed rows came from, in their order.
         private List<TItem> _mirror;
@@ -379,6 +402,9 @@ public static class OahuKeyedList
         }
 
         public bool IsDisposed => _disposed;
+
+        // Whether a handler may still be on the collection or an item, as after a remove that threw.
+        public bool HoldsHandlers => _attached || _stuck.Count > 0 || _followed.Count > 0;
 
         // Follows the collection's items again, maps the whole collection again and reconciles the rows to it.
         public void MapAgain() => Resync();
@@ -461,7 +487,8 @@ public static class OahuKeyedList
             _diverged = false;
         }
 
-        private void OnItemChanged(object? sender, PropertyChangedEventArgs change)
+        // The item is the one the handler was added to; the event's sender is not looked at.
+        private void OnItemChanged(INotifyPropertyChanged changed)
         {
             if (_disposed)
                 return;
@@ -469,7 +496,7 @@ public static class OahuKeyedList
             var diverged = _diverged;
             _diverged = true;
             _source.CheckThread(ItemOffThreadMessage);
-            if (diverged || sender is null)
+            if (diverged)
             {
                 Resync();
                 return;
@@ -484,7 +511,7 @@ public static class OahuKeyedList
             for (var index = 0; index < _mirror.Count; index++)
             {
                 var item = _mirror[index];
-                if (!ReferenceEquals(item, sender))
+                if (!ReferenceEquals(item, changed))
                     continue;
 
                 placed = true;
@@ -496,9 +523,15 @@ public static class OahuKeyedList
                 AddReplace(batch, index, rows[index], row);
             }
 
-            // A sender that is in no place, as an item that forwards its event to an inner object raises it with that
-            // object as the sender, does not say which item changed: all of them are mapped again.
-            if (!placed || !TryApply(batch))
+            // An item in no place is one the collection let go as the event was raised, which still called the
+            // handler it had: nothing changes. A batch that does not apply maps the collection again.
+            if (!placed)
+            {
+                _diverged = false;
+                return;
+            }
+
+            if (!TryApply(batch))
             {
                 Resync();
                 return;
@@ -739,10 +772,18 @@ public static class OahuKeyedList
                 notifying.GetType().IsValueType)
                 return;
 
-            _followed.TryGetValue(notifying, out var places);
-            _followed[notifying] = places + 1;
-            if (places == 0 && !_stuck.Remove(notifying))
-                notifying.PropertyChanged += OnItemChanged;
+            if (_followed.TryGetValue(notifying, out var follower))
+            {
+                follower.Places++;
+                return;
+            }
+
+            // Counted as added before its add, by the rule above. An item whose handler's remove threw keeps it.
+            var adopted = _stuck.Remove(notifying, out var handler);
+            handler ??= (_, _) => OnItemChanged(notifying);
+            _followed[notifying] = new Follower(handler);
+            if (!adopted)
+                notifying.PropertyChanged += handler;
         }
 
         private void Unfollow(IList? items)
@@ -751,17 +792,17 @@ public static class OahuKeyedList
                 return;
             foreach (var item in items)
             {
-                if (item is not INotifyPropertyChanged notifying || !_followed.TryGetValue(notifying, out var places))
+                if (item is not INotifyPropertyChanged notifying || !_followed.TryGetValue(notifying, out var follower))
                     continue;
 
-                if (places > 1)
+                if (follower.Places > 1)
                 {
-                    _followed[notifying] = places - 1;
+                    follower.Places--;
                     continue;
                 }
 
                 _followed.Remove(notifying);
-                Detach(notifying);
+                Detach(notifying, follower.Handler);
             }
         }
 
@@ -776,20 +817,21 @@ public static class OahuKeyedList
 
         private void Unfollow(ref List<Exception>? failures)
         {
-            foreach (var item in _followed.Keys)
-                Release(ref failures, () => Detach(item));
+            foreach (var (item, follower) in _followed)
+                Release(ref failures, () => Detach(item, follower.Handler));
             _followed.Clear();
         }
 
-        private void Detach(INotifyPropertyChanged item)
+        // Removes the very handler that was added to the item.
+        private void Detach(INotifyPropertyChanged item, PropertyChangedEventHandler handler)
         {
             try
             {
-                item.PropertyChanged -= OnItemChanged;
+                item.PropertyChanged -= handler;
             }
             catch
             {
-                _stuck.Add(item);
+                _stuck[item] = handler;
                 throw;
             }
         }
@@ -797,15 +839,23 @@ public static class OahuKeyedList
         // Tries each remove that threw again; one that throws again stays to be tried later.
         private void Retry(ref List<Exception>? failures)
         {
-            foreach (var item in (INotifyPropertyChanged[])[.. _stuck])
+            foreach (var (item, handler) in (KeyValuePair<INotifyPropertyChanged, PropertyChangedEventHandler>[])[.. _stuck])
             {
                 Release(ref failures, () =>
                 {
-                    item.PropertyChanged -= OnItemChanged;
+                    item.PropertyChanged -= handler;
                     _stuck.Remove(item);
                 });
             }
         }
+    }
+
+    // The handler added to a followed item, which knows the item, and how many places of the mirror hold the item.
+    private sealed class Follower(PropertyChangedEventHandler handler)
+    {
+        public PropertyChangedEventHandler Handler { get; } = handler;
+
+        public int Places { get; set; } = 1;
     }
 
     // Runs one release of a connection, keeping what it throws for after the others.
