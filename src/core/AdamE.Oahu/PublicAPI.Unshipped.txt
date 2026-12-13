@@ -245,6 +245,7 @@ static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? le
 static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuEditable.FromProperty<T>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<T>! read, System.Action<T>! write) -> AdamE.Oahu.IOahuEditable<T>!
+static AdamE.Oahu.OahuKeyedList.FromCollection<TItem, TRow>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<System.Collections.Generic.IReadOnlyList<TItem>?>! read, System.Func<TItem, TRow>! row) -> AdamE.Oahu.KeyedListSource<TRow>!
 static AdamE.Oahu.OahuKeyedList.FromCollection<TItem, TRow>(System.Collections.Generic.IReadOnlyList<TItem>! collection, System.Func<TItem, TRow>! row) -> AdamE.Oahu.KeyedListSource<TRow>!
 static AdamE.Oahu.OahuList.Create<T>(params System.ReadOnlySpan<T> items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.CreateRange<T>(System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
