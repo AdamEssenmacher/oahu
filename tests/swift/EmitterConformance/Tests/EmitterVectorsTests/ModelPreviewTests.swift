@@ -16,6 +16,8 @@ private final class Changes: @unchecked Swift.Sendable {
 /// Counts every change of what `read` reads from now on. Observation reports only the first change after it starts to
 /// track, before the value changes; so each report counts one and tracks again at once, and a second change in the same
 /// setter is counted too. The models are on the main actor, where the tests change them, so the report comes there.
+/// The registrar keeps the closure for as long as it tracks, so `read` holds its model weakly, or the model outlives its
+/// test.
 @Swift.MainActor
 private func observe(_ read: @escaping @Swift.MainActor @Sendable () -> Swift.Void) -> Changes {
     let changes = Changes()
@@ -49,6 +51,23 @@ struct ModelPreviewTests {
         model._close()
     }
 
+    // An observed model is released after its test: the tracking it keeps does not hold it, and both its edits count.
+    @Test func anObservedModelIsReleasedAfterItsScope() {
+        weak var released: Hostile?
+        let changes: Changes
+        do {
+            let model = Hostile.preview(connection: "c")
+            released = model
+            changes = observe { [weak model] in _ = model?.class }
+            model.class = ["a"]
+            model.class = ["b"]
+            model._close()
+        }
+
+        #expect(changes.count == 2)
+        #expect(released == nil)
+    }
+
     @Test func aStateTheHandleSetsNotifiesItsObserverOnce() {
         let model = Hostile.preview(
             default: .header(key: "h", maybe: nil),
@@ -60,7 +79,7 @@ struct ModelPreviewTests {
         #expect(model.default == .header(key: "h", maybe: nil))
         #expect(model.registrar == [[ID(number: 1), nil]])
 
-        let changes = observe { _ = model.connection }
+        let changes = observe { [weak model] in _ = model?.connection }
         model.value("d")
 
         #expect(model.connection == "d")
@@ -72,7 +91,7 @@ struct ModelPreviewTests {
     @Test func anEditIsAcceptedAsProposedByDefault() {
         let model = Hostile.preview(connection: "c")
 
-        let changes = observe { _ = model.class }
+        let changes = observe { [weak model] in _ = model?.class }
         model.class = ["a", "b"]
 
         #expect(model.class == ["a", "b"])
@@ -90,7 +109,7 @@ struct ModelPreviewTests {
             preview.onOperator { _, value in proposed.append(value) }
         }
 
-        let changes = observe { _ = model.operator }
+        let changes = observe { [weak model] in _ = model?.operator }
         model.operator = 2
 
         #expect(model.operator == 1)
@@ -132,7 +151,7 @@ struct ModelPreviewTests {
         let model = Hostile.preview(init: [.header(key: "a", maybe: nil)], connection: "c") { handle = $0 }
         #expect(model.`init`.count == 1)
 
-        let changes = observe { _ = model.`init` }
+        let changes = observe { [weak model] in _ = model?.`init` }
         handle?.updateInit([.insert(index: 1, item: .card(key: "b", owner: ID(number: 2), others: []))])
 
         #expect(model.`init`.count == 2)
