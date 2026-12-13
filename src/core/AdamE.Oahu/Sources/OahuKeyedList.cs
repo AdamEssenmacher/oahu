@@ -69,7 +69,8 @@ public static class OahuKeyedList
     /// that connection until the next change maps the collection again. A handler whose remove threw is removed again
     /// as the collection is next mapped and as the source disconnects, and an item it is still on, followed again,
     /// keeps it and gets no second one. A handler counts as added from before its add is called, so one an add kept
-    /// before it threw is removed again, and as removed only once its remove has returned, so none is removed twice.
+    /// before it threw is removed again, and as removed only once its remove has returned, so none is removed twice,
+    /// but for a remove whose own code ends the last subscription, which may be called a second time.
     /// Once the source has let a handler go, a call to it changes nothing, removed or not.
     /// </para>
     /// </remarks>
@@ -388,7 +389,9 @@ public static class OahuKeyedList
     // and nothing owed is answered or mapped. What holds then is the end state, that no handler is left once the calls
     // under way have returned, and not how many adds and removes are called: a switch may still follow the incoming
     // collection and unfollow it straight after, and the remove whose code ended the subscription may be called again
-    // by the disposal it caused, as the entry is dropped only after the remove returns.
+    // by the disposal it caused, as the entry is dropped only after the remove returns. An add that ends the
+    // subscription before it stores the handler is the one case that leaves a handler: the disposal's remove finds
+    // nothing, the add stores it after, and it changes nothing, as its connection is disposed.
     //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
