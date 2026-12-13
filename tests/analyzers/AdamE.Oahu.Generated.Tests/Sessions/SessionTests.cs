@@ -49,12 +49,16 @@ public sealed class SessionTests
     }
 
     // A player whose generated code does not carry the hash computes it as the README says: the first 8 bytes, big-endian,
-    // of the SHA-256 of the signature's lines joined by line feeds, with none at the end.
+    // of the SHA-256 of the signature's lines joined by line feeds, with none at the end. In write mode the other theory
+    // is writing the file, maybe after this one runs, so this one checks nothing then.
     [Theory]
     [MemberData(nameof(Sessions))]
     public void The_recorded_hash_is_the_hash_of_the_recorded_signature_as_the_README_computes_it(string session)
     {
+        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
+            return;
         var path = Path.Combine(Root, "tests", "conformance", "sessions", $"SessionViewModel.{session}.json");
+        Assert.True(File.Exists(path), $"{path} is missing. Run the tests with {WriteVariable}=1 to write it, then review it.");
         var file = JsonNode.Parse(File.ReadAllText(path))!;
         var signature = string.Join("\n", file["signature"]!.AsArray().Select(line => line!.GetValue<string>()));
 
@@ -62,6 +66,27 @@ public sealed class SessionTests
 
         // The file's hash is the exporter's, as the check of the file against the recorder holds.
         Assert.Equal(Convert.ToHexStringLower(digest.AsSpan(0, 8)), file["hash"]!.GetValue<string>());
+    }
+
+    // The recorder refuses what a native runtime refuses, by the core's rules: a replay is a Clear and then an Insert of
+    // each row at the next index, so a list that replays its rows with no Clear is refused at its first operation, and
+    // the runtime holds no rows.
+    [Fact]
+    public void A_replay_with_no_Clear_is_marked_refused()
+    {
+        var list = new HandMadeList([new Entry("a", "first", 1)], replaysClear: false);
+        using var recorder = Recorder(new SessionModel(list));
+
+        recorder.Subscribe(Level);
+        recorder.Subscribe(Title);
+        recorder.Subscribe(Notices);
+        recorder.Subscribe(Pings);
+        recorder.Subscribe(Entries);
+
+        var replay = Assert.Single(recorder.Steps, step => step!["stream"]?.GetValue<int>() == Entries && step["action"]!.GetValue<string>() == "message")!;
+        Assert.Equal(0, replay["refused"]!["operation"]!.GetValue<int>());
+        Assert.Contains("the replay begins with a Clear", replay["refused"]!["reason"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Empty(replay["rows"]!.AsArray());
     }
 
     // Recording twice gives the same text: nothing in a file depends on the time, the machine or the order of a hash.
@@ -219,8 +244,9 @@ public sealed class SessionTests
         public void Fail() => throw new InvalidOperationException("The session's method fails on purpose.");
     }
 
-    // A keyed list that is not Oahu's own: it replays its rows and sends each batch it is given, checking nothing.
-    private sealed class HandMadeList(IReadOnlyList<Entry> rows) : IOahuKeyedList<Entry>
+    // A keyed list that is not Oahu's own: it replays its rows, after a Clear unless told otherwise, and sends each batch
+    // it is given, checking nothing.
+    private sealed class HandMadeList(IReadOnlyList<Entry> rows, bool replaysClear = true) : IOahuKeyedList<Entry>
     {
         private IObserver<IReadOnlyList<ListOp<Entry>>>? _observer;
 
@@ -231,7 +257,8 @@ public sealed class SessionTests
         public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Entry>>> observer)
         {
             _observer = observer;
-            observer.OnNext([new ListOp<Entry>.Clear(), .. Items.Select((row, index) => (ListOp<Entry>)new ListOp<Entry>.Insert(index, row))]);
+            IEnumerable<ListOp<Entry>> inserts = Items.Select((row, index) => (ListOp<Entry>)new ListOp<Entry>.Insert(index, row));
+            observer.OnNext([.. replaysClear ? inserts.Prepend(new ListOp<Entry>.Clear()) : inserts]);
             return new Unsubscriber(() => _observer = null);
         }
 

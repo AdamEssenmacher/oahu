@@ -30,9 +30,10 @@ internal enum CallOutcome
 /// <remarks>
 /// A step happens inside another when the native side made it while that one was still on the stack: a message sent
 /// while a subscribe or a call ran, or a call the native side made while a message was being delivered. A message sent in
-/// a later pass of the loop is inside nothing. The recorder also keeps each keyed list as a native runtime would, applying
-/// each batch all or nothing, and marks the batch that runtime must refuse, with the operation it refuses and the rows
-/// that stay.
+/// a later pass of the loop is inside nothing. The recorder also keeps each keyed list as a native runtime would, with
+/// the testing package's keyed-list check, which applies the core's own batch rules and takes the first batch after a
+/// subscribe as the replay: it applies each batch all or nothing, and marks the batch a runtime must refuse, with the
+/// operation it refuses and the rows that stay.
 /// <para>
 /// Every fact a file states is observed here, never taken from the script: a call's outcome from the failures the core
 /// reported and the task the method returned, a close's <c>cancels</c> from the tasks the disposal cancelled, a list's
@@ -45,7 +46,7 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     private readonly OahuTestLoop _loop;
     private readonly OahuExporter _exporter;
     private readonly Stack<int> _inside = new();
-    private readonly Dictionary<int, List<(string Key, JsonNode? Row)>> _lists = [];
+    private readonly Dictionary<int, (RecordedList List, OahuKeyedListCheck<RecordedRow>? Check)> _lists = [];
     private readonly Dictionary<int, Task> _running = [];
     private readonly SortedSet<int> _subscribed = [];
     private readonly Func<int, IEnumerable<JsonNode?>> _items;
@@ -87,6 +88,7 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     public void Subscribe(int stream, string? note = null)
     {
         _subscribed.Add(stream);
+        Forget(stream);
         Native(Step("to-csharp", "subscribe", note, StreamFields(stream)), () => _exporter.Subscribe(stream));
     }
 
@@ -178,6 +180,7 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
                 {
                     Step("to-csharp", "unsubscribe", null, StreamFields(stream));
                     _exporter.Unsubscribe(stream);
+                    Forget(stream);
                 }
             }
             finally
@@ -220,7 +223,12 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
         }
     }
 
-    public void Dispose() => _loop.Dispose();
+    public void Dispose()
+    {
+        foreach (var stream in _lists.Keys.ToList())
+            Forget(stream);
+        _loop.Dispose();
+    }
 
     // A native call: its step is on the stack while the exporter runs it, so what it sends is inside it.
     private void Native(JsonObject step, Action call)
@@ -273,88 +281,121 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     }
 
     // Applies a batch to the list as a native runtime keeps it, all of it or none, and records the rows the list holds
-    // after the message, which must be the view model's own. The first operation that is not valid where it applies marks
-    // the message as refused, and the rows are then those it had before.
+    // after the message, which must be the view model's own unless a runtime refuses the batch. The first operation that
+    // is not valid where it applies, by the check's rules, marks the message as refused, and the rows are then those it
+    // had before.
     private void Apply(int stream, JsonObject step, JsonArray batch)
     {
         ApplyBatch(stream, step, batch);
-        var rows = new JsonArray([.. _lists[stream].Select(each => each.Row?.DeepClone())]);
+        var rows = new JsonArray([.. Rows(stream)]);
         var items = new JsonArray([.. _items(stream)]);
-        Assert.True(JsonNode.DeepEquals(rows, items), $"The rows kept for stream {stream} are {rows.ToJsonString()}, and the view model's are {items.ToJsonString()}.");
+        Assert.True(
+            step["refused"] is not null || JsonNode.DeepEquals(rows, items),
+            $"The rows kept for stream {stream} are {rows.ToJsonString()}, and the view model's are {items.ToJsonString()}.");
         step["rows"] = rows;
     }
 
+    // Hands the batch to the stream's keyed-list check: the first batch after a subscribe is the replay, which attaches
+    // a new check. A batch the check refuses is marked with the operation it refuses and the check's words, and the
+    // rows stay those the check kept. A session ends at a refused batch, as a native runtime stops there.
     private void ApplyBatch(int stream, JsonObject step, JsonArray batch)
     {
-        var rows = _lists.TryGetValue(stream, out var kept) ? kept : [];
-        _lists[stream] = rows;
-        var next = rows.ToList();
         var row = ((BatchType)Contract.Stream(stream).Type).Row;
-        for (var at = 0; at < batch.Count; at++)
+        IReadOnlyList<ListOp<RecordedRow>> operations = [.. batch.Select(operation => Operation(row, (JsonObject)operation!))];
+        OahuKeyedListCheckException? fault = null;
+        if (_lists.TryGetValue(stream, out var kept))
         {
-            var (kind, fields) = ((JsonObject)batch[at]!).Single();
-            var operation = (JsonObject)fields!;
-            var problem = kind switch
+            Assert.True(kept.Check is { FirstFault: null }, $"Stream {stream} sent a batch after one a native runtime refuses, which ends a session.");
+            try
             {
-                "clear" => Do(() => next.Clear()),
-                "insert" => Insert(next, Index(operation, "index"), operation["item"]),
-                "remove" => Index(operation, "index") is var index && index < next.Count ? Do(() => next.RemoveAt(index)) : "the index is past the list's end",
-                "move" => Move(next, Index(operation, "from"), Index(operation, "to")),
-                "replace" => Replace(next, Index(operation, "index"), operation["item"]),
-                _ => throw new InvalidDataException($"Unknown operation {kind}."),
-            };
-            if (problem is not null)
+                kept.List.Send(operations);
+            }
+            catch (OahuKeyedListCheckException exception)
             {
-                step["refused"] = new JsonObject
-                {
-                    ["operation"] = at,
-                    ["reason"] = problem,
-                };
-                return;
+                fault = exception;
+            }
+        }
+        else
+        {
+            var list = new RecordedList(operations);
+            try
+            {
+                _lists[stream] = (list, OahuKeyedListCheck<RecordedRow>.Attach(list));
+            }
+            catch (OahuKeyedListCheckException exception)
+            {
+                fault = exception;
+                _lists[stream] = (list, null);
             }
         }
 
-        _lists[stream] = next;
-
-        string? Insert(List<(string Key, JsonNode? Row)> list, int index, JsonNode? item)
+        if (fault is null)
+            return;
+        step["refused"] = new JsonObject
         {
-            var key = VectorValues.RowKey(row, item);
-            if (index > list.Count)
-                return "the index is past the list's end";
-            if (list.Any(each => each.Key == key))
-                return "a row has the key already";
-            list.Insert(index, (key, item));
-            return null;
-        }
-
-        string? Replace(List<(string Key, JsonNode? Row)> list, int index, JsonNode? item)
-        {
-            if (index >= list.Count)
-                return "the index is past the list's end";
-            if (list[index].Key != VectorValues.RowKey(row, item))
-                return "the row's key is not the key of the row it replaces";
-            list[index] = (list[index].Key, item);
-            return null;
-        }
+            ["operation"] = fault.Position,
+            ["reason"] = fault.Message,
+        };
     }
 
-    private static string? Move(List<(string Key, JsonNode? Row)> list, int from, int to)
+    // The batch's operation in the vector form, as a ListOp of the rows the recorder keeps.
+    private static ListOp<RecordedRow> Operation(VectorType row, JsonObject operation)
     {
-        if (from >= list.Count || to >= list.Count)
-            return "an index is past the list's end";
-        var moved = list[from];
-        list.RemoveAt(from);
-        list.Insert(to, moved);
-        return null;
-    }
+        var (kind, fields) = operation.Single();
+        var at = (JsonObject)fields!;
+        return kind switch
+        {
+            "clear" => new ListOp<RecordedRow>.Clear(),
+            "insert" => new ListOp<RecordedRow>.Insert(Index(at, "index"), Row(at["item"])),
+            "remove" => new ListOp<RecordedRow>.Remove(Index(at, "index")),
+            "move" => new ListOp<RecordedRow>.Move(Index(at, "from"), Index(at, "to")),
+            "replace" => new ListOp<RecordedRow>.Replace(Index(at, "index"), Row(at["item"])),
+            _ => throw new InvalidDataException($"Unknown operation {kind}."),
+        };
 
-    private static string? Do(Action action)
-    {
-        action();
-        return null;
+        RecordedRow Row(JsonNode? item) => new(VectorValues.RowKey(row, item), item?.DeepClone());
     }
 
     private static int Index(JsonObject operation, string name) => operation[name]!.GetValue<int>();
+
+    // The rows the recorder keeps for a list stream.
+    private IEnumerable<JsonNode?> Rows(int stream) =>
+        _lists.TryGetValue(stream, out var kept) && kept.Check is { } check ? check.Rows.Select(each => each.Row?.DeepClone()) : [];
+
+    // Ends the list of a stream the native side unsubscribed: a later subscribe has a replay of its own.
+    private void Forget(int stream)
+    {
+        if (_lists.Remove(stream, out var kept))
+            kept.Check?.Dispose();
+    }
+
+    /// <summary>A row the recorder keeps: its key and its value's tree.</summary>
+    private sealed record RecordedRow(string Key, JsonNode? Row) : IOahuKeyed;
+
+    /// <summary>
+    /// The list as the exporter sent it, for the check: its replay is the first batch, delivered as the check subscribes,
+    /// and each later batch is delivered as it arrives.
+    /// </summary>
+    private sealed class RecordedList(IReadOnlyList<ListOp<RecordedRow>> replay) : IOahuKeyedList<RecordedRow>
+    {
+        private IObserver<IReadOnlyList<ListOp<RecordedRow>>>? _observer;
+
+        public IReadOnlyList<RecordedRow> Items => [];
+
+        public void Send(IReadOnlyList<ListOp<RecordedRow>> batch) => _observer!.OnNext(batch);
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<RecordedRow>>> observer)
+        {
+            _observer = observer;
+            observer.OnNext(replay);
+            return new Unsubscriber(() => _observer = null);
+        }
+
+        private sealed class Unsubscriber(Action action) : IDisposable
+        {
+            public void Dispose() => action();
+        }
+    }
 
     /// <summary>The session file: its contract, then its steps, one to a line.</summary>
     public string Text(string session, string about)
