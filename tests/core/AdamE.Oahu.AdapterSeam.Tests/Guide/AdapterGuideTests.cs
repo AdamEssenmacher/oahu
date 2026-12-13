@@ -175,7 +175,7 @@ public sealed partial class AdapterGuideTests
     }
 
     [Fact]
-    public void A_store_whose_batch_is_refused_is_reconciled_to_its_notes_until_it_follows_them_again()
+    public void A_refused_reconcile_leaves_the_rows_and_the_next_notice_reconciles_them_to_the_store()
     {
         using var test = new OahuTestLoop();
         var store = new NoteStore();
@@ -183,11 +183,11 @@ public sealed partial class AdapterGuideTests
         var rows = NoteRows.From(store);
         using var check = OahuKeyedListCheck<NoteRow>.Attach(rows);
 
-        // A second note with the same Id is refused, as a reconcile over both is: the rows stay.
+        // A reconcile over two notes with the same Id is refused, and the rows stay as they were.
         test.Run(() => Assert.Throws<ArgumentException>(() => store.Add(new Note("n0", "Again"))));
         Assert.Equal([new NoteRow("n0", "First")], check.Rows);
 
-        // The next notice reconciles the rows to the store, and the one after applies by index again.
+        // Each later notice reconciles the rows to the store's notes as they are then.
         test.Run(() =>
         {
             store.RemoveAt(0);
