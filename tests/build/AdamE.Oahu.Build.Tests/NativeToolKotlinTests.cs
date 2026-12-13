@@ -69,9 +69,8 @@ public sealed class NativeToolKotlinTests : IDisposable
             StringComparer.Ordinal);
 
     [Fact]
-    public void The_registry_has_the_Kotlin_emitter_and_no_other()
+    public void The_registry_has_the_Kotlin_emitter()
     {
-        Assert.Equal([NativeLanguage.Kotlin.Name], NativeEmitters.All.Keys);
         Assert.IsType<Build.Emitters.Kotlin.KotlinEmitter>(NativeEmitters.All[NativeLanguage.Kotlin.Name]());
     }
 
@@ -132,18 +131,22 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Equal(File.ReadAllText(Path.Combine(CheckedIn, "conformance", "nested", "Preview.kt")), File.ReadAllText(preview));
     }
 
-    // Swift has no emitter in this build: a run that asks for it is OAHU212, and the Kotlin folder of the same run is
-    // not touched either.
+    // The tool has both emitters: a run that also asks for Swift writes both folders, a line for each.
     [Fact]
-    public void A_run_that_also_asks_for_Swift_is_OAHU212_and_writes_no_Kotlin()
+    public void A_run_that_also_asks_for_Swift_writes_both_folders()
     {
+        var swift = Path.Combine(_directory.FullName, "Swift");
+
         var (exit, output, error) = Write("--swift-out", "Swift", "--swift-module", "App");
 
-        Assert.Equal(2, exit);
-        Assert.Equal("", output);
-        Assert.StartsWith("oahu-native : error OAHU212: [swift] this build of the tool has no swift emitter", error, StringComparison.Ordinal);
-        Assert.Single(error.TrimEnd('\n').Split('\n'));
-        Assert.False(Directory.Exists(Out));
+        Assert.Equal(0, exit);
+        Assert.Equal("", error);
+        var lines = output.TrimEnd('\n').Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.Single(lines, line => line.StartsWith("kotlin: ", StringComparison.Ordinal) && line.EndsWith($" in {Out}", StringComparison.Ordinal));
+        Assert.Single(lines, line => line.StartsWith("swift: ", StringComparison.Ordinal) && line.EndsWith($" in {swift}", StringComparison.Ordinal));
+        Assert.Equal(Files(CheckedIn), Files(Out));
+        Assert.True(File.Exists(Path.Combine(swift, ".oahu-generated")));
     }
 
     // A Kotlin folder that is another language's owned folder, by its marker, is OAHU204, and is left as it is.

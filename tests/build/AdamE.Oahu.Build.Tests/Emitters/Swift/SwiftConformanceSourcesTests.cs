@@ -10,9 +10,11 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 /// emitter's output for a contract set, kept in an owned folder of the repository: <c>Sources/EmitterVectors/Generated</c>,
 /// the value types and codecs of <see cref="KotlinConformanceSourcesTests.Signature"/>'s contract, which uses every
 /// record, union and enum of <c>tests/conformance/wire-format/vectors.json</c> and which the package runs that file's
-/// vectors through, beside those of <see cref="Names"/>; and <c>Sources/Results/Generated</c>, the types of
-/// <see cref="Lookup"/>, in a module of its own named as one of them. This test checks that each folder is what the
-/// emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
+/// vectors through, beside those of <see cref="Names"/> and the model of <see cref="Hostile"/>, which the package plays
+/// on a preview port; <c>Sources/Results/Generated</c>, the types and model of <see cref="Lookup"/>, in a module of its
+/// own named as one of them; and <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
+/// the handle it holds, in a module of its own. Each contract's model is in its folder too, as the emitter writes one for
+/// every contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
 /// change; under CI, where the variable could only hide a difference, it fails instead of writing.
 /// </summary>
 public sealed class SwiftConformanceSourcesTests
@@ -97,21 +99,60 @@ public sealed class SwiftConformanceSourcesTests
         type Results = record {Count: int}
         """;
 
+    /// <summary>
+    /// A model of hostile names, in the module of <see cref="Names"/>, whose <c>Preview</c> and <c>ID</c> it uses:
+    /// streams named as Swift keywords, as members of the model's own (<c>Connection</c>, <c>Registrar</c>) and as its
+    /// handle (<c>Preview</c>); a keyed list and a nullable value of the type <c>Preview</c>, which the model's handle
+    /// hides; a method whose parameter is named <c>self</c>; and editables, unit and valued events, and methods with and
+    /// without a value, which the package's tests play on a preview port.
+    /// </summary>
+    internal const string Hostile = """
+        oahu 1 contract Hostile
+        stream 0 state Default: Preview?
+        stream 1 editable Class: list<string>
+        stream 2 events Repeat: unit
+        stream 3 list Init: Preview
+        stream 4 state Connection: string
+        stream 5 editable Operator: int?
+        stream 6 events Preview: ID
+        stream 7 state Registrar: list<list<ID?>>?
+        member 0 edit Class: stream 1
+        member 1 edit Operator: stream 5
+        member 2 method Return(self: Preview?)
+        member 3 method Close()
+        member 4 method Run(value: list<ID>)
+        member 5 method Value(connection: string)
+        type Preview = keyed union {Card {Key: string, Owner: ID, Others: list<ID>}, Header {Key: string, Maybe: ID?}}
+        type ID = record {Number: long}
+        """;
+
+    /// <summary>A contract whose model is named <c>Preview</c>, as the handle nested in it, which names the model through its alias.</summary>
+    internal const string SelfNamed = """
+        oahu 1 contract Preview
+        stream 0 editable Title: string
+        member 0 edit Title: stream 0
+        member 1 method Rename(title: string)
+        """;
+
     // Every Swift keyword a member may be: all but self, which OAHU303 refuses.
     private static IEnumerable<string> Keywords => SwiftNames.Keywords.Where(keyword => keyword != "self").Order(StringComparer.Ordinal);
 
     private static string Upper(string word) => $"{char.ToUpperInvariant(word[0])}{word[1..]}";
 
-    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results" };
+    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results", "PreviewModel" };
 
     [Theory]
     [MemberData(nameof(Targets))]
     public void The_conformance_package_s_generated_folder_is_what_the_emitter_writes(string target)
     {
-        var set = target == "EmitterVectors"
-            ? EmitContextTests.Set(("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names))
-            : EmitContextTests.Set(("Conformance.ILookup", Lookup));
-        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string>(), TestContext.Current.CancellationToken);
+        var set = target switch
+        {
+            "EmitterVectors" => EmitContextTests.Set(
+                ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile)),
+            "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
+            _ => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
+        };
+        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
         var folder = Path.Combine(Root, "tests", "swift", "EmitterConformance", "Sources", target, "Generated");

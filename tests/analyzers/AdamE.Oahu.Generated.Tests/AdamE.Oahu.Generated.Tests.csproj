@@ -24,6 +24,7 @@
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
         <ProjectReference Include="../AdamE.Oahu.Generated.Example/AdamE.Oahu.Generated.Example.csproj" />
+        <ProjectReference Include="../AdamE.Oahu.Generated.Sessions/AdamE.Oahu.Generated.Sessions.csproj" />
         <ProjectReference Include="../AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -40,6 +41,16 @@
     <ItemGroup>
         <None Include="../../conformance/contract-model/**/*.txt" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../conformance/wire-format/vectors.json" Link="WireFormat/vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <!-- The recorded sessions: the test reads and writes tests/conformance/sessions in the repository, and writes each
+         value in the wire format's vector form with the wire format harness's own codec, so one reader serves both. -->
+    <ItemGroup>
+        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
+        <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorCodec.cs" Link="Sessions/Vectors/VectorCodec.cs" />
+        <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorFileLayout.cs" Link="Sessions/Vectors/VectorFileLayout.cs" />
+        <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorTypes.cs" Link="Sessions/Vectors/VectorTypes.cs" />
+        <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorValues.cs" Link="Sessions/Vectors/VectorValues.cs" />
     </ItemGroup>
 
     <!-- The tests' view models are made by DispatchProxy, whose proxies are in an assembly of this name and implement

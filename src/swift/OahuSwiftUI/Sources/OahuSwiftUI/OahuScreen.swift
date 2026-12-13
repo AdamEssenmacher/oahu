@@ -6,8 +6,9 @@ import UIKit
 
 /// The SwiftUI library's screen handle: a screen's SwiftUI content and the model's close action.
 ///
-/// A generated provider creates the model on the host's port and returns
-/// `OahuScreen(onClose: model.close) { TasksScreen(model: model) }`. The host presents it once: as a container,
+/// A generated provider creates the model on the host's port as `_model` and returns
+/// `OahuScreen(onClose: { _model._close() }) { TasksScreen(model: _model) }`: the close action is the model's
+/// `_close()`, which no contract member can be named, so a contract method `Close` stays the view model's. The host presents it once: as a container,
 /// by reading `viewController`, or as a mount, by registering the handle with ``OahuMounts`` and passing the ID to
 /// the app's ``OahuMountView``.
 ///

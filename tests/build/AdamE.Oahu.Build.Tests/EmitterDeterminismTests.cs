@@ -28,7 +28,7 @@ public sealed class EmitterDeterminismTests
         "fake swift" => (new FakeEmitter("swift"), EmitContextTests.Module),
         "fake kotlin" => (new FakeEmitter("kotlin"), EmitContextTests.Module),
         "kotlin" => (new KotlinEmitter(), Tests.Emitters.Kotlin.KotlinEmitterTests.App),
-        "swift" => (new SwiftEmitter(), new Dictionary<string, string>()),
+        "swift" => (new SwiftEmitter(), EmitContextTests.Module),
         _ => throw new ArgumentException(name, nameof(name)),
     };
 
