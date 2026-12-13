@@ -598,7 +598,7 @@ These rules cover more than the names of [value types](#value-types). They cover
 
     | Name | Example | Before the first dot | A device name? |
     | --- | --- | --- | --- |
-    | The class file of a record, an enum or a union | `Aux.class` | the type's name | Yes: `OAHU402`. Windows Server 2022 could not write it through the Android build. Windows Server 2025 could. |
+    | The class file of a record, an enum or a union | `Aux.class` | the type's name | Yes: `OAHU402`. Through the Android build, Windows Server 2022 could not write `AUX.class`, the only such name its run reached; Windows Server 2025 wrote all 23. |
     | The class file of a model | `Aux.class`, for a contract `IAux` | the contract's name | Yes: `OAHU402`, as a type's. |
     | A type's or a model's source file | `Aux_.kt` | the name with the suffix rule's underscore | No |
     | A codec's class file | `AuxCodec.class` | ends in `Codec` | No |

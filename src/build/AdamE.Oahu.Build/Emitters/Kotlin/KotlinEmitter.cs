@@ -305,7 +305,8 @@ internal sealed class KotlinEmitter : INativeEmitter
                 $"the Kotlin class {name}, {what} of that name, " +
                 (file.EndsWith(".class", StringComparison.Ordinal) ? "compiles to the class file " : "is written to the source file ") +
                 $"{file}, whose name before its first dot is {device}, a name Windows reserves for a device: a build on Windows " +
-                $"Server 2022 cannot write it, so the Kotlin emitter refuses the name on every system, in any letter case; rename {rename}");
+                "may not be able to write it, as one on Windows Server 2022 could not write AUX.class; so that a contract builds the " +
+                $"same everywhere, the Kotlin emitter refuses each such name on every system, in any letter case; rename {rename}");
             return true;
         }
 

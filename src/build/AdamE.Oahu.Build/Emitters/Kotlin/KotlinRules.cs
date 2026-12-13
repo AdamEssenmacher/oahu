@@ -24,8 +24,9 @@ internal static class KotlinRules
     /// <see cref="KotlinClassFiles"/> names them, is, before its first dot, a name Windows reserves for a device, as
     /// <see cref="KotlinClassFiles.DeviceName"/> finds it: on every system, so that a contract generates the same files
     /// everywhere. Of those files only the class of a record, an enum, a union or a model can be: a source file of such a
-    /// name takes an underscore, and every other name ends in a word of the emitter's own. Windows Server 2022 cannot
-    /// write such a class file to the folder a build compiles into. None of the declaration's files is written.
+    /// name takes an underscore, and every other name ends in a word of the emitter's own. A build on Windows may not be
+    /// able to write such a class file to the folder it compiles into: one on Windows Server 2022 could not write
+    /// <c>AUX.class</c>, the only such name it reached. None of the declaration's files is written.
     /// </summary>
     internal const string DeviceName = "OAHU402";
 
