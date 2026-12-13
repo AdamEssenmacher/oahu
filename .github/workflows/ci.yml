@@ -217,8 +217,8 @@ jobs:
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
       # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
-      # accepted the jars and screen libraries, which it reads later. The clean targets run alone, so the Debug APKs
-      # stay; after the step above the Debug stamps are stale anyway.
+      # accepted the jars, the binding's Maven repository and the providers' AAR and POM, which it reads later. The
+      # clean targets run alone, so the Debug APKs stay; after the step above the Debug stamps are stale anyway.
       - name: Verify a clean keeps the Kotlin jars
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
@@ -234,7 +234,8 @@ jobs:
           ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-compose/*/oahu-compose-*.aar > /dev/null
           test -s "$runtime/kotlin/oahu-runtime-abi.jar"
           test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
-          ls "$smoke/kotlin/screens/"*.aar > /dev/null
+          test -s "$smoke/kotlin/screens/oahu-smoke-screens-release.aar"
+          test -s "$smoke/kotlin/screens/oahu-smoke-screens.pom"
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
