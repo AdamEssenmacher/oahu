@@ -34,9 +34,8 @@ public sealed class NativeToolSwiftTests : IDisposable
         Run(["--assembly", Assembly, "--swift-out", "Out", "--swift-module", "AppScreens", .. more]);
 
     [Fact]
-    public void The_registry_has_the_Swift_emitter_and_no_other()
+    public void The_registry_has_the_Swift_emitter()
     {
-        Assert.Equal([NativeLanguage.Swift.Name], NativeEmitters.All.Keys);
         Assert.IsType<Build.Emitters.Swift.SwiftEmitter>(NativeEmitters.All[NativeLanguage.Swift.Name]());
     }
 
@@ -87,19 +86,6 @@ public sealed class NativeToolSwiftTests : IDisposable
         Assert.Equal(2, exit);
         Assert.Equal("", output);
         Assert.Equal($"oahu-native : error OAHU300: [swift] the option module cannot be \"{module}\": {reason}.\n", error);
-        Assert.False(Directory.Exists(Out));
-    }
-
-    // Kotlin has no emitter in this build: a run that asks for it is OAHU212, and the Swift folder of the same run is not
-    // touched either.
-    [Fact]
-    public void A_run_that_also_asks_for_Kotlin_is_OAHU212_and_writes_no_Swift()
-    {
-        var (exit, output, error) = Write("--kotlin-out", "Kotlin", "--kotlin-package", "app.screens");
-
-        Assert.Equal(2, exit);
-        Assert.Equal("", output);
-        Assert.StartsWith("oahu-native : error OAHU212: [kotlin] this build of the tool has no kotlin emitter", error, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Out));
     }
 }

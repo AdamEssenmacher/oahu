@@ -414,7 +414,7 @@ A check answers whether a write would change anything. A file the generator did 
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
-The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. The Kotlin emitter is not compiled in yet; it comes with milestone 16 of the [roadmap](roadmap.md). Until then, asking for Kotlin is `OAHU212`, exit 2, and no folder of the run is touched, the Swift one included.
+Both emitters are compiled into the tool. `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. `--kotlin-out` and `--kotlin-package` write each contract's value types with their codecs, and its model with its preview, in that package, one file to a type or a model in the package's folders under the output folder: a type `T` of the package `a.b.c` is `a/b/c/T.kt`. A package that is not names set apart by dots, each an ASCII letter or an underscore and then ASCII letters, digits and underscores, or that has a segment made only of underscores or one that is a Kotlin hard keyword, or that is `kotlin` or `java` or a package inside them, such as `kotlin.app`, is `OAHU205`, exit 2. A build of the tool that lacks a language's emitter answers a run that asks for that language with `OAHU212`, exit 2, and touches no folder of the run.
 
 ### In an app's build
 
@@ -468,7 +468,7 @@ Three properties hold across the layers:
 | Package | Holds |
 | --- | --- |
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
-| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift emitter, and the build targets that run it. |
+| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule. It brings the core, with its analyzer and C# generator. |
 
