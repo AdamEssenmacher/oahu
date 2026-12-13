@@ -150,14 +150,15 @@ internal static class SwiftNames
 
     /// <summary>
     /// Why the text cannot be the name of the Swift module the files are generated into, or null when it can be: it is
-    /// an ASCII letter or an underscore and then ASCII letters, digits and underscores, it is not a Swift keyword, and it
-    /// is not one of <see cref="Modules"/>, which generated code names and so imports.
+    /// an ASCII letter or an underscore and then ASCII letters, digits and underscores, it is not a Swift keyword, which
+    /// takes in <c>_</c>, <c>Any</c> and <c>Self</c>, and it is not one of <see cref="Modules"/>, which generated code
+    /// names and so imports. A contextual word, such as <c>actor</c> or <c>some</c>, is a module name an import takes.
     /// </summary>
     /// <param name="module">The module's name, as a run gives it.</param>
     internal static string? ModuleProblem(string module)
     {
         if (module.Length == 0 || !(char.IsAsciiLetter(module[0]) || module[0] == '_') || module.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_') ||
-            Keywords.Contains(module) || module is "Any" or "Self")
+            Keywords.Contains(module) || module is "Any" or "Self" or "_")
         {
             return "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword";
         }
