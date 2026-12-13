@@ -31,4 +31,4 @@ if ($LASTEXITCODE -ne 0) { throw "Compiling the Kotlin sources failed." }
 kotlin -classpath $jar devicecheck.ProbeKt
 ```
 
-The direct JAR contains entries such as `devicecheck/Nul.class`. The [loose-class experiment](../kotlin/windows-device-name/README.md) records how writing `Aux.class` to a directory behaved on Windows Server 2022 and 2025. [Milestone 16](../../../docs/roadmap.md#android) covers compiling declarations from the Kotlin emitter through the Android build, including its intermediate directories, and consuming the final output.
+The direct JAR contains entries such as `devicecheck/Nul.class`. The [loose-class experiment](../kotlin/windows-device-name/README.md) records how writing `Aux.class` to a directory behaved on Windows Server 2022 and 2025. That experiment also records the Android build of all 23 names. The Kotlin emitter refuses a declaration of these names as `OAHU402`, so this fixture exercises only the source writer for Kotlin.

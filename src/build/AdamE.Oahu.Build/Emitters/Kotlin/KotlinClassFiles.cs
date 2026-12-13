@@ -19,6 +19,24 @@ internal static class KotlinClassFiles
 
     private const string Extension = ".class";
 
+    /// <summary>
+    /// The name Windows reserves for a device that a file's name is before its first dot, in the letter case of
+    /// <see cref="NativeSourceWriter.ReservedFileStems"/>, the one list of them; or null. Letter case is ignored, with the
+    /// ASCII mapping, as Windows ignores it: <c>Aux.class</c>, <c>aux.class</c> and <c>AUX.class</c> are each the device
+    /// AUX, and <c>Auxiliary.class</c>, <c>Com10.class</c> and <c>Aux$Case.class</c> are files.
+    /// </summary>
+    internal static string? DeviceName(string fileName)
+    {
+        var dot = fileName.IndexOf('.', StringComparison.Ordinal);
+        var stem = dot < 0 ? fileName : fileName[..dot];
+        return NativeSourceWriter.ReservedFileStems.FirstOrDefault(device => AsciiEquals(device, stem));
+    }
+
+    private static bool AsciiEquals(string left, string right) =>
+        left.Length == right.Length && left.Zip(right).All(pair => AsciiUpper(pair.First) == AsciiUpper(pair.Second));
+
+    private static char AsciiUpper(char c) => c is >= 'a' and <= 'z' ? (char)(c - ('a' - 'A')) : c;
+
     /// <summary>A record's, a union's or an enum's class files, with its codec's, each with what it is for.</summary>
     internal static IEnumerable<(string Name, string? Case)> Of(NamedTypeModel type)
     {

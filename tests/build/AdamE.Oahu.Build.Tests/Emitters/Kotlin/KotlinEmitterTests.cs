@@ -864,15 +864,116 @@ public sealed class KotlinEmitterTests
             string.Create(CultureInfo.InvariantCulture, $"C{index} {{") +
             (index < (filled ?? cases) ? string.Join(", ", Numbered($"F{index}x", "int", fields)) : "") + "}")) + "}";
 
-    // The core names the file of a type Windows reserves for a device; the emitter declares the type as it is named.
-    [Fact]
-    public void A_type_named_for_a_device_is_in_a_file_with_an_underscore()
-    {
-        var emitted = Run("oahu 1 contract Devices\nstream 0 state Port: Aux\ntype Aux = enum {One}");
+    // Each name Windows reserves for a device, as the suffix rule's list spells it, in the letter cases a type takes.
+    public static TheoryData<string> DeviceNames => new(NativeSourceWriter.ReservedFileStems.SelectMany(device =>
+        new[] { device, device[0] + device[1..].ToLowerInvariant(), device[0] + device[1..2].ToLowerInvariant() + device[2..] }).Distinct(StringComparer.Ordinal));
 
-        var file = Assert.Single(emitted.Files, file => file.Path.Stem == "Aux");
-        Assert.Equal("com/example/app/Aux_.kt", file.Path.Relative);
-        Assert.Contains("\npublic enum class Aux {\n", file.Text, StringComparison.Ordinal);
+    // A record, an enum or a union of a device's name compiles to a class file of that name: OAHU402 alone, on the type,
+    // and none of its files, nor the model that uses it, is written.
+    [Theory]
+    [MemberData(nameof(DeviceNames))]
+    public void A_type_named_for_a_device_is_refused(string name)
+    {
+        foreach (var declaration in new[] { "record {Value: int}", "enum {One}", "union {Case {Value: int}}" })
+        {
+            var emitted = Run($"oahu 1 contract Devices\nstream 0 state Port: {name}\ntype {name} = {declaration}");
+
+            var refused = Assert.Single(emitted.Diagnostics);
+            Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
+            Assert.Equal(
+                $"[kotlin] contract App.IDevicesViewModel, type {name}: the Kotlin class {name}, the C# type of that name, compiles to the " +
+                $"class file {name}.class, whose name before its first dot is {name.ToUpperInvariant()}, a name Windows reserves for a " +
+                "device: a build on Windows Server 2022 cannot write it, so the Kotlin emitter refuses the name on every system, in " +
+                "any letter case; rename the C# type",
+                refused.Message);
+            Assert.DoesNotContain(emitted.Files, file => file.Path.Stem is "Devices" or "DevicesScreenProvider" || file.Path.Stem.StartsWith(name, StringComparison.Ordinal));
+        }
+    }
+
+    // A contract of a device's name gives a model of that name, whose class file is named so: OAHU402 alone, on the
+    // contract, and neither the model nor its provider is written.
+    [Theory]
+    [MemberData(nameof(DeviceNames))]
+    public void A_model_named_for_a_device_is_refused(string name)
+    {
+        var emitted = Run(($"App.I{name}", $"oahu 1 contract {name}\nstream 0 state Shown: int"), ("App.IOtherViewModel", "oahu 1 contract Other\nstream 0 state Shown: int"));
+
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
+        Assert.Equal(
+            $"[kotlin] contract App.I{name}: the Kotlin class {name}, the model of the C# contract interface of that name, compiles to " +
+            $"the class file {name}.class, whose name before its first dot is {name.ToUpperInvariant()}, a name Windows reserves for a " +
+            "device: a build on Windows Server 2022 cannot write it, so the Kotlin emitter refuses the name on every system, in any " +
+            "letter case; rename the contract interface",
+            refused.Message);
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem.StartsWith(name, StringComparison.Ordinal));
+        Assert.Contains(emitted.Files, file => file.Path.Stem == "Other");
+    }
+
+    // A name only begins with a device's, or has one only after a dollar sign, in a nested class's file, or names no file
+    // of its own: an enum's entry, a field, a stream, a method or its parameter. Each is generated.
+    [Fact]
+    public void A_name_that_is_no_file_s_device_name_is_generated()
+    {
+        var emitted = Run(
+            "oahu 1 contract Auxiliary\nstream 0 state Aux: Com10\nstream 1 state Con: Lpt\nstream 2 state Prn: Nul1\nstream 3 state Lpt1: Com0\n" +
+            "member 0 method Nul(com1: int)\n" +
+            "type Com10 = record {Aux: int, Lpt9: string}\ntype Lpt = enum {Aux, Con, Nul}\ntype Nul1 = union {Aux {Com1: int}, Prn {}}\ntype Com0 = record {Value: int}");
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Equal(
+            ["Auxiliary", "AuxiliaryScreenProvider", "Com0", "Com10", "Lpt", "Nul1"],
+            emitted.Files.Select(file => file.Path.Stem).Order(StringComparer.Ordinal));
+        Assert.Contains("public data class Aux(", Assert.Single(emitted.Files, file => file.Path.Stem == "Nul1").Text, StringComparison.Ordinal);
+    }
+
+    // A package with a segment of a device's name is a folder of that name, which the core refuses on each file planned
+    // in it, as it does a folder of any emitter; a segment that only begins with one, or a type inside it, is not.
+    [Theory]
+    [InlineData("com.aux.app", "aux")]
+    [InlineData("com.example.LPT1", "LPT1")]
+    [InlineData("Nul", "Nul")]
+    public void A_package_with_a_device_s_name_is_refused(string package, string folder)
+    {
+        var emitted = Run("oahu 1 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
+
+        Assert.NotEmpty(emitted.Diagnostics);
+        Assert.All(emitted.Diagnostics, diagnostic =>
+        {
+            Assert.Equal(EmitRules.UnusablePath, diagnostic.Id);
+            Assert.Contains($"a folder named \"{folder}\"", diagnostic.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void A_package_whose_segment_only_begins_with_a_device_s_name_is_accepted()
+    {
+        Assert.Empty(Run("oahu 1 contract Home\nstream 0 state Shown: int", "com.auxiliary.com10").Diagnostics);
+    }
+
+    // The part of a file's name before its first dot is compared with each device's name, with the ASCII mapping of
+    // letter case; any other part is not.
+    [Theory]
+    [InlineData("Aux.class", "AUX")]
+    [InlineData("aux.class", "AUX")]
+    [InlineData("AUX.class", "AUX")]
+    [InlineData("aUx.kt", "AUX")]
+    [InlineData("Nul", "NUL")]
+    [InlineData("com1.a.b", "COM1")]
+    [InlineData("LPT0.class", "LPT0")]
+    [InlineData("Aux_.kt", null)]
+    [InlineData("Auxiliary.class", null)]
+    [InlineData("Com10.class", null)]
+    [InlineData("Com0.class", null)]
+    [InlineData("Aux$Case.class", null)]
+    [InlineData("Union$Aux.class", null)]
+    [InlineData("AuxCodec.class", null)]
+    [InlineData("AuxScreenProvider.class", null)]
+    [InlineData("Model.Aux", null)]
+    [InlineData("\u0131ux.class", null)]
+    public void A_file_s_device_name_is_its_name_before_its_first_dot(string file, string? device)
+    {
+        Assert.Equal(device, KotlinClassFiles.DeviceName(file));
     }
 
     [Fact]

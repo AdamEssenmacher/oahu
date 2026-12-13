@@ -2,7 +2,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 
 /// <summary>
 /// The IDs of the diagnostics the Kotlin emitter gives of its own, from the Kotlin range, <c>OAHU400</c> to
-/// <c>OAHU449</c>. <c>OAHU402</c> is kept for a rule the emitter does not check yet.
+/// <c>OAHU449</c>.
 /// </summary>
 internal static class KotlinRules
 {
@@ -18,6 +18,16 @@ internal static class KotlinRules
     /// runtime, its Compose library and the screen providers. Reported by the package option's check.
     /// </summary>
     internal const string PackageInsideOahu = "OAHU401";
+
+    /// <summary>
+    /// A file the Kotlin emitter would have written for a type or a model, a source file or a class file as
+    /// <see cref="KotlinClassFiles"/> names them, is, before its first dot, a name Windows reserves for a device, as
+    /// <see cref="KotlinClassFiles.DeviceName"/> finds it: on every system, so that a contract generates the same files
+    /// everywhere. Of those files only the class of a record, an enum, a union or a model can be: a source file of such a
+    /// name takes an underscore, and every other name ends in a word of the emitter's own. Windows Server 2022 cannot
+    /// write such a class file to the folder a build compiles into. None of the declaration's files is written.
+    /// </summary>
+    internal const string DeviceName = "OAHU402";
 
     /// <summary>
     /// A record's or a union case's data class would have a method of more JVM parameter slots than the 255 a method may

@@ -118,6 +118,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         //
         // What an earlier failure skips, so that one problem is one diagnostic and costs no other declaration:
         // - A type's name clashes: its codec, its members and its JVM limit are not declared, nor its file planned.
+        // - A type's or a model's file is named for a device, OAHU402: it is not generated, and declares nothing more,
+        //   as a declaration past a size limit; a model whose types are not all generated is not generated either.
         // - A type is past a size limit, OAHU404: its codec, its members and its cases' OAHU403 and OAHU400 are not
         //   declared or checked, and it is not generated.
         // - A union case's name clashes: its fields and its JVM limit are not declared, and the union is not generated.
@@ -155,6 +157,13 @@ internal sealed class KotlinEmitter : INativeEmitter
                     continue;
                 declaredTypes[type.Name] = origin;
 
+                // A type of a device's name declares nothing more, as a type past a size limit, so that it is one diagnostic.
+                if (DeviceNamed(context, origin, type.Name, "the C# type", "the C# type",
+                        KotlinClassFiles.Of(type).Select(each => each.Name).Prepend(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension).FileName)))
+                {
+                    continue;
+                }
+
                 // A type past a size limit declares nothing more, so that it is one diagnostic, not also its members'.
                 if (KotlinLimits.Problem(type) is { } typeTooLarge)
                 {
@@ -175,6 +184,7 @@ internal sealed class KotlinEmitter : INativeEmitter
         var written = types.Select(each => each.Type).ToHashSet();
         var models = new List<(ContractModel Model, ModelRef Origin)>();
         var screensScope = $"package {KotlinScreenProvider.Package}";
+        var screens = KotlinScreenProvider.Package.Split('.').ToImmutableArray();
         context.Names.Open(screensScope, [], ignoreCase: true);
         var providers = new HashSet<string>(StringComparer.Ordinal);
         var declaredModels = new Dictionary<string, ModelRef>(StringComparer.OrdinalIgnoreCase);
@@ -195,6 +205,16 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!Declare(context, packageScope, model.NativeName, origin, generated))
                 continue;
             declaredModels[model.NativeName] = origin;
+
+            // A model of a device's name is not generated and declares nothing more, as a model past its size limit.
+            var provider = KotlinScreenProvider.ClassName(model.NativeName);
+            if (DeviceNamed(context, origin, model.NativeName, "the model of the C# contract interface", "the contract interface",
+                    KotlinClassFiles.Of(model).Concat(KotlinClassFiles.OfProvider(model))
+                        .Prepend(new OutputPath(screens, provider, NativeLanguage.Kotlin.Extension).FileName)
+                        .Prepend(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension).FileName)))
+            {
+                continue;
+            }
 
             // A model past its size limit is not generated and declares nothing more, as a model whose names fail.
             if (KotlinLimits.Problem(model) is { } modelTooLarge)
@@ -241,7 +261,6 @@ internal sealed class KotlinEmitter : INativeEmitter
 
         foreach (var (type, origin) in types)
             context.AddFile(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension), origin, KotlinValueTypes.Source(package, generated, type));
-        var screens = KotlinScreenProvider.Package.Split('.').ToImmutableArray();
         foreach (var (model, origin) in models)
         {
             context.AddFile(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension), origin, KotlinModel.Source(package, generated, model));
@@ -250,6 +269,27 @@ internal sealed class KotlinEmitter : INativeEmitter
                 origin,
                 KotlinScreenProvider.Source(package, providers, model));
         }
+    }
+
+    // Whether a file the emitter would write for a declaration, its source file or a class file, is, before its first
+    // dot, a name Windows reserves for a device, OAHU402, on every system. The first such file is the one told.
+    private static bool DeviceNamed(EmitContext context, ModelRef origin, string name, string what, string rename, IEnumerable<string> files)
+    {
+        foreach (var file in files)
+        {
+            if (KotlinClassFiles.DeviceName(file) is not { } device)
+                continue;
+            context.Report(
+                KotlinRules.DeviceName,
+                origin,
+                $"the Kotlin class {name}, {what} of that name, " +
+                (file.EndsWith(".class", StringComparison.Ordinal) ? "compiles to the class file " : "is written to the source file ") +
+                $"{file}, whose name before its first dot is {device}, a name Windows reserves for a device: a build on Windows " +
+                $"Server 2022 cannot write it, so the Kotlin emitter refuses the name on every system, in any letter case; rename {rename}");
+            return true;
+        }
+
+        return false;
     }
 
     // Whether every class file a generated file compiles to has a name a build can write, OAHU400. A name whose source
