@@ -205,6 +205,16 @@ public sealed class EndProcessTests
         Assert.Equal(["count 0, can 0, count 3, can 1"], output);
     }
 
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void An_editable_over_a_property_delivers_what_its_setter_settles_on(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "an editable property");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(["count 0, count 3, count 5"], output);
+    }
+
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 

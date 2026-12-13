@@ -102,6 +102,21 @@ if (scenario == "a property and a command")
     return 0;
 }
 
+if (scenario == "an editable property")
+{
+    // An editable over a property takes delegates only, so it runs as it is after trimming. Its setter clamps.
+    var owner = new Counter();
+    var editable = OahuEditable.FromProperty(owner, nameof(Counter.Count), () => owner.Count, value => owner.Count = Math.Min(value, 5));
+    var received = new List<string>();
+    using var count = editable.Subscribe(new Observer(value => received.Add("count " + value)));
+    editable.Edit(3);
+    dispatcher.RunPosted();
+    editable.Edit(9);
+    dispatcher.RunPosted();
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
 var textLock = new object();
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
