@@ -206,6 +206,142 @@ public sealed class CollectionListTests
     }
 
     [Fact]
+    public void After_an_add_that_misreports_its_items_the_items_it_did_not_report_are_followed()
+    {
+        using var test = new OahuTestLoop();
+        var x = new Item("x");
+        var y = new Item("y");
+        var collection = new RangeCollection([new("a"), new("b"), new("c")]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() => collection.AddRange(3, [x, y], reportedCount: 1));
+        test.Run(() => y.Text = "Y2");
+
+        Assert.Equal(new Row("y", "Y2"), list.Items[4]);
+        Assert.Equal((1, 1), (x.Handlers, y.Handlers));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_add_that_misreports_its_items_and_leaves_a_row_not_valid_leaves_the_rows_as_they_were()
+    {
+        using var test = new OahuTestLoop();
+        var x = new Item("x");
+        var again = new Item("a");
+        var collection = new RangeCollection([new("a")]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+
+        // It adds x and a second "a", and says it added x only: the batch for x alone cannot leave three rows.
+        var thrown = Record.Exception(() => collection.AddRange(0, [x, again], reportedCount: 1));
+
+        Assert.Contains("left a row that is not valid", Assert.IsType<OahuFaultException>(thrown).Message, StringComparison.Ordinal);
+        Assert.Equal([new Row("a", "")], list.Items);
+        Assert.Equal((1, 1), (x.Handlers, again.Handlers));
+        Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.Single(observer.Values);
+    }
+
+    [Theory]
+    [InlineData("a reset")]
+    [InlineData("a change after a divergence")]
+    public void What_the_row_function_throws_as_the_collection_is_mapped_again_goes_to_the_raiser_as_itself(string change)
+    {
+        using var test = new OahuTestLoop();
+        var collection = new ResettingCollection([new("a")]);
+        Exception? throws = null;
+        var list = OahuKeyedList.FromCollection(collection, item => throws is { } thrown ? throw thrown : ToRow(item));
+        using var subscription = list.Subscribe(new Recording<Batch>());
+
+        if (change == "a change after a divergence")
+        {
+            throws = new InvalidOperationException("diverge");
+            Assert.Throws<InvalidOperationException>(() => collection.Add(new("b")));
+        }
+
+        var notValid = new ArgumentException("bad item");
+        throws = notValid;
+        var raised = Record.Exception(() =>
+        {
+            if (change == "a reset")
+                collection.ResetTo([new("x")]);
+            else
+                collection.Add(new("c"));
+        });
+
+        Assert.Same(notValid, raised);
+        Assert.Empty(test.TakeFailures());
+        throws = null;
+        collection.Add(new("d"));
+        Assert.Equal(collection.Select(item => item.Key), list.Items.Select(row => row.Key));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_whose_handler_cannot_be_added_as_it_connects_leaves_nothing_connected()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new Refusing("r") { Throws = true };
+        var collection = new Counted<INotifyPropertyChanged>([a, refusing]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+
+        test.Run(() => Assert.Throws<RefusedException>(() => list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>())));
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers));
+
+        refusing.Throws = false;
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+        Assert.Equal((1, 1, 1), (collection.Handlers, a.Handlers, refusing.Handlers));
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_whose_handler_cannot_be_added_as_the_collection_is_mapped_again_leaves_no_item_followed()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new Refusing("r") { Throws = true };
+        var collection = new Counted<INotifyPropertyChanged>([a]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+
+        Assert.Throws<RefusedException>(() => collection.ResetTo([a, refusing]));
+        Assert.Equal((0, 0), (a.Handlers, refusing.Handlers));
+        Assert.Equal(["a"], list.Items.Select(row => row.Key));
+
+        // The next change of the collection follows them all again.
+        refusing.Throws = false;
+        var b = new Item("b");
+        collection.Add(b);
+        Assert.Equal((1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers));
+        Assert.Equal(["a", "r", "b"], list.Items.Select(row => row.Key));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_add_that_disconnects_the_list_through_a_handler_before_its_own_follows_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new ObservableCollection<Item>([new("a")]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        IDisposable? subscription = null;
+        collection.CollectionChanged += (_, _) => subscription!.Dispose();
+        test.Run(() => subscription = list.Subscribe(new Recording<Batch>()));
+
+        var added = new Item("b");
+        test.Run(() => collection.Add(added));
+
+        Assert.Equal(0, added.Handlers);
+        Assert.Equal(0, collection[0].Handlers);
+        test.Finish();
+    }
+
+    [Fact]
     public void A_read_only_observable_collection_is_followed_through_its_wrapper()
     {
         using var test = new OahuTestLoop();
@@ -350,12 +486,14 @@ public sealed class CollectionListTests
     public void A_collection_change_off_the_loops_thread_is_a_fault()
     {
         using var test = new OahuTestLoop();
+        var a = new Item("a");
         var b = new Item("b");
-        var collection = new ObservableCollection<Item>([new("a"), b]);
+        var x = new Item("x");
+        var collection = new ObservableCollection<Item>([a, b]);
         var list = OahuKeyedList.FromCollection(collection, ToRow);
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
-        var thrown = OtherThread.Catch(() => collection[0] = new("x"));
+        var thrown = OtherThread.Catch(() => collection[0] = x);
 
         var fault = Assert.IsType<OahuFaultException>(thrown);
         Assert.Contains("raised CollectionChanged off its loop's thread", fault.Message, StringComparison.Ordinal);
@@ -365,6 +503,11 @@ public sealed class CollectionListTests
         // maps it all again.
         b.Text = "B2";
         Assert.Equal([new Row("x", ""), new Row("b", "B2")], list.Items);
+
+        // And follows the collection's items again: the new item is heard, and the replaced one is let go.
+        x.Text = "X2";
+        Assert.Equal([new Row("x", "X2"), new Row("b", "B2")], list.Items);
+        Assert.Equal((0, 1, 1), (a.Handlers, b.Handlers, x.Handlers));
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
@@ -378,10 +521,15 @@ public sealed class CollectionListTests
             collection, item => throws ? throw new InvalidOperationException("boom") : ToRow(item));
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
+        var a = collection[0];
+        var c = new Item("c");
         throws = true;
-        Assert.Throws<InvalidOperationException>(() => collection[0] = new("c"));
+        Assert.Throws<InvalidOperationException>(() => collection[0] = c);
         throws = false;
         Assert.Equal(["a", "b"], list.Items.Select(row => row.Key));
+
+        // The rows wait, but the items are followed as the collection holds them already.
+        Assert.Equal((0, 1), (a.Handlers, c.Handlers));
 
         // A change elsewhere, with as many rows, maps the collection again and brings in the row that threw.
         collection[1] = new("d");
@@ -530,6 +678,64 @@ public sealed class CollectionListTests
     }
 
     private static Row ToRow(Item item) => new(item.Key, item.Text);
+
+    private static AnyRow ToAnyRow(INotifyPropertyChanged item) =>
+        new(item is Item known ? known.Key : ((Refusing)item).Key);
+
+    public sealed record AnyRow(string Key) : IOahuKeyed;
+
+    private sealed class RefusedException : Exception;
+
+    // An item whose PropertyChanged can refuse a handler.
+    private sealed class Refusing(string key) : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public string Key { get; } = key;
+
+        public bool Throws { get; set; }
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (Throws)
+                    throw new RefusedException();
+                _handlers += value;
+            }
+            remove => _handlers -= value;
+        }
+    }
+
+    // An observable collection that says how many handlers it has, and can reset to other items.
+    private sealed class Counted<T>(IEnumerable<T> items) : ObservableCollection<T>(items)
+    {
+        public int Handlers { get; private set; }
+
+        public override event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add
+            {
+                base.CollectionChanged += value;
+                Handlers++;
+            }
+            remove
+            {
+                base.CollectionChanged -= value;
+                Handlers--;
+            }
+        }
+
+        public void ResetTo(IEnumerable<T> items)
+        {
+            Items.Clear();
+            foreach (var item in items)
+                Items.Add(item);
+            OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
+        }
+    }
 
     public sealed record Row(string Key, string Text) : IOahuKeyed;
 
