@@ -41,7 +41,7 @@ internal sealed class NameTable
             return;
         }
 
-        _scopes.Add(scope, new Scope(ignoreCase, names, new Dictionary<string, (string Name, ModelRef Origin)>(comparer)));
+        _scopes.Add(scope, new Scope(ignoreCase, names, new Dictionary<string, (string Name, ModelRef Origin, string? Described)>(comparer)));
     }
 
     /// <summary>
@@ -52,30 +52,37 @@ internal sealed class NameTable
     /// <param name="scope">The scope's key.</param>
     /// <param name="name">The name in its logical spelling.</param>
     /// <param name="origin">What the name is generated from.</param>
+    /// <param name="described">
+    /// What the name is, when its origin alone does not say: a noun phrase, such as <c>the screen the app writes for
+    /// contract Clock</c>. A clash then names the name as that, whether it is declared first or second. Without it, the
+    /// name is the generated name of its origin.
+    /// </param>
     /// <returns>Whether the name is declared.</returns>
     /// <exception cref="InvalidOperationException">A scope that is not open.</exception>
-    internal bool Declare(string scope, string name, ModelRef origin)
+    internal bool Declare(string scope, string name, ModelRef origin, string? described = null)
     {
         _context.Accept(origin, nameof(origin));
         ArgumentException.ThrowIfNullOrEmpty(name);
         if (!_scopes.TryGetValue(scope, out var open))
             throw new InvalidOperationException($"The scope {scope} is not open.");
 
+        var subject = described is null ? $"the generated name {name}" : $"the name {name} of {described}";
         if (open.Reserved.Contains(name))
         {
-            _context.Report(EmitRules.ReservedName, origin, $"the generated name {name} is reserved in {scope}");
+            _context.Report(EmitRules.ReservedName, origin, $"{subject} is reserved in {scope}");
             return false;
         }
 
         if (open.Declared.TryGetValue(name, out var first))
         {
             _context.Report(EmitRules.NameClash, origin,
-                $"the generated name {name} is, in {scope}, the name {first.Name} too, generated for " +
+                $"{subject} is, in {scope}, the name {first.Name} too" +
+                (first.Described is null ? "" : $", the name of {first.Described}") + ", generated for " +
                 (first.Origin.Contract is null ? "the run itself" : first.Origin.ToString()));
             return false;
         }
 
-        open.Declared.Add(name, (name, origin));
+        open.Declared.Add(name, (name, origin, described));
         return true;
     }
 
@@ -102,5 +109,6 @@ internal sealed class NameTable
         return string.Concat(name[..lowered].ToLowerInvariant(), name[lowered..]);
     }
 
-    private sealed record Scope(bool IgnoreCase, HashSet<string> Reserved, Dictionary<string, (string Name, ModelRef Origin)> Declared);
+    private sealed record Scope(
+        bool IgnoreCase, HashSet<string> Reserved, Dictionary<string, (string Name, ModelRef Origin, string? Described)> Declared);
 }

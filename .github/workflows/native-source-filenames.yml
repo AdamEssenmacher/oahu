@@ -8,6 +8,8 @@ on:
       - '.github/workflows/native-source-filenames.yml'
       - 'src/build/AdamE.Oahu.Build/**'
       - 'tests/conformance/native-device-names/**'
+      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
+      - 'tests/build/AdamE.Oahu.Build.Tests/**'
       - '.editorconfig'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
@@ -19,6 +21,8 @@ on:
       - '.github/workflows/native-source-filenames.yml'
       - 'src/build/AdamE.Oahu.Build/**'
       - 'tests/conformance/native-device-names/**'
+      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
+      - 'tests/build/AdamE.Oahu.Build.Tests/**'
       - '.editorconfig'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
@@ -46,12 +50,14 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Compile and run the Swift consumer
+      # The Swift emitter's own output at the filename limits: a value type whose file stem is the 200 characters the
+      # core allows, and a type of each device name, written out of the tree by the build tool's test as a package
+      # that depends on this checkout's runtime and SwiftUI library, then built and run.
+      - name: Compile and run the Swift emitter's output at the filename limits
         run: |
           package="$RUNNER_TEMP/native-source-fixture"
-          mkdir "$package"
-          cp tests/conformance/native-device-names/Package.swift "$package/"
-          dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$package/sources"
+          OAHU_SWIFT_STEM_LIMIT_OUT="$package" dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- \
+            --filter-class AdamE.Oahu.Build.Tests.Emitters.Swift.SwiftStemLimitFixture
           swift run --package-path "$package" Probe
       - name: Preserve existing fixture consumers
         run: |
@@ -67,7 +73,6 @@ jobs:
             grep -Fx "Output directory must be empty: $output" "$output.log"
             diff -r "$original" "$output"
           }
-          check_existing_consumer swift main.swift
           check_existing_consumer kotlin Probe.kt
 
   kotlin:

@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Windows.Input;
 using AdamE.Oahu;
 using AdamE.Oahu.Hosting;
 
@@ -58,6 +60,23 @@ if (scenario == "a connected keyed list")
     dispatcher.RunPosted();
     connection.Dispose();
     received.Add(added is null ? "disconnected" : "connected");
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "a property and a command")
+{
+    // The adapters over INotifyPropertyChanged and ICommand take delegates only, so they run as they are after trimming.
+    var owner = new Counter();
+    var command = new Toggle();
+    var received = new List<string>();
+    using var count = OahuState.FromProperty(owner, nameof(Counter.Count), () => owner.Count)
+        .Subscribe(new Observer(value => received.Add("count " + value)));
+    using var can = OahuState.Derive(OahuState.FromCanExecute(command), value => value ? 1 : 0)
+        .Subscribe(new Observer(value => received.Add("can " + value)));
+    owner.Count = 3;
+    command.Enable();
+    dispatcher.RunPosted();
     Output.Say(string.Join(", ", received));
     return 0;
 }
@@ -424,5 +443,43 @@ internal sealed class BatchObserver(Action<IReadOnlyList<ListOp<Row>>> onNext) :
 
     public void OnError(Exception error)
     {
+    }
+}
+
+// A property with a change notification, as an app's view model has one.
+internal sealed class Counter : INotifyPropertyChanged
+{
+    private int _count;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public int Count
+    {
+        get => _count;
+        set
+        {
+            _count = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+        }
+    }
+}
+
+// A command that can execute once it is enabled.
+internal sealed class Toggle : ICommand
+{
+    private bool _enabled;
+
+    public event EventHandler? CanExecuteChanged;
+
+    public bool CanExecute(object? parameter) => _enabled;
+
+    public void Execute(object? parameter)
+    {
+    }
+
+    public void Enable()
+    {
+        _enabled = true;
+        CanExecuteChanged?.Invoke(this, EventArgs.Empty);
     }
 }
