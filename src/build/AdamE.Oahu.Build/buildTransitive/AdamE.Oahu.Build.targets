@@ -18,6 +18,26 @@
         Swift out.
     -->
 
+    <!--
+        A build that is one of several an outer build runs, for one runtime identifier each, generates nothing: the outer
+        build generated once, before it ran them, into the folders they share. The SDK runs those builds of an iOS app
+        built for several runtime identifiers with _IsMultiRidBuild. The property is the one to set for any other build
+        an outer build generated for.
+    -->
+    <PropertyGroup>
+        <_OahuNativeGeneratedOutside Condition="'$(_IsMultiRidBuild)' == 'true'">true</_OahuNativeGeneratedOutside>
+    </PropertyGroup>
+
+    <!--
+        The outer build of an app built for several runtime identifiers, as RuntimeIdentifiers asks, compiles nothing of
+        its own: it resolves the references, then runs one build for each identifier, in _RunRidSpecificBuild, and
+        merges their apps. It generates once, after the references and before those builds.
+    -->
+    <Target Name="_OahuGenerateNativeBeforeRuntimeIdentifiers"
+            BeforeTargets="_RunRidSpecificBuild"
+            DependsOnTargets="OahuGenerateNative"
+            Condition="'$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''" />
+
     <!-- The iOS build's Swift language, from the project's Swift package. -->
     <Target Name="_OahuAddSwiftLanguage"
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
@@ -76,14 +96,15 @@
 
     <!--
         Writes each language's files. The tool writes UTF-8 whatever the console's code page, and both Exec tasks read it
-        so, as Windows would otherwise read it in its OEM code page. It runs on every build, and the generator rewrites only the files that changed and
-        deletes those no contract makes any more. Its diagnostics are the build's, and an error stops the build before
-        the compiler. A design-time build never runs it.
+        so, as Windows would otherwise read it in its OEM code page. It runs on every build, and the generator rewrites
+        only the files that changed and deletes those no contract makes any more. Its diagnostics are the build's, and an
+        error stops the build before the compiler. A design-time build never runs it, nor a build whose outer build ran
+        it, which _OahuNativeGeneratedOutside says.
     -->
     <Target Name="OahuGenerateNative"
             DependsOnTargets="_OahuNativeArguments"
             BeforeTargets="CoreCompile"
-            Condition="'$(DesignTimeBuild)' != 'true'">
+            Condition="'$(DesignTimeBuild)' != 'true' and '$(_OahuNativeGeneratedOutside)' != 'true'">
         <Exec Condition="'@(OahuNativeLanguage)' != ''"
               Command="$(_OahuNativeCommand)"
               WorkingDirectory="$(MSBuildProjectDirectory)"

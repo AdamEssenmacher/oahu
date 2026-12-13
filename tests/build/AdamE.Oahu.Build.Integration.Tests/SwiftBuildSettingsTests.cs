@@ -3,9 +3,8 @@ using Xunit;
 namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
-/// The settings the Swift build checks before it builds anything, read without building, so on any system: a build for
-/// several runtime identifiers, the runtime's folder, the iOS version, the runtime identifier, and a host that is not
-/// macOS, which builds no Swift. As in <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
+/// The settings the Swift build checks before it builds anything, read without building, so on any system: the
+/// runtime's folder, the iOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
 /// </summary>
 public sealed class SwiftBuildSettingsTests : IDisposable
 {
@@ -43,17 +42,6 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         var bytes = System.Text.Encoding.UTF8.GetBytes(output[output.IndexOf('{', StringComparison.Ordinal)..]);
         var reader = new System.Text.Json.Utf8JsonReader(bytes, new System.Text.Json.JsonReaderOptions { AllowMultipleValues = true });
         return System.Text.Json.JsonDocument.ParseValue(ref reader);
-    }
-
-    [Fact]
-    public void A_build_for_several_runtime_identifiers_is_an_error_that_names_the_way_around_it()
-    {
-        var run = Settings("-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64");
-
-        Assert.NotEqual(0, run.ExitCode);
-        Assert.Contains(
-            "error OAHU218: The app is built for several runtime identifiers at once, iossimulator-arm64;iossimulator-x64, and Oahu builds its Swift package for one. Build for one, as with dotnet build -r iossimulator-arm64",
-            run.Output, StringComparison.Ordinal);
     }
 
     [Fact]

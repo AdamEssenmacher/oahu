@@ -21,25 +21,18 @@
         renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
         and the runtime's two as native references, which the SDK embeds in the app.
 
-        A build that is not on macOS generates, and then warns that it builds no Swift. A build for several runtime
-        identifiers at once is not supported yet.
-    -->
+        An app built for several runtime identifiers, as RuntimeIdentifiers asks, is built by the SDK once for each of
+        them, in an intermediate folder of its own, and the SDK merges their apps, joining each framework's binaries into
+        one with lipo. So each of those builds archives the package for its own identifier, as a build for one does, and
+        the merged app's framework has the slice of each. They share the generated files, which the outer build writes
+        once before them.
 
-    <!--
-        A build for several runtime identifiers runs one build for each, and the Swift package's framework would be built
-        for each of them alone, so the app would embed one of them. Until the outer build archives them together, it is
-        an error, before anything is built.
+        A build that is not on macOS generates, and then warns that it builds no Swift.
     -->
-    <Target Name="_OahuSwiftCheckRuntimeIdentifier"
-            BeforeTargets="PrepareForBuild"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <Error Code="OAHU218" Condition="'$(RuntimeIdentifier)' == ''"
-               Text="The app is built for several runtime identifiers at once, $(RuntimeIdentifiers), and Oahu builds its Swift package for one. Build for one, as with dotnet build -r iossimulator-arm64, or set RuntimeIdentifier in place of RuntimeIdentifiers." />
-    </Target>
 
     <!-- The settings of the Swift build, each checked, before anything is written. -->
     <Target Name="_OahuSwiftSettings"
-            DependsOnTargets="_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage"
+            DependsOnTargets="_OahuAddSwiftLanguage"
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
         <PropertyGroup>
             <_OahuSwiftRuntime Condition="'$(OahuSwiftRuntimeFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</_OahuSwiftRuntime>
