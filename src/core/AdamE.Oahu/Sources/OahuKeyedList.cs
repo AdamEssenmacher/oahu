@@ -358,11 +358,14 @@ public static class OahuKeyedList
         }
 
         // Each handler is removed whatever another's remove throws, and the first failure is thrown after all of them.
+        // The collection's handler is removed at the first dispose only; a later one, as a property connection makes
+        // after a new collection could not be connected, only tries again the item removes that threw.
         public void Dispose()
         {
+            var first = !_disposed;
             _disposed = true;
             List<Exception>? failures = null;
-            if (_notifying is { } notifying)
+            if (first && _notifying is { } notifying)
                 Release(ref failures, () => notifying.CollectionChanged -= OnCollectionChanged);
             Retry(ref failures);
             Unfollow(ref failures);

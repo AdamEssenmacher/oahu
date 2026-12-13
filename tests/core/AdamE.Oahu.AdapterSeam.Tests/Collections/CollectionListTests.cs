@@ -1049,6 +1049,9 @@ public sealed class CollectionListTests
     {
         public int Handlers { get; private set; }
 
+        // Refuses to remove a handler it does not have, as an event whose accessors keep their own list can.
+        public bool Strict { get; init; }
+
         public override event NotifyCollectionChangedEventHandler? CollectionChanged
         {
             add
@@ -1058,6 +1061,8 @@ public sealed class CollectionListTests
             }
             remove
             {
+                if (Strict && Handlers == 0)
+                    throw new InvalidOperationException("No handler to remove.");
                 base.CollectionChanged -= value;
                 Handlers--;
             }
