@@ -350,6 +350,90 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    [Fact]
+    public void An_item_change_of_a_collection_that_does_not_notify_does_not_show_an_item_added_in_place()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var loaded = new List<Item> { a };
+        var owner = new Owner { Items = loaded };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        loaded.Add(new("b"));
+        test.Run(() => a.Text = "A2");
+
+        Assert.Equal([new Row("a", "A2")], list.Items);
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    [Fact]
+    public void The_same_collection_that_does_not_notify_raised_again_is_copied_again_and_its_new_items_are_followed()
+    {
+        using var test = new OahuTestLoop();
+        var b = new Item("b");
+        var loaded = new List<Item> { new("a") };
+        var owner = new Owner { Items = loaded };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        loaded.Add(b);
+        test.Run(() => owner.Raise(nameof(Owner.Items)));
+        Assert.Equal(["a", "b"], list.Items.Select(row => row.Key));
+        test.Run(() => b.Text = "B2");
+
+        Assert.Equal(new Row("b", "B2"), list.Items[1]);
+        Assert.Equal(1, b.Handlers);
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_removed_in_place_from_a_collection_that_does_not_notify_is_followed_until_the_property_is_raised()
+    {
+        using var test = new OahuTestLoop();
+        var b = new Item("b");
+        var loaded = new List<Item> { new("a"), b };
+        var owner = new Owner { Items = loaded };
+        var list = owner.List();
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        // Removed in place: still in the copy, so still followed and mapped from it.
+        loaded.Remove(b);
+        test.Run(() => b.Text = "B2");
+        Assert.Equal([new Row("a", ""), new Row("b", "B2")], list.Items);
+        Assert.Equal(1, b.Handlers);
+
+        // Raised with the same collection: copied again, and the removed item let go.
+        test.Run(() => owner.Raise(nameof(Owner.Items)));
+        Assert.Equal([new Row("a", "")], list.Items);
+        Assert.Equal(0, b.Handlers);
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_collection_replaced_from_inside_its_own_change_changes_nothing_through_the_old_connection()
+    {
+        using var test = new OahuTestLoop();
+        var old = new Counting([new("a")]);
+        var owner = new Owner { Items = old };
+        var list = owner.List();
+        var replacing = new Counting([new("b")]);
+        // Added before the list's own handler: it replaces the property as the old collection tells of an append.
+        old.CollectionChanged += (_, _) => owner.Items = replacing;
+        using var subscription = list.Subscribe(new Recording<Batch>());
+
+        var c = new Item("c");
+        test.Run(() => old.Add(c));
+
+        Assert.Equal(["b"], list.Items.Select(row => row.Key));
+        Assert.Equal(0, c.Handlers);
+        Assert.Equal((1, 1), (old.Handlers, replacing.Handlers));
+        test.Finish();
+    }
+
     private static Row ToRow(Item item) => new(item.Key, item.Text);
 
     // A view model whose Items property holds items of any kind that tells of its changes.

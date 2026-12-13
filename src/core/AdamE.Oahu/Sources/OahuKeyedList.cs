@@ -91,8 +91,10 @@ public static class OahuKeyedList
     /// list. While the source has an observer, it follows that collection as
     /// <see cref="FromCollection{TItem, TRow}(IReadOnlyList{TItem}, Func{TItem, TRow})"/> does, its items included,
     /// and every rule of that source holds. A collection that does not implement
-    /// <see cref="INotifyCollectionChanged"/>, such as a <see cref="List{T}"/>, is followed as a snapshot: its items
-    /// are followed, but a change to the collection itself is seen only when the property is set again.
+    /// <see cref="INotifyCollectionChanged"/>, such as a <see cref="List{T}"/>, is followed as a snapshot: a copy of
+    /// its items, their membership and order, taken when the property is read. The rows, the items followed and an
+    /// item's row all come from the copy, so a change made to the collection in place is seen only when the property
+    /// is raised again, with the same collection or another, which takes a new copy.
     /// </para>
     /// <para>
     /// <b>Replacing it.</b> A <see cref="INotifyPropertyChanged.PropertyChanged"/> for the property, compared
@@ -138,7 +140,9 @@ public static class OahuKeyedList
     // rule: after it, either the rows and the followed items match the new collection, or the rows are as they were
     // and the failure went to the raiser. A new collection is followed by a new connection, which follows its items as
     // it is made, all or none, and then resyncs. If that connection cannot be made, none is kept: the old one is let go
-    // already, and the next event for the property connects to the collection it holds then, even the same one.
+    // already, and the next event for the property connects to the collection it holds then, even the same one. A
+    // collection that does not notify is followed through a copy taken when the property was read, until the property
+    // is raised again, with the same collection or another: that takes a new copy, and resyncs.
     private sealed class PropertyConnection<TItem, TRow> : IDisposable
         where TRow : IOahuKeyed
     {
@@ -168,7 +172,7 @@ public static class OahuKeyedList
             _row = row;
             _source = source;
             _collection = read() ?? [];
-            _connection = new(_collection, _collection as INotifyCollectionChanged, row, source);
+            _connection = Connect(_collection);
             owner.PropertyChanged += OnOwnerChanged;
             try
             {
@@ -201,16 +205,27 @@ public static class OahuKeyedList
             _source.CheckThread(OwnerOffThreadMessage);
             var collection = _read() ?? [];
             // A connection that could not be made left the disposed one: the collection is connected again, even the same.
-            if (!ReferenceEquals(collection, _collection) || _connection.IsDisposed)
+            // A collection that does not notify is copied again, even the same one, as the event is how it tells of a
+            // change.
+            if (!ReferenceEquals(collection, _collection) || _connection.IsDisposed ||
+                collection is not INotifyCollectionChanged)
             {
                 // The old collection and its items are let go first, so nothing they raise from now on changes the rows.
                 _connection.Dispose();
                 _collection = collection;
-                _connection = new(collection, collection as INotifyCollectionChanged, _row, _source);
+                _connection = Connect(collection);
             }
 
             _connection.MapAgain();
         }
+
+        // A collection that does not notify is followed through a copy of its items as they are now, their membership
+        // and order: the rows, the followed items and an item's row all come from the copy, so a change made to the
+        // collection in place is seen only when the property is raised again, and an item's change never reads it.
+        private CollectionConnection<TItem, TRow> Connect(IReadOnlyList<TItem> collection) =>
+            collection is INotifyCollectionChanged notifying
+                ? new(collection, notifying, _row, _source)
+                : new([.. collection], null, _row, _source);
     }
 
     // The handlers on a collection and its items while a source made with FromCollection has an observer.
