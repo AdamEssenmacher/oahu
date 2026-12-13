@@ -36,8 +36,20 @@ final class TextEditingUITests: XCTestCase {
         return Int(app.staticTexts["proposals"].label.prefix { $0.isNumber }) ?? -1
     }
 
+    /// Taps the field and waits until it has keyboard focus, tapping once more if the first tap did not give it: on a
+    /// hosted runner a tap once left the field without focus, and the typing that followed failed.
     private func focus() {
-        field.tap()
+        focus(field)
+    }
+
+    private func focus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<2 {
+            element.tap()
+            let expectation = XCTNSPredicateExpectation(predicate: focused, object: element)
+            if XCTWaiter.wait(for: [expectation], timeout: 5) == .completed { return }
+        }
+        XCTFail("\(element) has no keyboard focus after two taps", file: file, line: line)
     }
 
     /// Waits up to fifteen seconds for `element` to show `value`, the hold being 50 ms. The limit is for a hosted
@@ -371,7 +383,7 @@ final class TextEditingUITests: XCTestCase {
     func testAChangeShowsInAFieldThatDoesNotComposeAlthoughAnotherComposesTheSameText() {
         launch()
         let subtitle = app.textFields["subtitle"]
-        subtitle.tap()
+        focus(subtitle)
         subtitle.typeText("xy")
         focus()
         field.typeText("x")
@@ -388,7 +400,7 @@ final class TextEditingUITests: XCTestCase {
     func testAClearFromCodeDoesNotTakeTheFocusedEmptyFieldOfAnotherWrapper() {
         launch()
         let subtitle = app.textFields["subtitle"]
-        subtitle.tap()
+        focus(subtitle)
         app.buttons["clear"].tap()
         app.buttons["mark"].tap()
         app.buttons["server"].tap()
@@ -440,7 +452,7 @@ final class TextEditingUITests: XCTestCase {
     func testASearchFieldShowsAnUppercasedAnswerWhileEditing() {
         launch("uppercase", ["-search"])
         let search = app.searchFields.firstMatch
-        search.tap()
+        focus(search)
         type("abc", into: search)
         waitFor(search, toShow: "ABC")
     }
@@ -449,7 +461,7 @@ final class TextEditingUITests: XCTestCase {
     func testASearchFieldKeepsItsComposition() {
         launch("cutToFive", ["-search"])
         let search = app.searchFields.firstMatch
-        search.tap()
+        focus(search)
         search.typeText("abcd")
         app.buttons["mark"].tap()
         sleep(1)
@@ -463,7 +475,7 @@ final class TextEditingUITests: XCTestCase {
     func testARowFieldComposingInASearchedListIsNotTheSearchFields() {
         launch("accept", ["-search"])
         let row = app.textFields["row"]
-        row.tap()
+        focus(row)
         row.typeText("x")
         app.buttons["mark"].tap()
         app.buttons["server"].tap()
@@ -481,7 +493,7 @@ final class TextEditingUITests: XCTestCase {
         app.buttons["open"].tap()
         let sheetField = app.textFields["sheetField"]
         XCTAssertTrue(sheetField.waitForExistence(timeout: 5))
-        sheetField.tap()
+        focus(sheetField)
         sheetField.typeText("abcd")
         app.buttons["mark"].tap()
         sleep(1)
