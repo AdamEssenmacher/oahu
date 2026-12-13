@@ -480,8 +480,11 @@ jobs:
         id: swift
         if: runner.os == 'macOS' && github.event_name == 'pull_request'
         run: |
-          # The two Swift packages, the app and the script that check them, the wire vectors the runtime's tests
-          # read from the checkout, and this workflow.
+          # The two Swift packages, the app and the script that check them, the Swift emitter's conformance package,
+          # the wire vectors the runtime's tests and that package read from the checkout, and this workflow. The
+          # emitter's own source, in src/build/, is not watched: the package compiles the emitter's output as checked
+          # in under tests/swift/, and a .NET test on every pull request fails when that differs from what the emitter
+          # writes, so an emitter change that changes its output changes tests/swift/ too.
           inputs=(
             src/swift/
             tests/swift/
@@ -606,6 +609,15 @@ jobs:
       - name: Test the SwiftUI library
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
+
+      # The Swift emitter's output, checked in under the package's Generated folders, compiled with warnings as errors
+      # and run through the wire vectors and the name-lookup client. One debug build and run: it proves both that the
+      # generated code has no warnings and that its codecs pass the vectors, the deepest ones on a test thread's stack
+      # in the build whose frames are largest. It reads src/swift/OahuRuntime, tests/swift/EmitterConformance and
+      # tests/conformance/wire-format, which the step deciding whether the Swift steps run watches.
+      - name: Test the Swift emitter's output
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
+        run: swift test --package-path tests/swift/EmitterConformance -Xswiftc -warnings-as-errors
 
       # The runtime ships as a prebuilt framework built with library evolution. The script builds it that way,
       # optimized, and fails on an @inlinable body that uses what a codec's module cannot see, on an interface that
