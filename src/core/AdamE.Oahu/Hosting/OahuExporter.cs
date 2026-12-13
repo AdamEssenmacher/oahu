@@ -990,7 +990,8 @@ public abstract class OahuExporter : IDisposable
     /// one is a fault, raised before <see cref="IOahuEditable{T}.Edit"/> is called, so nothing is proposed. So is the
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
-    /// same object at every read. A built-in <see cref="EditableSource{T}"/> must belong to this exporter's loop,
+    /// same object at every read. A built-in <see cref="EditableSource{T}"/>, or an editable made with
+    /// <see cref="OahuEditable.FromProperty{T}"/>, must belong to this exporter's loop,
     /// even when the stream has no subscription. A mismatch raises a fault naming the stream on the exporter's
     /// loop before the accept function runs. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
@@ -1037,9 +1038,9 @@ public abstract class OahuExporter : IDisposable
         // Before the edit: one given another object than the stream forwards would change a value the screen does not
         // show, and the check afterwards would compare two unrelated things.
         EditedSender(stream, editable);
-        if (editable is EditableSource<T> source && source.BindForEdit() != _loop)
+        if (editable is IOahuBuiltInEditable source && source.BindForEdit() != _loop)
             throw new OahuFaultException(
-                $"Stream {Number(stream)} cannot edit an editable source bound to a different loop. " +
+                $"Stream {Number(stream)} cannot edit {source.Kind} bound to a different loop. " +
                 "Create the view model again for the new screen.");
 
         try
