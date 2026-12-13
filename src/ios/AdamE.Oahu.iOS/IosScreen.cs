@@ -22,6 +22,45 @@ internal sealed class IosScreen
         _port = port;
     }
 
+    private static readonly IntPtr RegisterSelector = ObjectiveC.Selector("registerScreen:");
+    private static readonly IntPtr UnregisterSelector = ObjectiveC.Selector("unregisterMount:");
+
+    // OahuSwiftUI's mount registry, looked up when first used.
+    private static IntPtr s_mounts;
+
+    /// <summary>
+    /// Registers the handle with OahuSwiftUI's mount registry, <c>OAHUMounts</c>, and returns the ID it issued. Main
+    /// thread.
+    /// </summary>
+    /// <remarks>
+    /// The registry cannot throw to .NET: a handle it refuses, one that is not an <c>OahuScreen</c>, already has a
+    /// mount or a container, or is closed, stops the process with Swift's <c>fatalError</c>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The app has no <c>OAHUMounts</c> class.</exception>
+    internal long Register() => ObjectiveC.SendPointerReturnInt64(Mounts, RegisterSelector, _handle);
+
+    /// <summary>Removes the ID from the mount registry, so that no new placement resolves it. Main thread.</summary>
+    internal static void Unregister(long id) => ObjectiveC.SendInt64(Mounts, UnregisterSelector, id);
+
+    private static IntPtr Mounts
+    {
+        get
+        {
+            if (s_mounts == IntPtr.Zero)
+            {
+                s_mounts = ObjectiveC.Class("OAHUMounts");
+                if (s_mounts == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException(
+                        "The app has no OAHUMounts class, so it cannot mount a screen. Oahu's SwiftUI library may not " +
+                        "be built into the app.");
+                }
+            }
+
+            return s_mounts;
+        }
+    }
+
     /// <summary>The handle's view controller, built on first read, for a container. Main thread.</summary>
     internal UIViewController ViewController =>
         Runtime.GetNSObject<UIViewController>(ObjectiveC.Send(_handle, ViewControllerSelector))

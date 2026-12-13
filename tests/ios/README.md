@@ -6,7 +6,7 @@ To run them locally, use Apple silicon with the .NET 11 SDK, the iOS workload, t
 
 ## Host smoke app
 
-The [smoke app](AdamE.Oahu.iOS.Smoke) checks the iOS host's port and sink, its main-thread loop and its containers, the counterparts of the Android smoke app's checks.
+The [smoke app](AdamE.Oahu.iOS.Smoke) checks the iOS host's port and sink, its main-thread loop, its containers and its mounts, the counterparts of the Android smoke app's checks.
 
 The port checks run first, against a test-only Swift fixture in [Fixture](AdamE.Oahu.iOS.Smoke/Fixture). The smoke project's build compiles three frameworks with `swiftc`, laid out as an app's are: the Swift runtime, built for testing so that the fixture can use its internal stream opener through `@testable import`, Oahu's SwiftUI library over it, and the fixture with its screen providers over both.
 Each is an XCFramework for the simulator and for devices, embedded as a native reference.
@@ -23,6 +23,15 @@ The running call's cancellation sets a last state, which reaches neither the clo
 They check that a provider whose class adopts `OAHUScreenProvider` through its base class is accepted, and its screen created and released.
 They check that a contract with no provider class, a class of the provider's name that does not adopt `OAHUScreenProvider`, and a provider with another contract's hash each throw their message, which for the mismatch is checked up to the two hashes it starts with, ask no provider for a screen, keep no provider, and dispose `owned` once.
 Last, they check that what `owned` throws as the host disposes it after a failure reaches `OnFailure` on the main thread, and the caller gets the creation's exception.
+
+The mount checks follow, with the same contracts.
+They check that `OahuScreens.Mount` refuses a null argument and a worker thread and leaves `owned` untouched, and that `OahuScreens.Mount<ISmokeGreeting>` converts to the delegate a parent view model would hold.
+They check that a mount gets a positive ID that the registry resolves, and that `OahuMountView(id:)`, placed by the fixture in a window of its own on the app's scene, draws the screen's greeting and its later change; that a member call reaches the view model; and that the host let go of the provider.
+They check that disposing the mount unregisters the ID, closes the native screen once, releases the port and the handle, and then disposes `owned`, that a new placement of the ID then draws nothing, and that a second dispose does nothing.
+They check that two mounts, one made through the delegate, get distinct IDs that each draw their own screen.
+They check that a missing provider, a class that is not a provider and a hash mismatch each throw, dispose `owned` once, keep no provider and register nothing, as the next mount's ID, one past the last, shows; and that what `owned` throws after a failed mount reaches `OnFailure`.
+Last, they check that a child mount disposed inside its parent's member call is unregistered at once and reads `Closing` with its screen still open, and closes once, disposing `owned`, on a later pass.
+The registry's broken rules end the process, so no check breaks one.
 
 The app prints a line starting with `PASS` or `FAIL` for each check, then `PASS iOS host smoke` only if all passed, and exits. Launched with the argument `disposed-port`, it instead keeps a port strongly in the fixture, as a native screen must not, disposes it and calls it, which must end the process with the port's fixed message; the runner's `--ends-the-process` option requires that message in place of a PASS line.
 Launched with `rejected-batch`, it has the keyed list send that batch to a connection that stops as in an app, under a host with the default handlers, which must end the process with the loop's message carrying Swift's report, before Swift's own stop.
