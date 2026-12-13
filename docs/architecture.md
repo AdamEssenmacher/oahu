@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** this page describes the design Oahu is being built to. Milestones 1 to 7, the core, have landed. The rest arrives in small pull requests in the order set out in the [roadmap](roadmap.md), and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
+> **Status:** this page describes the design Oahu is being built to. It arrives in small pull requests in the order set out in the [roadmap](roadmap.md), which records what has landed under each milestone, and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
 
 ## The central idea
 
@@ -176,6 +176,14 @@ A missing provider class is an `InvalidOperationException` that names the contra
 A class of that name that does not adopt the protocol, itself or through a superclass, an app without the protocol because `OahuSwiftUI` is not built into it, and a class that returns nil from `init` are the same kind of exception, naming both and saying which, and so is a handle of nil from `createScreenWithPort:`.
 One helper builds every lookup message from the contract's native name, so each names the contract and the class.
 The argument, thread and ownership rules are Android's: a null argument or a call off the main thread throws before anything is taken, and after those checks `owned` is the host's and is disposed on any failure, with what it throws going to `OnFailure`, or to the unified log if creating the loop is what failed.
+
+`OahuScreens.Mount<TContract>(viewModel)`, and its overload that also takes `owned`, registers a screen as a mount for the app's SwiftUI hierarchy to draw with `OahuMountView(id:)`.
+It finds the provider and creates the screen as `CreateContainer` does, then calls `RegisterMount` on the owner with the class methods `registerScreen:` and `unregisterMount:` of `OAHUMounts`, found with `objc_getClass`, and returns the core's `OahuMount` unchanged.
+The SwiftUI library's registry issues the ID, so two mounts never share one, and the overloads, rather than an optional parameter, let `OahuScreens.Mount<TChild>` convert to `Func<TChild, OahuMount>` for a view model that composes child screens.
+Disposing the mount closes the screen in the core's order: the ID is removed, then the handle's `close`, the port, the exporter and `owned`.
+The argument, thread and ownership rules are the container's, with registration in the place of reading the view controller.
+Unlike Android's, the registry cannot refuse a screen with an exception: Swift cannot throw to .NET, so a handle it refuses, which only a hand-written provider can return, such as one that is not an `OahuScreen` or already has a container, ends the process with `fatalError` and a message that names the rule.
+Its IDs are positive by construction, so the host has no check of its own; an app without `OAHUMounts`, because `OahuSwiftUI` is not built into it, gets an `InvalidOperationException` after the screen is created, and the core closes the screen as for a container whose view controller cannot be read.
 
 ### The Swift fixed interface
 
@@ -482,7 +490,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Swift emitter | C# | The generated Swift model, codecs and screen provider for each contract |
 | Build integration | C#, MSBuild | The native code generator, with one command line that writes its output or checks that it is current, and the build targets that run it and package the app's native library with each build |
 | iOS host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET iOS app |
-| Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on |
+| Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on, as [Adapters](adapters.md) shows |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. Android has the same three native layers with a Kotlin runtime, a Kotlin emitter and an Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 

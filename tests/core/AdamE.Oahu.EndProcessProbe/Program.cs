@@ -85,6 +85,23 @@ if (scenario == "an observable collection")
     return 0;
 }
 
+if (scenario == "a collection property")
+{
+    // A keyed list over a collection property that is replaced whole takes delegates only, so it runs as it is after
+    // trimming.
+    var shelf = new Shelf { Tags = new ObservableCollection<Tag> { new("a") } };
+    var received = new List<string>();
+    var list = OahuKeyedList.FromCollection(shelf, nameof(Shelf.Tags), () => shelf.Tags, tag => new Row(tag.Name));
+    using (list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch)))))
+    {
+        shelf.Tags = new List<Tag> { new("a"), new("b") };
+        dispatcher.RunPosted();
+    }
+
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
 if (scenario == "a property and a command")
 {
     // The adapters over INotifyPropertyChanged and ICommand take delegates only, so they run as they are after trimming.
@@ -496,6 +513,24 @@ internal sealed class Tag(string name) : INotifyPropertyChanged
         {
             _name = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+        }
+    }
+}
+
+// A view model that replaces its collection whole.
+internal sealed class Shelf : INotifyPropertyChanged
+{
+    private IReadOnlyList<Tag>? _tags;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public IReadOnlyList<Tag>? Tags
+    {
+        get => _tags;
+        set
+        {
+            _tags = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tags)));
         }
     }
 }

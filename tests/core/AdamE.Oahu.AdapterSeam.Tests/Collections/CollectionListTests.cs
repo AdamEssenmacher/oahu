@@ -457,10 +457,13 @@ public sealed class CollectionListTests
         Assert.Equal(1, a.Handlers);
         Assert.Equal([new Row("a", "")], list.Items);
 
-        // Removing one place leaves the item followed, and maps the collection again.
+        // Removing one place leaves the item followed, and maps the collection again; removing the last removes the
+        // handler that was added.
         collection.RemoveAt(1);
         Assert.Equal(1, a.Handlers);
         VerifyMatches(list, collection);
+        collection.RemoveAt(0);
+        Assert.Equal(0, a.Handlers);
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
@@ -868,7 +871,7 @@ public sealed class CollectionListTests
     }
 
     [Fact]
-    public void An_item_that_raises_its_change_with_another_sender_is_mapped_again()
+    public void An_item_that_raises_its_change_with_another_sender_maps_its_own_row()
     {
         using var test = new OahuTestLoop();
         var forwarding = new Forwarding("f");
@@ -881,6 +884,413 @@ public sealed class CollectionListTests
 
         Assert.Equal([new Row("f", "F2")], list.Items);
         test.Finish();
+    }
+
+    // raf:6e89fc4986: each item's handler knows its item, so a wrapper that forwards its model's event, with the model
+    // as the sender, maps the wrapper's row as well as the model's.
+    [Fact]
+    public void A_model_and_a_wrapper_that_forwards_its_event_both_map_their_rows()
+    {
+        using var test = new OahuTestLoop();
+        var model = new Item("m", "one");
+        var wrapper = new Wrapping("w", model);
+        var collection = new ObservableCollection<INotifyPropertyChanged>([model, wrapper]);
+        var list = OahuKeyedList.FromCollection(collection, item => item switch
+        {
+            Wrapping wrapping => new Row(wrapping.Key, wrapping.Model.Text),
+            _ => ToRow((Item)item),
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        Assert.Equal(2, model.Handlers);
+
+        test.Run(() => model.Text = "two");
+        Assert.Equal([new Row("m", "two"), new Row("w", "two")], check.Rows);
+        check.VerifyMatchesItems();
+
+        // Each removal removes the handler that was added for that item.
+        collection.Remove(wrapper);
+        Assert.Equal(1, model.Handlers);
+        test.Run(() => model.Text = "three");
+        Assert.Equal([new Row("m", "three")], check.Rows);
+        collection.Remove(model);
+        Assert.Equal(0, model.Handlers);
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // raf:68324a97c6: an item whose add accessor changes it and raises its event; the rows show what it holds after.
+    [Theory]
+    [InlineData("a replace")]
+    [InlineData("an add")]
+    [InlineData("a reset")]
+    public void An_item_that_changes_as_its_handler_is_added_shows_its_text_after(string change)
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([new Item("a", "old")]);
+        var list = OahuKeyedList.FromCollection(collection, item => item switch
+        {
+            Loading loading => new Row(loading.Key, loading.Text),
+            _ => ToRow((Item)item),
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var first = new Loading("a");
+        var second = new Loading("b");
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "a replace":
+                    collection[0] = first;
+                    break;
+                case "an add":
+                    collection.RemoveAt(0);
+                    collection.Add(first);
+                    break;
+                default:
+                    collection.ResetTo([first, second]);
+                    break;
+            }
+        });
+
+        Loading[] loaded = change == "a reset" ? [first, second] : [first];
+        Assert.Equal(loaded.Select(item => new Row(item.Key, "loaded")), check.Rows);
+        Assert.All(loaded, item => Assert.Equal(("loaded", 1), (item.Text, item.Handlers)));
+        check.VerifyMatchesItems();
+
+        // Each is followed once: removing it removes its one handler.
+        test.Run(() =>
+        {
+            while (collection.Count > 0)
+                collection.RemoveAt(0);
+        });
+        Assert.All(loaded, item => Assert.Equal(0, item.Handlers));
+        test.Finish();
+    }
+
+    // raf:296ef4f384: an item that calls each handler it is given, at every add, is added once and its row read after.
+    // An item that loads as it is followed when the source connects is mapped once that is over.
+    [Fact]
+    public void An_item_that_loads_as_the_source_connects_shows_its_text_after()
+    {
+        using var test = new OahuTestLoop();
+        var loading = new Hooked("a")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(Hooked.Text)));
+            },
+        };
+        var collection = new Counted<INotifyPropertyChanged>([loading]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal([new Row("a", "loaded")], check.Rows);
+            Assert.Equal((1, 1), (loading.Adds, loading.Handlers));
+        }
+
+        Assert.Equal((0, 0), (collection.Handlers, loading.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_that_calls_each_new_handler_is_followed_with_one_add_and_shows_its_text_after()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var replaying = new Hooked("a")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(Hooked.Text)));
+            },
+        };
+
+        test.Run(() => collection.Add(replaying));
+
+        Assert.Equal(1, replaying.Adds);
+        Assert.Equal([new Row("a", "loaded")], check.Rows);
+        check.VerifyMatchesItems();
+        test.Run(() => collection.RemoveAt(0));
+        Assert.Equal(0, replaying.Handlers);
+        test.Finish();
+    }
+
+    // An item whose add changes the collection: that change is owed, and the collection mapped once the add is over.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_collection_changed_from_inside_an_items_add_is_mapped_after_it(bool reset)
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var extra = new Hooked("b");
+        var adding = new Hooked("a") { OnAdd = (item, _) => collection.Add(extra) };
+
+        // As an add's item is followed, or as a reset follows the collection again.
+        test.Run(() =>
+        {
+            if (reset)
+                collection.ResetTo([adding]);
+            else
+                collection.Add(adding);
+        });
+
+        Assert.Equal([new Row("a", "pending"), new Row("b", "pending")], check.Rows);
+        Assert.Equal((1, 1), (adding.Handlers, extra.Handlers));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    // The last subscription ends from inside an add or a remove, as a change follows or lets go items: no handler stays,
+    // and a later subscription adds one set.
+    [Theory]
+    [InlineData("an add")]
+    [InlineData("a remove")]
+    [InlineData("a reset")]
+    public void A_subscription_ended_from_inside_an_add_or_a_remove_leaves_no_handler(string change)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Hooked("a");
+        var b = new Hooked("b");
+        var collection = new Counted<INotifyPropertyChanged>([a]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        IDisposable? subscription = list.Subscribe(new Recording<Batch>());
+        Action<Hooked> end = item =>
+        {
+            item.OnAdd = null;
+            item.OnRemove = null;
+            subscription!.Dispose();
+        };
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "an add":
+                    b.OnAdd = (item, _) => end(item);
+                    collection.Add(b);
+                    break;
+                case "a remove":
+                    a.OnRemove = end;
+                    collection.RemoveAt(0);
+                    break;
+                default:
+                    b.OnAdd = (item, _) => end(item);
+                    collection.ResetTo([a, b]);
+                    break;
+            }
+        });
+
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers));
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal(1, collection.Handlers);
+            Assert.All(collection, item => Assert.Equal(1, ((Hooked)item).Handlers));
+            check.VerifyMatchesItems();
+        }
+
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    internal static Row HookedRow(Hooked item) => new(item.Key, item.Text);
+
+    // An item whose add accessor runs code a test gives it, after it keeps the handler.
+    internal sealed class Hooked(string key) : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public string Key { get; } = key;
+
+        public string Text { get; set; } = "pending";
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
+        public int Adds { get; private set; }
+
+        public Action<Hooked, PropertyChangedEventHandler>? OnAdd { get; set; }
+
+        public Action<Hooked>? OnRemove { get; set; }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                Adds++;
+                _handlers += value;
+
+                // Ten nested adds is a recursion: it stops there rather than overflowing the stack.
+                if (Adds <= 10 && value is not null)
+                    OnAdd?.Invoke(this, value);
+            }
+            remove
+            {
+                _handlers -= value;
+                OnRemove?.Invoke(this);
+            }
+        }
+
+        public void Raise() => _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+    }
+
+    // An item that loads as its first handler is added: it changes its text and raises its event.
+    private sealed class Loading(string key) : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public string Key { get; } = key;
+
+        public string Text { get; private set; } = "pending";
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                _handlers += value;
+                if (Text == "pending")
+                {
+                    Text = "loaded";
+                    _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+                }
+            }
+            remove => _handlers -= value;
+        }
+    }
+
+    // A wrapper with its own key, which forwards its event to the model it wraps.
+    private sealed class Wrapping(string key, Item model) : INotifyPropertyChanged
+    {
+        public string Key { get; } = key;
+
+        public Item Model { get; } = model;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => Model.PropertyChanged += value;
+            remove => Model.PropertyChanged -= value;
+        }
+    }
+
+    // The handlers' rule: a handler counts as added from before its add, so one the add kept before it threw is removed.
+    [Fact]
+    public void A_collection_whose_add_keeps_its_handler_and_throws_is_let_go_and_its_changes_do_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var collection = new Counted<INotifyPropertyChanged>([a]) { StoresThenThrows = true };
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+
+        Assert.Throws<RefusedException>(() => list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>()));
+        Assert.Equal((0, 0), (collection.Handlers, a.Handlers));
+
+        // A handler the remove could not take does nothing either: it follows no item it is told of.
+        collection.StoresThenThrows = false;
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+        var b = new Item("b");
+        collection.Add(b);
+        Assert.Equal((1, 1, 1), (collection.Handlers, a.Handlers, b.Handlers));
+        subscription.Dispose();
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_collection_whose_remove_throws_once_keeps_a_handler_that_does_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([new Item("a")]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+
+        // The remove's failure is a fault, as any disconnect's is.
+        collection.RemoveFailures = 1;
+        subscription.Dispose();
+        Assert.Equal(1, collection.Handlers);
+
+        // The handler the remove left changes nothing and follows no new item.
+        var b = new Item("b");
+        collection.Add(b);
+        Assert.Equal(0, b.Handlers);
+        Assert.Equal(["a", "b"], list.Items.Select(row => row.Key));
+        Assert.IsType<RefusedException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+    }
+
+    [Fact]
+    public void An_item_whose_add_keeps_its_handler_and_throws_is_let_go_and_followed_at_the_next_change()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new Refusing("r") { StoresThenThrows = true };
+        var collection = new Counted<INotifyPropertyChanged>([a, refusing]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+
+        Assert.Throws<RefusedException>(() => list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>()));
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers));
+
+        // As the item enters by a change, its kept handler is removed and the collection mapped again.
+        refusing.StoresThenThrows = false;
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+        var storing = new Refusing("s") { StoresThenThrows = true };
+        Assert.Throws<RefusedException>(() => collection.Add(storing));
+        Assert.Equal((0, 0, 0), (a.Handlers, refusing.Handlers, storing.Handlers));
+
+        storing.StoresThenThrows = false;
+        collection.Add(new Item("c"));
+        Assert.Equal((1, 1, 1), (a.Handlers, refusing.Handlers, storing.Handlers));
+        VerifyMatches(list, collection, ToAnyRow);
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // A value is not followed: each event gives a new box of it, which its handler could not be found by again.
+    [Fact]
+    public void An_item_that_is_a_value_is_mapped_but_never_followed()
+    {
+        using var test = new OahuTestLoop();
+        var inner = new Item("a");
+        var values = new ObservableCollection<Wrapper>([new Wrapper(inner)]);
+        var boxed = new ObservableCollection<INotifyPropertyChanged>([new Wrapper(inner)]);
+        var list = OahuKeyedList.FromCollection(values, wrapper => new Row(wrapper.Inner.Key, wrapper.Inner.Text));
+        var anyList = OahuKeyedList.FromCollection(boxed, item => new AnyRow(((Wrapper)item).Inner.Key));
+        using var subscription = list.Subscribe(new Recording<Batch>());
+        using var anySubscription = anyList.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+
+        Assert.Equal(0, inner.Handlers);
+        Assert.Equal(["a"], list.Items.Select(row => row.Key));
+        Assert.Equal(["a"], anyList.Items.Select(row => row.Key));
+        values.Add(new Wrapper(new Item("b")));
+        values.RemoveAt(0);
+        boxed.RemoveAt(0);
+        Assert.Equal(0, inner.Handlers);
+        Assert.Equal(["b"], list.Items.Select(row => row.Key));
+        Assert.Empty(anyList.Items);
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // A value that forwards its event to the model it wraps.
+    public readonly struct Wrapper(Item inner) : INotifyPropertyChanged
+    {
+        public Item Inner { get; } = inner;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => Inner.PropertyChanged += value;
+            remove => Inner.PropertyChanged -= value;
+        }
     }
 
     [Theory]
@@ -896,24 +1306,23 @@ public sealed class CollectionListTests
         var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
         var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
 
-        // A reset lets every followed item go: the refused remove is thrown once all the others are removed.
+        // A reset that drops the item lets it go: its refused remove is thrown, and then no item is followed.
         refusing.RemoveThrows = true;
         var b = new Item("b");
-        Assert.Throws<RefusedException>(() => collection.ResetTo([a, refusing, b]));
+        Assert.Throws<RefusedException>(() => collection.ResetTo([a, b]));
         Assert.Equal((0, 1, 0), (a.Handlers, refusing.Handlers, b.Handlers));
 
-        // The next change maps the collection again. The refused remove is tried again first; if it still throws,
-        // the handler left on the item is kept rather than a second added.
+        // The next change, which brings the item back, maps the collection again. The refused remove is tried again
+        // first; if it still throws, the handler left on the item is kept rather than a second added.
         refusing.RemoveThrows = stillRefuses;
-        var c = new Item("c");
-        collection.Add(c);
+        collection.Add(refusing);
         VerifyMatches(list, collection, ToAnyRow);
-        Assert.Equal((1, 1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
+        Assert.Equal((1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers));
         test.RunPosted();
 
         refusing.RemoveThrows = false;
         subscription.Dispose();
-        Assert.Equal((0, 0, 0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
+        Assert.Equal((0, 0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers, b.Handlers));
         test.Finish();
     }
 
@@ -1032,6 +1441,8 @@ public sealed class CollectionListTests
                 if (Throws)
                     throw new RefusedException();
                 _handlers += value;
+                if (StoresThenThrows)
+                    throw new RefusedException();
             }
             remove
             {
@@ -1042,6 +1453,9 @@ public sealed class CollectionListTests
         }
 
         public bool RemoveThrows { get; set; }
+
+        // The add keeps the handler and then throws.
+        public bool StoresThenThrows { get; set; }
     }
 
     // An observable collection that says how many handlers it has, and can reset to other items.
@@ -1049,15 +1463,38 @@ public sealed class CollectionListTests
     {
         public int Handlers { get; private set; }
 
+        // Refuses to remove a handler it does not have, as an event whose accessors keep their own list can.
+        public bool Strict { get; init; }
+
+        // The add keeps the handler and then throws.
+        public bool StoresThenThrows { get; set; }
+
+        // How many removes from now on throw before they remove anything.
+        public int RemoveFailures { get; set; }
+
+        // Runs after an add keeps the handler.
+        public Action? OnAdd { get; set; }
+
         public override event NotifyCollectionChangedEventHandler? CollectionChanged
         {
             add
             {
                 base.CollectionChanged += value;
                 Handlers++;
+                OnAdd?.Invoke();
+                if (StoresThenThrows)
+                    throw new RefusedException();
             }
             remove
             {
+                if (RemoveFailures > 0)
+                {
+                    RemoveFailures--;
+                    throw new RefusedException();
+                }
+
+                if (Strict && Handlers == 0)
+                    throw new InvalidOperationException("No handler to remove.");
                 base.CollectionChanged -= value;
                 Handlers--;
             }
