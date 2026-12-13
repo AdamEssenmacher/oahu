@@ -33,6 +33,12 @@ internal enum CallOutcome
 /// a later pass of the loop is inside nothing. The recorder also keeps each keyed list as a native runtime would, applying
 /// each batch all or nothing, and marks the batch that runtime must refuse, with the operation it refuses and the rows
 /// that stay.
+/// <para>
+/// Every fact a file states is observed here, never taken from the script: a call's outcome from the failures the core
+/// reported and the task the method returned, a close's <c>cancels</c> from the tasks the disposal cancelled, a list's
+/// <c>rows</c> and <c>refused</c> from the bytes the exporter sent, and <c>inside</c> from what was on the stack. The
+/// script says what it expects, and the recorder checks that what it saw is that.
+/// </para>
 /// </remarks>
 internal sealed class SessionRecorder : IOahuSink, IDisposable
 {
@@ -40,9 +46,10 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     private readonly OahuExporter _exporter;
     private readonly Stack<int> _inside = new();
     private readonly Dictionary<int, List<(string Key, JsonNode? Row)>> _lists = [];
-    private readonly Dictionary<int, int> _running = [];
+    private readonly Dictionary<int, Task> _running = [];
     private readonly SortedSet<int> _subscribed = [];
     private readonly Func<int, IEnumerable<JsonNode?>> _items;
+    private readonly Func<IReadOnlyList<Task>> _tasks;
     private Action<int, int>? _onMessage;
 
     /// <param name="loop">The loop the exporter runs on.</param>
@@ -52,11 +59,17 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     /// The rows a keyed list of the view model holds, by its stream, as value trees: after each message of the list, the
     /// rows the recorder keeps for it must be these, so that the rows a file records are the view model's.
     /// </param>
-    public SessionRecorder(OahuTestLoop loop, OahuExporter exporter, SessionContract contract, Func<int, IEnumerable<JsonNode?>> items)
+    /// <param name="tasks">
+    /// Every task the view model's methods have returned so far, in order: a call's own is the one it adds, the same task
+    /// the exporter was given.
+    /// </param>
+    public SessionRecorder(
+        OahuTestLoop loop, OahuExporter exporter, SessionContract contract, Func<int, IEnumerable<JsonNode?>> items, Func<IReadOnlyList<Task>> tasks)
     {
         _loop = loop;
         _exporter = exporter;
         _items = items;
+        _tasks = tasks;
         Contract = contract;
         _loop.Run(() => _exporter.Connect(this));
     }
@@ -78,10 +91,10 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     }
 
     /// <summary>
-    /// The native side calls a member with the value's tree, or with none for a member that takes none, and the call
-    /// had the outcome given.
+    /// The native side calls a member with the value's tree, or with none for a member that takes none. The recorder
+    /// records the outcome it observes, which must be the one the script expects.
     /// </summary>
-    public int Call(int member, JsonNode? value, CallOutcome outcome, string? note = null)
+    public int Call(int member, JsonNode? value, CallOutcome expected, string? note = null)
     {
         var declared = Contract.Member(member);
         var bytes = declared.Type is null ? [] : VectorCodec.Encode(declared.Type, value);
@@ -97,13 +110,7 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
         }
 
         var index = Steps.Count - 1;
-        step["outcome"] = outcome switch
-        {
-            CallOutcome.Returned => "returned",
-            CallOutcome.Failed => "failed",
-            _ => "running",
-        };
-
+        var before = _tasks().Count;
         var inCall = _inside.Count > 0;
         Action call = () =>
         {
@@ -122,11 +129,22 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
         else
             _loop.Run(call);
 
-        // The real exporter decided what the call did: it reports a failure to the host and nothing to the screen.
+        // What the call did, as the real exporter and the view model left it: a failure the core reported to the host, and
+        // nothing to the screen; or the task the method returned, still running or done.
         var failures = _loop.TakeFailures();
-        Assert.Equal(outcome == CallOutcome.Failed ? 1 : 0, failures.Count);
+        var started = _tasks().Skip(before).ToList();
+        Assert.True(failures.Count <= 1, $"The call of member {member} reported {failures.Count} failures.");
+        Assert.True(started.Count <= 1, $"The call of member {member} started {started.Count} tasks.");
+        var outcome = failures.Count == 1 ? CallOutcome.Failed : started is [{ IsCompleted: false }] ? CallOutcome.Running : CallOutcome.Returned;
+        Assert.True(outcome == expected, $"The call of member {member} at step {index} was {outcome}, and the script expects {expected}.");
+        step["outcome"] = outcome switch
+        {
+            CallOutcome.Returned => "returned",
+            CallOutcome.Failed => "failed",
+            _ => "running",
+        };
         if (outcome == CallOutcome.Running)
-            _running[index] = member;
+            _running[index] = started[0];
         return index;
     }
 
@@ -143,13 +161,14 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
     /// <summary>
     /// The native side closes the screen, as a native connection does: it unsubscribes each stream it subscribed, in
     /// the order of their numbers, which is the order a generated model opens them in; then the host disposes the
-    /// exporter, which cancels each call still running.
+    /// exporter, which must cancel each call still running. The close records the calls whose tasks it saw cancelled.
     /// </summary>
-    public void Close(IReadOnlyList<Task> cancelled, string? note = null)
+    public void Close(string? note = null)
     {
         var step = Step("to-csharp", "close", note, []);
         var index = Steps.Count - 1;
-        step["cancels"] = new JsonArray([.. _running.Keys.Order().Select(running => (JsonNode)running)]);
+        foreach (var (call, task) in _running)
+            Assert.False(task.IsCompleted, $"The task of the call at step {call} ended before the close, as {task.Status}.");
         _loop.Run(() =>
         {
             _inside.Push(index);
@@ -168,7 +187,11 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
 
             _exporter.Dispose();
         });
-        Assert.All(cancelled, task => Assert.True(task.IsCanceled, "A call still running when the screen closed was not cancelled."));
+        var cancels = _running.Where(running => running.Value.IsCanceled).Select(running => running.Key).Order().ToList();
+        Assert.True(
+            cancels.Count == _running.Count,
+            $"The close left the calls at steps {string.Join(", ", _running.Keys.Except(cancels).Order())} running; disposing the exporter cancels each one.");
+        step["cancels"] = new JsonArray([.. cancels.Select(call => (JsonNode)call)]);
         Assert.Empty(_loop.TakeFailures());
     }
 
