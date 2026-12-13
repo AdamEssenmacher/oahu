@@ -434,7 +434,46 @@ The generator's diagnostics are the build's, each with the assembly at fault as 
 
 `OahuCheckNative`, run on request as `dotnet msbuild -t:OahuCheckNative`, checks that each language's files are what a build would write, and writes nothing, for a CI that builds no app. Each difference is one line, and then `OAHU217` fails the check. A project with several target frameworks runs it for the one whose build writes the files, as `dotnet msbuild -t:OahuCheckNative -p:TargetFramework=net11.0-ios`: the package's targets are imported in each framework's own build and not in the build of the project as a whole, which has no `OahuCheckNative`.
 
-An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. Building the package into the app comes next in milestone 10 of the [roadmap](roadmap.md). An Android build will add `kotlin` the same way, with milestone 16.
+An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. An Android build will add `kotlin` the same way, with milestone 16.
+
+`OahuBuildSwiftPackage` then builds the package into the app. It runs after `Compile`, depends on `OahuGenerateNative`, and like it is a public name that does not change. The package is the app's own: its `Package.swift` declares a dynamic library product named as the module, whose target holds the app's screens and the generated folder, and depends on the Oahu runtime through `.package(path: ".oahu/OahuRuntime")`. The build writes that package under the app's package folder on each build: a `Package.swift` of two binary targets, links to `OahuRuntime.xcframework` and `OahuSwiftUI.xcframework` in the folder that `OahuSwiftRuntimeFolder` names, and a `.gitignore` that leaves `.oahu` out of source control. The `AdamE.Oahu.iOS` package will set `OahuSwiftRuntimeFolder`; until then it is the output of [build-xcframeworks.sh](../src/swift/build-xcframeworks.sh). Unset, or a folder without both XCFrameworks, it is `OAHU220`.
+
+The target archives the package with `xcodebuild archive`, for the build's runtime identifier alone: `iossimulator-arm64`, `iossimulator-x64` or `ios-arm64`, with the Debug configuration for a Debug build and Release otherwise, the app's `SupportedOSPlatformVersion` as the deployment target, and no signing, as the app signs what it embeds. It makes `<module>.xcframework` under `oahu/swift` in the project's intermediate folder, with xcodebuild's derived data, package cache and log, `xcodebuild.log`. The framework's bundle identifier is `$(ApplicationId).<module>`, each character a bundle identifier cannot hold, as the `_` of a module name, made a hyphen, as Xcode makes one; and its versions are the app's `ApplicationDisplayVersion` and `ApplicationVersion`. It archives again only when an input changed: any file of the package's folder, wherever its targets' sources are, but for what tools write there and no build reads: `.build`, `.swiftpm` and `.oahu`, which SwiftPM, Xcode and the targets write, Xcode's `xcuserdata`, Finder's `.DS_Store`, and `.git`, `.vs` and `.idea`, for a package that is the project's folder or the repository's root; the generated folder, also outside the package; an `OahuSwiftInput` item, as a local package the app's package depends on; any file of the runtime's XCFrameworks, each slice's binary and module interfaces; the Xcode in use; the targets and their script; or a setting of the build: the runtime identifier, the configuration, the iOS version, the module, the bundle identifier and versions, and the runtime's folder. A remote package's change that its `Package.resolved` pin does not show is not seen. A file there records the settings with the inputs' paths, and is rewritten only when it changes, so a file added, removed or renamed is a change too. Whether it archived or not, it adds the app's framework and the runtime's two as `NativeReference` items, which the SDK embeds in the app and links it with. A target that makes it run after the SDK read the native references, in `_ExpandNativeReferences`, is `OAHU224`.
+
+A generation error stops the build before `OahuBuildSwiftPackage`, so no xcodebuild runs and the last framework stays. When xcodebuild fails, each error of the log that names a file, Swift's or C's, is the build's error at that file, line and column, once, and `OAHU223` names the log. Nothing else of the log is an error. An app that supports an iOS before 17 is `OAHU221`, and a runtime identifier other than the three is `OAHU222`. A build for several runtime identifiers at once, with `RuntimeIdentifiers`, is `OAHU218` for now: build for one, as with `-r iossimulator-arm64`. A build that is not on macOS generates the Swift, then warns, `OAHU219`, and builds none: the app it makes has no native screens.
+
+#### Your first build
+
+An iOS app with Oahu's screens keeps its contracts in a library that references `AdamE.Oahu`, and references that library, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. Its Swift package sits in the app's folder, here `Screens`:
+
+```xml
+<PropertyGroup>
+  <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+</PropertyGroup>
+<ItemGroup>
+  <OahuSwiftPackage Include="Screens" />
+</ItemGroup>
+```
+
+```swift
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "Screens",
+    platforms: [.iOS(.v17)],
+    products: [.library(name: "Screens", type: .dynamic, targets: ["Screens"])],
+    dependencies: [.package(path: ".oahu/OahuRuntime")],
+    targets: [
+        .target(name: "Screens", dependencies: [
+            .product(name: "OahuRuntime", package: "OahuRuntime"),
+            .product(name: "OahuSwiftUI", package: "OahuRuntime"),
+        ]),
+    ]
+)
+```
+
+For each contract, the app writes its screen in `Screens/Sources/Screens`: a SwiftUI view named after the contract's native name with `Screen` added, as `CounterViewModelScreen` for `ICounterViewModel`, with `init(model: CounterViewModel)`. The first build, as `dotnet build -r iossimulator-arm64`, writes the generated Swift into `Screens/Sources/Screens/Generated` and the runtime's package into `Screens/.oahu`, archives the package and embeds it. The [Swift package app](../tests/ios/SwiftPackageApp) of the iOS tests is such an app.
 
 ## Layers
 
@@ -468,7 +507,7 @@ Three properties hold across the layers:
 | Package | Holds |
 | --- | --- |
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
-| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it. |
+| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it and build the app's Swift package into the app. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule. It brings the core, with its analyzer and C# generator. |
 

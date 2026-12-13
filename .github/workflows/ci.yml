@@ -347,7 +347,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The iOS host, the source it shares with the Android host, the Swift runtime, their tests, the probe and
+      # The iOS host, the source it shares with the Android host, the Swift runtime, the build tool and its targets,
+      # their tests, the probe and
       # every project and vector it builds from, the core, the SDK and build settings, this workflow and the script that decides. Git
       # matches them as pathspecs, so a path it would print quoted, such as one with a non-ASCII character, a
       # quote or a line break, is still seen.
@@ -363,6 +364,7 @@ jobs:
             src/ios/ \
             src/hosts/ \
             src/swift/ \
+            src/build/ \
             tests/ios/ \
             src/core/ \
             src/analyzers/ \
@@ -452,6 +454,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
+      # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a
+      # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, and a Swift
+      # error at its file and line. It builds and edits a copy of the app, and ends by building the copy as it is
+      # checked in, which the simulator then runs.
+      - name: Check the build of an app's Swift package
+        id: swift-package-app
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app"
+
       # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
       # on a hosted runner. The image's own iPhone simulator is used when it has one for the selected Xcode's
       # runtime, and one is created only when it has none: a created simulator's first boot took from three to more
@@ -459,7 +471,7 @@ jobs:
       # the script's time limit.
       - name: Start an iOS simulator
         id: simulator
-        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success' || steps.swift-package-app.outcome == 'success') }}
         run: |
           if ! simulator=$(bash tests/ios/run-probe.sh --find-simulator); then
             simulator=$(bash tests/ios/run-probe.sh --start-simulator)
@@ -474,6 +486,11 @@ jobs:
       - name: Run the iOS host smoke app on an iOS simulator
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
+
+      # The screen of the app's Swift package appears, from the framework the build made, and calls its view model.
+      - name: Run the Swift package app on an iOS simulator
+        if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.
@@ -1006,7 +1023,8 @@ jobs:
                       for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json"]:
                           if tool + name not in names:
                               errors.append(f"Missing {tool}{name} in {package.name}")
-                      for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets"]:
+                      for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
+                                   "buildTransitive/AdamE.Oahu.Build.Swift.targets", "buildTransitive/oahu-swift-build.sh"]:
                           if name not in names:
                               errors.append(f"Missing {name} in {package.name}")
                       if any(name.startswith(("lib/", "ref/")) for name in names):
