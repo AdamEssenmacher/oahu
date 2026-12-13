@@ -927,22 +927,25 @@ public sealed class KotlinEmitterTests
         Assert.Contains("public data class Aux(", Assert.Single(emitted.Files, file => file.Path.Stem == "Nul1").Text, StringComparison.Ordinal);
     }
 
-    // A package with a segment of a device's name is a folder of that name, which the core refuses on each file planned
-    // in it, as it does a folder of any emitter; a segment that only begins with one, or a type inside it, is not.
+    // A package with a segment of a device's name is a folder of that name: the option is refused, once, before any
+    // file is planned; a segment that only begins with one is not.
     [Theory]
-    [InlineData("com.aux.app", "aux")]
+    [InlineData("com.aux.app", "AUX")]
     [InlineData("com.example.LPT1", "LPT1")]
-    [InlineData("Nul", "Nul")]
-    public void A_package_with_a_device_s_name_is_refused(string package, string folder)
+    [InlineData("Nul", "NUL")]
+    public void A_package_with_a_device_s_name_is_refused(string package, string device)
     {
         var emitted = Run("oahu 1 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
 
-        Assert.NotEmpty(emitted.Diagnostics);
-        Assert.All(emitted.Diagnostics, diagnostic =>
-        {
-            Assert.Equal(EmitRules.UnusablePath, diagnostic.Id);
-            Assert.Contains($"a folder named \"{folder}\"", diagnostic.Message, StringComparison.Ordinal);
-        });
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(NativeRules.OptionInvalid, refused.Id);
+        Assert.Contains(
+            $"the package has a name {device}, in some letter case, which is a folder of the generated files and of the class " +
+            "files a build writes, and Windows reserves it for a device: choose a package of other names, such as the app's " +
+            "application ID, com.example.app",
+            refused.Message,
+            StringComparison.Ordinal);
+        Assert.Empty(emitted.Files);
     }
 
     [Fact]

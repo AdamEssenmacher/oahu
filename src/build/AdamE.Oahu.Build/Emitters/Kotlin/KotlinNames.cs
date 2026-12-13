@@ -160,6 +160,16 @@ internal static class KotlinNames
             }
         }
 
+        // Each segment is a folder of the generated sources and of the class files a build writes; a device's name would
+        // be refused on each file planned in it, as the core's OAHU234, so it is told once, as the option's problem.
+        if (segments.Select(KotlinClassFiles.DeviceName).FirstOrDefault(device => device is not null) is { } device)
+        {
+            return (NativeRules.OptionInvalid,
+                $"the package has a name {device}, in some letter case, which is a folder of the generated files and of the " +
+                "class files a build writes, and Windows reserves it for a device: choose a package of other names, such as " +
+                "the app's application ID, com.example.app");
+        }
+
         if (segments[0] is "kotlin" or "java")
             return (NativeRules.OptionInvalid, $"the package {segments[0]} and the packages inside it are the Kotlin standard library's and the JVM's own");
 
