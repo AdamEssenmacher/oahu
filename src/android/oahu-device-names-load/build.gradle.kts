@@ -33,12 +33,20 @@ val library = project(":oahu-device-names")
 val classes = library.tasks.named<KotlinCompile>("compileReleaseKotlin").flatMap { it.destinationDirectory }
 val aar = library.tasks.named<Zip>("bundleReleaseAar").flatMap { it.archiveFile }
 
+// Each stage's result for each class, one file a stage, which a run reports from even when the test fails.
+val results = layout.buildDirectory.dir("device-names")
+
 tasks.test {
     inputs.dir(classes).withPropertyName("deviceClasses")
     inputs.file(aar).withPropertyName("deviceAar")
+    outputs.dir(results).withPropertyName("deviceResults")
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {
-            listOf("-Ddevices.classes=${classes.get().asFile.absolutePath}", "-Ddevices.aar=${aar.get().asFile.absolutePath}")
+            listOf(
+                "-Ddevices.classes=${classes.get().asFile.absolutePath}",
+                "-Ddevices.aar=${aar.get().asFile.absolutePath}",
+                "-Ddevices.results=${results.get().asFile.absolutePath}",
+            )
         }
     )
 }
