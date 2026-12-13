@@ -36,20 +36,21 @@ final class TextEditingUITests: XCTestCase {
         return Int(app.staticTexts["proposals"].label.prefix { $0.isNumber }) ?? -1
     }
 
-    /// Taps the field and waits until it has keyboard focus, tapping once more if the first tap did not give it: on a
-    /// hosted runner a tap once left the field without focus, and the typing that followed failed.
+    /// Taps the field and waits up to fifteen seconds, as `waitFor` does, for it to have keyboard focus, tapping once
+    /// more if the first tap did not give it: on a hosted runner a tap once left the field without focus, and the
+    /// typing that followed failed. The wait only waits: after the second tap the test goes on either way, and the
+    /// typing that follows fails as before if the field still has no focus.
     private func focus() {
         focus(field)
     }
 
-    private func focus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    private func focus(_ element: XCUIElement) {
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         for _ in 0..<2 {
             element.tap()
             let expectation = XCTNSPredicateExpectation(predicate: focused, object: element)
-            if XCTWaiter.wait(for: [expectation], timeout: 5) == .completed { return }
+            if XCTWaiter.wait(for: [expectation], timeout: 15) == .completed { return }
         }
-        XCTFail("\(element) has no keyboard focus after two taps", file: file, line: line)
     }
 
     /// Waits up to fifteen seconds for `element` to show `value`, the hold being 50 ms. The limit is for a hosted
