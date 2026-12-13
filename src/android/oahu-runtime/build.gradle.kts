@@ -431,7 +431,7 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
     markedNames.set(
         listOf(
             "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
-            "OahuReader", "OahuWriter", "ListOp", "setState", "setList", "publish", "onMethod", "onEdit",
+            "OahuReader", "OahuWriter", "setState", "setList", "publish", "onMethod", "onEdit",
         )
     )
     workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))

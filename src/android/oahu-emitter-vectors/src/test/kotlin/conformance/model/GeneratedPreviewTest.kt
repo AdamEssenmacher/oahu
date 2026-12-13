@@ -1,5 +1,6 @@
 package conformance.model
 
+import com.adamessenmacher.oahu.runtime.ListOp
 import conformance.names.Box
 import conformance.names.Companion
 import conformance.names.Flow
@@ -21,8 +22,9 @@ import java.time.Duration
 
 /**
  * Builds the generated model of the contract Members with its generated preview, as an app's @Preview does, with no
- * exporter: the preview seeds its values, answers its edits and methods and raises its events. The file does not opt in
- * to the runtime's surface for generated code, as an app's preview does not.
+ * exporter: the preview seeds its values, changes a keyed list's rows by a batch of operations, answers its edits and
+ * methods and raises its events. The file does not opt in to the runtime's surface for generated code, as an app's
+ * preview does not, so ListOp and every preview function are usable without it.
  */
 class GeneratedPreviewTest {
     // Seeds every state, editable and keyed list but those named.
@@ -73,6 +75,53 @@ class GeneratedPreviewTest {
         assertEquals(T("here"), model.port)
         assertEquals(listOf<Box>(Box.Empty("b")), model.list)
         assertEquals(Companion.Only, model.state)
+        model._close()
+    }
+
+    // A keyed list's update, in configure, changes the rows the model replays when it is built.
+    @Test
+    fun an_update_before_the_model_is_built_shows_in_its_replay() {
+        val model = Members.preview {
+            seed()
+            updateIn(listOf(ListOp.Insert(1, Box.Empty("b")), ListOp.Move(0, 1)))
+        }
+
+        assertEquals(listOf<Box>(Box.Empty("b"), Box.Companion("a", 1, true)), model.`in`)
+        model._close()
+    }
+
+    // Once the model is built, an update is delivered to the list it collects.
+    @Test
+    fun an_update_after_the_model_is_built_is_delivered() {
+        lateinit var preview: Members.Preview
+        val model = Members.preview {
+            seed()
+            preview = this
+        }
+
+        preview.updateIn(listOf(ListOp.Replace(0, Box.Companion("a", 2, false)), ListOp.Insert(1, Box.Empty("c"))))
+
+        assertEquals(listOf<Box>(Box.Companion("a", 2, false), Box.Empty("c")), model.`in`)
+        model._close()
+    }
+
+    // A batch that breaks a rule throws, and the rows and the model's list stay as they were.
+    @Test
+    fun an_update_that_breaks_a_rule_throws_and_changes_nothing() {
+        lateinit var preview: Members.Preview
+        val model = Members.preview {
+            seed()
+            preview = this
+        }
+
+        for (operations in listOf<List<ListOp<Box>>>(
+            listOf(ListOp.Insert(1, Box.Empty("a"))), // a key already present
+            listOf(ListOp.Remove(1)), // an index past the end
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { preview.updateIn(operations) }
+        }
+
+        assertEquals(listOf<Box>(Box.Companion("a", 1, true)), model.`in`)
         model._close()
     }
 
