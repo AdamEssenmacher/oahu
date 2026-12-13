@@ -384,8 +384,11 @@ public static class OahuKeyedList
     // added again, so an item that calls each new handler is called once. It follows the collection again if an event
     // was owed while it followed it. The property connection adds the owner's handler first as it connects, so an
     // owner's event raised as the collection is followed is owed, not missed. An add's or a remove's code that ends the
-    // last subscription disposes the connections at once: a section then adds no more handlers, a switch lets the
-    // incoming connection go with its handlers, and nothing owed is answered or mapped.
+    // last subscription disposes the connections at once: a switch lets the incoming connection go with its handlers,
+    // and nothing owed is answered or mapped. What holds then is the end state, that no handler is left once the calls
+    // under way have returned, and not how many adds and removes are called: a switch may still follow the incoming
+    // collection and unfollow it straight after, and the remove whose code ended the subscription may be called again
+    // by the disposal it caused, as the entry is dropped only after the remove returns.
     //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
