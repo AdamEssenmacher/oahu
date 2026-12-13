@@ -13,3 +13,13 @@ AdamE.Oahu.Testing.OahuTestLoop.RunPosted() -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.get -> System.TimeSpan
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.set -> void
 AdamE.Oahu.Testing.OahuTestLoop.TakeFailures() -> System.Collections.Generic.IReadOnlyList<System.Exception!>!
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Dispose() -> void
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.FirstFault.get -> AdamE.Oahu.Testing.OahuKeyedListCheckException?
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.VerifyMatchesItems() -> void
+AdamE.Oahu.Testing.OahuKeyedListCheckException
+AdamE.Oahu.Testing.OahuKeyedListCheckException.BatchNumber.get -> int?
+AdamE.Oahu.Testing.OahuKeyedListCheckException.Position.get -> int?
+AdamE.Oahu.Testing.OahuKeyedListCheckException.RowCount.get -> int
+static AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Attach(AdamE.Oahu.IOahuKeyedList<T>! list) -> AdamE.Oahu.Testing.OahuKeyedListCheck<T>!

@@ -73,7 +73,9 @@ public sealed class KotlinConformanceSourcesTests
     /// editable, events, a keyed list and a method's parameter; an editable whose JVM getter is its own name, isOpen;
     /// a stream named as the constructor's port; streams and methods named as what the model and its nested holders call,
     /// openSubscription, call, close, subscribeEvents, Compose's mutableStateOf and Kotlin's checkNotNull; and types named as Flow, MutableState, KProperty,
-    /// OahuConnection, OahuPort and T, the holders' type parameter. Every value kind a stream or a method carries is
+    /// OahuConnection, OahuPort, T, the holders' type parameter, and Preview and Companion, the model's nested classes.
+    /// Its preview's functions are named as what they call on the preview port: setState, setList, onEdit, onMethod and
+    /// emitPublish, beside publish. Every value kind a stream or a method carries is
     /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
     /// </summary>
     internal static readonly string Members = """
@@ -87,6 +89,10 @@ public sealed class KotlinConformanceSourcesTests
         stream 6 state Port: T?
         stream 7 state OpenSubscription: list<OahuConnection>
         stream 8 editable Lasts: duration?
+        stream 9 state Preview: Preview
+        stream 10 list List: Box
+        stream 11 state State: Companion?
+        stream 12 events Publish: Companion?
         member 0 method Return()
         member 1 edit Is: stream 1
         member 2 edit IsOpen: stream 2
@@ -96,24 +102,41 @@ public sealed class KotlinConformanceSourcesTests
         member 6 method SubscribeEvents(value: list<duration?>)
         member 7 method MutableStateOf(value: int)
         member 8 method CheckNotNull(value: string?)
+        member 9 method Edit(value: string)
+        member 10 method Method()
         type Flow = record {Value: int}
         type MutableState = enum {Set, Unset}
         type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
         type T = record {Connection: string}
         type OahuConnection = record {Reader: int}
+        type Preview = record {Configure: int}
+        type Companion = enum {Only}
         type KProperty = union {Some {}, None {}}
         type OahuPort = enum {Here}
         """;
 
     private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names" };
+    /// <summary>
+    /// Two models named as the nested classes of a model, whose own names those classes hide inside them: the preview
+    /// factory of each still builds and returns the model.
+    /// </summary>
+    internal static readonly string Preview = "oahu 1 contract Preview\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}";
+
+    internal static readonly string Companion = "oahu 1 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested" };
 
     [Theory]
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = root == "oahu" ? (Set(), "conformance.values") : (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names");
+        var (set, package) = root switch
+        {
+            "oahu" => (Set(), "conformance.values"),
+            "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
+            _ => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+        };
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
@@ -175,7 +198,8 @@ public sealed class KotlinConformanceSourcesTests
     /// </summary>
     internal static ContractSet Set() => EmitContextTests.Set(("Conformance.IWireValues", Signature()));
 
-    private static string Signature()
+    /// <summary>The signature of <see cref="Set"/>'s one contract, which the Swift emitter's conformance sources use too.</summary>
+    internal static string Signature()
     {
         var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
         var text = new StringBuilder("oahu 1 contract WireValues");

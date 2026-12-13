@@ -92,6 +92,14 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   compiler's x$delegate. What the model calls on the runtime and Compose it calls in its nested classes, where
         //   no member of the model is in scope, or on an explicit receiver: a method named mutableStateOf or checkNotNull
         //   hides nothing.
+        // - A model's preview, the nested class N.Preview: a function for each stream and method, set, on or emit and the
+        //   contract's name with its first letter in upper case, compared with letter case. Two can have one name only
+        //   if two of the contract's names do, as an editable's setX and onX differ, which the contracts' rules refuse
+        //   too. A prefix and an upper-case letter never spell a keyword or a method of every JVM object, so nothing is
+        //   reserved. Its parameters, value, settle, handler and rows, and its locals are fixed names, which shadow any
+        //   member of the model's of their spelling, as the preview calls nothing of the model's by a simple name. The
+        //   nested classes Preview and Companion hide a type of the package of their names in the model's class, so the
+        //   model's file imports such a type under an alias, as KotlinModel.NestedTypes says.
         // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
         //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
         //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
@@ -191,6 +199,16 @@ internal sealed class KotlinEmitter : INativeEmitter
                 declared &= context.Names.Declare(parameters, KotlinNames.Member(value.Name), new ModelRef(contract, Members: ImmutableArray.Create(method.Name, value.Name)));
             }
         }
+
+        // The preview's functions, each its own JVM method, as the preview has no property. Two of the contract's names that
+        // clash as members clash in the preview too, so the preview is declared only when the members are, for one
+        // diagnostic; uRLString and URLString clash in the preview alone, setURLString.
+        if (!declared)
+            return false;
+        var preview = $"preview {qualified}.Preview";
+        context.Names.Open(preview, [], ignoreCase: false);
+        foreach (var (name, member) in KotlinModel.PreviewNames(model))
+            declared &= context.Names.Declare(preview, name, new ModelRef(contract, Members: ImmutableArray.Create(member)));
 
         return declared;
     }

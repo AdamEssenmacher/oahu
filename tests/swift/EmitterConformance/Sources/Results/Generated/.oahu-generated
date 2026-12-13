@@ -1,0 +1,6 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language swift
+file Error.swift
+file Result.swift
+file Results.swift

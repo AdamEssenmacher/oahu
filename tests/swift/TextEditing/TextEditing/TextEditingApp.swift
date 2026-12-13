@@ -14,6 +14,7 @@ struct TextEditingApp: App {
     var body: some Scene {
         WindowGroup {
             OahuMountView(id: mount.id)
+                .safeAreaInset(edge: .bottom) { KeyLogLabel() }
         }
     }
 }
@@ -31,6 +32,8 @@ final class Mount {
         let exporter = Exporter(answer: answer, title: "")
         let model = exporter.makeModel()
         let vertical = arguments.contains("-vertical")
+        // Recording starts before the screen shows, so no edit goes unrecorded.
+        _ = KeyLog.shared
         self.exporter = exporter
         screen = OahuScreen(onClose: model.close) {
             NoteScreen(model: model, exporter: exporter, vertical: vertical)

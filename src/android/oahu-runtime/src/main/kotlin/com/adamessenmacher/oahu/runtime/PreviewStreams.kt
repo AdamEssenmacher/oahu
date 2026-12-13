@@ -93,6 +93,9 @@ internal class PreviewRows<T : Any>(
         return operations.size
     }
 
+    /** Writes [operations] as one batch with this source's codecs. */
+    fun writeBatch(writer: OahuWriter, operations: List<ListOp<T>>) = writer.writeBatch(operations, keyOf, writeRow)
+
     override fun replay(deliver: PreviewDelivery) {
         val snapshot = rows ?: return
         deliver { encode(replayOperations(snapshot)) }

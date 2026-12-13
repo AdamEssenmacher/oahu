@@ -82,16 +82,6 @@ public sealed class KotlinModelTests
         Assert.Contains("val rows = connection.subscribeKeyedList(stream, keyOf, read) { _, _rows -> if (::state.isInitialized) state.value = _rows }", text, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_duration_is_read_and_written_by_the_model_s_own_helpers()
-    {
-        var text = Model(Run("oahu 1 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
-
-        Assert.Contains("{ _reader -> _readDuration(_reader) }) { _writer, _value -> _writeDuration(_writer, _value) }", text, StringComparison.Ordinal);
-        Assert.Contains("\n    private fun _readDuration(_reader: OahuReader): Duration {\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n    private fun _writeDuration(_writer: OahuWriter, value: Duration) {\n", text, StringComparison.Ordinal);
-    }
-
     // A property named class has the getter getClass(), which every JVM object has, and is reported, as the next test
     // shows; its method and its parameter are tested here alone.
     [Theory]
@@ -194,6 +184,123 @@ public sealed class KotlinModelTests
 
         Assert.Empty(emitted.Files);
         Assert.Equal(EmitRules.ReservedName, Assert.Single(emitted.Diagnostics).Id);
+    }
+
+    [Fact]
+    public void The_companion_builds_a_model_over_a_preview_port_that_configure_seeds()
+    {
+        var text = Model(Run(EmitContextTests.Board), "Board");
+
+        Assert.Contains(
+            "\n    public companion object {\n" +
+            "        /**\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "        public fun preview(configure: Preview.() -> Unit): Board {\n" +
+            "            val _port = OahuPreviewPort()\n" +
+            "            Preview(_port).configure()\n" +
+            "            return Board(_port)\n" +
+            "        }\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("\n    public class Preview internal constructor(private val _port: OahuPreviewPort) {\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n        public fun setTitle(value: String) {\n            _port.setState(0) { _writer -> _writer.writeString(value) }\n        }\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_preview_answers_an_editable_s_edit_on_its_member_and_stream()
+    {
+        var text = Model(Run(Vector("edits-in-declaration-order")), "RenameViewModel");
+
+        Assert.Contains(
+            "\n        public fun onCount(settle: (Int) -> Int) {\n" +
+            "            _port.onEdit(3, 2, { _reader -> _reader.readInt() }, { _writer, _value -> _writer.writeInt(_value) }, settle)\n" +
+            "        }\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("\n        public fun onSave(handler: () -> Unit) {\n            _port.onMethod(0) { { handler() } }\n        }\n", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "\n        public fun onRename(handler: (String) -> Unit) {\n" +
+            "            _port.onMethod(4) { _reader ->\n" +
+            "                val _value = _reader.readString()\n" +
+            "                val _action: () -> Unit = { handler(_value) }\n" +
+            "                _action\n" +
+            "            }\n" +
+            "        }\n",
+            text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_preview_raises_events_and_sets_a_keyed_list_s_rows()
+    {
+        var kinds = Model(Run(Vector("every-value-kind")), "KindsViewModel");
+        var board = Model(Run(Vector("keyed-lists-and-unions")), "BoardViewModel");
+
+        Assert.Contains("\n        public fun emitPinged() {\n            _port.publish(1) { }\n        }\n", kinds, StringComparison.Ordinal);
+        Assert.Contains(
+            "\n        public fun setTasks(rows: List<TaskRow>) {\n" +
+            "            _port.setList(0, rows, { _row -> _row.key }, { _reader -> TaskRowCodec.read(_reader) }) { _writer, _row -> TaskRowCodec.write(_writer, _row) }\n" +
+            "        }\n",
+            board,
+            StringComparison.Ordinal);
+    }
+
+    // A duration's helpers are in the companion object, where the model and its preview both reach them.
+    [Fact]
+    public void A_duration_s_helpers_are_in_the_companion_object()
+    {
+        var text = Model(Run("oahu 1 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
+
+        var companion = text[text.IndexOf("\n    public companion object {\n", StringComparison.Ordinal)..text.IndexOf("\n    public class Preview ", StringComparison.Ordinal)];
+        Assert.Contains("\n        private fun _readDuration(_reader: OahuReader): Duration {\n", companion, StringComparison.Ordinal);
+        Assert.Contains("\n        private fun _writeDuration(_writer: OahuWriter, value: Duration) {\n", companion, StringComparison.Ordinal);
+        Assert.Contains("{ _reader -> _readDuration(_reader) }) { _writer, _value -> _writeDuration(_writer, _value) }", text, StringComparison.Ordinal);
+        Assert.Contains("_port.setState(0) { _writer -> _writeDuration(_writer, value) }", text, StringComparison.Ordinal);
+    }
+
+    // The nested classes Preview and Companion hide a type of the package of their names in the model's class.
+    [Fact]
+    public void A_type_named_as_a_nested_class_of_the_model_is_imported_under_an_alias()
+    {
+        var text = Model(
+            Run("oahu 1 contract Screen\nstream 0 state Shown: Preview\nstream 1 state Kind: Companion\ntype Preview = record {Size: int}\ntype Companion = enum {One}"),
+            "Screen");
+
+        Assert.Contains("\nimport com.example.app.Companion as AppCompanion\n", text, StringComparison.Ordinal);
+        Assert.Contains("\nimport com.example.app.Preview as AppPreview\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n    public val shown: AppPreview by _Value<AppPreview>(_connection, 0) { _reader -> PreviewCodec.read(_reader) }\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n        public fun setKind(value: AppCompanion) {\n", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("state Title: string", "setTitle")]
+    [InlineData("events Saved: unit", "emitSaved")]
+    [InlineData("list Rows: Row", "setRows")]
+    public void A_preview_s_function_is_its_prefix_and_the_contract_s_name(string stream, string expected)
+    {
+        var row = stream.Contains("Row", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
+        var (model, problem) = ContractSignature.Parse($"oahu 1 contract Screen\nstream 0 {stream}\nmember 0 method Go(){row}");
+
+        Assert.Null(problem);
+
+        Assert.Equal([expected, "onGo"], KotlinModel.PreviewNames(model!).Select(each => each.Name));
+    }
+
+    // Two names that differ in the case of their first letters alone are two members, uRLString and urlString, and
+    // one name of the preview, setURLString. The contracts' rules refuse them, and the emitter does not rely on them.
+    [Fact]
+    public void Two_names_that_are_one_name_of_the_preview_are_a_clash_of_names()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 1 contract Screen\nstream 0 state uRLString: string\nstream 1 state URLString: string"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IScreenViewModel, URLString: the generated name setURLString is, in preview com.example.app.Screen.Preview, the name setURLString too, generated for contract App.IScreenViewModel, uRLString",
+            clash.Message);
     }
 
     // The contracts' rules refuse two streams or methods whose names differ in letter case alone (OAHU018), and the

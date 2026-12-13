@@ -10,6 +10,26 @@ export CLEAR_COUNT_FILE="$test_dir/clears"
 export STARTED_FILE="$test_dir/started"
 export LAUNCH_FILE="$test_dir/launched"
 
+# The runner's scan of the cleared log fails, as awk does on an error, in the scan_error cases. Every other awk call
+# runs the real awk.
+REAL_AWK=$(command -v awk)
+export REAL_AWK
+cat > "$test_dir/awk" <<'AWK'
+#!/usr/bin/env bash
+if [[ $* == *entry_tag* ]]; then
+    read -r clears < "$CLEAR_COUNT_FILE"
+    case "$SMOKE_CASE:$clears" in
+        scan_error:*|scan_error_once:1)
+            cat > /dev/null
+            echo 'awk: simulated error' >&2
+            exit 2
+            ;;
+    esac
+fi
+exec "$REAL_AWK" "$@"
+AWK
+chmod +x "$test_dir/awk"
+
 cat > "$test_dir/adb" <<'ADB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -30,8 +50,32 @@ case "$*" in
                 ;;
         esac
         ;;
-    "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY")
+    # The read that checks the clear. In these cases the first clear answers success and leaves one kind of entry an
+    # earlier run leaves, and in stale_log and scan_error every clear does. Each such case launches only after a
+    # second clear, below, so a runner that misses the entry fails it.
+    'logcat -b main -b events -d -v tag')
+        read -r clears < "$CLEAR_COUNT_FILE"
+        case "$SMOKE_CASE:$clears" in
+            # An entry under the app's tag.
+            stale_first_clear:1|ends_other_line:1|stale_log:*|scan_error:*) echo "I/$EXPECT_TAG: PASS" ;;
+            # The runtime's line, under another tag.
+            ends_expected:1|ends_backslash:1) echo "E/DOTNET  : $EXPECT_END_LINE" ;;
+            # A process start for the package.
+            registration:1|ends_bound:1) echo "I/am_proc_bound: [0,99,$EXPECT_PACKAGE]" ;;
+        esac
+        # Entries an earlier run of this app does not leave.
+        echo "I/am_proc_bound: [0,98,$EXPECT_PACKAGE.other]"
+        [[ $SMOKE_CASE == ends_* ]] || echo 'I/ActivityManager: PASS'
+        ;;
+    "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY${EXPECT_START_ARGS:+ $EXPECT_START_ARGS}")
         perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
+        read -r clears < "$CLEAR_COUNT_FILE"
+        case "$SMOKE_CASE:$clears" in
+            stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1)
+                echo 'Error: launched before the clear removed the earlier run'"'"'s entry.' >&2
+                exit 0
+                ;;
+        esac
         case "$SMOKE_CASE" in
             missing_activity)
                 echo 'Starting: Intent'
@@ -53,7 +97,7 @@ case "$*" in
             # A stalled read near the deadline must leave time to read the main log.
             stalled_event_read:1:*) exec sleep 20 ;;
             # The process attached and died between two pidof samples.
-            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1|liveness_fails:*|liveness_stalls:*|bound_exit_after_pass:*)
+            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1|liveness_fails:*|liveness_stalls:*|bound_exit_after_pass:*|ends_bound:*)
                 echo "[0,1234,$EXPECT_PACKAGE]"
                 ;;
             # Android 9 logs the entry before the process takes the package's name.
@@ -68,7 +112,7 @@ case "$*" in
     'shell for pid in 1234; do [ -d /proc/$pid ] || echo gone; done; echo checked')
         case "$SMOKE_CASE:$polls" in
             # The other processes have ended, which says nothing about the launched one.
-            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*|bound_exit_after_pass:*) echo gone ;;
+            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*|bound_exit_after_pass:*|ends_bound:*) echo gone ;;
             liveness_fails:1)
                 echo 'adb: device offline' >&2
                 exit 1
@@ -104,6 +148,10 @@ case "$*" in
                 exit 1
                 ;;
             pidof_stalls:0) exec sleep 20 ;;
+            # Named at the first sample, gone at the next.
+            # pidof always names the process in ends_bound, so only the event and /proc path can see it end.
+            ends_expected:0|ends_backslash:0|ends_other_line:0|ends_reports:*|ends_never:*|ends_bound:*) echo 1234 ;;
+            ends_expected:*|ends_backslash:*|ends_other_line:*|ends_never_started:*) echo gone ;;
             delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*|bound_read_fails:*|events_unavailable:1|liveness_fails:*|liveness_stalls:*) echo gone ;;
             *) echo 1234 ;;
         esac
@@ -111,9 +159,9 @@ case "$*" in
     "logcat -b main -d -v raw -s $EXPECT_TAG:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0) echo PASS ;;
-            # An old PASS that the failed clear left in the log.
-            uncleared_log:*) echo PASS ;;
+            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0) echo PASS ;;
+            # An old PASS that the failed clear, or the clear whose scan failed, left in the log.
+            uncleared_log:*|scan_error:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
             no_result:*) echo PASSED ;;
             late_result:1) exit 1 ;;
@@ -134,7 +182,17 @@ case "$*" in
             registration_default_pass:*) echo PASS ;;
             # A success line that starts with a dash is text, not a grep option.
             dash_pass:*) echo '--PASS' ;;
+            # The app went on to its checks instead of ending.
+            ends_reports:*) echo PASS ;;
         esac
+        ;;
+    # The whole main log, read only to find the line the runtime logs as the process ends.
+    'logcat -b main -d -v raw')
+        echo 'Process terminated.'
+        if [[ $SMOKE_CASE == ends_expected || $SMOKE_CASE == ends_backslash || $SMOKE_CASE == ends_bound ]]; then
+            echo "$EXPECT_END_LINE"
+            echo '   at System.Environment.FailFast(System.String)'
+        fi
         ;;
     'logcat -b main -d')
         echo 'main diagnostics'
@@ -155,6 +213,9 @@ smoke_app=(com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke)
 registration_app=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel')
 # The arguments after the APK, which select another app. None run the smoke app.
 runner_args=()
+# The runner's option before the APK, and the arguments it must add to am start.
+runner_option=()
+start_args=''
 
 check() {
     local scenario=$1 expected_status=$2 output status=0 apk=smoke.apk app=("${smoke_app[@]}")
@@ -168,7 +229,9 @@ check() {
     echo 0 > "$STARTED_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
     output=$(SMOKE_CASE="$scenario" EXPECT_APK="$apk" EXPECT_PACKAGE="${app[0]}" EXPECT_ACTIVITY="${app[1]}" \
-        EXPECT_TAG="${app[2]-}" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" "$apk" ${runner_args[@]+"${runner_args[@]}"} 2>&1) ||
+        EXPECT_TAG="${app[2]-}" EXPECT_END_LINE="${app[3]-}" EXPECT_START_ARGS="$start_args" \
+        perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" ${runner_option[@]+"${runner_option[@]}"} "$apk" \
+        ${runner_args[@]+"${runner_args[@]}"} 2>&1) ||
         status=$?
     if [[ $status != "$expected_status" ]]; then
         printf '%s returned %s (expected %s)\n%s\n' "$scenario" "$status" "$expected_status" "$output" >&2
@@ -189,6 +252,14 @@ check delayed_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check busy_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check uncleared_log 1 'Could not clear the main and event logs before launch.'
+# A clear that answers success and leaves an earlier run's PASS is repeated.
+check stale_first_clear 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# Every clear answers success and leaves the earlier run's PASS.
+check stale_log 1 'Could not clear the main and event logs before launch.'
+# The scan of the cleared log fails every time, with an earlier run's PASS in the log: the run must not pass on it.
+check scan_error 1 'Could not clear the main and event logs before launch.'
+# A scan that fails once is repeated after another clear.
+check scan_error_once 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check failed_process_check 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check late_result 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check stalled_poll 0 'com.adamessenmacher.oahu.jnismoke passed.'
@@ -237,13 +308,38 @@ runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration -
 check dash_pass 0 'com.adamessenmacher.oahu.registrationprobe passed.'
 
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main)
-check wrong_arguments 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+check wrong_arguments 2 'Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
 # Each refused before any adb call, so the empty log read that an empty pass line would match never happens.
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration '')
-check empty_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+check empty_pass_line 2 'Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration $'\nPASS registered ItemViewModel')
-check split_pass_line 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+check split_pass_line 2 'Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
 runner_args=('' .Main OahuRegistration 'PASS registered ItemViewModel')
-check empty_package 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+check empty_package 2 'Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
 runner_args=(com.adamessenmacher.oahu.registrationprobe .Main '' 'PASS registered ItemViewModel')
-check empty_tag 2 'Usage: run-smoke.sh APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE]'
+check empty_tag 2 'Usage: run-smoke.sh [--ends-the-process] APK [PACKAGE ACTIVITY LOG_TAG PASS_LINE [AM_START_ARGUMENT...]]'
+
+# An app run that must end the process with the runtime's line, as the smoke app's foreign-run mode does.
+end_line="OahuPort.run reached AdamE.Oahu.Android.Smoke.ProbeActivity+OtherPort. Only the exporter's port may receive run."
+runner_option=(--ends-the-process)
+runner_args=("${smoke_app[@]}" "$end_line" --es oahu_mode foreign-run)
+start_args='--es oahu_mode foreign-run'
+check ends_expected 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# Another crash, whose line is not the expected one.
+check ends_other_line 1 "The process of com.adamessenmacher.oahu.jnismoke exited without logging $end_line." 'main diagnostics'
+check ends_reports 1 'com.adamessenmacher.oahu.jnismoke logged under OahuJniSmoke instead of ending the process.'
+# The process the event log names is gone from /proc while pidof still names it, as when it dies inside OnCreate.
+check ends_bound 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# Seen and alive at the deadline.
+SMOKE_TIMEOUT_SECONDS=3 check ends_never 1 "com.adamessenmacher.oahu.jnismoke did not end the process with $end_line within 3 seconds."
+# Never seen.
+SMOKE_TIMEOUT_SECONDS=3 check ends_never_started 1 \
+    "com.adamessenmacher.oahu.jnismoke did not end the process with $end_line within 3 seconds."
+# A line with backslashes, which must reach the scan of the cleared log unchanged.
+backslash_line='Ended in C:\temp\new with \n'
+runner_args=("${smoke_app[@]}" "$backslash_line" --es oahu_mode foreign-run)
+check ends_backslash 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# The mode has no default app or line.
+runner_args=()
+start_args=''
+check ends_without_line 2 'Usage: run-smoke.sh [--ends-the-process] APK'
