@@ -247,6 +247,23 @@ public sealed class PropertyStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // A handler counts as added from before its add is called: one the add kept before it threw is removed again.
+    [Fact]
+    public void A_handler_whose_add_kept_it_and_threw_is_removed_again()
+    {
+        using var host = new LoopHarness();
+        var owner = new StoresThenThrows();
+        var property = OahuState.FromProperty(owner, "Value", () => 1);
+        var canExecute = OahuState.FromCanExecute(owner);
+        var editable = OahuEditable.FromProperty(owner, "Value", () => 1, _ => { });
+
+        Assert.Throws<ReadFailed>(() => property.Subscribe(new RecordingObserver<int>()));
+        Assert.Throws<ReadFailed>(() => canExecute.Subscribe(new RecordingObserver<bool>()));
+        Assert.Throws<ReadFailed>(() => editable.Subscribe(new RecordingObserver<int>()));
+
+        Assert.Equal(0, owner.Handlers);
+    }
+
     [Fact]
     public void Can_execute_reads_the_command_with_a_null_parameter()
     {
@@ -379,6 +396,42 @@ public sealed class PropertyStateTests
     }
 
     private sealed class ReadFailed : Exception;
+
+    // An owner and a command whose add accessors keep the handler and then throw.
+    private sealed class StoresThenThrows : INotifyPropertyChanged, ICommand
+    {
+        private PropertyChangedEventHandler? _changed;
+        private EventHandler? _canExecuteChanged;
+
+        public int Handlers => (_changed?.GetInvocationList().Length ?? 0) +
+            (_canExecuteChanged?.GetInvocationList().Length ?? 0);
+
+        event PropertyChangedEventHandler? INotifyPropertyChanged.PropertyChanged
+        {
+            add
+            {
+                _changed += value;
+                throw new ReadFailed();
+            }
+            remove => _changed -= value;
+        }
+
+        event EventHandler? ICommand.CanExecuteChanged
+        {
+            add
+            {
+                _canExecuteChanged += value;
+                throw new ReadFailed();
+            }
+            remove => _canExecuteChanged -= value;
+        }
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter)
+        {
+        }
+    }
 
     private sealed class Owner : INotifyPropertyChanged
     {

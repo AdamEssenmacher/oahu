@@ -427,6 +427,19 @@ public static class OahuState
             NotificationMessages.FromCanExecute);
     }
 
+    // Removes a handler whose add threw; what the remove throws is let go, as the add's failure is the one thrown.
+    private static void RemoveAfterRefusal(Action remove)
+    {
+        try
+        {
+            remove();
+        }
+        catch (Exception)
+        {
+            // The add's failure is thrown.
+        }
+    }
+
     // A handler on PropertyChanged for the time a state made with FromProperty, or an editable made with
     // OahuEditable.FromProperty, listens.
     internal sealed class PropertyListener : IDisposable
@@ -440,7 +453,17 @@ public static class OahuState
             _owner = owner;
             _propertyName = propertyName;
             _signal = signal;
-            owner.PropertyChanged += OnPropertyChanged;
+            try
+            {
+                owner.PropertyChanged += OnPropertyChanged;
+            }
+            catch
+            {
+                // The handler counts as added from before its add: one the add kept before it threw is removed. The
+                // state does not listen, so the handler changes nothing even if this remove throws too.
+                RemoveAfterRefusal(() => owner.PropertyChanged -= OnPropertyChanged);
+                throw;
+            }
         }
 
         public void Dispose() => _owner.PropertyChanged -= OnPropertyChanged;
@@ -462,7 +485,16 @@ public static class OahuState
         {
             _command = command;
             _signal = signal;
-            command.CanExecuteChanged += OnCanExecuteChanged;
+            try
+            {
+                command.CanExecuteChanged += OnCanExecuteChanged;
+            }
+            catch
+            {
+                // As for PropertyListener.
+                RemoveAfterRefusal(() => command.CanExecuteChanged -= OnCanExecuteChanged);
+                throw;
+            }
         }
 
         public void Dispose() => _command.CanExecuteChanged -= OnCanExecuteChanged;
