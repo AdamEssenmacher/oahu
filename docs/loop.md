@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher`, `IOahuFaultSink` and `IOahuFailureSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source can hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says, and gives a view model that composes child screens stand-in mounts and native calls, as [Child screens in a test](#child-screens-in-a-test) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. That is all of milestone 3 of the [roadmap](roadmap.md). Milestone 4, the exporter, is done: `OahuExporter` and the sink it sends to, `IOahuSink`, exist, and an exporter subscribes a screen to streams, forwards their values, runs the methods and edits the screen calls, can verify edit settlement when enabled, reports failures, cancels the screen's token when it is disposed, and runs a delivery turn itself before an outermost native call returns. An exporter is also given its contract's native name and hash when it is built, and exposes them as `ContractName` and `ContractHash`, which never change and may be read on any thread. Milestone 7, hosting, is done: exporter lookup with `OahuExporter.Create`, containers, mounts and the teardown order, as [Showing a screen](architecture.md#other-operations) says, and the contract check in `CreateScreen` and `CreateOwnedScreen`, as [The wire format and the fixed interface](architecture.md#the-wire-format-and-the-fixed-interface) says. The exporter does not check the batches of a keyed list that is not Oahu's own. The [roadmap](roadmap.md) gives that to milestone 8, where the native side refuses a batch that breaks a rule and the port records the C# stack, and to milestone 12, where the testing package gains a check for such a list. Milestone 12 has begun too: `OahuState.FromNotification` makes a state over a value another system holds, for [an adapter](#writing-an-adapter) to build on.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher`, `IOahuFaultSink` and `IOahuFailureSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source can hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says, and gives a view model that composes child screens stand-in mounts and native calls, as [Child screens in a test](#child-screens-in-a-test) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. That is all of milestone 3 of the [roadmap](roadmap.md). Milestone 4, the exporter, is done: `OahuExporter` and the sink it sends to, `IOahuSink`, exist, and an exporter subscribes a screen to streams, forwards their values, runs the methods and edits the screen calls, can verify edit settlement when enabled, reports failures, cancels the screen's token when it is disposed, and runs a delivery turn itself before an outermost native call returns. An exporter is also given its contract's native name and hash when it is built, and exposes them as `ContractName` and `ContractHash`, which never change and may be read on any thread. Milestone 7, hosting, is done: exporter lookup with `OahuExporter.Create`, containers, mounts and the teardown order, as [Showing a screen](architecture.md#other-operations) says, and the contract check in `CreateScreen` and `CreateOwnedScreen`, as [The wire format and the fixed interface](architecture.md#the-wire-format-and-the-fixed-interface) says. The exporter does not check the batches of a keyed list that is not Oahu's own. The [roadmap](roadmap.md) gives that to milestone 8, where the native side refuses a batch that breaks a rule and the port records the C# stack. A test can already check such a list with the testing package's `OahuKeyedListCheck<T>`, as [Checking a keyed list](#checking-a-keyed-list) says. Milestone 12 has begun too: `OahuState.FromNotification` makes a state over a value another system holds, for [an adapter](#writing-an-adapter) to build on.
 
 ## What the loop is
 
@@ -219,7 +219,7 @@ The state counts as a source: a derived state over it has a depth of 1, and a co
 
 **A state adapter listens through `FromNotification`.** For a state, the adapter returns a state made with `OahuState.FromNotification`, or forwards to one through `IOahuStateAdapter<T>`. That state listens for exactly as long as anything observes it or watches it, a derived state over the adapter included. An adapter that holds a `StateSource<T>` and connects to its system by counting the subscriptions it hands out is the wrong shape for a state: a derived state over it, through `IOahuStateAdapter<T>`, reads and watches the source directly and never calls the adapter's `Subscribe`, so it is never connected. An adapter that keeps the value itself and needs no connection, one that only sets a `StateSource<T>` it holds, can forward to that source.
 
-**A keyed-list adapter holds a `KeyedListSource<T>`.** No keyed-list counterpart of `FromNotification` exists yet. A keyed-list adapter holds a `KeyedListSource<T>`, applies each change of the other system to it as a batch, connects only while it has an observer by counting the subscriptions it hands out, and brings the source up to date as it connects again, for example with `Reconcile`. Its batches follow every rule of the source, which checks each one, and the thread rule and the keyed-list operation limit apply. A keyed list has no forwarding interface, though, so a screen sees such an adapter as a keyed list that is not Oahu's own: the exporter does not check its loop, as [Contracts](contracts.md#state-and-events) says.
+**A keyed-list adapter holds a `KeyedListSource<T>`.** No keyed-list counterpart of `FromNotification` exists yet. A keyed-list adapter holds a `KeyedListSource<T>`, applies each change of the other system to it as a batch, connects only while it has an observer by counting the subscriptions it hands out, and brings the source up to date as it connects again, for example with `Reconcile`. Its batches follow every rule of the source, which checks each one, and the thread rule and the keyed-list operation limit apply. A keyed list has no forwarding interface, though, so a screen sees such an adapter as a keyed list that is not Oahu's own: the exporter does not check its loop, as [Contracts](contracts.md#state-and-events) says. A test checks the batches such an adapter delivers with `OahuKeyedListCheck<T>`, as [Checking a keyed list](#checking-a-keyed-list) says.
 
 ## Faults
 
@@ -391,6 +391,51 @@ public void Opening_a_book_closes_the_one_before()
 The second `Open` requests the first book's close inside the native call, and the call's run then closes it. Without `shelf.Dispose()`, the second book's mount would still be open, and `Finish()` would throw.
 
 When faults overlap, the test observes the first fault raised, even if a later one reaches the sink first. The loop records the first before it calls the host's fault sink. A host can inspect it with `OahuLoop.GetFirstFault()`, whose diagnostic names the fault as the end of the app does and carries it as its inner exception. When a diagnostic from the test loop escapes a run, the test loop ends and `Finish()` counts that fault as observed. The host checks the issuing loop with `OahuLoop.IsFirstFaultDiagnostic`, so two loops can report the same exception instance and still observe their faults independently.
+
+### Checking a keyed list
+
+A keyed list that is not Oahu's own, such as one an adapter implements, can deliver a batch that breaks a rule of [Batches](contracts.md#batches). In an app today, the exporter's writer refuses a null row or a row whose key breaks the key rule, and the app ends; it does not check the other rules, which the native side refuses once milestone 8 of the [roadmap](roadmap.md) is built. `OahuKeyedListCheck<T>`, in the `AdamE.Oahu.Testing` package, finds such a batch in a test. `OahuKeyedListCheck<T>.Attach(list)` subscribes to the list on the test's thread and keeps a copy of its rows, `Rows`. It applies each batch to the copy as a native runtime does: it checks every operation against the copy as the operations before it leave it, and changes the copy only when the whole batch is valid. It fails at the first operation that breaks one of these rules:
+
+- **The replay.** The list delivers a batch during `Subscribe`, before it returns, and that first batch is a `Clear`, then an `Insert` at each next index, 0, 1, 2 and on.
+- **The batch.** A batch is not null, its count is neither 0 nor negative, it has no null operation, and it arrives on the thread that attached the check, never after the check disposed its subscription, and never while the check is still applying another batch, as from that batch's `Count` or indexer. A batch delivered that way fails by its own number, and neither batch is applied.
+- **The operations.** Each index is in range as [Operations](contracts.md#operations) says, an insert adds a key the copy does not have, a replace keeps the key of the row it replaces, keys compare ordinally, and a row an insert or a replace holds is not null, nor is its key, which holds no U+0000 and no lone surrogate, as [Rows and keys](contracts.md#rows-and-keys) and **Absence** in [Rules for values](contracts.md#rules-for-values) say.
+- **The stream.** The list never completes and never fails.
+
+At the first broken rule the check records an `OahuKeyedListCheckException`, which `FirstFault` returns, and throws it from the observer callback. Its message names the batch, counting the replay as 1, the operation's position and the operation, the copy's row count before that operation, and the rule; `BatchNumber`, `Position` and `RowCount` give the numbers. After that the check applies nothing more and throws nothing more. Where the exception goes depends on the list:
+
+- A list that calls the observer itself, synchronously from the code that changed it, throws it to that code, and its stack trace shows the changing code.
+- A list that delivers through its loop, as one that forwards the batches of a `KeyedListSource<T>` does, has the loop raise it as a fault, so the run that delivered the batch throws an `OahuFaultException` with the check's exception inside. That exception's stack trace shows the forwarding observer and the delivery turn, not the code that made the change.
+
+A list can also lose the exception, if it catches what its observer throws or delivers on another thread. So a test ends by calling `VerifyMatchesItems()`, which throws the first recorded fault again, and otherwise checks that the list's `Items` has the copy's rows, in order and equal, and throws an `OahuKeyedListCheckException` if not. A batch arrives in a delivery turn after the change, so call it once the run has returned:
+
+```csharp
+public sealed record TaskRow(string Key, string Text) : IOahuKeyed;
+
+public sealed class Tasks
+{
+    private readonly KeyedListSource<TaskRow> _rows = new();
+
+    public IOahuKeyedList<TaskRow> Rows => _rows;
+
+    public void Add(string key, string text) =>
+        _rows.Apply([new ListOp<TaskRow>.Insert(_rows.Items.Count, new TaskRow(key, text))]);
+}
+
+[Fact]
+public void Adding_a_task_delivers_a_valid_batch()
+{
+    using var test = new OahuTestLoop();
+    var tasks = new Tasks();
+    using var check = OahuKeyedListCheck<TaskRow>.Attach(tasks.Rows);
+
+    test.Run(() => tasks.Add("t0", "Milk"));
+
+    check.VerifyMatchesItems();
+    test.Finish();
+}
+```
+
+The check cannot tell whether a list's loop has faulted. `KeyedListSource<T>` skips the replay when its loop has faulted, or reached a delivery limit, during the running turn, and `Attach` then reports that the list delivered no replay; the test loop still throws the loop's first fault. The check also does not see whether a delivered batch, or a list `Items` returned, changes afterwards.
 
 ## For hosts
 
