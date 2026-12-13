@@ -242,11 +242,15 @@ final class TextEditingUITests: XCTestCase {
 
     private static var stall: String { ProcessInfo.processInfo.environment["STALL"] ?? "80" }
 
-    /// Types "abc" in one go, without typing again keys the field did not show, and waits for "ABC".
+    /// Types "abc" in one go, without typing again keys the field did not show, waits for "ABC", and checks that the
+    /// view model's last edits were "a", "ab" and "abc", one each (the tap that focuses the field may set "" first).
     private func checkKeysAfterARelease(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         element.typeText("abc")
         waitFor(element, toShow: "ABC", file: file, line: line)
-        XCTAssertEqual(proposalCount(), 3, app.staticTexts["proposals"].label, file: file, line: line)
+        _ = proposalCount()
+        let proposals = app.staticTexts["proposals"].label
+        let ended = proposals.hasSuffix("[a|ab|abc]") || proposals.hasSuffix("|a|ab|abc]")
+        XCTAssertTrue(ended, proposals, file: file, line: line)
     }
 
     func testARefusedEditShowsTheSettledTextWhileEditing() {
