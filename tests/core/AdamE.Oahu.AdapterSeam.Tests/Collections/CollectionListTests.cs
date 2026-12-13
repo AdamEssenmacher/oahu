@@ -1050,6 +1050,59 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
+    // The last subscription ends from inside an add or a remove, as a change follows or lets go items: no handler stays,
+    // and a later subscription adds one set.
+    [Theory]
+    [InlineData("an add")]
+    [InlineData("a remove")]
+    [InlineData("a reset")]
+    public void A_subscription_ended_from_inside_an_add_or_a_remove_leaves_no_handler(string change)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Hooked("a");
+        var b = new Hooked("b");
+        var collection = new Counted<INotifyPropertyChanged>([a]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        IDisposable? subscription = list.Subscribe(new Recording<Batch>());
+        Action<Hooked> end = item =>
+        {
+            item.OnAdd = null;
+            item.OnRemove = null;
+            subscription!.Dispose();
+        };
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "an add":
+                    b.OnAdd = (item, _) => end(item);
+                    collection.Add(b);
+                    break;
+                case "a remove":
+                    a.OnRemove = end;
+                    collection.RemoveAt(0);
+                    break;
+                default:
+                    b.OnAdd = (item, _) => end(item);
+                    collection.ResetTo([a, b]);
+                    break;
+            }
+        });
+
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers));
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal(1, collection.Handlers);
+            Assert.All(collection, item => Assert.Equal(1, ((Hooked)item).Handlers));
+            check.VerifyMatchesItems();
+        }
+
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
     internal static Row HookedRow(Hooked item) => new(item.Key, item.Text);
 
     // An item whose add accessor runs code a test gives it, after it keeps the handler.
@@ -1419,12 +1472,16 @@ public sealed class CollectionListTests
         // How many removes from now on throw before they remove anything.
         public int RemoveFailures { get; set; }
 
+        // Runs after an add keeps the handler.
+        public Action? OnAdd { get; set; }
+
         public override event NotifyCollectionChangedEventHandler? CollectionChanged
         {
             add
             {
                 base.CollectionChanged += value;
                 Handlers++;
+                OnAdd?.Invoke();
                 if (StoresThenThrows)
                     throw new RefusedException();
             }

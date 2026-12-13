@@ -208,13 +208,15 @@ public static class OahuKeyedList
             try
             {
                 // Connecting adds handlers: an event it raises is owed until the handlers are on, and answered then.
+                // The owner's handler goes on first, so that an owner's event raised as the collection is followed,
+                // as by an item's add that sets the property, is owed and not missed.
                 _sections.Depth++;
                 try
                 {
-                    _collection = read() ?? [];
-                    _connection = Connect(_collection);
                     _ownerAttached = true;
                     owner.PropertyChanged += OnOwnerChanged;
+                    _collection = read() ?? [];
+                    _connection = Connect(_collection);
                 }
                 finally
                 {
@@ -222,7 +224,8 @@ public static class OahuKeyedList
                 }
 
                 // The source read the property as it connected; a read that gave another collection now is followed.
-                Answer(owner: _sections.OwnerOwed);
+                if (!_disposed)
+                    Answer(owner: _sections.OwnerOwed);
             }
             catch
             {
@@ -302,6 +305,9 @@ public static class OahuKeyedList
                     _sections.Depth--;
                 }
 
+                // An add's code that ended the last subscription abandoned the switch: nothing is mapped.
+                if (_disposed)
+                    return;
                 owner = _sections.OwnerOwed;
             }
 
@@ -327,8 +333,18 @@ public static class OahuKeyedList
                 _connection.Dispose();
             }
 
+            // The incoming connection is kept here until the switch is known not to be abandoned: an add's code that
+            // ended the last subscription as it connected disposed this property connection, which could not see it.
+            var incoming = Connect(collection);
+            if (_disposed)
+            {
+                List<Exception>? ignored = null;
+                Release(ref ignored, incoming.Dispose);
+                return;
+            }
+
             _collection = collection;
-            _connection = Connect(collection);
+            _connection = incoming;
         }
 
         // A collection that does not notify gets no handler: only its mirror, and its items' events, follow it. The
@@ -366,7 +382,10 @@ public static class OahuKeyedList
     // only an item's or the collection's event was owed, the collection followed is mapped again once. A resync
     // follows the collection again by difference: a handler already on an item stays on it, and is never removed and
     // added again, so an item that calls each new handler is called once. It follows the collection again if an event
-    // was owed while it followed it.
+    // was owed while it followed it. The property connection adds the owner's handler first as it connects, so an
+    // owner's event raised as the collection is followed is owed, not missed. An add's or a remove's code that ends the
+    // last subscription disposes the connections at once: a section then adds no more handlers, a switch lets the
+    // incoming connection go with its handlers, and nothing owed is answered or mapped.
     //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
