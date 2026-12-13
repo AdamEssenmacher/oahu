@@ -6,6 +6,12 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// </summary>
 internal static class SwiftRules
 {
+    /// <summary>
+    /// The value of the option <c>module</c> that no app module can have for the generated code: not an identifier, a
+    /// Swift keyword, or a module generated code names. The core's option check reports it.
+    /// </summary>
+    internal const string ModuleRefused = "OAHU300";
+
     /// <summary>A type named like a module generated code names: <c>Swift</c>, <c>Foundation</c> and the others.</summary>
     internal const string TypeHidesModule = "OAHU301";
 
@@ -51,6 +57,9 @@ internal static class SwiftNames
 
     /// <summary>Observation, the module of the model's <c>Observable</c> conformance and its registrar.</summary>
     internal const string ObservationModule = "Observation";
+
+    /// <summary>The Oahu SwiftUI library's module, of the screen provider's protocol and the screen's handle.</summary>
+    internal const string SwiftUILibraryModule = "OahuSwiftUI";
 
     /// <summary>
     /// The modules generated code names, in ordinal order: a type of one of these names would hide the module, and
@@ -137,6 +146,23 @@ internal static class SwiftNames
             _ => null,
         };
         return why is null ? null : (SwiftRules.TypeNameRefused, $"{subject} cannot be generated for Swift: '{type}' {why}. {fix}");
+    }
+
+    /// <summary>
+    /// Why the text cannot be the name of the Swift module the files are generated into, or null when it can be: it is
+    /// an ASCII letter or an underscore and then ASCII letters, digits and underscores, it is not a Swift keyword, and it
+    /// is not one of <see cref="Modules"/>, which generated code names and so imports.
+    /// </summary>
+    /// <param name="module">The module's name, as a run gives it.</param>
+    internal static string? ModuleProblem(string module)
+    {
+        if (module.Length == 0 || !(char.IsAsciiLetter(module[0]) || module[0] == '_') || module.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_') ||
+            Keywords.Contains(module) || module is "Any" or "Self")
+        {
+            return "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword";
+        }
+
+        return Modules.Contains(module) ? $"generated code imports the module {module}, so the generated files cannot be in a module of that name" : null;
     }
 
     /// <summary>The message for a member whose Swift name is <c>self</c>.</summary>

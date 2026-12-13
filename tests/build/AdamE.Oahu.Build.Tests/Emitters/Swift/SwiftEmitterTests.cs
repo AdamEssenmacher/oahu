@@ -50,7 +50,7 @@ public sealed class SwiftEmitterTests
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Equal(
-            ["Destination.swift", "DownloadStatus.swift", "DownloadViewModel.swift", "HistoryViewModel.swift", "Owner.swift", "PartRow.swift", "Priority.swift"],
+            ["Destination.swift", "DownloadStatus.swift", "DownloadViewModel.swift", "DownloadViewModelScreenProvider.swift", "HistoryViewModel.swift", "HistoryViewModelScreenProvider.swift", "Owner.swift", "PartRow.swift", "Priority.swift"],
             emitted.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
         Assert.Equal(DestinationSwift, File(emitted, "Destination"));
         Assert.Equal(DownloadStatusSwift, File(emitted, "DownloadStatus"));
@@ -81,40 +81,81 @@ public sealed class SwiftEmitterTests
         """;
 
     [Fact]
-    public void The_emitter_is_Swift_s_takes_no_option_and_plans_one_flat_file_for_each_type_and_each_model()
+    public void The_emitter_is_Swift_s_takes_the_module_and_plans_one_flat_file_for_each_type_each_model_and_each_provider()
     {
         var emitter = new SwiftEmitter();
         var emitted = Run(EmitContextTests.Set(("App.IValues", Values)));
 
         Assert.Equal("swift", emitter.Language);
-        Assert.Empty(emitter.Options);
+        var option = Assert.Single(emitter.Options);
+        Assert.Equal(("module", true), (option.Name, option.Required));
         Assert.Empty(emitted.Diagnostics);
         Assert.Equal(
-            ["Board.swift", "Branch.swift", "Few.swift", "ID.swift", "Item.swift", "Keywords.swift", "Nest.swift", "Owner.swift", "Tree.swift", "Values.swift", "Words.swift"],
+            ["Board.swift", "Branch.swift", "Few.swift", "ID.swift", "Item.swift", "Keywords.swift", "Nest.swift", "Owner.swift", "Tree.swift", "Values.swift", "ValuesScreenProvider.swift", "Words.swift"],
             emitted.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
     }
 
     [Fact]
-    public void An_option_is_refused_before_the_emitter_runs()
+    public void A_run_with_no_module_is_refused_before_the_emitter_runs()
     {
         var emitted = EmitContext.Run(
-            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string> { ["module"] = "App" },
-            TestContext.Current.CancellationToken);
+            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string>(), TestContext.Current.CancellationToken);
 
         Assert.Empty(emitted.Files);
         Assert.Equal(
-            [new NativeDiagnostic(NativeRules.OptionInvalid, NativeSeverity.Error, "[swift] the option module is not one the swift emitter takes, which takes none.", null)],
+            [new NativeDiagnostic(NativeRules.OptionInvalid, NativeSeverity.Error, "[swift] the option module is required.", null)],
             emitted.Diagnostics);
     }
 
-    // A contract with no record, union or enum plans its model alone.
+    // A module the generated code can be in: an ASCII identifier, not a keyword, and none of the modules it imports. A
+    // type named like the module is allowed, as nothing generated names the module.
+    [Theory]
+    [InlineData("App", null)]
+    [InlineData("_app2", null)]
+    [InlineData("Clock", null)]
+    [InlineData("Time", null)]
+    [InlineData("Combine", null)]
+    [InlineData("", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("2App", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("App.Screens", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Caf\u00e9", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("class", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Self", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Any", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Swift", "generated code imports the module Swift, so the generated files cannot be in a module of that name")]
+    [InlineData("Foundation", "generated code imports the module Foundation, so the generated files cannot be in a module of that name")]
+    [InlineData("Observation", "generated code imports the module Observation, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuRuntime", "generated code imports the module OahuRuntime, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuSwiftUI", "generated code imports the module OahuSwiftUI, so the generated files cannot be in a module of that name")]
+    [InlineData("SwiftUI", "generated code imports the module SwiftUI, so the generated files cannot be in a module of that name")]
+    public void The_module_is_checked_by_the_core_with_OAHU300(string escaped, string? reason)
+    {
+        var module = System.Text.RegularExpressions.Regex.Unescape(escaped);
+        var emitted = EmitContext.Run(
+            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string> { ["module"] = module },
+            TestContext.Current.CancellationToken);
+
+        if (reason is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.NotEmpty(emitted.Files);
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        Assert.Equal(
+            [new NativeDiagnostic(SwiftRules.ModuleRefused, NativeSeverity.Error, $"[swift] the option module cannot be \"{module}\": {reason}.", null)],
+            emitted.Diagnostics);
+    }
+
+    // A contract with no record, union or enum plans its model and its screen provider alone.
     [Fact]
-    public void A_contract_with_no_value_type_plans_its_model_alone()
+    public void A_contract_with_no_value_type_plans_its_model_and_its_provider_alone()
     {
         var emitted = Run(EmitContextTests.Set(("App.IBoardViewModel", EmitContextTests.Board)));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal("Board.swift", Assert.Single(emitted.Files).Path.Relative);
+        Assert.Equal(["Board.swift", "BoardScreenProvider.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
     [Fact]
@@ -566,7 +607,7 @@ public sealed class SwiftEmitterTests
             [Error(EmitRules.NameClash, "contract App.ISecond, type Owner: the generated name Owner is, in the Swift module, the name Owner too, generated for contract App.IFirst, type Owner")],
             clash.Diagnostics);
         // The second contract's model is not planned: its Owner is not generated.
-        Assert.Equal(["First.swift", "Owner.swift"], clash.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
+        Assert.Equal(["First.swift", "FirstScreenProvider.swift", "Owner.swift"], clash.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
         Assert.Equal("// type Owner = record {Name: string}", Assert.Single(clash.Files, file => file.Path.Stem == "Owner").Text.Split('\n')[2]);
     }
 
