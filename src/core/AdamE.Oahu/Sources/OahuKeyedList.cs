@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 
 namespace AdamE.Oahu;
@@ -68,7 +69,8 @@ public static class OahuKeyedList
     /// that connection until the next change maps the collection again. A handler whose remove threw is removed again
     /// as the collection is next mapped and as the source disconnects, and an item it is still on, followed again,
     /// keeps it and gets no second one. A handler counts as added from before its add is called, so one an add kept
-    /// before it threw is removed again, and as removed only once its remove has returned, so none is removed twice.
+    /// before it threw is removed again, and as removed only once its remove has returned, so none is removed twice,
+    /// but for a remove whose own code ends the last subscription, which may be called a second time.
     /// Once the source has let a handler go, a call to it changes nothing, removed or not.
     /// </para>
     /// </remarks>
@@ -91,7 +93,8 @@ public static class OahuKeyedList
 
         return KeyedListSource<TRow>.FromConnection(
             () => CollectionConnection<TItem, TRow>.Map(collection, row),
-            connection => new CollectionConnection<TItem, TRow>(collection, notifying, row, connection));
+            connection => new CollectionConnection<TItem, TRow>(
+                collection, notifying, row, connection, new Sections(), ready: true));
     }
 
     /// <summary>
@@ -175,8 +178,12 @@ public static class OahuKeyedList
         // The source's connection, which each collection connection changes the rows through.
         private readonly KeyedListSource<TRow>.Connection _link;
         private readonly KeyedListSource<TRow> _source;
-        private IReadOnlyList<TItem> _collection;
-        private CollectionConnection<TItem, TRow> _connection;
+        private IReadOnlyList<TItem> _collection = [];
+        private CollectionConnection<TItem, TRow> _connection = null!;
+
+        // The sections that add or remove a handler, this connection's and its collection connections' as one, and
+        // whether the owner's event came during one, by the rule at CollectionConnection.
+        private readonly Sections _sections;
 
         // Set when the source disconnects: as for a collection's events, an owner's event raised as it does can still
         // call the handler removed then, and such a call does nothing.
@@ -198,15 +205,28 @@ public static class OahuKeyedList
             _row = row;
             _link = link;
             _source = link.Source;
-            _collection = read() ?? [];
-            _connection = Connect(_collection);
+            _sections = new Sections { AnswerOwner = () => Answer(owner: true) };
             try
             {
-                _ownerAttached = true;
-                owner.PropertyChanged += OnOwnerChanged;
+                // Connecting adds handlers: an event it raises is owed until the handlers are on, and answered then.
+                // The owner's handler goes on first, so that an owner's event raised as the collection is followed,
+                // as by an item's add that sets the property, is owed and not missed.
+                _sections.Depth++;
+                try
+                {
+                    _ownerAttached = true;
+                    owner.PropertyChanged += OnOwnerChanged;
+                    _collection = read() ?? [];
+                    _connection = Connect(_collection);
+                }
+                finally
+                {
+                    _sections.Depth--;
+                }
 
                 // The source read the property as it connected; a read that gave another collection now is followed.
-                _connection.MapAgain();
+                if (!_disposed)
+                    Answer(owner: _sections.OwnerOwed);
             }
             catch
             {
@@ -232,7 +252,8 @@ public static class OahuKeyedList
                 });
             }
 
-            Release(ref failures, _connection.Dispose);
+            if (_connection is not null)
+                Release(ref failures, _connection.Dispose);
             foreach (var left in _left)
             {
                 if (left != _connection)
@@ -251,37 +272,86 @@ public static class OahuKeyedList
                 return;
 
             _source.CheckThread(OwnerOffThreadMessage);
-            var collection = _read() ?? [];
-            // A connection that could not be made, or let go, left the disposed one: the collection is connected again,
-            // even the same.
-            if (!ReferenceEquals(collection, _collection) || _connection.IsDisposed)
+            if (_sections.Depth > 0)
             {
-                // The old collection and its items are let go first, so nothing they raise from now on changes the rows.
-                // What the first remove throws goes to the raiser, and the disposed connection stays. At a later event,
-                // its removes that threw are tried again, and what they throw is let go, as at a resync: the new
-                // collection is connected, and a connection that still holds a handler is kept to try at disconnect.
-                if (_connection.IsDisposed)
-                {
-                    List<Exception>? again = null;
-                    Release(ref again, _connection.Dispose);
-                    if (_connection.HoldsHandlers && !_left.Contains(_connection))
-                        _left.Add(_connection);
-                }
-                else
-                {
-                    _connection.Dispose();
-                }
-
-                _collection = collection;
-                _connection = Connect(collection);
+                _sections.OwnerOwed = true;
+                return;
             }
 
+            Answer(owner: true);
+        }
+
+        // Answers the owner's event, or what was owed, from the property as it is now: a collection it holds now that
+        // is not the one followed is switched to, again while the switch itself owed the owner's event, and the
+        // collection followed is then mapped again, which answers an owed resync too.
+        private void Answer(bool owner)
+        {
+            while (owner)
+            {
+                _sections.OwnerOwed = false;
+                var collection = _read() ?? [];
+
+                // A connection that could not be made, or let go, left the disposed one: the collection is connected
+                // again, even the same.
+                if (ReferenceEquals(collection, _collection) && !_connection.IsDisposed)
+                    break;
+
+                _sections.Depth++;
+                try
+                {
+                    Switch(collection);
+                }
+                finally
+                {
+                    _sections.Depth--;
+                }
+
+                // An add's code that ended the last subscription abandoned the switch: nothing is mapped.
+                if (_disposed)
+                    return;
+                owner = _sections.OwnerOwed;
+            }
+
+            _sections.OwnerOwed = false;
             _connection.MapAgain();
         }
 
-        // A collection that does not notify gets no handler: only its mirror, and its items' events, follow it.
+        // The old collection and its items are let go first, so nothing they raise from now on changes the rows. What
+        // the first remove throws goes to the raiser, and the disposed connection stays. At a later event, its removes
+        // that threw are tried again, and what they throw is let go, as at a resync: the new collection is connected,
+        // and a connection that still holds a handler is kept to try at disconnect.
+        private void Switch(IReadOnlyList<TItem> collection)
+        {
+            if (_connection.IsDisposed)
+            {
+                List<Exception>? again = null;
+                Release(ref again, _connection.Dispose);
+                if (_connection.HoldsHandlers && !_left.Contains(_connection))
+                    _left.Add(_connection);
+            }
+            else
+            {
+                _connection.Dispose();
+            }
+
+            // The incoming connection is kept here until the switch is known not to be abandoned: an add's code that
+            // ended the last subscription as it connected disposed this property connection, which could not see it.
+            var incoming = Connect(collection);
+            if (_disposed)
+            {
+                List<Exception>? ignored = null;
+                Release(ref ignored, incoming.Dispose);
+                return;
+            }
+
+            _collection = collection;
+            _connection = incoming;
+        }
+
+        // A collection that does not notify gets no handler: only its mirror, and its items' events, follow it. The
+        // rows are another collection's until MapAgain, which every Connect is followed by.
         private CollectionConnection<TItem, TRow> Connect(IReadOnlyList<TItem> collection) =>
-            new(collection, collection as INotifyCollectionChanged, _row, _link);
+            new(collection, collection as INotifyCollectionChanged, _row, _link, _sections, ready: false);
     }
 
     // The handlers on a collection and its items while a source made with FromCollection has an observer.
@@ -299,6 +369,30 @@ public static class OahuKeyedList
     // is never used to find the item, so an item that forwards another's event, with that other as the sender, maps
     // its own row. It costs one delegate for each followed item.
     //
+    // An add or a remove runs the owner's, the collection's or the item's own code, which can change it and raise any
+    // of the three events at once, even call the handler it is given. So while any section that adds or removes a
+    // handler is open (a connection's follow as it is made, an event's follow of its new items and unfollow of its old
+    // ones, a resync's follow of the collection again with its retries, a property connection's switch from one
+    // collection to another, and its connect, which adds the owner's handler), none of the three events is acted on:
+    // it is only owed. A property connection's sections and those of the collection connections it makes share one
+    // depth (Sections), so they nest as one. A collection connection made for a property also owes its events until
+    // its first MapAgain, as its rows are another collection's until then. When the outermost section ends, what is
+    // owed is answered once, from the state then, and a change that was mapping rows gives way to it: an owed owner's
+    // event reads the property again, switches to the collection it gives if that is another, letting the one it
+    // supersedes go with its handlers, and does so again while a switch owed the owner's event again; then, or if
+    // only an item's or the collection's event was owed, the collection followed is mapped again once. A resync
+    // follows the collection again by difference: a handler already on an item stays on it, and is never removed and
+    // added again, so an item that calls each new handler is called once. It follows the collection again if an event
+    // was owed while it followed it. The property connection adds the owner's handler first as it connects, so an
+    // owner's event raised as the collection is followed is owed, not missed. An add's or a remove's code that ends the
+    // last subscription disposes the connections at once: a switch lets the incoming connection go with its handlers,
+    // and nothing owed is answered or mapped. What holds then is the end state, that no handler is left once the calls
+    // under way have returned, and not how many adds and removes are called: a switch may still follow the incoming
+    // collection and unfollow it straight after, and the remove whose code ended the subscription may be called again
+    // by the disposal it caused, as the entry is dropped only after the remove returns. An add that ends the
+    // subscription before it stores the handler is the one case that leaves a handler: the disposal's remove finds
+    // nothing, the add stores it after, and it changes nothing, as its connection is disposed.
+    //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
     // the row of the mirror's item there, and the followed items are the mirror's, each counted once for each of its
@@ -307,7 +401,8 @@ public static class OahuKeyedList
     // and it leaves as many items as the collection has. The mirror then takes the event's change once the rows have
     // taken it. An item's event finds the item's places in the mirror. Any other event, and every event after a
     // divergence, is one resync, which takes the items the collection holds then, follows them, maps them and
-    // reconciles the rows to them, and makes them the mirror: the followed items are rebuilt then, never counted on.
+    // reconciles the rows to them, and makes them the mirror: the followed items are taken again from them then, by
+    // difference, never counted on.
     //
     // A resync that fails leaves the rows as they were and the connection diverged, the failure thrown to the event's
     // code (a fault, or what the row function threw), and the followed items those of the collection, so the next event
@@ -366,30 +461,53 @@ public static class OahuKeyedList
         // Whether the collection's handler counts as attached, by the rule above.
         private bool _attached;
 
-        // The source reconciled its rows to the collection, as it holds them now, just before it connects.
+        // The sections that add or remove handlers, shared with the property connection that made this one, if any, so
+        // its sections and this one's nest as one; and whether an item's or the collection's event came during one, or
+        // before the rows were this collection's, and was not acted on, by the rule above.
+        private readonly Sections _sections;
+        private bool _owed;
+
+        // Set once the rows are those of this connection's collection: at once for a source over the collection, which
+        // reconciled its rows to it just before it connects, and at the first MapAgain for one made for a property.
+        private bool _ready;
+
         public CollectionConnection(
             IReadOnlyList<TItem> collection, INotifyCollectionChanged? notifying, Func<TItem, TRow> row,
-            KeyedListSource<TRow>.Connection connection)
+            KeyedListSource<TRow>.Connection connection, Sections sections, bool ready)
         {
+            _sections = sections;
             _collection = collection;
             _notifying = notifying;
             _row = row;
             _connection = connection;
             _source = connection.Source;
             _mirror = [.. collection];
+            _ready = ready;
 
             try
             {
-                // A collection that does not tell of its changes is followed through its mirror, which only a resync
-                // takes again: only its items' events are heard.
-                if (notifying is not null)
+                _sections.Depth++;
+                try
                 {
-                    _attached = true;
-                    notifying.CollectionChanged += OnCollectionChanged;
+                    // A collection that does not tell of its changes is followed through its mirror, which only a
+                    // resync takes again: only its items' events are heard.
+                    if (notifying is not null)
+                    {
+                        _attached = true;
+                        notifying.CollectionChanged += OnCollectionChanged;
+                    }
+
+                    foreach (var item in _mirror)
+                        Follow(item);
+                }
+                finally
+                {
+                    _sections.Depth--;
                 }
 
-                foreach (var item in _mirror)
-                    Follow(item);
+                // A connection made for a property is mapped by it once its own section ends.
+                if (_sections.Depth == 0 && _ready)
+                    GiveWayToOwed();
             }
             catch
             {
@@ -448,7 +566,9 @@ public static class OahuKeyedList
             var diverged = _diverged;
             _diverged = true;
             _source.CheckThread(CollectionOffThreadMessage);
-            if (diverged || !Agrees(change))
+            if (Defer(diverged))
+                return;
+            if (diverged || _owed || !Agrees(change))
             {
                 Resync();
                 return;
@@ -465,16 +585,32 @@ public static class OahuKeyedList
                     return;
                 if (change.Action != NotifyCollectionChangedAction.Move)
                 {
-                    Unfollow(change.OldItems);
-                    Follow(change.NewItems);
+                    _sections.Depth++;
+                    try
+                    {
+                        Unfollow(change.OldItems);
+                        Follow(change.NewItems);
+                    }
+                    finally
+                    {
+                        _sections.Depth--;
+                    }
+
+                    // An add's code can end the last subscription, which disposes the connection.
+                    if (_disposed)
+                        return;
                 }
             }
             catch
             {
                 if (!_disposed)
-                    Refollow(_collection);
+                    Refollow([.. _collection]);
                 throw;
             }
+
+            // An event during the adds and removes was owed: these rows were mapped before it, and give way.
+            if (GiveWayToOwed())
+                return;
 
             if (!TryApply(Translate(change, rows)))
             {
@@ -496,7 +632,9 @@ public static class OahuKeyedList
             var diverged = _diverged;
             _diverged = true;
             _source.CheckThread(ItemOffThreadMessage);
-            if (diverged)
+            if (Defer(diverged))
+                return;
+            if (diverged || _owed)
             {
                 Resync();
                 return;
@@ -539,6 +677,34 @@ public static class OahuKeyedList
 
             _commits++;
             _diverged = false;
+        }
+
+        // An event while handlers are added or removed, or before the rows are this collection's, is owed, as the rule
+        // above says, and leaves the connection as it was.
+        private bool Defer(bool diverged)
+        {
+            if (_sections.Depth == 0 && _ready)
+                return false;
+            _owed = true;
+            _diverged = diverged;
+            return true;
+        }
+
+        // Once the outermost section has ended, answers what was owed during it, once and from the state now: the
+        // owner's event by the property connection, which reads the property again and maps the collection it then
+        // follows, or else a resync. Says whether anything was owed, so that a change in progress gives way.
+        private bool GiveWayToOwed()
+        {
+            if (_sections.OwnerOwed)
+            {
+                _sections.AnswerOwner!();
+                return true;
+            }
+
+            if (!_owed)
+                return false;
+            Resync();
+            return true;
         }
 
         // Whether the event agrees with the mirror, as the rows' items before it, and with the collection after it.
@@ -713,9 +879,29 @@ public static class OahuKeyedList
         private void Resync()
         {
             _diverged = true;
+            _ready = true;
             var commits = _commits;
-            List<TItem> items = [.. _collection];
-            Refollow(items);
+
+            // An event owed while following is read by the map below, except a change of the collection, whose items
+            // are then taken and followed again; a second pass adds and removes nothing for items that did not change.
+            List<TItem> items;
+            do
+            {
+                _owed = false;
+                items = [.. _collection];
+                Refollow(items);
+                if (_disposed)
+                    return;
+
+                // The owner's event owed while following may have given another collection: it is answered instead.
+                if (_sections.OwnerOwed)
+                {
+                    _sections.AnswerOwner!();
+                    return;
+                }
+            }
+            while (_owed);
+
             var rows = Map(items, _row);
             if (_commits != commits || _disposed)
                 return;
@@ -734,25 +920,66 @@ public static class OahuKeyedList
             _diverged = false;
         }
 
-        // Follows the items, and no others. All or nothing: if an item's handler cannot be added or removed, no item
-        // is followed until the next resync.
-        private void Refollow(IEnumerable<TItem> items)
+        // Follows the items, and no others, by difference: an item followed already keeps its handler, and only
+        // the items the list no longer holds are let go and the new ones followed. All or nothing: if an item's
+        // handler cannot be added or removed, no item is followed until the next resync.
+        private void Refollow(List<TItem> items)
         {
-            // A remove that threw before was thrown then: one that throws again is not thrown again here.
-            List<Exception>? again = null;
-            Retry(ref again);
-            Unfollow();
+            _sections.Depth++;
             try
             {
+                // A remove that threw before was thrown then: one that throws again is not thrown again here.
+                List<Exception>? again = null;
+                Retry(ref again);
+
+                var places = new Dictionary<INotifyPropertyChanged, int>(ReferenceEqualityComparer.Instance);
                 foreach (var item in items)
+                {
+                    if (Followable(item, out var notifying))
+                        places[notifying] = places.GetValueOrDefault(notifying) + 1;
+                }
+
+                List<Exception>? failures = null;
+                foreach (var (item, follower) in (KeyValuePair<INotifyPropertyChanged, Follower>[])[.. _followed])
+                {
+                    if (!follower.Refused && places.TryGetValue(item, out var count))
+                    {
+                        follower.Places = count;
+                        continue;
+                    }
+
+                    _followed.Remove(item);
+                    Release(ref failures, () => Detach(item, follower.Handler));
+                }
+
+                if (failures is not null)
+                {
+                    Unfollow(ref again);
+                    ThrowIfAny(failures);
+                }
+
+                foreach (var (item, count) in places)
+                {
+                    // An add's code, as the owner's event, can dispose the connection: it adds nothing more then.
+                    if (_disposed)
+                        return;
+                    if (_followed.ContainsKey(item))
+                        continue;
                     Follow(item);
+                    if (_followed.TryGetValue(item, out var follower))
+                        follower.Places = count;
+                }
             }
             catch
             {
-                // What the add threw is thrown; a remove that throws as well is let go with it.
+                // What the add or remove threw is thrown; a remove that throws as well is let go with it.
                 List<Exception>? ignored = null;
                 Unfollow(ref ignored);
                 throw;
+            }
+            finally
+            {
+                _sections.Depth--;
             }
         }
 
@@ -761,15 +988,25 @@ public static class OahuKeyedList
             if (items is null)
                 return;
             foreach (var item in items)
+            {
+                if (_disposed)
+                    return;
                 Follow(item);
+            }
         }
 
         // An item that is a value is mapped but not followed, as the rule above says. Whether it is one is known from
         // TItem, unless TItem is an interface or object, when the item says.
+        private static bool Followable(object? item, [NotNullWhen(true)] out INotifyPropertyChanged? notifying)
+        {
+            notifying = item as INotifyPropertyChanged;
+            return !typeof(TItem).IsValueType && notifying is not null && !notifying.GetType().IsValueType;
+        }
+
         private void Follow(object? item)
         {
-            if (typeof(TItem).IsValueType || item is not INotifyPropertyChanged notifying ||
-                notifying.GetType().IsValueType)
+            // A connection disposed by an add's code, as by the owner's event, adds nothing more.
+            if (_disposed || !Followable(item, out var notifying))
                 return;
 
             if (_followed.TryGetValue(notifying, out var follower))
@@ -781,9 +1018,19 @@ public static class OahuKeyedList
             // Counted as added before its add, by the rule above. An item whose handler's remove threw keeps it.
             var adopted = _stuck.Remove(notifying, out var handler);
             handler ??= (_, _) => OnItemChanged(notifying);
-            _followed[notifying] = new Follower(handler);
-            if (!adopted)
+            var added = new Follower(handler);
+            _followed[notifying] = added;
+            if (adopted)
+                return;
+            try
+            {
                 notifying.PropertyChanged += handler;
+            }
+            catch
+            {
+                added.Refused = true;
+                throw;
+            }
         }
 
         private void Unfollow(IList? items)
@@ -807,14 +1054,7 @@ public static class OahuKeyedList
         }
 
         // Lets every followed item go: each handler is removed whatever another's remove throws, and the set is cleared;
-        // an item whose remove throws is kept to try again. The first failure is thrown after all of them.
-        private void Unfollow()
-        {
-            List<Exception>? failures = null;
-            Unfollow(ref failures);
-            ThrowIfAny(failures);
-        }
-
+        // an item whose remove throws is kept to try again.
         private void Unfollow(ref List<Exception>? failures)
         {
             foreach (var (item, follower) in _followed)
@@ -850,12 +1090,27 @@ public static class OahuKeyedList
         }
     }
 
+    // The sections that add or remove a handler, by the rule at CollectionConnection, shared by a property connection
+    // and the collection connections it makes: how deep they are, whether the owner's event came during one, and what
+    // answers it.
+    private sealed class Sections
+    {
+        public int Depth { get; set; }
+
+        public bool OwnerOwed { get; set; }
+
+        public Action? AnswerOwner { get; init; }
+    }
+
     // The handler added to a followed item, which knows the item, and how many places of the mirror hold the item.
     private sealed class Follower(PropertyChangedEventHandler handler)
     {
         public PropertyChangedEventHandler Handler { get; } = handler;
 
         public int Places { get; set; } = 1;
+
+        // Set when the add threw: the handler may or may not be on the item, so a resync removes it and adds it again.
+        public bool Refused { get; set; }
     }
 
     // Runs one release of a connection, keeping what it throws for after the others.
