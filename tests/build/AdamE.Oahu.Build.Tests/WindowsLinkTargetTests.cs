@@ -44,6 +44,33 @@ public sealed class WindowsLinkTargetTests
         Assert.Equal(expected, follow is { } found ? $"{found.Root} {string.Join('\\', found.Parts)}" : "none");
     }
 
+    // Two paths to one folder resolve to one string: from a folder under each form of root, a target that stays on that
+    // root gives the root as the folder has it, a \\?\ prefix included, and a target with its own root gives that root,
+    // as the folder named directly would have them (reviews raf:f39e3e868e, raf:23d047e3c9).
+    public static TheoryData<string, string, string> Roots()
+    {
+        var rows = new TheoryData<string, string, string>();
+        foreach (var root in new[] { @"C:\", @"\\server\share\", @"\\?\C:\", @"\\?\UNC\server\share\" })
+        {
+            rows.Add(root + "p", @"..\Out", root + "Out");
+            rows.Add(root + "p", @"\Out", root + "Out");
+            rows.Add(root + "p", @"D:\Out", @"D:\Out");
+            rows.Add(root + "p", @"\\other\share\Out", @"\\other\share\Out");
+        }
+
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(Roots))]
+    public void A_target_followed_from_each_form_of_root_reads_as_the_folder_named_directly(string folder, string target, string expected)
+    {
+        var follow = OwnedFolder.FollowOnWindows(folder, target);
+
+        Assert.NotNull(follow);
+        Assert.Equal(expected, follow.Value.Root + string.Join('\\', follow.Value.Parts));
+    }
+
     // Each string has the one shape its form gives, the prefixed forms read first.
     [Theory]
     [InlineData("", "Relative")]
@@ -67,6 +94,31 @@ public sealed class WindowsLinkTargetTests
     [InlineData(@"\\?", "Other")]
     public void Each_path_has_one_shape(string path, string kind) =>
         Assert.Equal(kind, OwnedFolder.WindowsShape(path).Kind.ToString());
+
+    // On Windows, through a real link: a folder given with the \\?\ prefix and reached through a link with a relative
+    // target resolves to the string the folder named directly with the prefix does.
+    [Fact]
+    public void On_Windows_a_path_given_with_the_long_path_prefix_keeps_it_through_a_link()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows has the \\\\?\\ prefix.");
+        var directory = Directory.CreateTempSubdirectory("oahu-target-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "Out"));
+            NativePipelineTests.Linked(Path.Combine(directory.FullName, "Alias"), "Out");
+            var prefixed = @"\\?\" + directory.FullName;
+
+            var through = OwnedFolder.Resolve(Path.Combine(prefixed, "Alias", "Gen"));
+
+            Assert.Equal(OwnedFolder.Resolve(Path.Combine(prefixed, "Out", "Gen")), through);
+            Assert.StartsWith(@"\\?\", through, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     // On Windows, through real links: a target on a share, here the drive's own administrative share, is followed from
     // the share, and not taken as a path from the link's root; one that starts at a single separator is.
@@ -93,7 +145,7 @@ public sealed class WindowsLinkTargetTests
             {
                 File.WriteAllText(Path.Combine(alias, "probe"), "");
             }
-            catch (IOException) when (share)
+            catch (Exception exception) when (share && exception is IOException or UnauthorizedAccessException)
             {
                 Assert.Skip("This system does not let the test reach its drive's administrative share.");
             }
