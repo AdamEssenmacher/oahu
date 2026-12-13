@@ -235,7 +235,6 @@ public sealed class KotlinConformanceSourcesTests
             @"\b(?:class|object|interface|fun|val|var)\s+(?:<[^>]*>\s*)?`?(\w+)`?",
             @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
             @"[{,]\s*`?(\w+)`?\s*(?=,|->)",
-            @"<\s*(\w+)\s*(?::[^>]*)?>",
             @"(?m)^\s+`?(\w+)`?,\s*$",
         })
         {
@@ -243,10 +242,34 @@ public sealed class KotlinConformanceSourcesTests
                 known.Add(match.Groups[1].Value);
         }
 
+        // A type parameter where a class, an interface or a function declares it, each of its list; a type argument, as
+        // the String of _Value<String>, is a use of a name and declares nothing.
+        foreach (Match match in Regex.Matches(body, @"\b(?:(?:class|interface)\s+\w+\s*|fun\s*)<([^>]*)>"))
+        {
+            foreach (var parameter in match.Groups[1].Value.Split(','))
+                known.Add(Regex.Match(parameter, @"^\s*(?:(?:in|out|reified)\s+)?(\w+)").Groups[1].Value);
+        }
+
         return Regex.Matches(body, @"(?<![\w.`:])(?>`?([A-Za-z_]\w*)`?)(?!\s*=[^=])")
             .Select(match => match.Groups[1].Value)
             .Where(name => !known.Contains(name) && !KotlinNames.HardKeywords.Contains(name) && !KotlinNames.OtherKeywords.Contains(name) && name is not ("it" or "_" or "file"))
             .Distinct(StringComparer.Ordinal);
+    }
+
+    // A type argument is a use, not a declaration: a file whose import of a name it uses only as a type argument is
+    // removed, as String in _Value<String>, has that name unresolved, while a class's or a function's type parameters
+    // are its own.
+    [Fact]
+    public void A_name_used_only_as_a_type_argument_is_not_declared_by_it()
+    {
+        var path = Path.Combine(Root, "src", "android", "oahu-compose", "src", "oahu-screens", "kotlin", "conformance", "screens", "Welcome.kt");
+        var text = File.ReadAllText(path);
+        Assert.Contains("_Value<String>", text, StringComparison.Ordinal);
+
+        Assert.Contains("String", UnresolvedNames(text.Replace("import kotlin.String\n", "", StringComparison.Ordinal), new HashSet<string>(StringComparer.Ordinal)));
+        Assert.Empty(UnresolvedNames(
+            "import kotlin.Any\nprivate class Box<T, in A : Any>(value: T) {\n    fun <R> map(read: (T) -> R, other: A): R = read(value)\n}\n",
+            new HashSet<string>(StringComparer.Ordinal)));
     }
 
     /// <summary>The simple names or aliases a Kotlin file imports and writes nowhere else, as a whole word.</summary>
