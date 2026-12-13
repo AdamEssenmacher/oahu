@@ -1,0 +1,58 @@
+{
+  "about": "A recorded session of a generated exporter. tests/conformance/sessions/README.md gives the format.",
+  "format": 1,
+  "session": "refused-batch",
+  "contract": "SessionViewModel",
+  "hash": "3c5ed55ab3d1b45b",
+  "signature": [
+    "oahu 1 contract SessionViewModel",
+    "stream 0 state Level: Reading",
+    "stream 1 editable Title: string",
+    "stream 2 events Notices: Notice",
+    "stream 3 events Pings: unit",
+    "stream 4 list Entries: Entry",
+    "member 0 edit Title: stream 1",
+    "member 1 method Reset()",
+    "member 2 method Choose(shade: Shade?)",
+    "member 3 method Load(query: Query)",
+    "member 4 method Fail()",
+    "type Reading = record {Count: int, Total: long, Ratio: double, Label: string, At: instant, Took: duration, Tint: color, On: bool, Shade: Shade?, Tags: list<string>}",
+    "type Shade = enum {Light, Dark}",
+    "type Notice = union {Saved {Name: string, Size: int}, Lost {}}",
+    "type Entry = keyed record {Key: string, Text: string, Rank: int}",
+    "type Query = record {Text: string, Limit: int}"
+  ],
+  "streams": [
+    {"number": 0, "kind": "state", "name": "Level", "type": "Reading"},
+    {"number": 1, "kind": "editable", "name": "Title", "type": "string"},
+    {"number": 2, "kind": "events", "name": "Notices", "type": "Notice"},
+    {"number": 3, "kind": "events", "name": "Pings", "type": "unit"},
+    {"number": 4, "kind": "list", "name": "Entries", "type": "batch<Entry>"}
+  ],
+  "members": [
+    {"number": 0, "kind": "edit", "name": "Title", "type": "string", "edits": 1},
+    {"number": 1, "kind": "method", "name": "Reset", "type": null},
+    {"number": 2, "kind": "method", "name": "Choose", "type": "Shade?"},
+    {"number": 3, "kind": "method", "name": "Load", "type": "Query"},
+    {"number": 4, "kind": "method", "name": "Fail", "type": null}
+  ],
+  "types": [
+    {"name": "Reading", "record": [{"name": "Count", "type": "int"}, {"name": "Total", "type": "long"}, {"name": "Ratio", "type": "double"}, {"name": "Label", "type": "string"}, {"name": "At", "type": "instant"}, {"name": "Took", "type": "duration"}, {"name": "Tint", "type": "color"}, {"name": "On", "type": "bool"}, {"name": "Shade", "type": "Shade?"}, {"name": "Tags", "type": "list<string>"}]},
+    {"name": "Shade", "enum": ["Light", "Dark"]},
+    {"name": "Notice", "union": [{"name": "Saved", "fields": [{"name": "Name", "type": "string"}, {"name": "Size", "type": "int"}]}, {"name": "Lost", "fields": []}]},
+    {"name": "Entry", "record": [{"name": "Key", "type": "string"}, {"name": "Text", "type": "string"}, {"name": "Rank", "type": "int"}]},
+    {"name": "Query", "record": [{"name": "Text", "type": "string"}, {"name": "Limit", "type": "int"}]}
+  ],
+  "steps": [
+    {"step": 0, "direction": "to-csharp", "action": "subscribe", "stream": 0, "name": "Level", "inside": null},
+    {"step": 1, "direction": "to-native", "action": "message", "stream": 0, "name": "Level", "inside": 0, "hex": "ffffffff0ffeffffffffffffffff01000000000000008000ffdfe6a2e2a01cffffffffffffffffff0100000000000000", "value": {"Count": -2147483648, "Total": "9223372036854775807", "Ratio": "8000000000000000", "Label": "", "At": "-62135596800000", "Took": "-9223372036854775808", "Tint": {"red": 0, "green": 0, "blue": 0, "alpha": 0}, "On": false, "Shade": null, "Tags": []}},
+    {"step": 2, "direction": "to-csharp", "action": "subscribe", "stream": 1, "name": "Title", "inside": null},
+    {"step": 3, "direction": "to-native", "action": "message", "stream": 1, "name": "Title", "inside": 2, "hex": "08756e7469746c6564", "value": "untitled"},
+    {"step": 4, "direction": "to-csharp", "action": "subscribe", "stream": 2, "name": "Notices", "inside": null},
+    {"step": 5, "direction": "to-csharp", "action": "subscribe", "stream": 3, "name": "Pings", "inside": null},
+    {"step": 6, "direction": "to-csharp", "action": "subscribe", "stream": 4, "name": "Entries", "inside": null, "note": "A list that is not Oahu's own replays its rows."},
+    {"step": 7, "direction": "to-native", "action": "message", "stream": 4, "name": "Entries", "inside": 6, "hex": "0304000001610566697273740200010162067365636f6e6404", "value": [{"clear": {}}, {"insert": {"index": 0, "item": {"Key": "a", "Text": "first", "Rank": 1}}}, {"insert": {"index": 1, "item": {"Key": "b", "Text": "second", "Rank": 2}}}]},
+    {"step": 8, "direction": "view-model", "action": "change", "note": "The list sends a batch whose second operation inserts a key the list has: a native runtime refuses all of it."},
+    {"step": 9, "direction": "to-native", "action": "message", "stream": 4, "name": "Entries", "inside": null, "hex": "0200020163057468697264060000016105616761696e08", "value": [{"insert": {"index": 2, "item": {"Key": "c", "Text": "third", "Rank": 3}}}, {"insert": {"index": 0, "item": {"Key": "a", "Text": "again", "Rank": 4}}}], "refused": {"operation": 1, "reason": "a row has the key already", "rows": [{"Key": "a", "Text": "first", "Rank": 1}, {"Key": "b", "Text": "second", "Rank": 2}]}}
+  ]
+}

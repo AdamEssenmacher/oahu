@@ -72,6 +72,12 @@ OAHU_WRITE_SWIFT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Build.Te
 
 The test refuses to write when the `CI` environment variable is set, as it is in CI, so a run there can only check the folders. In PowerShell, set `$env:OAHU_WRITE_SWIFT_VECTORS = "1"` first and remove it afterwards.
 
+The [recorded sessions](tests/conformance/sessions) are written the same way, by the test `SessionTests` of the generated code's tests, which drives the C# exporter of their contract. It fails when a file is not what it records. After a change to the exporter, the core or the sessions' script, write them again, review the change, and commit it with the change:
+
+```sh
+OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
+```
+
 The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed run as the iOS job does, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), which `tests/swift/TextEditing/` starts as well. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
 ```sh
