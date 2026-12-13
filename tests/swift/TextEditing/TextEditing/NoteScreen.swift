@@ -82,7 +82,10 @@ struct NoteScreen: View {
                 if form.contains("-plain") {
                     titleField(text: $model.title)
                 } else if form.contains("-switch") {
-                    OahuSettled(Trace.traced(editsSubtitle ? $model.subtitle : $model.title, "model", reads: false)) {
+                    let traced = Trace.traced(
+                        editsSubtitle ? $model.subtitle : $model.title, editsSubtitle ? "subtitle" : "model",
+                        reads: false)
+                    OahuSettled(traced) {
                         titleField(text: Trace.traced($0, "field"))
                     }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
@@ -186,6 +189,8 @@ struct NoteScreen: View {
 
     private func read() {
         subtitleState = "subtitle=\(model.subtitle) proposals=\(exporter.subtitleProposals.count)"
+        // The trace is copied first, so that it is current also when no field has focus.
+        TraceSnapshot.shared.update()
         guard let field = FirstResponder.find() as? UITextInput,
             let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         else {
@@ -199,7 +204,6 @@ struct NoteScreen: View {
             "field=\(field.text(in: all) ?? "") caret=\(caret) marked=\(field.markedTextRange != nil) "
             + "title=\(model.title)"
         proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
-        TraceSnapshot.shared.update()
     }
 
     private func moveCaret(to offset: Int) {

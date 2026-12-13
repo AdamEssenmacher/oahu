@@ -20,6 +20,7 @@
     <Project Path="tests/analyzers/RegistrationProbe/RegistrationProbe.csproj" />
   </Folder>
   <Folder Name="/tests/build/">
+    <Project Path="tests/build/AdamE.Oahu.Build.Integration.Tests/AdamE.Oahu.Build.Integration.Tests.csproj" />
     <Project Path="tests/build/AdamE.Oahu.Build.Tests/AdamE.Oahu.Build.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/core/">
