@@ -189,7 +189,8 @@ struct NoteScreen: View {
 
     private func read() {
         subtitleState = "subtitle=\(model.subtitle) proposals=\(exporter.subtitleProposals.count)"
-        // The trace is copied first, so that it is current also when no field has focus.
+        // The proposals and the trace are copied first, so that they are current also when no field has focus.
+        proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
         TraceSnapshot.shared.update()
         guard let field = FirstResponder.find() as? UITextInput,
             let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
@@ -203,7 +204,6 @@ struct NoteScreen: View {
         state =
             "field=\(field.text(in: all) ?? "") caret=\(caret) marked=\(field.markedTextRange != nil) "
             + "title=\(model.title)"
-        proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
     }
 
     private func moveCaret(to offset: Int) {
