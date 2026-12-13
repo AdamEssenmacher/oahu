@@ -14,7 +14,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// <remarks>
 /// | What is counted                         | Fails first, at                                         | Limit  | Margin |
 /// | ---------------------------------------- | ------------------------------------------------------- | ------ | ------ |
-/// | a model's streams and members together  | its constructor, at 2,345 keyed lists                   | 1,600  | 68%    |
+/// | a model's streams and members together  | at 850, deepest editables and their edits (2)           | 500    | 59%    |
 /// | an enum's entries                       | its static initialiser, at 4,104 entries                | 2,800  | 68%    |
 /// | a union's cases                         | its codec's write, at 2,845 cases of one field          | 1,900  | 67%    |
 /// | a union's fields, in all its cases      | its codec's constants, at 850 fields (1)                | 500    | 59%    |
@@ -25,9 +25,12 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// own, <c>List&lt;List&lt;T?&gt;?&gt;?</c>, in cases of 50, take about 36 and 1,850 of them fail; a field of an
 /// <c>Int</c> takes about 3, and 20,050 of them fail.
 ///
-/// A model's constructor holds each stream's holder and each edit's; a list's costs the most, 28 bytes, an editable's
-/// and its edit's 31 for two, a state's 23 and an event stream's 19, so a count of both, limited by the lists', refuses
-/// no mix that fits. Its preview class's constants, at 5,945 methods, and its own, at about 14 a stream, come later.
+/// (2) Editables each of the deepest value, eight nullable lists of a nullable record of its own, each with its edit:
+/// 325 of each, 650 streams and members, compile, and 425 of each, 850, do not; the cause of that failure was not read.
+/// A model reads and writes each stream's value inline, in its constructor and its preview's functions, so its cost a
+/// stream grows with the value's depth. Of the shallowest values, a model's constructor fails first, at 2,345 keyed
+/// lists: a list's holder costs the most, 28 bytes, an editable's and its edit's 31 for two, a state's 23 and an event
+/// stream's 19. Its preview class's constants, at 5,945 methods, and its own, at about 14 a stream, come later.
 ///
 /// Nothing else grows without a bound the contract rules or another limit set. A record's or a case's fields are at
 /// most 245, by its data class's parameter slots, <c>OAHU403</c>; its codec reads and writes each list or nullable value
@@ -42,7 +45,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 internal static class KotlinLimits
 {
     /// <summary>The most streams and members, together, of a contract.</summary>
-    internal const int MaxModelMembers = 1600;
+    internal const int MaxModelMembers = 500;
 
     /// <summary>The most entries of an enum.</summary>
     internal const int MaxEnumEntries = 2800;

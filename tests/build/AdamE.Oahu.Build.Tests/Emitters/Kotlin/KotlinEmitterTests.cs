@@ -790,10 +790,10 @@ public sealed class KotlinEmitterTests
     // each, at its most expensive, once, and KotlinLimits' table says what failed and where.
     public static TheoryData<string, string, bool> Sizes => new()
     {
-        { Lists(1600), "the model has 1600 streams and members, more than the 1600", true },
-        { Lists(1601), "the model has 1601 streams and members, more than the 1600", false },
-        { Edits(800), "", true },
-        { Edits(800) + "\nmember 800 method Go()", "the model has 1601 streams and members, more than the 1600", false },
+        { Lists(500), "the model has 500 streams and members, more than the 500", true },
+        { Lists(501), "the model has 501 streams and members, more than the 500", false },
+        { Edits(250), "", true },
+        { Edits(250) + "\nmember 250 method Go()", "the model has 501 streams and members, more than the 500", false },
         { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2800).Select(Name("E"))) + "}"), "", true },
         { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2801).Select(Name("E"))) + "}"), "the enum T has 2801 entries, more than the 2800", false },
         { Typed(Union(1900, 1, filled: 500)), "", true },
@@ -839,7 +839,7 @@ public sealed class KotlinEmitterTests
     {
         var wide = string.Join(", ", Numbered("I", "int", 246));
         var union = Unchecked(("App.IBigViewModel", $"oahu 1 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
-        var model = Run(Lists(1600).Replace("\ntype Row", "\nstream 1600 state Title: string\nmember 0 method GetTitle()\ntype Row", StringComparison.Ordinal));
+        var model = Run(Lists(500).Replace("\ntype Row", "\nstream 500 state Title: string\nmember 0 method GetTitle()\ntype Row", StringComparison.Ordinal));
 
         Assert.Equal([KotlinRules.TooLarge], union.Diagnostics.Select(diagnostic => diagnostic.Id));
         Assert.Equal([KotlinRules.TooLarge], model.Diagnostics.Select(diagnostic => diagnostic.Id));
