@@ -1,0 +1,9 @@
+<Project>
+    <!--
+        The native code generator that AdamE.Oahu.Build.targets runs: the package's own copy. A build of this repository's
+        tests sets it to the tool it built.
+    -->
+    <PropertyGroup>
+        <OahuNativeToolPath Condition="'$(OahuNativeToolPath)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../tools/net11.0/any/AdamE.Oahu.Build.dll'))</OahuNativeToolPath>
+    </PropertyGroup>
+</Project>

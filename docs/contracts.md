@@ -223,7 +223,7 @@ A **keyed list** (`IOahuKeyedList<T>`) is a list of rows with stable keys, such 
 
 Use it instead of a state of a list, `IOahuState<OahuList<T>>`, when the screen shows the items as rows that the user sees come, go and move. A state of a list replaces the whole list: each change delivers the new list, and the screen has only the new list to tell what changed. A keyed list delivers the changes themselves, and each costs what it changes, not the whole list. A state of a list is still right for a small list that the screen draws as one thing, such as the names in a line of text.
 
-The keyed-list rules apply to custom adapters as well. The exceptions below describe behavior specific to Oahu's own source, `KeyedListSource<T>`.
+The keyed-list rules apply to custom adapters as well, which [Adapters](adapters.md) shows how to write. The exceptions below describe behavior specific to Oahu's own source, `KeyedListSource<T>`.
 
 ### Rows and keys
 

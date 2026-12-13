@@ -379,6 +379,338 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    // raf:ff037ae3f1: a new collection's item that loads as it is followed is owed until the rows are the new
+    // collection's, then read.
+    [Fact]
+    public void A_new_collection_whose_last_item_loads_as_it_is_followed_shows_it_loaded()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("a")]) };
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, item => item switch
+        {
+            CollectionListTests.Hooked hooked => CollectionListTests.HookedRow(hooked),
+            _ => ToRow((Item)item),
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var x = new CollectionListTests.Hooked("x");
+        var y = new CollectionListTests.Hooked("y")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(CollectionListTests.Hooked.Text)));
+            },
+        };
+
+        test.Run(() => owner.Items = new CollectionListTests.Counted<INotifyPropertyChanged>([x, y]));
+
+        Assert.Equal([new Row("x", "pending"), new Row("y", "loaded")], check.Rows);
+        Assert.Equal((1, 1, 1, 1), (x.Handlers, y.Handlers, x.Adds, y.Adds));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    // Until the rows are the collection's, at its first mapping, an item's event is owed: here the property gave
+    // another collection as the source connected than its read before, and the owner's add raises an item's event.
+    [Fact]
+    public void An_items_event_before_the_rows_are_its_collections_is_owed_until_they_are()
+    {
+        using var test = new OahuTestLoop();
+        var x = new CollectionListTests.Hooked("x");
+        var y = new CollectionListTests.Hooked("y");
+        var owner = new Hooking
+        {
+            Reads = [new List<INotifyPropertyChanged> { new Item("a") }, new List<INotifyPropertyChanged> { x, y }],
+            OnAdd = _ =>
+            {
+                y.Text = "loaded";
+                y.Raise();
+            },
+        };
+        var list = OahuKeyedList.FromCollection(owner, "Items", owner.Read, item => item switch
+        {
+            CollectionListTests.Hooked hooked => CollectionListTests.HookedRow(hooked),
+            _ => ToRow((Item)item),
+        });
+
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        Assert.Equal([new Row("x", "pending"), new Row("y", "loaded")], check.Rows);
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    // raf:cffd85ac3a: an item's add sets the property to another collection while the list switches to its own; the
+    // switch ends, the property is read again, and the collection it gives now is followed, the other let go.
+    [Fact]
+    public void A_property_set_again_from_inside_an_items_add_as_the_list_switches_follows_the_last_collection()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("a")]) };
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, HookedOrItem);
+        var subscription = list.Subscribe(new Recording<Batch>());
+        var c = new CollectionListTests.Hooked("c");
+        var last = new CollectionListTests.Counted<INotifyPropertyChanged>([c]);
+        var b = new CollectionListTests.Hooked("b") { OnAdd = (_, _) => owner.Items = last };
+        var first = new CollectionListTests.Counted<INotifyPropertyChanged>([b]);
+
+        test.Run(() => owner.Items = first);
+
+        Assert.Equal([new Row("c", "pending")], list.Items);
+        Assert.Equal((0, 0, 1, 1), (first.Handlers, b.Handlers, last.Handlers, c.Handlers));
+        subscription.Dispose();
+        Assert.Equal((0, 0, 0, 0, 0), (owner.Handlers, first.Handlers, b.Handlers, last.Handlers, c.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // raf:ef0c348bee: an item's add sets the property to another collection as the list connects, at the first
+    // subscription or a later one: the owner's handler is on first, so the event is owed, and the last collection followed.
+    [Fact]
+    public void A_property_set_from_inside_an_items_add_as_the_list_connects_follows_the_last_collection()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner();
+        var c = new CollectionListTests.Hooked("c");
+        var last = new CollectionListTests.Counted<INotifyPropertyChanged>([c]);
+        var b = new CollectionListTests.Hooked("b") { OnAdd = (_, _) => owner.Items = last };
+        var first = new CollectionListTests.Counted<INotifyPropertyChanged>([b]);
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, HookedOrItem);
+
+        for (var subscription = 0; subscription < 2; subscription++)
+        {
+            owner.Items = first;
+            using (var check = OahuKeyedListCheck<Row>.Attach(list))
+            {
+                Assert.Equal([new Row("c", "pending")], check.Rows);
+                Assert.Equal((1, 0, 0, 1, 1), (owner.Handlers, first.Handlers, b.Handlers, last.Handlers, c.Handlers));
+            }
+
+            Assert.Equal((0, 0, 0, 0, 0), (owner.Handlers, first.Handlers, b.Handlers, last.Handlers, c.Handlers));
+        }
+
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // The collection changed from inside an item's add as the list connects, at the first subscription and a later one,
+    // over the collection itself or over a property that holds it: the change is owed, and the collection mapped after.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_collection_changed_from_inside_an_items_add_as_the_list_connects_is_mapped_after_it(bool property)
+    {
+        using var test = new OahuTestLoop();
+        var b = new CollectionListTests.Hooked("b");
+        var collection = new CollectionListTests.Counted<INotifyPropertyChanged>([b]);
+        var owner = new AnyOwner { Items = collection };
+        var list = property
+            ? OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, HookedOrItem)
+            : OahuKeyedList.FromCollection(collection, HookedOrItem);
+
+        for (var subscription = 0; subscription < 2; subscription++)
+        {
+            var extra = new CollectionListTests.Hooked("e" + subscription);
+            b.OnAdd = (item, _) =>
+            {
+                item.OnAdd = null;
+                collection.Add(extra);
+            };
+
+            using (var check = OahuKeyedListCheck<Row>.Attach(list))
+            {
+                check.VerifyMatchesItems();
+                Assert.Equal(collection.Select(item => HookedOrItem(item)), check.Rows);
+                Assert.Equal(1, collection.Handlers);
+                Assert.All(collection, item => Assert.Equal(1, ((CollectionListTests.Hooked)item).Handlers));
+            }
+
+            Assert.Equal((0, 0), (owner.Handlers, collection.Handlers));
+            Assert.All(collection, item => Assert.Equal(0, ((CollectionListTests.Hooked)item).Handlers));
+        }
+
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // raf:8d44d6737d, raf:66d96f3cd8: the last subscription ends from inside an add as the list switches to a new
+    // collection, or as it switches again for an owed owner's event: the incoming connection is let go with its
+    // handlers, nothing is mapped, and a later subscription adds one set.
+    [Theory]
+    [InlineData("an item's add")]
+    [InlineData("the collection's add")]
+    [InlineData("a second switch")]
+    public void A_subscription_ended_from_inside_an_add_as_the_list_switches_leaves_no_handler(string where)
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([]) };
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, HookedOrItem);
+        IDisposable? subscription = list.Subscribe(new Recording<Batch>());
+        var b = new CollectionListTests.Hooked("b");
+        var c = new CollectionListTests.Hooked("c");
+        var incoming = new CollectionListTests.Counted<INotifyPropertyChanged>([b, c]);
+        var set = incoming;
+        void End(CollectionListTests.Hooked item, PropertyChangedEventHandler _)
+        {
+            item.OnAdd = null;
+            subscription!.Dispose();
+        }
+
+        switch (where)
+        {
+            case "an item's add":
+                b.OnAdd = End;
+                break;
+            case "the collection's add":
+                incoming.OnAdd = () =>
+                {
+                    incoming.OnAdd = null;
+                    subscription!.Dispose();
+                };
+                break;
+            default:
+                var a = new CollectionListTests.Hooked("a")
+                {
+                    OnAdd = (item, _) =>
+                    {
+                        item.OnAdd = null;
+                        owner.Items = incoming;
+                    },
+                };
+                set = new CollectionListTests.Counted<INotifyPropertyChanged>([a]);
+                c.OnAdd = End;
+                break;
+        }
+
+        test.Run(() => owner.Items = set);
+
+        Assert.Equal((0, 0, 0, 0, 0), (owner.Handlers, set.Handlers, incoming.Handlers, b.Handlers, c.Handlers));
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal((1, 1, 1, 1), (owner.Handlers, incoming.Handlers, b.Handlers, c.Handlers));
+            Assert.Equal([new Row("b", "pending"), new Row("c", "pending")], check.Rows);
+        }
+
+        Assert.Equal((0, 0, 0, 0, 0), (owner.Handlers, set.Handlers, incoming.Handlers, b.Handlers, c.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // raf:13716207ee: the owner's event for the same collection, raised from an item's add or remove as a change of the
+    // collection lets it go or follows it, is owed; the collection is then mapped again, and the change gives way.
+    [Theory]
+    [InlineData("a remove")]
+    [InlineData("a replace")]
+    [InlineData("a reset")]
+    public void The_owners_event_raised_as_a_change_adds_or_removes_a_handler_maps_the_collection_after_it(string change)
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner();
+        var a = new CollectionListTests.Hooked("a");
+        var b = new CollectionListTests.Hooked("b");
+        var c = new CollectionListTests.Hooked("c");
+        var collection = new CollectionListTests.Counted<INotifyPropertyChanged>([a, b, c]);
+        owner.Items = collection;
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, HookedOrItem);
+        var subscription = list.Subscribe(new Recording<Batch>());
+        var d = new CollectionListTests.Hooked("d")
+        {
+            OnAdd = (item, _) =>
+            {
+                item.Text = "loaded";
+                owner.Raise(nameof(AnyOwner.Items));
+            },
+        };
+        b.OnRemove = _ => owner.Raise(change == "a remove" ? null! : nameof(AnyOwner.Items));
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "a remove":
+                    collection.RemoveAt(1);
+                    break;
+                case "a replace":
+                    collection[1] = d;
+                    break;
+                default:
+                    collection.ResetTo([a, c, d]);
+                    break;
+            }
+        });
+
+        CollectionListTests.VerifyMatches(list, collection, HookedOrItem);
+        Assert.Equal(0, b.Handlers);
+        subscription.Dispose();
+        Assert.Equal((0, 0, 0, 0, 0), (collection.Handlers, a.Handlers, b.Handlers, c.Handlers, d.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // The owner's event raised from its own add, as the list connects, is answered once the handlers are on.
+    [Fact]
+    public void The_owners_event_raised_from_its_own_add_as_the_list_connects_follows_the_collection_it_gives()
+    {
+        using var test = new OahuTestLoop();
+        var b = new CollectionListTests.Hooked("b");
+        var c = new CollectionListTests.Hooked("c");
+        var owner = new Hooking
+        {
+            Reads =
+            [
+                new List<INotifyPropertyChanged> { new Item("a") },
+                new List<INotifyPropertyChanged> { b },
+                new List<INotifyPropertyChanged> { c },
+            ],
+        };
+        owner.OnAddHandler = handler => handler(owner, new PropertyChangedEventArgs("Items"));
+        var list = OahuKeyedList.FromCollection(owner, "Items", owner.Read, HookedOrItem);
+
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal([new Row("c", "pending")], check.Rows);
+            Assert.Equal((0, 1), (b.Handlers, c.Handlers));
+        }
+
+        Assert.Equal((0, 0, 0), (owner.Handlers, b.Handlers, c.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    private static Row HookedOrItem(INotifyPropertyChanged item) => item switch
+    {
+        CollectionListTests.Hooked hooked => CollectionListTests.HookedRow(hooked),
+        _ => ToRow((Item)item),
+    };
+
+    // An owner whose property gives each collection of Reads in turn, and whose add runs code a test gives it.
+    private sealed class Hooking : INotifyPropertyChanged
+    {
+        private int _reads;
+
+        public required IReadOnlyList<INotifyPropertyChanged>[] Reads { get; init; }
+
+        public Action<PropertyChangedEventHandler>? OnAdd { get; init; }
+
+        public int Handlers { get; private set; }
+
+        // Set after the owner is made, for code that refers to it.
+        public Action<PropertyChangedEventHandler>? OnAddHandler { get; set; }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                Handlers++;
+                if (value is not null)
+                    (OnAdd ?? OnAddHandler)?.Invoke(value);
+            }
+            remove => Handlers--;
+        }
+
+        public IReadOnlyList<INotifyPropertyChanged> Read() => Reads[Math.Min(_reads++, Reads.Length - 1)];
+    }
+
     // raf:c770d173f9: a remove that throws every time goes to the setter once; the next event connects the new
     // collection, and the remove is tried once more at disconnect, where it is a fault.
     [Theory]

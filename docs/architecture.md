@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** this page describes the design Oahu is being built to. Milestones 1 to 7, the core, have landed. The rest arrives in small pull requests in the order set out in the [roadmap](roadmap.md), and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
+> **Status:** this page describes the design Oahu is being built to. It arrives in small pull requests in the order set out in the [roadmap](roadmap.md), which records what has landed under each milestone, and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
 
 ## The central idea
 
@@ -391,10 +391,10 @@ The native code generator turns an app's compiled contracts into native source, 
 It is one command, run on the built tool:
 
 ```sh
-dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c>] [--check] [@file.rsp]
+dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--reference <path>...] [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c>] [--check] [@file.rsp]
 ```
 
-`--assembly` names an input assembly, and may be given any number of times. A language is asked for by its folder and its name together: `--swift-out` with `--swift-module`, and `--kotlin-out` with `--kotlin-package`. At least one assembly and one language are required. Every other option may be given once. A value follows its option as the next argument, or after `=`, as in `--swift-out=Generated`. A relative path is resolved against the current folder. `--check` writes nothing, and reports whether each folder is current.
+`--assembly` names an input assembly, and may be given any number of times. `--reference` names an assembly that is read the same way but may register no contract, as most of the assemblies an app references do: one of them that registers none is no warning, unless it is also given with `--assembly` or is a copy of an assembly given with it, and when only references are given and none registers a contract, one `OAHU200` warning says so. A language is asked for by its folder and its name together: `--swift-out` with `--swift-module`, and `--kotlin-out` with `--kotlin-package`. At least one assembly or reference, and one language, are required. Every other option may be given once. A value follows its option as the next argument, or after `=`, as in `--swift-out=Generated`. A relative path is resolved against the current folder. `--check` writes nothing, and reports whether each folder is current.
 
 An argument that starts with `@` names a response file, read as `dotnet` and the C# compiler read one. Its arguments stand in its place, set apart by white space. A line that starts with `#` is a comment. Double quotes keep white space inside one argument, and are dropped. A response file may name another, but not one that is being read already, and not more than 32 deep.
 
@@ -414,6 +414,26 @@ Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to
 
 The Swift emitter is compiled into the tool: `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. The Kotlin emitter is not compiled in yet; it comes with milestone 16 of the [roadmap](roadmap.md). Until then, asking for Kotlin is `OAHU212`, exit 2, and no folder of the run is touched, the Swift one included.
 
+### In an app's build
+
+The `AdamE.Oahu.Build` package runs the generator in an app's build. It is a development dependency: an app references it, and the app's own dependents do not get it. It holds the generator under `tools/net11.0/any/`, framework-dependent and one for every system, run as `"$(DOTNET_HOST_PATH)" exec`, with the `dotnet` on the path when the build gives no host. It runs on .NET 11 when the machine has it, and otherwise rolls forward to the lowest later major version the machine has, as `RollForward` `Major` does. Its build targets are in `buildTransitive/`.
+
+Each language the app is built with is one `OahuNativeLanguage` item. Its `Folder` is the folder the generator owns for that language, relative to the project's folder, and its `Name` is the Swift module or the Kotlin package of the files:
+
+```xml
+<OahuNativeLanguage Include="swift" Folder="Screens/Sources/Screens/Generated" Name="Screens" />
+```
+
+`OahuGenerateNative` writes every language in one run of the generator. It runs after `ResolveReferences` and before `CoreCompile`, on every build, and the generator rewrites only the files that changed and deletes the ones no contract makes any more, so a build that changes nothing writes nothing, and a renamed contract leaves no file of its old name. A target that needs the generated files, such as one that builds them, orders itself after `OahuGenerateNative` by that name, which does not change. A design-time build, as an IDE runs on each edit, never runs it.
+
+The generator reads every assembly the project references, as `--reference`, so an app needs no setting to find its contracts. A project that names its contracts' assemblies itself, with `OahuContractAssembly` items, has the generator read only those, as `--assembly`. The arguments go in `oahu-native.rsp` in the project's intermediate folder, which is written only when they change.
+
+The generator's diagnostics are the build's, each with the assembly at fault as its file. An error stops the build before the compiler, and before any target ordered after `OahuGenerateNative`, with `OAHU215`. `OAHU215` also reports a generator that exited with no error of its own, as when the host cannot run it, and a generator that is not where the targets look for it. `OAHU216` is an `OahuNativeLanguage` without its `Folder` or its `Name`.
+
+`OahuCheckNative`, run on request as `dotnet msbuild -t:OahuCheckNative`, checks that each language's files are what a build would write, and writes nothing, for a CI that builds no app. Each difference is one line, and then `OAHU217` fails the check. A project with several target frameworks runs it for the one whose build writes the files, as `dotnet msbuild -t:OahuCheckNative -p:TargetFramework=net11.0-ios`: the package's targets are imported in each framework's own build and not in the build of the project as a whole, which has no `OahuCheckNative`.
+
+An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. Building the package into the app comes next in milestone 10 of the [roadmap](roadmap.md). An Android build will add `kotlin` the same way, with milestone 16.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.
@@ -431,7 +451,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Swift emitter | C# | The generated Swift model, codecs and screen provider for each contract |
 | Build integration | C#, MSBuild | The native code generator, with one command line that writes its output or checks that it is current, and the build targets that run it and package the app's native library with each build |
 | iOS host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET iOS app |
-| Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on |
+| Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on, as [Adapters](adapters.md) shows |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. Android has the same three native layers with a Kotlin runtime, a Kotlin emitter and an Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
