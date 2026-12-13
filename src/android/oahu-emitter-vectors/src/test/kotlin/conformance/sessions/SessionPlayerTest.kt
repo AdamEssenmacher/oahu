@@ -10,7 +10,9 @@ import conformance.values.VectorPort
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -72,7 +74,11 @@ private class Session(val signature: List<String>, val hash: String, val streams
     companion object {
         fun read(file: File): Session {
             val root = JsonParser.parseString(file.readText()).asJsonObject
-            check(root["format"].asInt == 1) { "${file.name}: format ${root["format"]} is not 1." }
+            // Exactly the number 1: Gson's asInt would read 1.5, or the string "1", as 1.
+            val format = root["format"]
+            check(format != null && format.isJsonPrimitive && format.asJsonPrimitive.isNumber && format.asString == "1") {
+                "${file.name}: format $format is not 1, the one version this player knows."
+            }
             check(root["contract"].asString == "SessionViewModel") { "${file.name}: contract ${root["contract"]}." }
             val streams = root["streams"].asJsonArray.associate { it.asJsonObject["number"].asInt to it.asJsonObject["kind"].asString }
             val steps = root["steps"].asJsonArray.mapIndexed { index, element ->
@@ -114,10 +120,19 @@ private class Step(
 }
 
 /**
- * Stands in for the exporter. The player drives each top-level step; the port answers each port call the model makes
- * by the step it expects next, and runs the steps inside it before it returns: a subscribe's or a call's messages, and
- * a delivery's calls, which it makes the model run while the delivery is the running step. Collectors run on a queue
- * the player drains after each top-level step, so a collector's call is never inside a delivery.
+ * Stands in for the exporter. Everything runs on the test thread, which is the connection's UI thread:
+ * - The player drives each top-level step (inside nothing): it opens the model at the first subscribe, delivers a
+ *   message, makes a call, starts a collector or closes the model. A top-level step of any other kind fails the run.
+ * - The port answers each port call the model makes by the step it expects next, and runs the steps inside it before it
+ *   returns: a subscribe's or a call's messages, and a delivery's calls, which it makes the model run while the delivery
+ *   is the running step.
+ * - A message's value is checked as soon as the model has applied it, before any step inside it runs. During the opening
+ *   the model is not built yet, so each stream's last value there is checked once the opening ends.
+ * - Collectors run on a queue the player drains after each top-level step, so a collector's call is never inside a
+ *   delivery.
+ * - A failure anywhere ends the run: one in a step or a port call is thrown through the model's call back to the player,
+ *   a collector's is kept and thrown once the queue is drained, and a fault the model reports fails the run after its
+ *   top-level step unless the step is a refused batch.
  */
 private class Player(private val session: Session, private val probing: Boolean = false) : OahuPort {
     private val steps = session.steps
@@ -125,11 +140,17 @@ private class Player(private val session: Session, private val probing: Boolean 
     private val running = ArrayDeque<Step>()
     private var sink: OahuSink? = null
     private var model: SessionViewModel? = null
-    private val checks = ArrayDeque<() -> Unit>()
+    // The checks of the opening's messages, the last of each stream, which run once the model is built.
+    private val openingChecks = linkedMapOf<Int, () -> Unit>()
     private val faults = mutableListOf<String>()
     private var faultsAllowed = 0
     private val queue = ArrayDeque<Runnable>()
-    private val scope = CoroutineScope(Executor { queue.addLast(it) }.asCoroutineDispatcher())
+    private var collectorFailure: Throwable? = null
+    // A collector's failure is kept for play() to throw; one collector's failure does not cancel the others.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Executor { queue.addLast(it) }.asCoroutineDispatcher() +
+            CoroutineExceptionHandler { _, failure -> collectorFailure?.addSuppressed(failure) ?: run { collectorFailure = failure } },
+    )
     private val collected = mutableMapOf<Int, MutableList<String>>()
 
     fun play() {
@@ -150,10 +171,15 @@ private class Player(private val session: Session, private val probing: Boolean 
                     "close" -> within(expect("close")) { model().`_close`() }
                     "collect" -> collect(expect("collect"))
                     "change" -> expect("change")
+                    else -> error("Step ${step.index} is a ${step.direction} ${step.action} inside nothing, which the player does not drive.")
                 }
                 check(running.isEmpty())
+                if (model != null) {
+                    for (check in openingChecks.values) check()
+                    openingChecks.clear()
+                }
                 while (queue.isNotEmpty()) queue.removeFirst().run()
-                if (model != null) while (checks.isNotEmpty()) checks.removeFirst()()
+                collectorFailure?.let { throw it }
                 check(faults.size <= faultsAllowed) { "The model reported a fault at step ${step.index}: ${faults.last()}" }
             }
             for ((stream, received) in collected) {
@@ -205,21 +231,24 @@ private class Player(private val session: Session, private val probing: Boolean 
         val faultsBefore = faults.size
         val refused = step.refused
         if (refused != null) faultsAllowed++
-        within(step) { checkNotNull(sink).receive(step.stream, ByteBuffer.wrap(step.bytes)) }
+        val check: (() -> Unit)? = when (val kind = session.streams[step.stream]) {
+            "state" -> { { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { ReadingCodec.write(it, model().level) })) } }
+            "editable" -> { { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { it.writeString(model().title) })) } }
+            "list" -> {
+                checkNotNull(step.json["rows"] ?: if (step.probe) JsonObject() else null) { "Step ${step.index}, a keyed list's message, has no rows." }
+                step.rows?.let { rows -> { assertEquals("rows after step ${step.index}", rows, model().entries) } }
+            }
+            "events" -> null
+            else -> error("Step ${step.index} names stream ${step.stream}, of kind $kind.")
+        }
+        within(step) {
+            checkNotNull(sink).receive(step.stream, ByteBuffer.wrap(step.bytes))
+            // The model applied the message before receive returned, as nothing else was being applied.
+            if (check != null) if (model == null) openingChecks[step.stream] = check else check()
+        }
         if (refused != null) {
             assertEquals("faults reported for the refused batch of step ${step.index}", faultsBefore + 1, faults.size)
             if (!probing) refusedAt(step, refused)
-        }
-        // Each value is checked once the model has opened, so a replay is checked after the opening.
-        when (val kind = session.streams[step.stream]) {
-            "state" -> checks.addLast { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { ReadingCodec.write(it, model().level) })) }
-            "editable" -> checks.addLast { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { it.writeString(model().title) })) }
-            "list" -> {
-                checkNotNull(step.json["rows"] ?: if (step.probe) JsonObject() else null) { "Step ${step.index}, a keyed list's message, has no rows." }
-                step.rows?.let { rows -> checks.addLast { assertEquals("rows after step ${step.index}", rows, model().entries) } }
-            }
-            "events" -> Unit
-            else -> error("Step ${step.index} names stream ${step.stream}, of kind $kind.")
         }
     }
 
@@ -247,13 +276,13 @@ private class Player(private val session: Session, private val probing: Boolean 
     }
 
     private fun collect(step: Step) {
+        check(step.stream == 2 || step.stream == 3) { "Step ${step.index} collects stream ${step.stream}, which is not an events stream." }
         val received = collected.getOrPut(step.stream) { mutableListOf() }
         val model = model()
         scope.launch {
             when (step.stream) {
                 2 -> model.notices.collect { notice -> received.add(hex(encode { NoticeCodec.write(it, notice) })) }
-                3 -> model.pings.collect { received.add("") }
-                else -> error("Step ${step.index} collects stream ${step.stream}, which is not an events stream.")
+                else -> model.pings.collect { received.add("") }
             }
         }
     }

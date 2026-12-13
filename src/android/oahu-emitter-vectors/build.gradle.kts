@@ -49,6 +49,8 @@ tasks.test {
     val sessions = rootProject.file("../../tests/conformance/sessions")
     val generated = file("src/oahu-sessions/kotlin/conformance/sessions")
     inputs.dir(sessions).withPropertyName("sessions")
+    // Compiling a header comment's change can leave the classes as they were, so the test reads the files themselves.
+    inputs.dir(generated).withPropertyName("sessionSources")
     systemProperty("oahu.sessions", sessions.absolutePath)
     systemProperty("oahu.sessions.generated", generated.absolutePath)
 }
