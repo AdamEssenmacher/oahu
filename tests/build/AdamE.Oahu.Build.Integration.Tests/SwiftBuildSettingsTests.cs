@@ -36,6 +36,15 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         .. properties,
     ]);
 
+    // The JSON that -getProperty and -getItem print, read alone: a warning of the targets that ran, as OAHU219 off macOS,
+    // is printed after it.
+    private static System.Text.Json.JsonDocument Json(string output)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(output[output.IndexOf('{', StringComparison.Ordinal)..]);
+        var reader = new System.Text.Json.Utf8JsonReader(bytes, new System.Text.Json.JsonReaderOptions { AllowMultipleValues = true });
+        return System.Text.Json.JsonDocument.ParseValue(ref reader);
+    }
+
     [Fact]
     public void A_build_for_several_runtime_identifiers_is_an_error_that_names_the_way_around_it()
     {
@@ -112,7 +121,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     {
         var run = Settings("-p:OahuSwiftModule=App_Screens", "-p:ApplicationId=com.example.app", "-getProperty:_OahuSwiftBundleId").Succeeded();
 
-        using var json = System.Text.Json.JsonDocument.Parse(run.Output[run.Output.IndexOf('{', StringComparison.Ordinal)..]);
+        using var json = Json(run.Output);
         Assert.Equal("com.example.app.App-Screens", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBundleId").GetString());
     }
 
@@ -145,7 +154,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             "-getItem:_OahuSwiftInput",
         ]).Succeeded();
 
-        using var json = System.Text.Json.JsonDocument.Parse(run.Output[run.Output.IndexOf('{', StringComparison.Ordinal)..]);
+        using var json = Json(run.Output);
         var inputs = json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftInput").EnumerateArray()
             .Select(item => item.GetProperty("FullPath").GetString()!).ToHashSet(StringComparer.Ordinal);
         Assert.All(wanted, file => Assert.Contains(file, inputs));
