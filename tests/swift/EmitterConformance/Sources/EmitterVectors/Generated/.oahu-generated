@@ -17,6 +17,7 @@ file Equatable.swift
 file Error.swift
 file Folder.swift
 file Hashable.swift
+file Hostile.swift
 file ID.swift
 file Identifiable.swift
 file Int32.swift
