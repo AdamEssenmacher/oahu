@@ -175,6 +175,16 @@ public sealed class EndProcessTests
 
     [Theory]
     [MemberData(nameof(Runtimes))]
+    public void A_keyed_list_over_a_connection_replays_delivers_and_disconnects(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a connected keyed list");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(["Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }, disconnected"], output);
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
     public void A_state_over_a_property_and_one_over_a_command_deliver_their_changes(string runtime)
     {
         var (exitCode, output, error) = RunProbe(runtime, "a property and a command");

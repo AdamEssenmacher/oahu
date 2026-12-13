@@ -229,6 +229,7 @@ override sealed AdamE.Oahu.ListOp<T>.Move.Equals(AdamE.Oahu.ListOp<T>? other) ->
 override sealed AdamE.Oahu.ListOp<T>.Remove.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 override sealed AdamE.Oahu.ListOp<T>.Replace.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 static AdamE.Oahu.Hosting.OahuLoop.EndProcess(System.Exception! cause) -> void
+static AdamE.Oahu.KeyedListSource<T>.FromConnection(System.Func<System.Collections.Generic.IEnumerable<T>!>! read, System.Func<AdamE.Oahu.KeyedListSource<T>.Connection!, System.IDisposable!>! connect) -> AdamE.Oahu.KeyedListSource<T>!
 static AdamE.Oahu.ListOp<T>.Clear.operator !=(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Clear.operator ==(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Insert.operator !=(AdamE.Oahu.ListOp<T>.Insert? left, AdamE.Oahu.ListOp<T>.Insert? right) -> bool
@@ -291,3 +292,8 @@ abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateE
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.get -> string!
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.init -> void
 static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
+AdamE.Oahu.KeyedListSource<T>.Connection
+AdamE.Oahu.KeyedListSource<T>.Connection.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
+AdamE.Oahu.KeyedListSource<T>.Connection.IsConnected.get -> bool
+AdamE.Oahu.KeyedListSource<T>.Connection.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.KeyedListSource<T>.Connection.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void

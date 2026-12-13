@@ -41,6 +41,29 @@ if (scenario == "a widened forwarding adapter")
     return 0;
 }
 
+if (scenario == "a connected keyed list")
+{
+    // A keyed-list source over rows held elsewhere takes delegates only, so it runs as it is after trimming.
+    var rows = new List<Row> { new("a") };
+    var received = new List<string>();
+    Action<Row>? added = null;
+    var list = KeyedListSource<Row>.FromConnection(
+        () => rows,
+        connection =>
+        {
+            added = row => connection.Apply([new ListOp<Row>.Insert(rows.Count - 1, row)]);
+            return new Disconnect(() => added = null);
+        });
+    var connection = list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch))));
+    rows.Add(new Row("b"));
+    added!(rows[^1]);
+    dispatcher.RunPosted();
+    connection.Dispose();
+    received.Add(added is null ? "disconnected" : "connected");
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
 if (scenario == "a property and a command")
 {
     // The adapters over INotifyPropertyChanged and ICommand take delegates only, so they run as they are after trimming.
@@ -396,6 +419,30 @@ internal sealed class FaultNeedingLock(object gate) : Exception
     {
         lock (gate)
             return "Locked.";
+    }
+}
+
+// A row of a keyed list.
+internal sealed record Row(string Key) : IOahuKeyed
+{
+    public override string ToString() => Key;
+}
+
+internal sealed class Disconnect(Action action) : IDisposable
+{
+    public void Dispose() => action();
+}
+
+internal sealed class BatchObserver(Action<IReadOnlyList<ListOp<Row>>> onNext) : IObserver<IReadOnlyList<ListOp<Row>>>
+{
+    public void OnNext(IReadOnlyList<ListOp<Row>> value) => onNext(value);
+
+    public void OnCompleted()
+    {
+    }
+
+    public void OnError(Exception error)
+    {
     }
 }
 
