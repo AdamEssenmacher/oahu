@@ -124,7 +124,9 @@ internal static class NativePipeline
 
         // A reference that registers no contract is what most of a build's references are, and is no warning; when none
         // of the run's assemblies registers one, one warning says so.
-        var set = ContractSet.Read(request.Inputs, cancellationToken);
+        // Of an assembly and a reference that is a copy of it, the assembly is the one kept, so a warning of its own is not
+        // taken for the reference's.
+        var set = ContractSet.Read(request.Inputs, request.Assemblies, cancellationToken);
         var quiet = request.References.Except(request.Assemblies, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         bool Quiet(NativeDiagnostic diagnostic) =>
             diagnostic.Id == NativeRules.NoContracts && diagnostic.Assembly is { } path && quiet.Contains(path);
