@@ -47,9 +47,9 @@ if (scenario == "a connected keyed list")
     Action<Row>? added = null;
     var list = KeyedListSource<Row>.FromConnection(
         () => rows,
-        source =>
+        connection =>
         {
-            added = row => source.Apply([new ListOp<Row>.Insert(rows.Count - 1, row)]);
+            added = row => connection.Apply([new ListOp<Row>.Insert(rows.Count - 1, row)]);
             return new Disconnect(() => added = null);
         });
     var connection = list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch))));
