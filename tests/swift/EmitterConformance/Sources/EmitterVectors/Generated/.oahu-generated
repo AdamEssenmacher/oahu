@@ -17,6 +17,7 @@ file Equatable.swift
 file Error.swift
 file Folder.swift
 file Hashable.swift
+file Hostile.swift
 file ID.swift
 file Identifiable.swift
 file Int32.swift
@@ -27,6 +28,7 @@ file Keyword.swift
 file Keywords.swift
 file Link.swift
 file Marked.swift
+file Names.swift
 file Node.swift
 file Numbers.swift
 file OahuColor.swift
@@ -60,4 +62,5 @@ file TaskRow.swift
 file Tree.swift
 file Type.swift
 file Wide.swift
+file WireValues.swift
 file Wrapper.swift

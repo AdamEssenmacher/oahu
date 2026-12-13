@@ -12,7 +12,8 @@ let package = Package(
         .package(path: "../../../src/swift/OahuRuntime")
     ],
     targets: [
-        // The vector file's types and the hostile names, in one module, as one contract set generates them.
+        // The vector file's types, the hostile names and a model of hostile names, in one module, as one contract set
+        // generates them.
         .target(
             name: "EmitterVectors",
             dependencies: [.product(name: "OahuRuntime", package: "OahuRuntime")],
@@ -22,11 +23,19 @@ let package = Package(
             name: "Results",
             dependencies: [.product(name: "OahuRuntime", package: "OahuRuntime")],
             exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
+        // A model named Preview, as the handle nested in it, in a module of its own.
+        .target(
+            name: "PreviewModel",
+            dependencies: [.product(name: "OahuRuntime", package: "OahuRuntime")],
+            exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
         .testTarget(
             name: "EmitterVectorsTests",
             dependencies: ["EmitterVectors", .product(name: "OahuRuntime", package: "OahuRuntime")]),
         .testTarget(
             name: "ResultsTests",
             dependencies: ["Results", .product(name: "OahuRuntime", package: "OahuRuntime")]),
+        .testTarget(
+            name: "PreviewModelTests",
+            dependencies: ["PreviewModel", .product(name: "OahuRuntime", package: "OahuRuntime")]),
     ]
 )

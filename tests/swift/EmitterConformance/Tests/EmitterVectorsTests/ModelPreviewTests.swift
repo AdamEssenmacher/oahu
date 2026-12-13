@@ -1,0 +1,157 @@
+@testable import EmitterVectors
+import Observation
+import OahuRuntime
+import Testing
+
+// The model of the Hostile contract, played on a preview port: its streams are named as Swift keywords, as the model's
+// own members and as its handle, and its types as the standard library's, so this file names the standard library's
+// with its module, as generated code does. Each test makes its model with `preview`, so no C# runs.
+
+/// Counts the changes observation reports. Observation calls its closure on the thread that changes the value: here,
+/// the main actor, which the tests run on.
+private final class Changes: @unchecked Swift.Sendable {
+    var count = 0
+}
+
+/// Calls `onChange` once, at the next change of what `read` reads.
+@Swift.MainActor
+private func observe(_ read: () -> Swift.Void) -> Changes {
+    let changes = Changes()
+    withObservationTracking(read) { changes.count += 1 }
+    return changes
+}
+
+@Swift.MainActor
+struct ModelPreviewTests {
+    // Each state, editable and keyed list starts with the value given, or the default: nil for a nullable value and
+    // [] for a list.
+    @Test func aPreviewStartsWithTheValuesGivenAndTheDefaults() {
+        let model = Hostile.preview(connection: "c")
+
+        #expect(model.connection == "c")
+        #expect(model.default == nil)
+        #expect(model.class == [])
+        #expect(model.`init`.isEmpty)
+        #expect(model.operator == nil)
+        #expect(model.registrar == nil)
+        model._close()
+    }
+
+    @Test func aStateTheHandleSetsNotifiesItsObserverOnce() {
+        let model = Hostile.preview(
+            default: .header(key: "h", maybe: nil),
+            connection: "c",
+            registrar: [[ID(number: 1), nil]]
+        ) { preview in
+            preview.onValue { preview, connection in preview.setConnection(connection) }
+        }
+        #expect(model.default == .header(key: "h", maybe: nil))
+        #expect(model.registrar == [[ID(number: 1), nil]])
+
+        let changes = observe { _ = model.connection }
+        model.value("d")
+
+        #expect(model.connection == "d")
+        #expect(changes.count == 1)
+    }
+
+    // Without a handler, an edit is accepted as proposed: the getter has it when the setter returns, and the change
+    // notifies once.
+    @Test func anEditIsAcceptedAsProposedByDefault() {
+        let model = Hostile.preview(connection: "c")
+
+        let changes = observe { _ = model.class }
+        model.class = ["a", "b"]
+
+        #expect(model.class == ["a", "b"])
+        #expect(changes.count == 1)
+
+        model.operator = 3
+        #expect(model.operator == 3)
+    }
+
+    // An edit the view model refuses leaves the settled value, and notifies once all the same, so a control reads the
+    // settled value again.
+    @Test func aRefusedEditKeepsTheSettledValueAndNotifiesOnce() {
+        var proposed: [Swift.Int32?] = []
+        let model = Hostile.preview(connection: "c", operator: 1) { preview in
+            preview.onOperator { _, value in proposed.append(value) }
+        }
+
+        let changes = observe { _ = model.operator }
+        model.operator = 2
+
+        #expect(model.operator == 1)
+        #expect(proposed == [2])
+        #expect(changes.count == 1)
+    }
+
+    // An edit the view model settles otherwise gives the settled value.
+    @Test func anEditSettledOtherwiseGivesTheSettledValue() {
+        let model = Hostile.preview(connection: "c") { preview in
+            preview.onClass { preview, value in preview.setClass(value.map { $0 + "!" }) }
+        }
+
+        model.class = ["a"]
+
+        #expect(model.class == ["a!"])
+    }
+
+    @Test func valuedAndUnitEventsArrive() async {
+        var handle: Hostile.Preview?
+        let model = Hostile.preview(connection: "c") { handle = $0 }
+
+        handle?.emitPreview(ID(number: 7))
+        handle?.emitRepeat()
+
+        var previews = model.preview.makeAsyncIterator()
+        #expect(await previews.next() == ID(number: 7))
+        var repeats = model.repeat.makeAsyncIterator()
+        #expect(await repeats.next() != nil)
+    }
+
+    @Test func aKeyedListTheHandleSetsAndUpdates() {
+        var handle: Hostile.Preview?
+        let model = Hostile.preview(init: [.header(key: "a", maybe: nil)], connection: "c") { handle = $0 }
+        #expect(model.`init`.count == 1)
+
+        let changes = observe { _ = model.`init` }
+        handle?.updateInit([.insert(index: 1, item: .card(key: "b", owner: ID(number: 2), others: []))])
+
+        #expect(model.`init`.count == 2)
+        #expect(model.`init`[1].id == OahuKey("b"))
+        #expect(changes.count == 1)
+    }
+
+    // Methods named as keywords and as the model's own members can be called, and a parameter named self is passed.
+    @Test func methodsNamedAsKeywordsReachTheirHandlers() {
+        var returned: [Preview?] = []
+        var closes = 0
+        var runs: [[ID]] = []
+        let model = Hostile.preview(connection: "c") { preview in
+            preview.onReturn { _, value in returned.append(value) }
+            preview.onClose { _ in closes += 1 }
+            preview.onRun { _, value in runs.append(value) }
+        }
+
+        model.return(.header(key: "r", maybe: ID(number: 3)))
+        model.close()
+        model.run([ID(number: 4)])
+        model.return(nil)
+
+        #expect(returned == [.header(key: "r", maybe: ID(number: 3)), nil])
+        #expect(closes == 1)
+        #expect(runs == [[ID(number: 4)]])
+    }
+
+    // Once the model has closed its connection, the handle does nothing.
+    @Test func aClosedModelIgnoresTheHandle() {
+        var handle: Hostile.Preview?
+        let model = Hostile.preview(connection: "c") { handle = $0 }
+
+        model._close()
+        handle?.setConnection("d")
+
+        #expect(model.connection == "c")
+    }
+}
