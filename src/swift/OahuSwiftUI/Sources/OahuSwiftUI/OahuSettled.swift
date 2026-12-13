@@ -87,8 +87,11 @@ import SwiftUI
 ///   way is forgotten already, and the next set from it makes it the new view's field. A field reused while it keeps
 ///   focus is still counted by the earlier view until an edit of it sets the new view's binding, when the earlier
 ///   view forgets it (see the reports below); until then the earlier view waits for a composition there, or gives it
-///   its own text for 50 ms at a release, at most three times; nothing is lost, and each view ends showing its
-///   model's value.
+///   its own text for 50 ms at a release, at most three times, and each view ends showing its model's value. One
+///   case remains: when the first change of the reused field is one SwiftUI did not set (see the reports below), no
+///   set in that turn names the new view, so the earlier view takes the change as its own and proposes the new
+///   view's text to its own model. It needs both a field reused while it keeps focus and its first change there
+///   coming unset.
 /// - A view whose field has never set its binding has no field and holds nothing back: a change from the view model
 ///   shows at once.
 ///
@@ -101,14 +104,15 @@ import SwiftUI
 ///   get a report before a new view's candidate is confirmed by it, so it looks at that note: a report in a turn in
 ///   which another view set from its field is that view's, and the watching view forgets the field there, without
 ///   acting on it.
-/// - A report in a turn in which this view set from the field is that set's report: the set has done everything.
-/// - A report in a turn with no set from the field is a change SwiftUI did not set. Against the view's state:
-///   - its text is the last proposal: the field shows what was proposed; nothing is done;
+/// - Any other report, in a turn with no set from the field or after this view's own set, is compared with the
+///   view's state; a turn can hold a set and then a later key that SwiftUI did not set:
+///   - its text is the last proposal: it reports the text a set of this turn proposed, or the field shows what was
+///     proposed; nothing is done;
 ///   - its text is the model's value: the field is back at that value; the last proposal ends, and a held text is
 ///     retired, with SwiftUI told to read again, so the field is not given back what the user deleted; nothing is
 ///     proposed, so a write of the model's value, were it reported, is never taken for an edit;
-///   - otherwise: it is an edit all the same, proposed and held as a set's text would be, and SwiftUI is told to
-///     read again, so it gives the field the held text in place of the value it read.
+///   - otherwise: it is a change SwiftUI did not set, an edit all the same, proposed and held as a set's text would
+///     be, and SwiftUI is told to read again, so it gives the field the held text in place of the value it read.
 /// - A set after such a report is any set: a set of the last proposal is dropped, any other is proposed. In seven
 ///   traces of the text-editing harness, title field and search field, with the main thread kept busy for 45 to 120
 ///   ms after the first key on iOS 27.2, no set followed a report that SwiftUI did not set, so no other record of

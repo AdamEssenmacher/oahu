@@ -229,9 +229,10 @@ final class SettledText {
     /// The view's field reported a change of its text; what that means is stated in the view's type comment.
     private func fieldChanged() {
         guard let identity = captured?.identity, let field = field() else { return }
-        if let setter = Self.setsThisTurn[identity]?.view {
-            // A set in this turn made the change. Another view's set has taken the field: it is no longer this one's.
-            if setter !== self { forgetField() }
+        if let setter = Self.setsThisTurn[identity]?.view, setter !== self {
+            // Another view's set in this turn took the field: the change is that view's, and the field no longer this
+            // one's. After this view's own set, a report of the text set is the last proposal, checked below.
+            forgetField()
             return
         }
         guard let binding, field.text != proposal else { return }

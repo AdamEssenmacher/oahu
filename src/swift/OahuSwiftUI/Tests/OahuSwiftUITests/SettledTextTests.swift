@@ -104,6 +104,12 @@ struct SettledTextTests {
             endTurn()
         }
 
+        /// As `type`, without the end of the main-queue turn.
+        func typeWithoutEndingTheTurn(_ text: String) {
+            set(text)
+            if let focused, focused.text == text { focused.reportChange() }
+        }
+
         /// Code sets the binding, as a Clear button does: no input reports a change.
         func setFromCode(_ text: String) {
             set(text)
@@ -546,6 +552,24 @@ struct SettledTextTests {
         harness.typeUnset("abc")
         #expect(harness.proposals == ["a", "ab", "abc"])
         #expect(harness.settled.revision != revision)
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ABC")
+    }
+
+    // raf:5162507738, raf:d2fe525dc9: SwiftUI sets "ab", and before the main-queue turn ends the field reports "abc",
+    // with no set. That this view set in the turn does not make the second report the set's: its text is not what was
+    // set, so it is proposed.
+    @available(macOS 14, *)
+    @Test func aReportAfterThisViewsSetInTheSameTurnIsProposed() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.fieldText = "ab"
+        harness.typeWithoutEndingTheTurn("ab")
+        harness.typeUnset("abc")
+        #expect(harness.proposals == ["a", "ab", "abc"])
         #expect(harness.shown == "abc")
         harness.advance(milliseconds: 50)
         #expect(harness.shown == "ABC")
