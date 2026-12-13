@@ -223,6 +223,11 @@ struct NoteScreen: View {
 /// paste or a commit of marked text, and not for text put in the field by code, as SwiftUI does when it shows a
 /// settled value (measured on iOS 17.5, 18.6 and 27.2). So it tells a key that reached the field from one that
 /// never did, whatever the binding then made of it. The label is `<count> [<field's text after each>|…]`.
+///
+/// With `-stall <ms>`, recording the first edit also blocks the main thread for that long, as a slow machine may: the
+/// keys that follow then queue behind the wrapper's first release, which comes 50 ms after the first key. This is
+/// how the harness makes, on any machine, the order in which keys after a release reached the field without
+/// reaching the binding.
 @MainActor
 @Observable
 final class KeyLog {
@@ -230,6 +235,12 @@ final class KeyLog {
     private(set) var label = "0 []"
     @ObservationIgnored private var texts: [String] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private let stall: Int? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: "-stall").flatMap { index in
+            arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
+        }
+    }()
 
     private init() {
         for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
@@ -251,6 +262,10 @@ final class KeyLog {
     private func record(_ text: String) {
         texts.append(text)
         Trace.shared.record("UIKit edit \(Trace.quoted(text))")
+        if texts.count == 1, let stall {
+            Trace.shared.record("stall \(stall) ms")
+            Thread.sleep(forTimeInterval: Double(stall) / 1000)
+        }
         label = "\(texts.count) [\(texts.joined(separator: "|"))]"
     }
 }

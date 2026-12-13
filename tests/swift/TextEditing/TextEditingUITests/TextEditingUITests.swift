@@ -220,6 +220,35 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertEqual(state(), "field=ABCD caret=4 marked=false title=ABCD")
     }
 
+    /// With the main thread stalled after the first key (`-stall`, see `KeyLog` in the app), the keys after it reach
+    /// the field after the wrapper's first release, while SwiftUI has read "A" and not yet given it to the field.
+    /// SwiftUI does not set the binding for them, and its later write of "A" replaced them: the field showed "A". Each
+    /// still reaches the view model, and the field ends showing "ABC". The stall is 80 ms unless the test runner's
+    /// environment gives `STALL` (`TEST_RUNNER_STALL` for xcodebuild); below about 45 ms the keys come before the
+    /// release and the test passes either way.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModel() {
+        launch("uppercase", ["-stall", Self.stall])
+        focus()
+        checkKeysAfterARelease(field)
+    }
+
+    /// The same in the search field of `.searchable`.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModelInASearchField() {
+        launch("uppercase", ["-search", "-stall", Self.stall])
+        let search = app.searchFields.firstMatch
+        focus(search)
+        checkKeysAfterARelease(search)
+    }
+
+    private static var stall: String { ProcessInfo.processInfo.environment["STALL"] ?? "80" }
+
+    /// Types "abc" in one go, without typing again keys the field did not show, and waits for "ABC".
+    private func checkKeysAfterARelease(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        element.typeText("abc")
+        waitFor(element, toShow: "ABC", file: file, line: line)
+        XCTAssertEqual(proposalCount(), 3, app.staticTexts["proposals"].label, file: file, line: line)
+    }
+
     func testARefusedEditShowsTheSettledTextWhileEditing() {
         launch("refuseDigits")
         focus()
