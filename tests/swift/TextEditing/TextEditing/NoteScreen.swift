@@ -43,7 +43,7 @@ struct NoteScreen: View {
         let _ = model.subtitleRevision
         if form.contains("-search") {
             NavigationStack {
-                OahuSettled(Trace.traced($model.title, "model")) { text in
+                OahuSettled(Trace.traced($model.title, "model", reads: false)) { text in
                     List {
                         TextField("Row", text: $rowText)
                             .autocorrectionDisabled()
@@ -60,7 +60,9 @@ struct NoteScreen: View {
             }
         } else if form.contains("-sheet") {
             Form {
-                OahuSettled(Trace.traced($model.title, "model")) { titleField(text: Trace.traced($0, "field")) }
+                OahuSettled(Trace.traced($model.title, "model", reads: false)) {
+                    titleField(text: Trace.traced($0, "field"))
+                }
                 Button("Open") { showsSheet = true }.accessibilityIdentifier("open")
             }
             .sheet(isPresented: $showsSheet) {
@@ -80,12 +82,12 @@ struct NoteScreen: View {
                 if form.contains("-plain") {
                     titleField(text: $model.title)
                 } else if form.contains("-switch") {
-                    OahuSettled(Trace.traced(editsSubtitle ? $model.subtitle : $model.title, "model")) {
+                    OahuSettled(Trace.traced(editsSubtitle ? $model.subtitle : $model.title, "model", reads: false)) {
                         titleField(text: Trace.traced($0, "field"))
                     }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
                 } else {
-                    OahuSettled(Trace.traced($model.title, "model")) { text in
+                    OahuSettled(Trace.traced($model.title, "model", reads: false)) { text in
                         HStack {
                             titleField(text: Trace.traced(text, "field"))
                             // Writes through the wrapper's binding by code, as an app's clear button would.

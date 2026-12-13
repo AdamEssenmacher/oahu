@@ -2,8 +2,8 @@ import Observation
 import SwiftUI
 
 /// What the harness saw happen to the title, in order, for a failure to explain itself: each read and set of the
-/// wrapped field's binding as SwiftUI makes them, with the text read or set, each read and set of the model's title
-/// that `OahuSettled` makes, each settled answer, each change from the view model, each evaluation of the screen's body
+/// wrapped field's binding as SwiftUI makes them, with the text read or set, each set of the model's title that
+/// `OahuSettled` makes (not its reads, which come with every field read and say nothing more), each settled answer, each change from the view model, each evaluation of the screen's body
 /// with the title's revision, and each edit UIKit made to a text field. Each entry has the time since launch, in
 /// milliseconds. Only the last `limit` entries are kept, and a run of identical entries is one entry with its count.
 ///
@@ -41,12 +41,13 @@ final class Trace {
             .joined(separator: "; ")
     }
 
-    /// `binding`, recording each read with what it gave and each set with the text set, under `name`.
-    static func traced(_ binding: Binding<String>, _ name: String) -> Binding<String> {
+    /// `binding`, recording each set with the text set, and each read with what it gave unless `reads` is false, under
+    /// `name`.
+    static func traced(_ binding: Binding<String>, _ name: String, reads: Bool = true) -> Binding<String> {
         Binding(
             get: {
                 let value = binding.wrappedValue
-                Trace.shared.record("\(name) get \(quoted(value))")
+                if reads { Trace.shared.record("\(name) get \(quoted(value))") }
                 return value
             },
             set: { value in
