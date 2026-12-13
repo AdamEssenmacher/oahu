@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# The XCFrameworks the iOS package's pack accepts and the ones it refuses: PackSwiftRuntime in AdamE.Oahu.iOS.csproj,
+# run alone on stand-in XCFrameworks, so no xcodebuild runs. Each stand-in has the files the target reads, an
+# Info.plist for each framework and a binary and an Info.plist for each slice, stamped 1.2.3. Needs the iOS workload,
+# as any build of the project does.
+project="$(cd "$(dirname "$0")/../../.." && pwd)/src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj"
+work=$(mktemp -d "${TMPDIR:-/tmp}"/oahu-pack-rules.XXXXXX)
+work=$(cd "$work" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+status=0
+
+plist() {
+    cat > "$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleShortVersionString</key>
+	<string>$2</string>
+	<key>CFBundleVersion</key>
+	<string>$3</string>
+</dict>
+</plist>
+EOF
+}
+
+# A stand-in folder of both XCFrameworks, stamped 1.2.3.
+frameworks() {
+    local folder=$work/$1 module slice
+    for module in OahuRuntime OahuSwiftUI; do
+        mkdir -p "$folder/$module.xcframework"
+        plist "$folder/$module.xcframework/Info.plist" 1.2.3 1.2.3
+        for slice in ios-arm64 ios-arm64_x86_64-simulator; do
+            mkdir -p "$folder/$module.xcframework/$slice/$module.framework"
+            echo binary > "$folder/$module.xcframework/$slice/$module.framework/$module"
+            plist "$folder/$module.xcframework/$slice/$module.framework/Info.plist" 1.2.3 1.2.3
+        done
+    done
+    echo "$folder"
+}
+
+check() {
+    local expected=$1 pattern=$2 what=$3 folder=$4
+    shift 4
+    local output actual
+    if output=$(dotnet msbuild "$project" -t:PackSwiftRuntime "-p:OahuXCFrameworksFolder=$folder" "$@" -nologo -v:q 2>&1); then
+        actual=accepted
+    elif grep -qF -- "$pattern" <<< "$output"; then
+        actual=refused
+    else
+        # A failure for another reason, such as a missing workload, is neither.
+        actual="failed: $output"
+    fi
+    if [[ $actual == "$expected" ]]; then
+        echo "$actual: $what"
+    else
+        echo "::error::Expected $what to be $expected, but it was $actual."
+        status=1
+    fi
+}
+
+whole=$(frameworks whole)
+check accepted '' 'whole frameworks at 1.2.3' "$whole" -p:PackageVersion=1.2.3
+check accepted '' 'whole frameworks at 1.2.3-preview.1+abc' "$whole" -p:PackageVersion=1.2.3-preview.1+abc
+check accepted '' 'whole frameworks at Version 1.2.3+abc' "$whole" -p:Version=1.2.3+abc
+
+check refused 'OahuXCFrameworksFolder is not set' 'no folder' ''
+check refused "have the bundle versions 1.2.3, and this package's version 1.2.4 needs 1.2.4" \
+    'frameworks of another package version' "$whole" -p:PackageVersion=1.2.4
+check refused "this package's version 2.0.0 needs 2.0.0" \
+    'frameworks of another Version' "$whole" -p:Version=2.0.0
+
+for file in OahuRuntime.xcframework/Info.plist \
+    OahuRuntime.xcframework/ios-arm64_x86_64-simulator/OahuRuntime.framework/OahuRuntime \
+    OahuRuntime.xcframework/ios-arm64/OahuRuntime.framework/OahuRuntime \
+    OahuSwiftUI.xcframework/ios-arm64_x86_64-simulator/OahuSwiftUI.framework/Info.plist \
+    OahuSwiftUI.xcframework/ios-arm64/OahuSwiftUI.framework/OahuSwiftUI; do
+    partial=$(frameworks "partial-${file//\//-}")
+    rm "$partial/$file"
+    check refused "lacks $partial/$file." "frameworks without $file" "$partial" -p:PackageVersion=1.2.3
+done
+
+other=$(frameworks other-build)
+plist "$other/OahuSwiftUI.xcframework/ios-arm64/OahuSwiftUI.framework/Info.plist" 1.2.3 8.8.8
+check refused "have the bundle versions 1.2.3;8.8.8" 'a framework whose CFBundleVersion differs' "$other" -p:PackageVersion=1.2.3
+
+other=$(frameworks other-short)
+plist "$other/OahuRuntime.xcframework/ios-arm64_x86_64-simulator/OahuRuntime.framework/Info.plist" 0.0.0 1.2.3
+check refused 'needs 1.2.3' 'a framework whose CFBundleShortVersionString differs' "$other" -p:PackageVersion=1.2.3
+
+exit $status

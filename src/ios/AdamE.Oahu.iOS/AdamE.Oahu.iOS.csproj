@@ -26,47 +26,59 @@
         The Swift runtime as the package ships it, read at pack time:
         - xcframeworks/: OahuRuntime.xcframework and OahuSwiftUI.xcframework from the folder OahuXCFrameworksFolder names,
           which src/swift/build-xcframeworks.sh builds, stamped with this package's version, as
-          build-xcframeworks.sh FOLDER $(Version) stamps them. A pack without them, or with frameworks of another
-          version, is an error, so no package ships without its runtime or with another one;
-        - swift/OahuRuntime and swift/OahuSwiftUI: each package's folder, its manifest, sources and tests, without
-          what tools leave there, siblings as in the checkout, so the SwiftUI package still finds the runtime's by its
-          relative path;
+          build-xcframeworks.sh FOLDER $(PackageVersion) stamps them. A pack without them, without a slice's binary or
+          Info.plist, or with frameworks of another version, is an error, so no package ships without its runtime, with
+          part of it, or with another one;
+        - swift/OahuRuntime and swift/OahuSwiftUI: each package's manifest and sources, without its tests, which read
+          files of the checkout, and without what tools leave there, siblings as in the checkout, so the SwiftUI package
+          still finds the runtime's by its relative path. A manifest declares its test target only when its Tests
+          folder is there;
         - buildTransitive/AdamE.Oahu.iOS.props, which sets OahuSwiftRuntimeFolder to the xcframeworks folder for
           AdamE.Oahu.Build's targets.
     -->
     <Target Name="PackSwiftRuntime">
         <PropertyGroup>
             <_OahuPackFrameworks Condition="'$(OahuXCFrameworksFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuXCFrameworksFolder)'))</_OahuPackFrameworks>
-            <!-- A bundle version holds only numbers, as build-xcframeworks.sh writes it. -->
-            <_OahuPackBundleVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '[-+].*$', ''))</_OahuPackBundleVersion>
+            <!-- A bundle version holds only numbers, as build-xcframeworks.sh writes it from the package version. -->
+            <_OahuPackBundleVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(PackageVersion)', '[-+].*$', ''))</_OahuPackBundleVersion>
+            <_OahuPackBuildCommand>src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(PackageVersion)</_OahuPackBuildCommand>
         </PropertyGroup>
         <Error Condition="'$(OahuXCFrameworksFolder)' == ''"
-               Text="OahuXCFrameworksFolder is not set, so the package would ship without the Swift runtime. Build the XCFrameworks with src/swift/build-xcframeworks.sh FOLDER $(Version), on a Mac, and pack with -p:OahuXCFrameworksFolder=FOLDER." />
-        <Error Condition="'$(_OahuPackFrameworks)' != '' and (!Exists('$(_OahuPackFrameworks)OahuRuntime.xcframework/Info.plist') or !Exists('$(_OahuPackFrameworks)OahuSwiftUI.xcframework/Info.plist'))"
-               Text="The OahuXCFrameworksFolder $(_OahuPackFrameworks) does not hold both OahuRuntime.xcframework and OahuSwiftUI.xcframework. Build them with src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(Version)." />
+               Text="OahuXCFrameworksFolder is not set, so the package would ship without the Swift runtime. Build the XCFrameworks with src/swift/build-xcframeworks.sh FOLDER $(PackageVersion), on a Mac, and pack with -p:OahuXCFrameworksFolder=FOLDER." />
+        <!-- Each framework's Info.plist, and each slice's binary and Info.plist, named one by one, so a partial copy
+             names what it lacks. -->
         <ItemGroup>
-            <_OahuPackFrameworkPlist Include="$(_OahuPackFrameworks)OahuRuntime.xcframework/*/OahuRuntime.framework/Info.plist" />
-            <_OahuPackFrameworkPlist Include="$(_OahuPackFrameworks)OahuSwiftUI.xcframework/*/OahuSwiftUI.framework/Info.plist" />
+            <_OahuPackModule Include="OahuRuntime;OahuSwiftUI" />
+            <_OahuPackSlice Include="ios-arm64;ios-arm64_x86_64-simulator" />
+            <_OahuPackSliceOfModule Include="@(_OahuPackModule)" Slice="%(_OahuPackSlice.Identity)" />
+            <_OahuPackSlicePlist Include="@(_OahuPackSliceOfModule->'$(_OahuPackFrameworks)%(Identity).xcframework/%(Slice)/%(Identity).framework/Info.plist')" />
+            <_OahuPackRequired Include="@(_OahuPackModule->'$(_OahuPackFrameworks)%(Identity).xcframework/Info.plist')" />
+            <_OahuPackRequired Include="@(_OahuPackSliceOfModule->'$(_OahuPackFrameworks)%(Identity).xcframework/%(Slice)/%(Identity).framework/%(Identity)')" />
+            <_OahuPackRequired Include="@(_OahuPackSlicePlist)" />
+            <_OahuPackMissing Include="@(_OahuPackRequired)" Condition="!Exists('%(FullPath)')" />
         </ItemGroup>
-        <Error Condition="'@(_OahuPackFrameworkPlist->Count())' != '4'"
-               Text="The XCFrameworks in $(_OahuPackFrameworks) do not each hold a device and a simulator framework. Build them again with src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(Version)." />
-        <!-- Each framework's version, from the XML Info.plist the script writes. -->
-        <XmlPeek XmlInputPath="%(_OahuPackFrameworkPlist.FullPath)" Query="/plist/dict/key[.='CFBundleShortVersionString']/following-sibling::*[1]/text()" ProhibitDtd="false">
+        <Error Condition="'$(_OahuPackFrameworks)' != '' and !Exists('$(_OahuPackFrameworks)')"
+               Text="The OahuXCFrameworksFolder $(_OahuPackFrameworks) does not exist. Build the XCFrameworks with $(_OahuPackBuildCommand)." />
+        <Error Condition="'@(_OahuPackMissing)' != ''"
+               Text="The OahuXCFrameworksFolder $(_OahuPackFrameworks) lacks @(_OahuPackMissing->'%(FullPath)', ', '). Build the XCFrameworks with $(_OahuPackBuildCommand)." />
+        <!-- Both versions of each slice's framework, from the XML Info.plist the script writes. -->
+        <XmlPeek XmlInputPath="%(_OahuPackSlicePlist.FullPath)" Query="/plist/dict/key[.='CFBundleShortVersionString' or .='CFBundleVersion']/following-sibling::*[1]/text()" ProhibitDtd="false">
             <Output TaskParameter="Result" ItemName="_OahuPackFrameworkVersion" />
         </XmlPeek>
         <ItemGroup>
             <_OahuPackOtherVersion Include="@(_OahuPackFrameworkVersion)" Exclude="$(_OahuPackBundleVersion)" />
         </ItemGroup>
-        <Error Condition="'@(_OahuPackFrameworkVersion->Count())' != '4' or '@(_OahuPackOtherVersion)' != ''"
-               Text="The XCFrameworks in $(_OahuPackFrameworks) have the bundle versions @(_OahuPackFrameworkVersion->Distinct()), and this package's version $(Version) needs $(_OahuPackBundleVersion). Build them with src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(Version)." />
+        <Error Condition="'@(_OahuPackFrameworkVersion->Count())' != '8' or '@(_OahuPackOtherVersion)' != ''"
+               Text="The XCFrameworks in $(_OahuPackFrameworks) have the bundle versions @(_OahuPackFrameworkVersion->Distinct()), and this package's version $(PackageVersion) needs $(_OahuPackBundleVersion) in both CFBundleShortVersionString and CFBundleVersion of each framework. Build them with $(_OahuPackBuildCommand)." />
         <ItemGroup>
             <!-- A folder as each package path: NuGet adds the file's path below the wildcard, and would read a path
                  that ends in a file with no extension, as a framework's binary is, as a folder too. -->
             <_OahuPackRuntimeFile Include="$(_OahuPackFrameworks)OahuRuntime.xcframework/**" />
             <_OahuPackSwiftUIFile Include="$(_OahuPackFrameworks)OahuSwiftUI.xcframework/**" />
-            <!-- What git and the tools leave in a package's folder, such as .build and .swiftpm, stays out. -->
-            <_OahuPackRuntimeSource Include="../../swift/OahuRuntime/**" Exclude="../../swift/OahuRuntime/.*/**;../../swift/OahuRuntime/**/.*/**;../../swift/OahuRuntime/**/.*" />
-            <_OahuPackSwiftUISource Include="../../swift/OahuSwiftUI/**" Exclude="../../swift/OahuSwiftUI/.*/**;../../swift/OahuSwiftUI/**/.*/**;../../swift/OahuSwiftUI/**/.*" />
+            <!-- The tests stay out, and so does what git and the tools leave in a package's folder, such as .build and
+                 .swiftpm. -->
+            <_OahuPackRuntimeSource Include="../../swift/OahuRuntime/**" Exclude="../../swift/OahuRuntime/Tests/**;../../swift/OahuRuntime/.*/**;../../swift/OahuRuntime/**/.*/**;../../swift/OahuRuntime/**/.*" />
+            <_OahuPackSwiftUISource Include="../../swift/OahuSwiftUI/**" Exclude="../../swift/OahuSwiftUI/Tests/**;../../swift/OahuSwiftUI/.*/**;../../swift/OahuSwiftUI/**/.*/**;../../swift/OahuSwiftUI/**/.*" />
             <TfmSpecificPackageFile Include="@(_OahuPackRuntimeFile)" PackagePath="xcframeworks/OahuRuntime.xcframework/" />
             <TfmSpecificPackageFile Include="@(_OahuPackSwiftUIFile)" PackagePath="xcframeworks/OahuSwiftUI.xcframework/" />
             <TfmSpecificPackageFile Include="@(_OahuPackRuntimeSource)" PackagePath="swift/OahuRuntime/" />

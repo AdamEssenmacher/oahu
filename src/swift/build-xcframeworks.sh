@@ -12,10 +12,11 @@ set -euo pipefail
 #
 # The bundle identifiers are AdamE.Oahu.OahuRuntime and AdamE.Oahu.OahuSwiftUI, and the version is the version of the
 # AdamE.Oahu.iOS package that ships them: VERSION when it is given, as a pack with another version gives it, or else
-# MSBuild's Version property, so Directory.Build.props stays its one source. A bundle version holds only numbers, so a
-# prerelease suffix is left out of it. Each framework's Info.plist is written as XML, so that the package's pack, on
-# any system, can read the version and refuse frameworks stamped with another. The frameworks are not signed: the app
-# signs what it embeds.
+# MSBuild's PackageVersion property, which the package's pack checks the frameworks against and which is Version unless
+# set, so Directory.Build.props stays its one source. A bundle version holds only numbers, so a prerelease suffix and
+# build metadata are left out of it. Each framework's Info.plist is written as XML, so that the package's pack, on any
+# system, can read the version and refuse frameworks stamped with another. The frameworks are not signed: the app signs
+# what it embeds.
 #
 # The compilers write the checkout into the debug information as /oahu, so the dSYMs do not name it. The build's work
 # folder is left as it is, a new folder under the temporary folder: dsymutil reads the precompiled modules there by the
@@ -53,7 +54,7 @@ modules=(OahuRuntime OahuSwiftUI)
 if (( $# == 2 )); then
     version=$2
 else
-    version=$(dotnet msbuild "$root/src/core/AdamE.Oahu/AdamE.Oahu.csproj" -getProperty:Version)
+    version=$(dotnet msbuild "$root/src/core/AdamE.Oahu/AdamE.Oahu.csproj" -getProperty:PackageVersion)
 fi
 bundle_version=${version%%[-+]*}
 [[ $bundle_version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "The package version $version has no numeric version for a bundle."

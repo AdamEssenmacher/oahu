@@ -454,9 +454,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # The iOS package, packed with the XCFrameworks above, which its pack refuses if they are missing or stamped with
-      # another version, and checked: the host, both frameworks with their device and simulator slices, the Swift
-      # sources of both packages, and the props that give an app's build the frameworks' folder, evaluated by MSBuild.
+      # The iOS package, packed with the XCFrameworks above, which its pack refuses if a slice's file is missing or they
+      # are stamped with another version, and checked: the host, both frameworks with their device and simulator
+      # slices, the Swift sources of both packages without their tests, and the props that give an app's build the
+      # frameworks' folder, evaluated by MSBuild.
       - name: Pack the iOS package
         id: ios-pack
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
@@ -465,6 +466,12 @@ jobs:
       - name: Check the iOS package's layout
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
         run: python3 tests/ios/package/check_package.py "$RUNNER_TEMP"/ios-package/AdamE.Oahu.iOS.*.nupkg
+
+      # The pack's checks of the XCFrameworks, on stand-ins with a file left out or another version: each is refused,
+      # naming what is wrong, and whole frameworks of the package's version are accepted. No xcodebuild runs.
+      - name: Check the XCFrameworks the iOS package's pack refuses
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: bash tests/ios/package/test-pack-rules.sh
 
       # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
       # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a

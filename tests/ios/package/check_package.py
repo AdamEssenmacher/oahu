@@ -1,6 +1,6 @@
 """Checks the AdamE.Oahu.iOS package: the host's assembly, the Swift runtime's two XCFrameworks with a device and a
-simulator slice each, stamped with the package's version, the Swift sources of both packages, and the props that give
-AdamE.Oahu.Build's targets the frameworks' folder.
+simulator slice each, stamped with the package's version, the Swift sources of both packages without their tests, and
+the props that give AdamE.Oahu.Build's targets the frameworks' folder.
 
 It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
 package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that.
@@ -82,6 +82,10 @@ def check_sources(names):
             errors.append(f"Missing {root}Package.swift.")
         if not any(name.startswith(f"{root}Sources/{module}/") and name.endswith(".swift") for name in names):
             errors.append(f"No Swift source in {root}Sources/{module}/.")
+    # The tests read files of the checkout, so they stay there, and each manifest declares no test target without them.
+    tests = sorted(name for name in names if name.startswith(tuple(f"swift/{module}/Tests/" for module in MODULES)))
+    if tests:
+        errors.append(f"The packages' tests were packed: {tests[:5]}")
     hidden = sorted(name for name in names if name.startswith("swift/")
                     and any(part.startswith(".") for part in name.split("/")))
     if hidden:
@@ -132,10 +136,13 @@ def check(package_path):
             errors.append(f"The package id is {package_id!r}, not 'AdamE.Oahu.iOS'.")
         # A bundle version holds only numbers, as build-xcframeworks.sh writes it.
         bundle_version = re.sub(r"[-+].*$", "", version)
+        # NuGet leaves build metadata out of a dependency's version.
+        identity_version = re.sub(r"\+.*$", "", version)
 
         dependencies = {d.get("id"): d.get("version") for d in nuspec.iter() if d.tag.endswith("dependency")}
-        if dependencies.get("AdamE.Oahu") != version:
-            errors.append(f"AdamE.Oahu is a dependency at {dependencies.get('AdamE.Oahu')!r}, not at {version!r}.")
+        if dependencies.get("AdamE.Oahu") != identity_version:
+            errors.append(f"AdamE.Oahu is a dependency at {dependencies.get('AdamE.Oahu')!r}, "
+                          f"not at {identity_version!r}.")
 
         library = re.compile(r"lib/net[0-9.]+-ios[0-9.]*/AdamE\.Oahu\.iOS\.(dll|xml)")
         libraries = sorted(name for name in names if library.fullmatch(name))
