@@ -968,6 +968,86 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
+    // raf:296ef4f384: an item that calls each handler it is given, at every add, is added once and its row read after.
+    [Fact]
+    public void An_item_that_calls_each_new_handler_is_followed_with_one_add_and_shows_its_text_after()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var replaying = new Hooked("a")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(Hooked.Text)));
+            },
+        };
+
+        test.Run(() => collection.Add(replaying));
+
+        Assert.Equal(1, replaying.Adds);
+        Assert.Equal([new Row("a", "loaded")], check.Rows);
+        check.VerifyMatchesItems();
+        test.Run(() => collection.RemoveAt(0));
+        Assert.Equal(0, replaying.Handlers);
+        test.Finish();
+    }
+
+    // An item whose add changes the collection: that change is owed, and the collection mapped once the add is over.
+    [Fact]
+    public void A_collection_changed_from_inside_an_items_add_is_mapped_after_it()
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var extra = new Hooked("b");
+        var adding = new Hooked("a") { OnAdd = (item, _) => collection.Add(extra) };
+
+        test.Run(() => collection.Add(adding));
+
+        Assert.Equal([new Row("a", "pending"), new Row("b", "pending")], check.Rows);
+        Assert.Equal((1, 1), (adding.Handlers, extra.Handlers));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    internal static Row HookedRow(Hooked item) => new(item.Key, item.Text);
+
+    // An item whose add accessor runs code a test gives it, after it keeps the handler.
+    internal sealed class Hooked(string key) : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public string Key { get; } = key;
+
+        public string Text { get; set; } = "pending";
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
+        public int Adds { get; private set; }
+
+        public Action<Hooked, PropertyChangedEventHandler>? OnAdd { get; set; }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                Adds++;
+                _handlers += value;
+
+                // Ten nested adds is a recursion: it stops there rather than overflowing the stack.
+                if (Adds <= 10 && value is not null)
+                    OnAdd?.Invoke(this, value);
+            }
+            remove => _handlers -= value;
+        }
+
+        public void Raise() => _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+    }
+
     // An item that loads as its first handler is added: it changes its text and raises its event.
     private sealed class Loading(string key) : INotifyPropertyChanged
     {
@@ -1131,24 +1211,23 @@ public sealed class CollectionListTests
         var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
         var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
 
-        // A reset lets every followed item go: the refused remove is thrown once all the others are removed.
+        // A reset that drops the item lets it go: its refused remove is thrown, and then no item is followed.
         refusing.RemoveThrows = true;
         var b = new Item("b");
-        Assert.Throws<RefusedException>(() => collection.ResetTo([a, refusing, b]));
+        Assert.Throws<RefusedException>(() => collection.ResetTo([a, b]));
         Assert.Equal((0, 1, 0), (a.Handlers, refusing.Handlers, b.Handlers));
 
-        // The next change maps the collection again. The refused remove is tried again first; if it still throws,
-        // the handler left on the item is kept rather than a second added.
+        // The next change, which brings the item back, maps the collection again. The refused remove is tried again
+        // first; if it still throws, the handler left on the item is kept rather than a second added.
         refusing.RemoveThrows = stillRefuses;
-        var c = new Item("c");
-        collection.Add(c);
+        collection.Add(refusing);
         VerifyMatches(list, collection, ToAnyRow);
-        Assert.Equal((1, 1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
+        Assert.Equal((1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers));
         test.RunPosted();
 
         refusing.RemoveThrows = false;
         subscription.Dispose();
-        Assert.Equal((0, 0, 0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
+        Assert.Equal((0, 0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers, b.Handlers));
         test.Finish();
     }
 

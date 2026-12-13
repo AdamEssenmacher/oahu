@@ -379,6 +379,85 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    // raf:ff037ae3f1: a new collection's item that loads as it is followed is owed until the rows are the new
+    // collection's, then read.
+    [Fact]
+    public void A_new_collection_whose_last_item_loads_as_it_is_followed_shows_it_loaded()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("a")]) };
+        var list = OahuKeyedList.FromCollection(owner, nameof(AnyOwner.Items), () => owner.Items, item => item switch
+        {
+            CollectionListTests.Hooked hooked => CollectionListTests.HookedRow(hooked),
+            _ => ToRow((Item)item),
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var x = new CollectionListTests.Hooked("x");
+        var y = new CollectionListTests.Hooked("y")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(CollectionListTests.Hooked.Text)));
+            },
+        };
+
+        test.Run(() => owner.Items = new CollectionListTests.Counted<INotifyPropertyChanged>([x, y]));
+
+        Assert.Equal([new Row("x", "pending"), new Row("y", "loaded")], check.Rows);
+        Assert.Equal((1, 1, 1, 1), (x.Handlers, y.Handlers, x.Adds, y.Adds));
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    // Until the rows are the collection's, at its first mapping, an item's event is owed: here the property gave
+    // another collection as the source connected than its read before, and the owner's add raises an item's event.
+    [Fact]
+    public void An_items_event_before_the_rows_are_its_collections_is_owed_until_they_are()
+    {
+        using var test = new OahuTestLoop();
+        var x = new CollectionListTests.Hooked("x");
+        var y = new CollectionListTests.Hooked("y");
+        var owner = new Hooking
+        {
+            Reads = [new List<INotifyPropertyChanged> { new Item("a") }, new List<INotifyPropertyChanged> { x, y }],
+            OnAdd = () =>
+            {
+                y.Text = "loaded";
+                y.Raise();
+            },
+        };
+        var list = OahuKeyedList.FromCollection(owner, "Items", owner.Read, item => item switch
+        {
+            CollectionListTests.Hooked hooked => CollectionListTests.HookedRow(hooked),
+            _ => ToRow((Item)item),
+        });
+
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        Assert.Equal([new Row("x", "pending"), new Row("y", "loaded")], check.Rows);
+        check.VerifyMatchesItems();
+        test.Finish();
+    }
+
+    // An owner whose property gives each collection of Reads in turn, and whose add runs code a test gives it.
+    private sealed class Hooking : INotifyPropertyChanged
+    {
+        private int _reads;
+
+        public required IReadOnlyList<INotifyPropertyChanged>[] Reads { get; init; }
+
+        public Action? OnAdd { get; init; }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => OnAdd?.Invoke();
+            remove { }
+        }
+
+        public IReadOnlyList<INotifyPropertyChanged> Read() => Reads[Math.Min(_reads++, Reads.Length - 1)];
+    }
+
     // raf:c770d173f9: a remove that throws every time goes to the setter once; the next event connects the new
     // collection, and the remove is tried once more at disconnect, where it is a fault.
     [Theory]
