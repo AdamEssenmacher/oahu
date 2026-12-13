@@ -116,9 +116,12 @@ public sealed class CollectionPropertyTests
         using var subscription = list.Subscribe(observer);
         using var check = OahuKeyedListCheck<Row>.Attach(list);
 
+        var (adds, removes) = (items.Adds, items.Removes);
         test.Run(() => owner.Items = items);
         test.Run(() => owner.Raise(null));
 
+        // Its handler stays: it is not removed and added again.
+        Assert.Equal((adds, removes), (items.Adds, items.Removes));
         Assert.Equal(1, items.Handlers);
         Assert.Single(observer.Values);
         test.Run(() => items.Add(new("b")));
@@ -154,6 +157,7 @@ public sealed class CollectionPropertyTests
         var reads = owner.Reads;
 
         test.Run(() => owner.Raise("Title"));
+        Assert.Null(OtherThread.Catch(() => owner.Raise("Title")));
 
         Assert.Equal(reads, owner.Reads);
         test.Finish();
@@ -255,6 +259,26 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    [Fact]
+    public void The_property_set_as_the_list_disconnects_changes_nothing_through_the_handler_it_removed()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Owner { Items = new Counting([new("a")]) };
+        var list = owner.List();
+        IDisposable? subscription = null;
+        // Added before the list's own handler, so the event calls it first, and then the list's, which it removed.
+        owner.PropertyChanged += (_, _) => subscription!.Dispose();
+        test.Run(() => subscription = list.Subscribe(new Recording<Batch>()));
+
+        var replacing = new Counting([new("b")]);
+        test.Run(() => owner.Items = replacing);
+
+        Assert.Equal(0, replacing.Handlers);
+        Assert.Equal(1, owner.Handlers);
+        Assert.Equal([new Row("b", "")], list.Items);
+        test.Finish();
+    }
+
     private static Row ToRow(Item item) => new(item.Key, item.Text);
 
     // A view model whose Items property it replaces whole.
@@ -294,19 +318,23 @@ public sealed class CollectionPropertyTests
     // An observable collection that says how many handlers it has.
     private sealed class Counting(IEnumerable<Item> items) : ObservableCollection<Item>(items)
     {
-        public int Handlers { get; private set; }
+        public int Handlers => Adds - Removes;
+
+        public int Adds { get; private set; }
+
+        public int Removes { get; private set; }
 
         public override event NotifyCollectionChangedEventHandler? CollectionChanged
         {
             add
             {
                 base.CollectionChanged += value;
-                Handlers++;
+                Adds++;
             }
             remove
             {
                 base.CollectionChanged -= value;
-                Handlers--;
+                Removes++;
             }
         }
     }

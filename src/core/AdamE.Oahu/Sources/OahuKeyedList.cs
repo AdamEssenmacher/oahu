@@ -91,8 +91,10 @@ public static class OahuKeyedList
     /// collection and its items, starts listening to the new ones, and reconciles its rows to the new collection, as
     /// <see cref="KeyedListSource{T}.Reconcile"/> does, so the rows whose keys stay keep their identity. The same
     /// collection read again is reconciled too, and stays listened to. The old collection's later changes change
-    /// nothing. The event raised on another thread than the loop's is a fault, thrown to the code that raised it, and
-    /// a new collection with a row that is not valid is a fault as a change to the collection is.
+    /// nothing. An event that reads the property again, raised on another thread than the loop's, is a fault, thrown to
+    /// the code that raised it, and a new collection with a row that is not valid is a fault as a change to the
+    /// collection is. An event for another property is not looked at, on any thread. An event that disconnects the
+    /// source still calls the handler the source had when the event was raised; that call changes nothing.
     /// </para>
     /// </remarks>
     /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
@@ -135,6 +137,10 @@ public static class OahuKeyedList
         private IReadOnlyList<TItem> _collection;
         private CollectionConnection<TItem, TRow> _connection;
 
+        // Set when the source disconnects: as for a collection's events, an owner's event raised as it does can still
+        // call the handler removed then, and such a call does nothing.
+        private bool _disposed;
+
         public PropertyConnection(
             INotifyPropertyChanged owner, string propertyName, Func<IReadOnlyList<TItem>?> read, Func<TItem, TRow> row,
             KeyedListSource<TRow> source)
@@ -162,12 +168,15 @@ public static class OahuKeyedList
 
         public void Dispose()
         {
+            _disposed = true;
             _owner.PropertyChanged -= OnOwnerChanged;
             _connection.Dispose();
         }
 
         private void OnOwnerChanged(object? sender, PropertyChangedEventArgs change)
         {
+            if (_disposed)
+                return;
             if (!string.IsNullOrEmpty(change.PropertyName) &&
                 !string.Equals(change.PropertyName, _propertyName, StringComparison.Ordinal))
                 return;
