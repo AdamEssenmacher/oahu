@@ -60,8 +60,18 @@ final class SessionPlayer {
     private var steps: [SessionStep] { file.steps }
 
     /// What the player is doing now. Every subscribe, unsubscribe and run the model makes on the port must be the file's
-    /// next step, and must also be the step being performed or one recorded inside it: so a model that makes a call of
-    /// its own, during another call, a delivery or the close, or after it, fails, even when that call is the file's next.
+    /// next step, and must also be one the player started, or one the model makes by design inside what the player
+    /// started:
+    ///
+    /// | Port entry    | Who starts it                                    | Admitted while the player performs        |
+    /// |---------------|--------------------------------------------------|-------------------------------------------|
+    /// | `subscribe`   | the model, of itself, as it opens                | the opening, a step inside nothing        |
+    /// | `run`         | the player, which runs the member for that step   | that call step alone, `call(step)`        |
+    /// | `unsubscribe` | the model, of itself, as the player closes it     | the close, a step recorded inside it      |
+    ///
+    /// Nothing else reaches the port unasked: a run the model makes of itself, during a delivery, another call or the
+    /// close, fails even when it is the file's next step with its bytes, as a call recorded inside a delivery is the
+    /// port's to make; so do a subscribe after the opening and anything when the player performs nothing.
     private enum Performing {
         /// Nothing: no port entry is the model's to make.
         case nothing
@@ -69,7 +79,7 @@ final class SessionPlayer {
         case opening
         /// The player runs a call's member: the call's own step is the only entry.
         case call(Int)
-        /// A step is under way, after its own entry: only a step recorded inside it.
+        /// A step is under way, after its own entry: only an unsubscribe recorded inside it, which the close makes.
         case inside(Int)
     }
 
@@ -77,8 +87,8 @@ final class SessionPlayer {
     private func admits(_ step: SessionStep) -> Performing? {
         switch performing {
         case .opening where step.action == "subscribe" && step.inside == nil: .opening
-        case .call(let index) where step.index == index: .inside(index)
-        case .inside(let index) where step.inside == index: performing
+        case .call(let index) where step.index == index && step.action == "call": .inside(index)
+        case .inside(let index) where step.inside == index && step.action == "unsubscribe": performing
         default: nil
         }
     }
