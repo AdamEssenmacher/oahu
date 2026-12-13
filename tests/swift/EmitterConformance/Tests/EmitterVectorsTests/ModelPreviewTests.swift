@@ -13,12 +13,24 @@ private final class Changes: @unchecked Swift.Sendable {
     var count = 0
 }
 
-/// Calls `onChange` once, at the next change of what `read` reads.
+/// Counts every change of what `read` reads from now on. Observation reports only the first change after it starts to
+/// track, before the value changes; so each report counts one and tracks again at once, and a second change in the same
+/// setter is counted too. The models are on the main actor, where the tests change them, so the report comes there.
 @Swift.MainActor
-private func observe(_ read: () -> Swift.Void) -> Changes {
+private func observe(_ read: @escaping @Swift.MainActor @Sendable () -> Swift.Void) -> Changes {
     let changes = Changes()
-    withObservationTracking(read) { changes.count += 1 }
+    track(read, changes)
     return changes
+}
+
+@Swift.MainActor
+private func track(_ read: @escaping @Swift.MainActor @Sendable () -> Swift.Void, _ changes: Changes) {
+    withObservationTracking(read) {
+        Swift.MainActor.assumeIsolated {
+            changes.count += 1
+            track(read, changes)
+        }
+    }
 }
 
 @Swift.MainActor
@@ -101,13 +113,18 @@ struct ModelPreviewTests {
         var handle: Hostile.Preview?
         let model = Hostile.preview(connection: "c") { handle = $0 }
 
+        var previews = model.preview.makeAsyncIterator()
+        var repeats = model.repeat.makeAsyncIterator()
         handle?.emitPreview(ID(number: 7))
         handle?.emitRepeat()
+        // Closing ends both streams, so each iterator gives what it holds and then nil: an occurrence that did not
+        // arrive fails here at once instead of waiting forever.
+        model._close()
 
-        var previews = model.preview.makeAsyncIterator()
         #expect(await previews.next() == ID(number: 7))
-        var repeats = model.repeat.makeAsyncIterator()
+        #expect(await previews.next() == nil)
         #expect(await repeats.next() != nil)
+        #expect(await repeats.next() == nil)
     }
 
     @Test func aKeyedListTheHandleSetsAndUpdates() {
