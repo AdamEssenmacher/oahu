@@ -4,7 +4,8 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
 /// The settings the Swift build checks before it builds anything, read without building, so on any system: the
-/// runtime's folder, the iOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
+/// runtime's folder, the iOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in
+/// <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
 /// </summary>
 public sealed class SwiftBuildSettingsTests : IDisposable
 {
@@ -156,5 +157,17 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains(inputs, input => input.EndsWith("AdamE.Oahu.Build.Swift.targets", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith("oahu-swift-build.sh", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
+    }
+
+    // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any
+    // system: no destination, no archive, no native reference.
+    [Fact]
+    public void A_build_with_no_runtime_identifier_builds_no_Swift_and_gives_no_error()
+    {
+        var run = Settings("-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64", "-getProperty:_OahuSwiftDestination").Succeeded();
+
+        using var json = Json(run.Output);
+        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBuildHere").GetString());
+        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftDestination").GetString());
     }
 }

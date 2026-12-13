@@ -136,7 +136,8 @@ public sealed class GenerationBuildTests : IDisposable
     }
 
     // The outer build of an app built for several runtime identifiers runs the SDK's _RunRidSpecificBuild, which runs a
-    // build for each: here a stand-in for it, which writes whether the generated files were there before it ran.
+    // build for each with _IsMultiRidBuild: here a stand-in for it, which writes whether the generated files were there
+    // before it ran, and then builds the app twice so, as two identifiers' builds. The generator runs once of the three.
     [Fact]
     public void An_outer_build_for_several_runtime_identifiers_generates_once_before_their_builds()
     {
@@ -144,6 +145,8 @@ public sealed class GenerationBuildTests : IDisposable
             <Project>
               <Target Name="_RunRidSpecificBuild" Condition="'$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)rid-builds" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
+                <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="_IsMultiRidBuild=true;RuntimeIdentifiers=;StandIn=one;BuildProjectReferences=false" />
+                <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="_IsMultiRidBuild=true;RuntimeIdentifiers=;StandIn=two;BuildProjectReferences=false" />
               </Target>
             </Project>
             """);
@@ -151,9 +154,12 @@ public sealed class GenerationBuildTests : IDisposable
 
         // One identifier the SDK of this app knows, and no app host, which would need its pack: the targets read only
         // whether RuntimeIdentifiers is set and RuntimeIdentifier is not.
-        _app.MSBuild("-t:_RunRidSpecificBuild", "-p:RuntimeIdentifiers=osx-arm64", "-p:UseAppHost=false").Succeeded();
+        // At normal verbosity, which shows the generator's summary line, one for each run.
+        var run = _app.MSBuild("-t:_RunRidSpecificBuild", "-p:RuntimeIdentifiers=osx-arm64", "-p:UseAppHost=false", "-v:n").Succeeded();
 
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, @"swift: \d+ written, \d+ deleted, \d+ unchanged in "));
         Assert.Equal(["CounterViewModel.swift", "CounterViewModelScreenProvider.swift"], _app.SwiftFiles);
         Assert.Equal(["True"], File.ReadAllLines(Path.Combine(Path.GetDirectoryName(_app.AfterGeneration)!, "rid-builds")));
+        Assert.True(File.Exists(_app.Compiled));
     }
 }

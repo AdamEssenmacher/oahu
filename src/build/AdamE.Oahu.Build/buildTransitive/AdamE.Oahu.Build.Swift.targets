@@ -25,7 +25,9 @@
         them, in an intermediate folder of its own, and the SDK merges their apps, joining each framework's binaries into
         one with lipo. So each of those builds archives the package for its own identifier, as a build for one does, and
         the merged app's framework has the slice of each. They share the generated files, which the outer build writes
-        once before them.
+        once before them. A build with no RuntimeIdentifier, as that outer build is, builds no Swift: it compiles
+        nothing, and a target that runs Compile or OahuBuildSwiftPackage in it anyway, as dotnet msbuild -t:Compile
+        does, leaves the Swift package alone.
 
         A build that is not on macOS generates, and then warns that it builds no Swift.
     -->
@@ -54,7 +56,7 @@
         <Warning Code="OAHU219" Condition="!$([MSBuild]::IsOSPlatform('OSX'))"
                  Text="This build is not on macOS, so it builds no Swift: the generated Swift is written, and the app has none of the screens of the Swift package $(_OahuSwiftPackageFolder). Build the app on a Mac to run it." />
         <PropertyGroup>
-            <_OahuSwiftBuildHere Condition="$([MSBuild]::IsOSPlatform('OSX'))">true</_OahuSwiftBuildHere>
+            <_OahuSwiftBuildHere Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(RuntimeIdentifier)' != ''">true</_OahuSwiftBuildHere>
             <_OahuSwiftWork>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'oahu', 'swift'))</_OahuSwiftWork>
             <_OahuSwiftFramework>$(_OahuSwiftWork)$(OahuSwiftModule).xcframework</_OahuSwiftFramework>
             <_OahuSwiftConfiguration>Release</_OahuSwiftConfiguration>
@@ -170,12 +172,12 @@ let package = Package(
     <!--
         Builds the Swift package when it changed, and adds the frameworks the app embeds, whether it built or not. A
         target that runs it later than the SDK reads the app's native references would leave them out of the app, which
-        is an error.
+        is an error. A build with no RuntimeIdentifier, the outer build of an app built for several, does nothing here.
     -->
     <Target Name="OahuBuildSwiftPackage"
             AfterTargets="Compile"
             DependsOnTargets="OahuGenerateNative;_OahuSwiftSettings;_OahuArchiveSwiftPackage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true' and '$(RuntimeIdentifier)' != ''">
         <Error Code="OAHU224" Condition="'$(_OahuNativeReferencesExpanded)' == 'true'"
                Text="OahuBuildSwiftPackage ran after the SDK read the app's native references, so the app would not embed the Swift package. Order no target that depends on it after _ExpandNativeReferences." />
         <ItemGroup Condition="'$(_OahuSwiftBuildHere)' == 'true'">
