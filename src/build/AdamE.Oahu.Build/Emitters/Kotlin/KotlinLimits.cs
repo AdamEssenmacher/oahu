@@ -17,11 +17,13 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// | a model's streams and members together  | its constructor, at 2,345 keyed lists                   | 1,600  | 68%    |
 /// | an enum's entries                       | its static initialiser, at 4,104 entries                | 2,800  | 68%    |
 /// | a union's cases                         | its codec's write, at 2,845 cases of one field          | 1,900  | 67%    |
-/// | a union's fields, in all its cases      | its codec's constants, at 1,850 fields (1)              | 1,200  | 65%    |
+/// | a union's fields, in all its cases      | its codec's constants, at 850 fields (1)                | 500    | 59%    |
 ///
-/// (1) Fields each of a list type of a record of its own, <c>List&lt;List&lt;T?&gt;?&gt;?</c>, in cases of 50: 1,800
-/// compile and 1,850 do not. Each such type has its codec's own read and write functions, about 36 constants a field;
-/// a field of an <c>Int</c> takes about 3, and 20,050 of them fail.
+/// (1) Cases of one field each, of the deepest value, eight nullable lists of a nullable record of its own, with empty
+/// cases to 1,900: 800 compile and 850 do not, the codec's class too large. Each such field has its case's read and
+/// write functions and its value's own at each level, about 80 constants a field. Fields of a list of a record of its
+/// own, <c>List&lt;List&lt;T?&gt;?&gt;?</c>, in cases of 50, take about 36 and 1,850 of them fail; a field of an
+/// <c>Int</c> takes about 3, and 20,050 of them fail.
 ///
 /// A model's constructor holds each stream's holder and each edit's; a list's costs the most, 28 bytes, an editable's
 /// and its edit's 31 for two, a state's 23 and an event stream's 19, so a count of both, limited by the lists', refuses
@@ -49,7 +51,7 @@ internal static class KotlinLimits
     internal const int MaxUnionCases = 1900;
 
     /// <summary>The most fields of a union's cases, in all.</summary>
-    internal const int MaxUnionFields = 1200;
+    internal const int MaxUnionFields = 500;
 
     /// <summary>What a contract has past its limit, or <see langword="null"/> when it fits.</summary>
     internal static string? Problem(ContractModel model)

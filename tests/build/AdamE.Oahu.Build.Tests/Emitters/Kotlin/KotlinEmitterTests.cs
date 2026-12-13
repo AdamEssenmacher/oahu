@@ -796,10 +796,10 @@ public sealed class KotlinEmitterTests
         { Edits(800) + "\nmember 800 method Go()", "the model has 1601 streams and members, more than the 1600", false },
         { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2800).Select(Name("E"))) + "}"), "", true },
         { Typed("enum {" + string.Join(", ", Enumerable.Range(0, 2801).Select(Name("E"))) + "}"), "the enum T has 2801 entries, more than the 2800", false },
-        { Typed(Union(1900, 1, filled: 1200)), "", true },
-        { Typed(Union(1901, 1, filled: 1200)), "the union T has 1901 cases, more than the 1900", false },
-        { Typed(Union(24, 50)), "", true },
-        { Typed(Union(24, 50)[..^1] + ", Last {A: int}}"), "the union T has 1201 fields in its cases, more than the 1200", false },
+        { Typed(Union(1900, 1, filled: 500)), "", true },
+        { Typed(Union(1901, 1, filled: 500)), "the union T has 1901 cases, more than the 1900", false },
+        { Typed(Union(10, 50)), "", true },
+        { Typed(Union(10, 50)[..^1] + ", Last {A: int}}"), "the union T has 501 fields in its cases, more than the 500", false },
     };
 
     // Past a size limit, a model or a type is OAHU404 alone, and none of its files is written.
