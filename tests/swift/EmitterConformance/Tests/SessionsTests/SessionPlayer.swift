@@ -33,8 +33,9 @@ final class ScriptedPort: NSObject, OahuPort, @unchecked Sendable {
 }
 
 /// Plays one recorded session through the generated `SessionViewModel` on a ``ScriptedPort``, and checks what the
-/// session README's "What a player checks" lists. Every wait is a bounded number of yields, so a message or a call that
-/// does not come fails at once instead of parking the test.
+/// session README's "What a player checks" lists. A call inside a delivery is made by the port before the delivery step
+/// ends, as the README says, not by a collector. Nothing waits but the collectors, which are read after the model has
+/// closed and so ended their streams: a message or a call that does not come fails at once instead of parking the test.
 @MainActor
 final class SessionPlayer {
     let file: SessionFile
@@ -46,7 +47,6 @@ final class SessionPlayer {
     private var model: SessionViewModel?
     /// Messages delivered while the model was opening, checked once it exists.
     private var opening: [SessionStep] = []
-    private var collectors: [Task<Void, Never>] = []
     private(set) var notices: [Notice] = []
     private(set) var pings = 0
 
@@ -73,24 +73,25 @@ final class SessionPlayer {
             check(step)
         }
 
+        var noticesCollector: OahuEvents<Notice>.Iterator?
+        var pingsCollector: OahuEvents<Void>.Iterator?
         while cursor < steps.count, problems.isEmpty {
             let step = steps[cursor]
             switch (step.direction, step.action) {
             case ("view-model", _):
                 cursor += 1
             case ("native", "collect"):
+                // The first collector makes its iterator at the step, so it collects from there on; it is read once the
+                // model has closed.
                 cursor += 1
-                collect(step.stream ?? -1)
+                switch step.stream {
+                case 2: noticesCollector = model.notices.makeAsyncIterator()
+                case 3: pingsCollector = model.pings.makeAsyncIterator()
+                default: problem("step \(step.index): no events stream \(step.stream ?? -1)")
+                }
             case ("to-native", "message") where step.inside == nil:
                 cursor += 1
                 deliver(step)
-                // A call recorded inside this delivery is made by a collector of the events it brought.
-                if cursor < steps.count, steps[cursor].inside == step.index {
-                    let call = steps[cursor]
-                    if await !settle({ self.cursor > call.index }) {
-                        problem("step \(call.index): no collector made the call recorded inside the delivery of step \(step.index)")
-                    }
-                }
             case ("to-csharp", "call") where step.inside == nil:
                 perform(step)
                 if cursor <= step.index {
@@ -104,10 +105,20 @@ final class SessionPlayer {
             }
         }
 
-        // What the collectors receive arrives on later turns of the main actor.
-        let expectedNotices = steps.filter { $0.isMessage && $0.stream == 2 }.count
+        // Closing ended the events streams, so each collector gives what it received and then nil: an event that did not
+        // arrive fails here at once instead of waiting.
+        model._close()
+        if var collector = noticesCollector {
+            while let notice = await collector.next() {
+                notices.append(notice)
+            }
+        }
+        if var collector = pingsCollector {
+            while await collector.next() != nil {
+                pings += 1
+            }
+        }
         let expectedPings = steps.filter { $0.isMessage && $0.stream == 3 }.count
-        _ = await settle { self.notices.count >= expectedNotices && self.pings >= expectedPings }
         let sent = steps.filter { $0.isMessage && $0.stream == 2 }.map { step in
             Self.decode(step.bytes) { (reader: inout OahuReader) throws(OahuFormatError) in try SessionViewModel._readStream2(&reader) }
         }
@@ -119,10 +130,6 @@ final class SessionPlayer {
         }
         if cursor != steps.count {
             problem("the session stopped at step \(cursor) of \(steps.count)")
-        }
-        model._close()
-        for collector in collectors {
-            collector.cancel()
         }
     }
 
@@ -159,10 +166,21 @@ final class SessionPlayer {
             return
         }
         step.bytes.withUnsafeBytes { sink.receive(stream, bytes: $0.baseAddress, length: $0.count) }
-        if model == nil {
+        guard model != nil else {
             opening.append(step)
-        } else {
-            check(step)
+            return
+        }
+        check(step)
+        // A call recorded inside this delivery is made before the delivery ends, as the native side made it while the
+        // message was delivered. A collector may run only after the sink returns, so the port makes it, not a collector;
+        // what the collectors receive is checked apart.
+        while cursor < steps.count, steps[cursor].direction == "to-csharp", steps[cursor].action == "call", steps[cursor].inside == step.index {
+            let call = steps[cursor]
+            perform(call)
+            if cursor <= call.index {
+                problem("step \(call.index): the model did not run member \(call.member ?? -1) inside the delivery of step \(step.index)")
+                return
+            }
         }
     }
 
@@ -212,41 +230,6 @@ final class SessionPlayer {
         default:
             problem("step \(step.index): no member \(step.member ?? -1)")
         }
-    }
-
-    /// Starts the first collector of an events stream. The collector of the notices makes each call the file records
-    /// inside the delivery of a notice, when it receives that notice.
-    private func collect(_ stream: Int32) {
-        guard let model else { return }
-        switch stream {
-        case 2:
-            let messages = steps.filter { $0.isMessage && $0.stream == 2 }
-            collectors.append(Task { @MainActor in
-                for await notice in model.notices {
-                    let message = messages[min(notices.count, messages.count - 1)]
-                    notices.append(notice)
-                    if let call = steps.first(where: { $0.direction == "to-csharp" && $0.action == "call" && $0.inside == message.index }) {
-                        perform(call)
-                    }
-                }
-            })
-        case 3:
-            collectors.append(Task { @MainActor in
-                for await _ in model.pings {
-                    pings += 1
-                }
-            })
-        default:
-            problem("no events stream \(stream)")
-        }
-    }
-
-    /// Yields the main actor until the condition holds, at most a few hundred times: a turn that never comes fails.
-    private func settle(_ done: () -> Bool) async -> Bool {
-        for _ in 0..<500 where !done() {
-            await Task.yield()
-        }
-        return done()
     }
 
     private static func encode(_ write: (inout OahuWriter) throws(OahuWriteError) -> Void) -> [UInt8] {
