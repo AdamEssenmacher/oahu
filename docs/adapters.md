@@ -164,7 +164,7 @@ Each source listens to the view model only while something observes it, such as 
 
 ## A store of one's own
 
-A store that is not a view model, one that holds rows and tells of each change, is followed with `KeyedListSource<T>.FromConnection`. `read` gives the rows as they are, and `connect` is given a `KeyedListSource<T>.Connection`, applies each change of the store through it, and returns what stops that.
+A store that is not a view model, one that holds rows and tells of each change, is followed with `KeyedListSource<T>.FromConnection`. `read` gives the rows as they are, and `connect` is given a `KeyedListSource<T>.Connection`, gives it the store's rows at each change, and returns what stops that.
 
 ```csharp
 public sealed record Note(string Id, string Text);
@@ -208,38 +208,11 @@ public static class NoteRows
         () => store.Notes.Select(ToRow),
         connection =>
         {
-            // Once a batch is refused, the rows no longer follow the store by index: each notice reconciles them to
-            // the store's notes, until a reconcile is taken.
-            var behind = false;
-            void OnChanged(NoteChange change)
-            {
-                if (!behind)
-                {
-                    try
-                    {
-                        connection.Apply([ToOperation(change)]);
-                        return;
-                    }
-                    catch (ArgumentException)
-                    {
-                        behind = true;
-                    }
-                }
-
-                connection.Reconcile(store.Notes.Select(ToRow));
-                behind = false;
-            }
-
+            // Each notice reconciles the rows to the store's notes as they are now, whatever the notice says.
+            void OnChanged(NoteChange change) => connection.Reconcile(store.Notes.Select(ToRow));
             store.Changed += OnChanged;
             return new Unsubscriber(() => store.Changed -= OnChanged);
         });
-
-    private static ListOp<NoteRow> ToOperation(NoteChange change) => change switch
-    {
-        NoteChange.Added added => new ListOp<NoteRow>.Insert(added.Index, ToRow(added.Note)),
-        NoteChange.Removed removed => new ListOp<NoteRow>.Remove(removed.Index),
-        _ => throw new ArgumentOutOfRangeException(nameof(change)),
-    };
 
     private static NoteRow ToRow(Note note) => new(note.Id, note.Text);
 
@@ -250,7 +223,9 @@ public static class NoteRows
 }
 ```
 
-The source reads the store and connects at its first subscription, and disconnects at the last one's disposal. While it is not connected, its `Items` reads the store afresh. A connection is live from the call to `connect` until the source disconnects; after that, its `Apply` and `Reconcile` change nothing, so a change on its way as the screen closed does not reach a later connection. A batch the source refuses, as an insert of a second note with an `Id` the rows have already, changes nothing, while the store has changed: the rows are then one change behind it, and an index from the store no longer points at the same row. So the sample reconciles the rows to the store's notes at that notice and at each later one, until a reconcile is taken; a reconcile refused too, as one over two notes with the same `Id`, throws to the code that changed the store. [Writing an adapter](loop.md#writing-an-adapter) gives every rule, and what to do for a store changed on another thread.
+The source reads the store and connects at its first subscription, and disconnects at the last one's disposal. While it is not connected, its `Items` reads the store afresh. A connection is live from the call to `connect` until the source disconnects; after that, its `Apply` and `Reconcile` change nothing, so a change on its way as the screen closed does not reach a later connection. Each notice reconciles the rows to the store's notes as they are then, as [`Reconcile`](loop.md#writing-an-adapter) does: the rows whose keys stay keep their identity, and the source works out the operations. That stays right whatever the notices say and in whatever order they arrive, as when a listener the store calls first changes the store again from inside a notice. A reconcile the source refuses, as one over two notes with the same `Id`, changes nothing and throws to the code that changed the store, and the next notice reconciles again.
+
+`Apply` with the store's own operations saves comparing the whole list at each change, which is worth it for a long list that changes often. It then requires that each notice reaches the source in the order the changes were made, with nothing changing the store between a change and its notice, and a way back after a batch the source refuses, such as a reconcile to the store's rows, as the rows are then one change behind the store. [Writing an adapter](loop.md#writing-an-adapter) gives every rule, and what to do for a store changed on another thread.
 
 ## Threads
 

@@ -146,6 +146,34 @@ public sealed partial class AdapterGuideTests
         test.Finish();
     }
 
+    // raf:a1da81768b: a listener the store calls first removes a note from inside a removal's notice.
+    [Fact]
+    public void A_store_changed_again_from_inside_a_notice_is_followed()
+    {
+        using var test = new OahuTestLoop();
+        var store = new NoteStore();
+        store.Add(new Note("a", "A"));
+        store.Add(new Note("b", "B"));
+        store.Add(new Note("c", "C"));
+        var nested = false;
+        store.Changed += change =>
+        {
+            if (change is NoteChange.Removed && !nested)
+            {
+                nested = true;
+                store.RemoveAt(1);
+            }
+        };
+        var rows = NoteRows.From(store);
+        using var check = OahuKeyedListCheck<NoteRow>.Attach(rows);
+
+        test.Run(() => store.RemoveAt(0));
+
+        check.VerifyMatchesItems();
+        Assert.Equal([new NoteRow("b", "B")], check.Rows);
+        test.Finish();
+    }
+
     [Fact]
     public void A_store_whose_batch_is_refused_is_reconciled_to_its_notes_until_it_follows_them_again()
     {
