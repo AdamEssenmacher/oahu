@@ -297,7 +297,9 @@ public static class OahuKeyedList
     // handler: each event gives a new box of it, which no handler could be found by again. Each followed item gets a
     // handler of its own, which knows the item it was added to, and that very handler is removed: the event's sender
     // is never used to find the item, so an item that forwards another's event, with that other as the sender, maps
-    // its own row. It costs one delegate for each followed item.
+    // its own row. It costs one delegate for each followed item. An add runs the item's code, which can change the item
+    // and raise its event at once: a change that maps rows, follows items and then applies the rows checks after
+    // following, as after mapping, whether that event committed or disposed the connection, and gives way to it.
     //
     // The invariant: while the connection is not diverged, the mirror, the rows and the followed items describe the
     // same items in the same order. The mirror is the items the committed rows came from, the row at each index being
@@ -466,7 +468,12 @@ public static class OahuKeyedList
                 if (change.Action != NotifyCollectionChangedAction.Move)
                 {
                     Unfollow(change.OldItems);
-                    Follow(change.NewItems);
+                    Follow(change.NewItems, commits);
+
+                    // An add accessor runs the item's code too, which can change the item and raise its event: what
+                    // that committed was mapped later than these rows, which give way to it.
+                    if (_commits != commits || _disposed)
+                        return;
                 }
             }
             catch
@@ -742,10 +749,16 @@ public static class OahuKeyedList
             List<Exception>? again = null;
             Retry(ref again);
             Unfollow();
+            var commits = _commits;
             try
             {
+                // An add accessor whose event committed a resync, which followed the collection itself, ends this one.
                 foreach (var item in items)
+                {
+                    if (_commits != commits || _disposed)
+                        return;
                     Follow(item);
+                }
             }
             catch
             {
@@ -756,18 +769,26 @@ public static class OahuKeyedList
             }
         }
 
-        private void Follow(IList? items)
+        // Stops at a commit an add accessor's event made, which followed the collection as it holds it.
+        private void Follow(IList? items, int commits)
         {
             if (items is null)
                 return;
             foreach (var item in items)
+            {
+                if (_commits != commits || _disposed)
+                    return;
                 Follow(item);
+            }
         }
 
         // An item that is a value is mapped but not followed, as the rule above says. Whether it is one is known from
         // TItem, unless TItem is an interface or object, when the item says.
         private void Follow(object? item)
         {
+            // A connection disposed by an add accessor's event adds nothing more.
+            if (_disposed)
+                return;
             if (typeof(TItem).IsValueType || item is not INotifyPropertyChanged notifying ||
                 notifying.GetType().IsValueType)
                 return;

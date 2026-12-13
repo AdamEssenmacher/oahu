@@ -918,6 +918,82 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
+    // raf:68324a97c6: an item whose add accessor changes it and raises its event; the rows show what it holds after.
+    [Theory]
+    [InlineData("a replace")]
+    [InlineData("an add")]
+    [InlineData("a reset")]
+    public void An_item_that_changes_as_its_handler_is_added_shows_its_text_after(string change)
+    {
+        using var test = new OahuTestLoop();
+        var collection = new Counted<INotifyPropertyChanged>([new Item("a", "old")]);
+        var list = OahuKeyedList.FromCollection(collection, item => item switch
+        {
+            Loading loading => new Row(loading.Key, loading.Text),
+            _ => ToRow((Item)item),
+        });
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var first = new Loading("a");
+        var second = new Loading("b");
+
+        test.Run(() =>
+        {
+            switch (change)
+            {
+                case "a replace":
+                    collection[0] = first;
+                    break;
+                case "an add":
+                    collection.RemoveAt(0);
+                    collection.Add(first);
+                    break;
+                default:
+                    collection.ResetTo([first, second]);
+                    break;
+            }
+        });
+
+        Loading[] loaded = change == "a reset" ? [first, second] : [first];
+        Assert.Equal(loaded.Select(item => new Row(item.Key, "loaded")), check.Rows);
+        Assert.All(loaded, item => Assert.Equal(("loaded", 1), (item.Text, item.Handlers)));
+        check.VerifyMatchesItems();
+
+        // Each is followed once: removing it removes its one handler.
+        test.Run(() =>
+        {
+            while (collection.Count > 0)
+                collection.RemoveAt(0);
+        });
+        Assert.All(loaded, item => Assert.Equal(0, item.Handlers));
+        test.Finish();
+    }
+
+    // An item that loads as its first handler is added: it changes its text and raises its event.
+    private sealed class Loading(string key) : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public string Key { get; } = key;
+
+        public string Text { get; private set; } = "pending";
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                _handlers += value;
+                if (Text == "pending")
+                {
+                    Text = "loaded";
+                    _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+                }
+            }
+            remove => _handlers -= value;
+        }
+    }
+
     // A wrapper with its own key, which forwards its event to the model it wraps.
     private sealed class Wrapping(string key, Item model) : INotifyPropertyChanged
     {
