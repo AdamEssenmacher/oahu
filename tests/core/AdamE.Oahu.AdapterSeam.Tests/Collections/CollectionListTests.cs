@@ -883,29 +883,68 @@ public sealed class CollectionListTests
         test.Finish();
     }
 
-    [Fact]
-    public void An_item_whose_handler_cannot_be_removed_fails_one_resync_and_the_next_change_follows_the_collection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_item_whose_handler_cannot_be_removed_at_a_reset_has_one_handler_after_recovery_and_none_after_disposal(
+        bool stillRefuses)
     {
         using var test = new OahuTestLoop();
         var a = new Item("a");
         var refusing = new Refusing("r");
         var collection = new Counted<INotifyPropertyChanged>([a, refusing]);
         var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
-        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
 
         // A reset lets every followed item go: the refused remove is thrown once all the others are removed.
         refusing.RemoveThrows = true;
         var b = new Item("b");
         Assert.Throws<RefusedException>(() => collection.ResetTo([a, refusing, b]));
-        Assert.Equal((0, 0), (a.Handlers, b.Handlers));
+        Assert.Equal((0, 1, 0), (a.Handlers, refusing.Handlers, b.Handlers));
 
-        // The next change maps the collection again, and meets no remove that throws.
+        // The next change maps the collection again. The refused remove is tried again first; if it still throws,
+        // the handler left on the item is kept rather than a second added.
+        refusing.RemoveThrows = stillRefuses;
         var c = new Item("c");
         collection.Add(c);
         VerifyMatches(list, collection, ToAnyRow);
-        Assert.Equal((1, 1, 1), (a.Handlers, b.Handlers, c.Handlers));
+        Assert.Equal((1, 1, 1, 1), (a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
         test.RunPosted();
+
         refusing.RemoveThrows = false;
+        subscription.Dispose();
+        Assert.Equal((0, 0, 0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers, b.Handlers, c.Handlers));
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_item_whose_handler_cannot_be_removed_as_it_leaves_is_let_go_at_the_next_change_or_at_disposal(
+        bool stillRefuses)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new Refusing("r");
+        var collection = new Counted<INotifyPropertyChanged>([a, refusing]);
+        var list = OahuKeyedList.FromCollection(collection, ToAnyRow);
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<AnyRow>>>());
+
+        refusing.RemoveThrows = true;
+        Assert.Throws<RefusedException>(() => collection.RemoveAt(1));
+        Assert.Equal((1, 1), (a.Handlers, refusing.Handlers));
+
+        // The next change maps the collection again, and tries the refused remove again first: the item it no longer
+        // holds is let go then, or, if its remove still throws, at disposal.
+        refusing.RemoveThrows = stillRefuses;
+        collection.Add(new Item("b"));
+        VerifyMatches(list, collection, ToAnyRow);
+        Assert.Equal(stillRefuses ? 1 : 0, refusing.Handlers);
+        test.RunPosted();
+
+        refusing.RemoveThrows = false;
+        subscription.Dispose();
+        Assert.Equal((0, 0, 0), (collection.Handlers, a.Handlers, refusing.Handlers));
         test.Finish();
     }
 

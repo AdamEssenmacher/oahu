@@ -63,7 +63,9 @@ public static class OahuKeyedList
     /// collection: an event that does not agree is never applied, and mapping the collection again follows its items
     /// as it holds them first. An item whose handler cannot be added or removed, as the source connects or follows
     /// the collection again, throws to the code that subscribed or raised the event, and leaves no item followed by
-    /// that connection until the next change maps the collection again.
+    /// that connection until the next change maps the collection again. A handler whose remove threw is removed again
+    /// as the collection is next mapped and as the source disconnects, and an item it is still on, followed again,
+    /// keeps it and gets no second one.
     /// </para>
     /// </remarks>
     /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
@@ -131,6 +133,11 @@ public static class OahuKeyedList
         // Each followed item, by reference, and how many places of the mirror hold it.
         private readonly Dictionary<INotifyPropertyChanged, int> _followed = new(ReferenceEqualityComparer.Instance);
 
+        // Each item whose handler's remove threw, so the handler may still be on it. Its remove is tried again before
+        // the items are followed again and at disposal; an item followed again while it is here keeps that handler
+        // rather than getting a second one.
+        private readonly HashSet<INotifyPropertyChanged> _stuck = new(ReferenceEqualityComparer.Instance);
+
         // The items the committed rows came from, in their order.
         private List<TItem> _mirror;
 
@@ -185,6 +192,7 @@ public static class OahuKeyedList
             _disposed = true;
             List<Exception>? failures = null;
             Release(ref failures, () => _notifying.CollectionChanged -= OnCollectionChanged);
+            Retry(ref failures);
             Unfollow(ref failures);
             ThrowIfAny(failures);
         }
@@ -481,6 +489,9 @@ public static class OahuKeyedList
         // is followed until the next resync.
         private void Refollow(IEnumerable<TItem> items)
         {
+            // A remove that threw before was thrown then: one that throws again is not thrown again here.
+            List<Exception>? again = null;
+            Retry(ref again);
             Unfollow();
             try
             {
@@ -511,7 +522,7 @@ public static class OahuKeyedList
 
             _followed.TryGetValue(notifying, out var places);
             _followed[notifying] = places + 1;
-            if (places == 0)
+            if (places == 0 && !_stuck.Remove(notifying))
                 notifying.PropertyChanged += OnItemChanged;
         }
 
@@ -531,12 +542,12 @@ public static class OahuKeyedList
                 }
 
                 _followed.Remove(notifying);
-                notifying.PropertyChanged -= OnItemChanged;
+                Detach(notifying);
             }
         }
 
-        // Lets every followed item go: each handler is removed whatever another's remove throws, and the set is cleared,
-        // so a remove that throws is not met again at the next resync. The first failure is thrown after all of them.
+        // Lets every followed item go: each handler is removed whatever another's remove throws, and the set is cleared;
+        // an item whose remove throws is kept to try again. The first failure is thrown after all of them.
         private void Unfollow()
         {
             List<Exception>? failures = null;
@@ -547,8 +558,34 @@ public static class OahuKeyedList
         private void Unfollow(ref List<Exception>? failures)
         {
             foreach (var item in _followed.Keys)
-                Release(ref failures, () => item.PropertyChanged -= OnItemChanged);
+                Release(ref failures, () => Detach(item));
             _followed.Clear();
+        }
+
+        private void Detach(INotifyPropertyChanged item)
+        {
+            try
+            {
+                item.PropertyChanged -= OnItemChanged;
+            }
+            catch
+            {
+                _stuck.Add(item);
+                throw;
+            }
+        }
+
+        // Tries each remove that threw again; one that throws again stays to be tried later.
+        private void Retry(ref List<Exception>? failures)
+        {
+            foreach (var item in (INotifyPropertyChanged[])[.. _stuck])
+            {
+                Release(ref failures, () =>
+                {
+                    item.PropertyChanged -= OnItemChanged;
+                    _stuck.Remove(item);
+                });
+            }
         }
     }
 
