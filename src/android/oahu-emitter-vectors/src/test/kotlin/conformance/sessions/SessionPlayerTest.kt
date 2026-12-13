@@ -130,6 +130,10 @@ private class Step(
  *   the model is not built yet, so each stream's last value there is checked once the opening ends.
  * - Collectors run on a queue the player drains after each top-level step, so a collector's call is never inside a
  *   delivery.
+ * - Each collector keeps its own list of what it received. The first collector of a stream must receive every message
+ *   of the stream since the subscribe, which holds while at most 64 of them come before its collect step, the newest 64
+ *   the runtime keeps for it; a session past that fails. A later collector of the stream must receive only the
+ *   messages sent after its collect step.
  * - A failure anywhere ends the run: one in a step or a port call is thrown through the model's call back to the player,
  *   a collector's is kept and thrown once the queue is drained, and a fault the model reports fails the run after its
  *   top-level step unless the step is a refused batch.
@@ -151,7 +155,10 @@ private class Player(private val session: Session, private val probing: Boolean 
         SupervisorJob() + Executor { queue.addLast(it) }.asCoroutineDispatcher() +
             CoroutineExceptionHandler { _, failure -> collectorFailure?.addSuppressed(failure) ?: run { collectorFailure = failure } },
     )
-    private val collected = mutableMapOf<Int, MutableList<String>>()
+    private class Collector(val step: Step, val first: Boolean) {
+        val received = mutableListOf<String>()
+    }
+    private val collectors = mutableListOf<Collector>()
 
     fun play() {
         try {
@@ -182,9 +189,12 @@ private class Player(private val session: Session, private val probing: Boolean 
                 collectorFailure?.let { throw it }
                 check(faults.size <= faultsAllowed) { "The model reported a fault at step ${step.index}: ${faults.last()}" }
             }
-            for ((stream, received) in collected) {
-                val sent = steps.filter { it.action == "message" && it.stream == stream }.map { hex(it.bytes) }
-                assertEquals("the events the first collector of stream $stream received", sent, received)
+            for (collector in collectors) {
+                val step = collector.step
+                val sent = steps.filter { it.action == "message" && it.stream == step.stream && (collector.first || it.index > step.index) }
+                    .map { hex(it.bytes) }
+                val which = if (collector.first) "first" else "later"
+                assertEquals("the events the $which collector of stream ${step.stream} from step ${step.index} received", sent, collector.received)
             }
         } finally {
             scope.cancel()
@@ -277,7 +287,14 @@ private class Player(private val session: Session, private val probing: Boolean 
 
     private fun collect(step: Step) {
         check(step.stream == 2 || step.stream == 3) { "Step ${step.index} collects stream ${step.stream}, which is not an events stream." }
-        val received = collected.getOrPut(step.stream) { mutableListOf() }
+        val first = collectors.none { it.step.stream == step.stream }
+        if (first) {
+            val before = steps.count { it.action == "message" && it.stream == step.stream && it.index < step.index }
+            check(before <= 64) {
+                "Step ${step.index} first collects stream ${step.stream} after $before of its messages, more than the newest 64 the runtime keeps for a first collector."
+            }
+        }
+        val received = Collector(step, first).also { collectors.add(it) }.received
         val model = model()
         scope.launch {
             when (step.stream) {
