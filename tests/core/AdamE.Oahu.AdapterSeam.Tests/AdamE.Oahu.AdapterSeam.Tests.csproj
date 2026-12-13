@@ -1,8 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <!--
         Adapters over other state systems, written as another assembly writes them: with Oahu's public API alone. The
-        core grants this project no InternalsVisibleTo, so what builds here is what an adapter package can build.
+        core grants this project no InternalsVisibleTo, so what builds here is what an adapter package can build. The
+        core's analyzer and generator run here as they do in an app, so the adapter guide's contract has its exporter.
     -->
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
@@ -16,6 +19,13 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\testing\AdamE.Oahu.Testing\AdamE.Oahu.Testing.csproj" />
+        <ProjectReference Include="..\..\..\src\analyzers\AdamE.Oahu.Analyzers\AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <!-- The adapter guide's test reads docs/adapters.md to check that each of its code blocks is compiled here. -->
+    <ItemGroup>
+        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
     </ItemGroup>
 
 </Project>
