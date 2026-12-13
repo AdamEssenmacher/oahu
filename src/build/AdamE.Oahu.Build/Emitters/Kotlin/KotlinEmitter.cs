@@ -203,7 +203,6 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
-
             // A model whose names fail is not generated, and declares neither its screen nor its provider, so that one
             // failure is one diagnostic and no other contract loses its model to it.
             if (!DeclareModel(context, $"{package}.{model.NativeName}", contract))
