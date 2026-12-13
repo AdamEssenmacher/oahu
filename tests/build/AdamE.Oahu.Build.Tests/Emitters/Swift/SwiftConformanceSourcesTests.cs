@@ -150,7 +150,12 @@ public sealed class SwiftConformanceSourcesTests
     /// </summary>
     internal static string SessionsSignature()
     {
-        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "sessions", "SessionViewModel.lifecycle.json")))!;
+        // Another project's test writes the session files, so this one only reads them, in either mode.
+        var path = Path.Combine(Root, "tests", "conformance", "sessions", "SessionViewModel.lifecycle.json");
+        Assert.True(
+            File.Exists(path),
+            $"{path} is missing. Write it first with OAHU_WRITE_SESSIONS=1 and the tests of AdamE.Oahu.Generated.Tests, then review it.");
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
         return string.Join("\n", file["signature"]!.AsArray().Select(line => line!.GetValue<string>()));
     }
 
