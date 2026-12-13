@@ -5,15 +5,17 @@ using AdamE.Oahu.Analyzers.Model;
 namespace AdamE.Oahu.Build;
 
 /// <summary>
-/// The emitters compiled into this build of the tool, by language. None yet: the Swift emitter joins with milestone 9
-/// of the roadmap and the Kotlin emitter with milestone 16, each as one entry here. Until then a run that asks for a
-/// language is <see cref="NativeRules.NoEmitter"/>.
+/// The emitters compiled into this build of the tool, by language: Swift's, of milestone 9 of the roadmap. The Kotlin
+/// emitter joins with milestone 16 as one more entry here; until then a run that asks for Kotlin is
+/// <see cref="NativeRules.NoEmitter"/>.
 /// </summary>
 internal static class NativeEmitters
 {
     /// <summary>Each language's emitter, made new for each run.</summary>
     internal static readonly ImmutableSortedDictionary<string, Func<INativeEmitter>> All =
-        ImmutableSortedDictionary.Create<string, Func<INativeEmitter>>(StringComparer.Ordinal);
+        ImmutableSortedDictionary.CreateRange<string, Func<INativeEmitter>>(
+            StringComparer.Ordinal,
+            [new(NativeLanguage.Swift.Name, () => new Emitters.Swift.SwiftEmitter())]);
 }
 
 /// <summary>One language a run generates: its name, the absolute path of its owned folder, and its emitter's options.</summary>
