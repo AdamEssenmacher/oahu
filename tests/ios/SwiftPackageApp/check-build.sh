@@ -10,6 +10,9 @@ set -Eeuo pipefail
 # 4. a renamed contract: the framework is built again, with the new provider class and without the old one;
 # 5. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
 # 6. a Swift compile error: the build fails with the error at its file and line;
+# 7. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
+#    embeds the three frameworks of its own architecture, and the merged app has both of each;
+# 8. that build again with only the app's C# changed: neither architecture archives the Swift package again;
 # and last builds the app as it is checked in, for the simulator run.
 #
 # Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER. RUNTIME_FOLDER is build-xcframeworks.sh's output. COPY_FOLDER must
@@ -67,6 +70,24 @@ sync_sources() {
 build() {
     (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$runtime" \
         "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1
+}
+
+# A build for iossimulator-arm64 and iossimulator-x64 at once, which the SDK runs as one build for each and merges.
+build_universal() {
+    (cd "$copy" && dotnet build "$app" -c Release -p:UniversalSimulator=true "-p:OahuSwiftRuntimeFolder=$runtime" \
+        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1
+}
+
+# Checks that the app at $1 embeds the three frameworks with the architectures $2, as lipo lists them, as its own
+# executable has.
+architectures() {
+    local archs
+    archs=$(lipo -archs "$1/SwiftPackageApp")
+    [[ $archs == "$2" ]] || fail "$1 is for $archs, not $2."
+    for module in Screens OahuRuntime OahuSwiftUI; do
+        archs=$(lipo -archs "$1/Frameworks/$module.framework/$module")
+        [[ $archs == "$2" ]] || fail "$1 embeds $module.framework for $archs, not $2."
+    done
 }
 
 # The provider classes the framework's binary declares to the Objective-C runtime.
@@ -157,6 +178,32 @@ grep -m 1 -E "^ *$screen\($line,[0-9]+\): error : " "$log" ||
     fail 'The Swift error is not an error at its file and line.'
 grep -m 1 -E 'error OAHU223: xcodebuild could not build the Swift package' "$log" ||
     fail 'The build gave no error that names the log.'
+sync_sources
+
+step '7. A cold build for both simulator architectures' universal
+rm -rf "$app/bin" "$app/obj"
+build_universal || fail 'The build for both architectures failed.'
+runs=$(grep -cE 'swift: [0-9]+ written, [0-9]+ deleted, [0-9]+ unchanged in ' "$log" || true)
+[[ $runs == 1 ]] || fail "The generator ran $runs times, not once."
+products=$app/bin/Release/net11.0-ios
+architectures "$products/iossimulator-arm64/SwiftPackageApp.app" arm64
+architectures "$products/iossimulator-x64/SwiftPackageApp.app" x86_64
+architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
+lipo -archs "$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens"
+
+step '8. That build again, with only the C# changed' universal-incremental
+intermediate=$app/obj/Release/net11.0-ios
+built_arm64=$(stat -f %m "$intermediate/iossimulator-arm64/oahu/swift/Screens.xcframework/Info.plist")
+built_x64=$(stat -f %m "$intermediate/iossimulator-x64/oahu/swift/Screens.xcframework/Info.plist")
+sleep 1
+printf '\n' >> "$app/Main.cs"
+build_universal || fail 'The incremental build for both architectures failed.'
+skipped=$(grep -cF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" || true)
+[[ $skipped == 2 ]] || fail "The incremental build skipped the Swift archive in $skipped builds, not 2."
+[[ $(stat -f %m "$intermediate/iossimulator-arm64/oahu/swift/Screens.xcframework/Info.plist") == "$built_arm64" &&
+    $(stat -f %m "$intermediate/iossimulator-x64/oahu/swift/Screens.xcframework/Info.plist") == "$built_x64" ]] ||
+    fail 'The incremental build rewrote a framework.'
+architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
 sync_sources
 
 step 'The app as it is checked in' last

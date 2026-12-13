@@ -456,9 +456,9 @@ jobs:
 
       # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
       # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a
-      # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, and a Swift
-      # error at its file and line. It builds and edits a copy of the app, and ends by building the copy as it is
-      # checked in, which the simulator then runs.
+      # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, a Swift error at
+      # its file and line, and a build for both simulator architectures at once, cold and incremental. It builds and
+      # edits a copy of the app, and ends by building the copy as it is checked in, which the simulator then runs.
       - name: Check the build of an app's Swift package
         id: swift-package-app
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
