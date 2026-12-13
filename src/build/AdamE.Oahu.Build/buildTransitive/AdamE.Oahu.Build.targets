@@ -42,7 +42,11 @@
         OahuContractAssembly items, when the project names its contracts' assemblies itself.
     -->
     <Target Name="_OahuNativeArguments" DependsOnTargets="ResolveReferences;_OahuAddSwiftLanguage">
-        <Error Code="OAHU216" Condition="'%(OahuNativeLanguage.Folder)' == '' or '%(OahuNativeLanguage.Name)' == ''"
+        <!--
+            Batching over an empty list still runs the task once, with every metadata empty, so the check is of a list
+            that has items.
+        -->
+        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and ('%(OahuNativeLanguage.Folder)' == '' or '%(OahuNativeLanguage.Name)' == '')"
                Text="The OahuNativeLanguage %(OahuNativeLanguage.Identity) needs a Folder and a Name." />
         <Error Code="OAHU215" Condition="'@(OahuNativeLanguage)' != '' and !Exists('$(OahuNativeToolPath)')"
                Text="The native code generator is not at $(OahuNativeToolPath)." />

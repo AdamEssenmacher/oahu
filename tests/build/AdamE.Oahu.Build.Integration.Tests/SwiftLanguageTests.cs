@@ -54,6 +54,18 @@ public sealed class SwiftLanguageTests : IDisposable
     public void Swift_is_added_only_for_iOS_with_a_package_and_not_turned_off(params string[] properties) =>
         Assert.Empty(Languages(properties));
 
+    [Theory]
+    [InlineData]
+    [InlineData("-p:OahuSwift=false")]
+    public void A_build_and_the_check_with_no_language_succeed_and_generate_nothing(params string[] properties)
+    {
+        _app.Build(properties).Succeeded();
+        var check = _app.MSBuild(["-t:OahuCheckNative", .. properties]).Succeeded();
+
+        Assert.Contains("App generates no native language, so there is nothing to check.", check.Output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources")));
+    }
+
     [Fact]
     public void A_package_folder_without_a_manifest_is_an_error()
     {
