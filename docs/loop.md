@@ -220,7 +220,7 @@ The state counts as a source: a derived state over it has a depth of 1, and a co
 **A property or a command.** Two states made from notifications cover the common .NET ones. Every rule above holds for them.
 
 - `OahuState.FromProperty(owner, nameof(Owner.Name), () => owner.Name)` listens to `PropertyChanged` of an `INotifyPropertyChanged`. An event for the named property, compared ordinally, is a signal, and so is one whose name is null or empty, which says every property may have changed; an event for another name is not. The property name may not be empty.
-- `OahuState.FromCanExecute(command)` reads `command.CanExecute(null)` and listens to `CanExecuteChanged` of an `ICommand`. What `CanExecute` throws goes where a throw of `read` goes.
+- `OahuState.FromCanExecute(command)` reads `command.CanExecute(null)` and listens to `CanExecuteChanged` of an `ICommand`. What `CanExecute` throws goes where a throw of `read` goes. It is for a command that takes no parameter: a command typed over a value type, such as CommunityToolkit's `RelayCommand<int>`, answers false to null without asking its predicate, so a state over one is always false. Whether a row's command can run belongs in the row.
 
 Each adds its handler at its first subscribe or watch and removes it when the last leaves, so an owner or command that lives longer than the screen holds the state only while something uses it. An event that is a signal, raised on another thread, is a fault thrown to the code that raised it, as a signal there is; a `PropertyChanged` for another property is not looked at, on any thread.
 
