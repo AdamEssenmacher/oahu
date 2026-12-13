@@ -112,4 +112,15 @@ public sealed class GenerationBuildTests : IDisposable
             [$"--assembly \"{Path.Combine(app.Root, "Contracts", "bin", "Debug", $"net{Environment.Version.Major}.0", "Contracts.dll")}\""],
             arguments.Where(line => line.StartsWith("--assembly", StringComparison.Ordinal) || line.StartsWith("--reference", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void A_language_without_a_name_is_an_error_that_names_it()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" />""");
+
+        var run = app.MSBuild("-restore", "-t:_OahuNativeArguments");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU216: The OahuNativeLanguage swift needs a Folder and a Name.", run.Output, StringComparison.Ordinal);
+    }
 }

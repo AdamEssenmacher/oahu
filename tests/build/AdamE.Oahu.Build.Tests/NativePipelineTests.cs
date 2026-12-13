@@ -117,6 +117,24 @@ public sealed class NativePipelineTests : IDisposable
         Assert.Equal((NativeRules.NoContracts, Plain), (warning.Id, warning.Assembly));
     }
 
+    // One build at two paths is read once, and whichever path sorts first, the one given as an assembly keeps its warning.
+    [Theory]
+    [InlineData("Z.dll", "A.dll")]
+    [InlineData("A.dll", "Z.dll")]
+    public void An_assembly_that_registers_no_contract_is_a_warning_though_a_reference_is_a_copy_of_it(string assembly, string reference)
+    {
+        Directory.CreateDirectory(_directory.FullName);
+        foreach (var name in new[] { assembly, reference })
+            File.Copy(Plain, Path.Combine(_directory.FullName, name));
+        var given = Path.Combine(_directory.FullName, assembly);
+
+        var result = Run(new PipelineRequest(
+            ImmutableArray.Create(given), ImmutableArray.Create(SwiftAt(Swift)), false, ImmutableArray.Create(Path.Combine(_directory.FullName, reference))));
+
+        var warning = Assert.Single(result.Diagnostics);
+        Assert.Equal((NativeRules.NoContracts, given), (warning.Id, warning.Assembly));
+    }
+
     [Fact]
     public void References_of_which_none_registers_a_contract_are_one_warning_of_the_tool()
     {
