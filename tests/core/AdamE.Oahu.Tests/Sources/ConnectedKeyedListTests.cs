@@ -368,6 +368,63 @@ public sealed class ConnectedKeyedListTests
     }
 
     [Fact]
+    public void A_read_that_returns_null_is_refused_to_the_reader_and_the_subscriber_and_nothing_is_subscribed()
+    {
+        using var host = new LoopHarness();
+        var connects = 0;
+        var source = KeyedListSource<Row>.FromConnection(() => null!, _ =>
+        {
+            connects++;
+            return new Stop(() => { });
+        });
+
+        foreach (var use in new Action[]
+                 {
+                     () => _ = source.Items, () => source.IndexOf("a"),
+                     () => source.Subscribe(new RecordingObserver<Batch>()),
+                 })
+        {
+            Assert.StartsWith(
+                "The read function of a keyed-list source made with KeyedListSource<T>.FromConnection returned null",
+                Assert.Throws<InvalidOperationException>(use).Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, connects);
+        Assert.Equal(0, source.ObserverCount);
+        Assert.Equal(0, source.SubscriptionCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_connect_over_a_system_changed_on_another_thread_closes_the_gap_after_read_by_reconciling(
+        bool reconciles)
+    {
+        using var host = new LoopHarness();
+        var store = new Store(A);
+        Action<Batch>? listener = null;
+        var source = KeyedListSource<Row>.FromConnection(store.Snapshot, source =>
+        {
+            // A worker changes the system after read gave its rows and before connect listens: no one is told.
+            OtherThread.Catch(() => store.Rows.Add(B));
+            listener = source.Apply;
+            if (reconciles)
+                source.Reconcile(store.Snapshot());
+            return new Stop(() => listener = null);
+        });
+        var observer = new RecordingObserver<Batch>();
+
+        using var subscription = source.Subscribe(observer);
+
+        Row[] expected = reconciles ? [A, B] : [A];
+        Assert.Equal([new Op.Clear(), .. expected.Select((row, index) => (Op)new Op.Insert(index, row))], Assert.Single(observer.Values));
+        Assert.Equal(expected, source.Items);
+        Assert.NotNull(listener);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_batch_the_connection_applies_off_the_loops_thread_is_a_fault_that_changes_nothing()
     {
         using var host = new LoopHarness();
@@ -432,6 +489,8 @@ public sealed class ConnectedKeyedListTests
             Rows.Add(row);
             _connected?.Apply([new Op.Insert(Rows.Count - 1, row)]);
         }
+
+        public IEnumerable<Row> Snapshot() => [.. Rows];
 
         private IEnumerable<Row> Read()
         {

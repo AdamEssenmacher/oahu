@@ -46,7 +46,16 @@ public static class OahuKeyedList
     /// null, with a key that is null or holds U+0000 or a lone surrogate, or with the key of another row. The rows then
     /// stay as they were before that change, and each later change maps the whole collection again, so the rows follow
     /// the collection again once it is valid. What <paramref name="row"/> throws goes to the code that raised the
-    /// event, and the rows stay as they were too, until a later change maps the collection again.
+    /// event, as itself, also as the whole collection is mapped again, and the rows stay as they were too, until a
+    /// later change maps the collection again.
+    /// </para>
+    /// <para>
+    /// <b>After each change.</b> On the loop's thread, either the rows and the followed items both match the
+    /// collection, or the rows are exactly as they were before the change, the failure went to the code that raised
+    /// it, and the followed items still match the collection: a batch that would leave another count of rows than the
+    /// collection has is never applied, and mapping the collection again follows its items as it holds them first.
+    /// An item whose handler cannot be added, as the source connects or follows the collection again, throws to the
+    /// code that subscribed or raised the event, and leaves no item followed by that connection.
     /// </para>
     /// </remarks>
     /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
@@ -196,6 +205,13 @@ public static class OahuKeyedList
     }
 
     // The handlers on a collection and its items while a source made with FromCollection has an observer.
+    //
+    // After each event it handles on the loop's thread, one of two holds. Either the rows and the followed items both
+    // match the collection; or the rows are exactly as they were before the event, the connection is diverged, the
+    // event's code was thrown what failed (a fault, or what the row function threw), and the followed items still
+    // match the collection. Two cases leave the followed items behind too, until the next change resyncs them: an event
+    // raised off the loop's thread, which changes nothing here, and an item whose handler cannot be added, after which
+    // no item is followed. Every change that cannot be translated, or that follows a divergence, is one resync.
     private sealed class CollectionConnection<TItem, TRow> : IDisposable
         where TRow : IOahuKeyed
     {
@@ -240,12 +256,21 @@ public static class OahuKeyedList
             // A collection that does not tell of its changes is a snapshot: only its items are followed.
             if (notifying is not null)
                 notifying.CollectionChanged += OnCollectionChanged;
-            foreach (var item in collection)
-                Follow(item);
+            try
+            {
+                foreach (var item in collection)
+                    Follow(item);
+            }
+            catch
+            {
+                // An item whose handler cannot be added: nothing stays connected, so a later subscribe connects once.
+                Dispose();
+                throw;
+            }
         }
 
         // Maps the whole collection again and reconciles the rows to it. A row that is not valid is a fault.
-        public void MapAgain() => Change(null);
+        public void MapAgain() => Resync();
 
         public static List<TRow> Map(IReadOnlyList<TItem> collection, Func<TItem, TRow> row)
         {
@@ -270,26 +295,41 @@ public static class OahuKeyedList
             if (_disposed)
                 return;
 
-            // Set until the change is applied: after an event refused off the thread, or a row function that throws,
-            // the rows may not be the collection's, and the next change maps it all again.
+            // Set until the change is applied: after an event refused off the thread, or one that failed, the next
+            // change resyncs.
             var diverged = _diverged;
             _diverged = true;
             _source.CheckThread(CollectionOffThreadMessage);
-
-            // The handlers follow the collection's items first, whatever becomes of the rows.
-            if (change.Action == NotifyCollectionChangedAction.Reset)
+            if (diverged || change.Action == NotifyCollectionChangedAction.Reset)
             {
-                Unfollow();
-                foreach (var item in _collection)
-                    Follow(item);
+                Resync();
+                return;
             }
-            else
+
+            List<ListOp<TRow>>? batch;
+            try
             {
+                // What the row function throws goes to the raiser; the rows stay, and the items are followed as the
+                // collection holds them.
+                batch = Translate(change);
                 Unfollow(change.OldItems);
                 Follow(change.NewItems);
             }
+            catch
+            {
+                Refollow();
+                throw;
+            }
 
-            Change(diverged ? null : Translate(change));
+            // Decided before anything is applied: a batch that would leave another count of rows than the collection
+            // has cannot be its change, and a resync that then fails leaves the rows as they were.
+            if (batch is null || !LeavesCount(batch) || !TryApply(batch))
+            {
+                Resync();
+                return;
+            }
+
+            _diverged = false;
         }
 
         private void OnItemChanged(object? sender, PropertyChangedEventArgs change)
@@ -302,11 +342,12 @@ public static class OahuKeyedList
             _source.CheckThread(ItemOffThreadMessage);
             if (diverged || sender is null)
             {
-                Change(null);
+                Resync();
                 return;
             }
 
-            // Each place of the item, in the collection, whose rows are those of the source.
+            // Each place of the item, in the collection, whose rows are those of the source. A replace, or a remove
+            // and an insert, leaves the count as it is.
             var rows = _source.Items;
             var batch = new List<ListOp<TRow>>();
             for (var index = 0; index < _collection.Count && index < rows.Count; index++)
@@ -321,7 +362,13 @@ public static class OahuKeyedList
                 AddReplace(batch, index, rows[index], row);
             }
 
-            Change(batch);
+            if (!TryApply(batch))
+            {
+                Resync();
+                return;
+            }
+
+            _diverged = false;
         }
 
         // The batch for a change, or null where the whole collection is mapped again.
@@ -393,29 +440,23 @@ public static class OahuKeyedList
             batch.Add(new ListOp<TRow>.Insert(index, row!));
         }
 
-        // Applies the batch; maps the whole collection again when there is none, when it does not apply, or when it
-        // leaves another count of rows than the collection has. A row that is not valid then is a fault.
-        private void Change(List<ListOp<TRow>>? batch)
+        // Whether the batch leaves as many rows as the collection has. Translate gives inserts, removes, replaces and
+        // moves only.
+        private bool LeavesCount(List<ListOp<TRow>> batch)
         {
-            _diverged = true;
-            if (batch is not null && TryApply(batch) && _source.Items.Count == _collection.Count)
+            var count = _source.Items.Count;
+            foreach (var operation in batch)
             {
-                _diverged = false;
-                return;
+                if (operation is ListOp<TRow>.Insert)
+                    count++;
+                else if (operation is ListOp<TRow>.Remove)
+                    count--;
             }
 
-            try
-            {
-                _source.Reconcile(Map(_collection, _row));
-            }
-            catch (ArgumentException notValid)
-            {
-                _source.Loop!.ThrowFault(RowNotValidMessage, notValid);
-            }
-
-            _diverged = false;
+            return count == _collection.Count;
         }
 
+        // Applies the batch, or says it does not apply to the rows, when nothing changed.
         private bool TryApply(List<ListOp<TRow>> batch)
         {
             if (batch.Count == 0)
@@ -430,6 +471,45 @@ public static class OahuKeyedList
             {
                 // Nothing changed: the batch is not valid against the rows. The whole collection says what they are.
                 return false;
+            }
+        }
+
+        // The one way back to the collection, for a change that cannot be translated or trusted, one after a
+        // divergence, and recovery from a failure. The items are followed as the collection holds them first, whatever
+        // becomes of the rows. The collection is then mapped outside the catch below, so what the row function throws
+        // reaches the raiser as itself; only the reconcile's own refusal of a row is the fault. Either throw leaves the
+        // rows as they were and the connection diverged.
+        private void Resync()
+        {
+            _diverged = true;
+            Refollow();
+            var rows = Map(_collection, _row);
+            try
+            {
+                _source.Reconcile(rows);
+            }
+            catch (ArgumentException notValid)
+            {
+                _source.Loop!.ThrowFault(RowNotValidMessage, notValid);
+            }
+
+            _diverged = false;
+        }
+
+        // Follows the items the collection holds now, and no others. All or nothing: if an item's handler cannot be
+        // added, those added are removed again, and no item is followed until the next resync.
+        private void Refollow()
+        {
+            Unfollow();
+            try
+            {
+                foreach (var item in _collection)
+                    Follow(item);
+            }
+            catch
+            {
+                Unfollow();
+                throw;
             }
         }
 

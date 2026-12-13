@@ -74,6 +74,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         "A keyed-list source made with KeyedListSource<T>.FromConnection was read by its own read function. That " +
         "function gives the source's rows, and must not read the source.";
 
+    private const string NullReadMessage =
+        "The read function of a keyed-list source made with KeyedListSource<T>.FromConnection returned null. It must " +
+        "return the rows, or an empty sequence when there are none.";
+
     private const string NullConnectionMessage =
         "The connect function of a keyed-list source made with KeyedListSource<T>.FromConnection returned null. It " +
         "must return the disposable that ends the connection.";
@@ -152,6 +156,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// does.
     /// </para>
     /// <para>
+    /// <b>Between read and connect.</b> On the loop's thread nothing runs between the call to
+    /// <paramref name="read"/> and the call to <paramref name="connect"/>. A system changed on another thread can
+    /// change in that gap, and the change is told to no one: such a <paramref name="connect"/> closes the gap itself,
+    /// by starting to listen and then reconciling the source to the rows as they are then, with
+    /// <see cref="Reconcile"/>.
+    /// </para>
+    /// <para>
     /// <b>Rules.</b> Every rule of a keyed-list source holds for it: it binds at its first subscription, every batch is
     /// checked, and a batch applied off its loop's thread once it is bound is a fault, thrown to the code that applied
     /// it. A screen checks its loop, as it does for any keyed-list source.
@@ -165,9 +176,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </para>
     /// <para>
     /// <b>Failures.</b> What <paramref name="read"/> or <paramref name="connect"/> throws, a row of
-    /// <paramref name="read"/> that is not valid, and a <paramref name="connect"/> that returns null, which is refused
-    /// with an <see cref="InvalidOperationException"/>, go to the code that subscribed, and nothing is subscribed or
-    /// stays connected. A disposable that throws when it is disposed is a fault of the loop, never thrown to the code
+    /// <paramref name="read"/> that is not valid, and a <paramref name="read"/> or <paramref name="connect"/> that
+    /// returns null, which is refused with an <see cref="InvalidOperationException"/>, go to the code that subscribed,
+    /// and nothing is subscribed or stays connected. While the source has no subscription, the same failures of
+    /// <paramref name="read"/> go to the code that reads <see cref="Items"/> or calls <see cref="IndexOf"/>. A disposable that throws when it is disposed is a fault of the loop, never thrown to the code
     /// that disposed the last subscription. <paramref name="read"/>, <paramref name="connect"/> and the disposable must
     /// not subscribe to the source: such a subscribe throws an <see cref="InvalidOperationException"/>, as does a read
     /// of <see cref="Items"/> or <see cref="IndexOf"/> by <paramref name="read"/> while those call it, and nothing is
@@ -234,7 +246,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         reading.Add(this);
         try
         {
-            List<T> rows = [.. _read!()];
+            List<T> rows = [.. Read()];
             KeysOf(rows);
             return [.. rows];
         }
@@ -243,6 +255,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
             reading.Remove(this);
         }
     }
+
+    // What read gives, never null: the one place a null from it is refused, for a read and for a connect alike.
+    private IEnumerable<T> Read() => _read!() ?? throw new InvalidOperationException(NullReadMessage);
 
     private bool IsBeingReadHere => t_reading is { Count: > 0 } reading && reading.Contains(this);
 
@@ -572,7 +587,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         _connecting = true;
         try
         {
-            Reconcile(_read!());
+            Reconcile(Read());
             _connection = _connect!(this) ?? throw new InvalidOperationException(NullConnectionMessage);
         }
         finally
