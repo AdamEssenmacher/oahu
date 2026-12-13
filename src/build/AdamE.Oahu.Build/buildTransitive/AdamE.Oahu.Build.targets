@@ -75,7 +75,8 @@
     </Target>
 
     <!--
-        Writes each language's files. It runs on every build, and the generator rewrites only the files that changed and
+        Writes each language's files. The tool writes UTF-8 whatever the console's code page, and both Exec tasks read it
+        so, as Windows would otherwise read it in its OEM code page. It runs on every build, and the generator rewrites only the files that changed and
         deletes those no contract makes any more. Its diagnostics are the build's, and an error stops the build before
         the compiler. A design-time build never runs it.
     -->
@@ -88,6 +89,8 @@
               WorkingDirectory="$(MSBuildProjectDirectory)"
               StandardOutputImportance="normal"
               IgnoreExitCode="true"
+              StdOutEncoding="utf-8"
+              StdErrEncoding="utf-8"
               ConsoleToMSBuild="true">
             <Output TaskParameter="ExitCode" PropertyName="_OahuNativeExitCode" />
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuNativeOutput" />
@@ -116,6 +119,8 @@
               WorkingDirectory="$(MSBuildProjectDirectory)"
               StandardOutputImportance="high"
               IgnoreExitCode="true"
+              StdOutEncoding="utf-8"
+              StdErrEncoding="utf-8"
               ConsoleToMSBuild="true">
             <Output TaskParameter="ExitCode" PropertyName="_OahuNativeCheckExitCode" />
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuNativeCheckOutput" />

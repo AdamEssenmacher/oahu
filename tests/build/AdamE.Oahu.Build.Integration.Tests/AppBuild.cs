@@ -22,11 +22,12 @@ internal sealed record BuildRun(int ExitCode, string Output)
 /// stands in for a target that builds the generated files: when it runs, it writes whether they are there.
 /// </summary>
 /// <remarks>
-/// The folder's name holds a space, an ampersand and an apostrophe, which the targets must pass to the tool intact.
+/// The folder's name holds a space, an ampersand, an apostrophe and an é, which the targets must pass to the tool
+/// intact, and read back from it in the tool's UTF-8, as on Windows they would otherwise not.
 /// </remarks>
 internal sealed class AppBuild : IDisposable
 {
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-native-build R&D'-");
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-native-build R&D'é-");
 
     /// <summary>A contract, with the native name <c>CounterViewModel</c>.</summary>
     internal const string Counter = """
@@ -149,6 +150,8 @@ internal sealed class AppBuild : IDisposable
             WorkingDirectory = Root,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
         foreach (var argument in arguments.Concat(["-nologo", "--disable-build-servers", "-p:UseSharedCompilation=false", "-nodeReuse:false"]))
             start.ArgumentList.Add(argument);

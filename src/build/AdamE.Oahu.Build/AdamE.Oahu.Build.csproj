@@ -50,8 +50,9 @@
 
     <!--
         The package: build targets for an app, and the tool they run. The tool is framework-dependent, one for every
-        system, and runs on the newest .NET the machine has, from 11 on, as the SDK that builds the app runs it. It is
-        not a library, so nothing goes in lib/, and an app's own dependents do not get it.
+        system, and runs as the SDK that builds the app runs it: on .NET 11 when the machine has it, and otherwise on
+        the lowest major version above 11 that it has, as RollForward Major does. It is not a library, so nothing goes
+        in lib/, and an app's own dependents do not get it.
     -->
     <PropertyGroup>
         <IsPackable>true</IsPackable>
