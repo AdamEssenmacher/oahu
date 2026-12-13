@@ -547,15 +547,57 @@ struct SettledTextTests {
         #expect(harness.proposals == ["a", "ab", "abc"])
         #expect(harness.settled.revision != revision)
         #expect(harness.shown == "abc")
-        // A set of the same text from SwiftUI, coming late, is not proposed again.
-        harness.keystroke("abc")
-        #expect(harness.proposals == ["a", "ab", "abc"])
         harness.advance(milliseconds: 50)
         #expect(harness.shown == "ABC")
     }
 
-    // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed again,
-    // and does not have SwiftUI read the binding again.
+    // raf:fe95142db4: a field that view A took is reused, still focused, for view B, as a list does with its cells. B's
+    // set takes it, and its report in the same turn is B's: A forgets the field before acting on it, so A's model is
+    // not edited, and a later report goes to B alone.
+    @available(macOS 14, *)
+    @Test func aFieldReusedForAnotherViewReportsToThatViewAlone() {
+        let a = Harness()
+        a.fieldText = "first"
+        a.keystroke("first")
+        #expect(a.input.watching == 1)
+        let b = Harness()
+        b.other = a.input
+        a.input.text = "second"
+        b.keystroke("second")
+        #expect(a.value == "first")
+        #expect(a.proposals == ["first"])
+        #expect(b.proposals == ["second"])
+        #expect(a.input.watching == 1)
+        a.input.text = "second!"
+        a.input.reportChange()
+        #expect(a.proposals == ["first"])
+        #expect(b.proposals == ["second", "second!"])
+    }
+
+    // raf:1fb4077e0d: with a one-character limit, "ab" settles to "a". After the release the field reports "abc", then
+    // "ab" and "a", none of them set: the last is the model's value, so what was held is retired and nothing is
+    // proposed; the field is given "a", and typing "ab" again is a new edit.
+    @available(macOS 14, *)
+    @Test func aReportBackToTheModelsValueRetiresWhatWasHeld() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(1)) }
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "a")
+        harness.typeUnset("abc")
+        harness.typeUnset("ab")
+        harness.typeUnset("a")
+        #expect(harness.proposals == ["ab", "abc", "ab"])
+        #expect(harness.settled.held == nil)
+        #expect(harness.shown == "a")
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        #expect(harness.proposals == ["ab", "abc", "ab", "ab"])
+    }
+
+    // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed
+    // again, and does not have SwiftUI read the binding again.
     @available(macOS 14, *)
     @Test func aChangeSwiftUISetIsProposedOnce() {
         let harness = Harness()
