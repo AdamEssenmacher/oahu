@@ -313,6 +313,105 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    // The handlers' rule for the owner's handler: one its add kept before it threw is removed, and does nothing.
+    [Fact]
+    public void An_owner_whose_add_keeps_its_handler_and_throws_is_let_go_with_its_collection()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var items = new Counting([a]);
+        var owner = new Guarded { Items = items, StoresThenThrows = true };
+        var list = owner.List();
+
+        Assert.Throws<CollectionListTests.RefusedException>(() => list.Subscribe(new Recording<Batch>()));
+        Assert.Equal((0, 0, 0), (owner.Handlers, items.Handlers, a.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_owner_whose_remove_throws_keeps_a_handler_that_does_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var owner = new Guarded { Items = new Counting([new Item("a")]) };
+        var list = owner.List();
+        var subscription = list.Subscribe(new Recording<Batch>());
+
+        // The remove's failure is a fault, as any disconnect's is.
+        owner.RemoveThrows = true;
+        subscription.Dispose();
+        Assert.Equal(1, owner.Handlers);
+
+        // The handler left reads nothing and connects no collection.
+        var replacing = new Counting([new Item("b")]);
+        owner.Items = replacing;
+        owner.Raise();
+        Assert.Equal(0, replacing.Handlers);
+        Assert.IsType<CollectionListTests.RefusedException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+    }
+
+    // raf:44f7bdcdf0: the old collection's remove throws as it is replaced; the remove is tried again.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_old_collection_whose_remove_throws_once_is_let_go_at_the_next_event_or_at_disposal(bool nextEvent)
+    {
+        using var test = new OahuTestLoop();
+        var old = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("o")]) { RemoveFailures = 1 };
+        var owner = new AnyOwner { Items = old };
+        var list = owner.List();
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
+
+        var replacing = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("a")]);
+        Assert.Throws<CollectionListTests.RefusedException>(() => owner.Items = replacing);
+        Assert.Equal(1, old.Handlers);
+
+        if (nextEvent)
+        {
+            owner.Raise(nameof(AnyOwner.Items));
+            Assert.Equal((0, 1), (old.Handlers, replacing.Handlers));
+            Assert.Equal(["a"], list.Items.Select(row => row.Key));
+        }
+
+        subscription.Dispose();
+        Assert.Equal((0, 0), (old.Handlers, replacing.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    // raf:445c05d0e9: a new collection whose add keeps the handler and throws is let go, and changes nothing after.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_new_collection_whose_add_keeps_its_handler_and_throws_changes_no_rows_after(bool removeThrows)
+    {
+        using var test = new OahuTestLoop();
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("o")]) };
+        var list = owner.List();
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
+
+        var failing = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("f")])
+        {
+            StoresThenThrows = true,
+            RemoveFailures = removeThrows ? 1 : 0,
+        };
+        Assert.Throws<CollectionListTests.RefusedException>(() => owner.Items = failing);
+        Assert.Equal(removeThrows ? 1 : 0, failing.Handlers);
+
+        failing.StoresThenThrows = false;
+        var valid = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("c")]);
+        owner.Items = valid;
+        Assert.Equal(["c"], list.Items.Select(row => row.Key));
+
+        // A handler left on the failed collection does nothing: the rows stay those of the valid one.
+        var d = new Item("d");
+        failing.Add(d);
+        Assert.Equal(["c"], list.Items.Select(row => row.Key));
+        Assert.Equal(0, d.Handlers);
+        test.RunPosted();
+        test.Finish();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -607,6 +706,11 @@ public sealed class CollectionPropertyTests
 
         public bool RemoveThrows { get; set; }
 
+        // The add keeps the handler and then throws.
+        public bool StoresThenThrows { get; set; }
+
+        public int Handlers => _handlers?.GetInvocationList().Length ?? 0;
+
         public event PropertyChangedEventHandler? PropertyChanged
         {
             add
@@ -614,6 +718,8 @@ public sealed class CollectionPropertyTests
                 if (AddThrows)
                     throw new CollectionListTests.RefusedException();
                 _handlers += value;
+                if (StoresThenThrows)
+                    throw new CollectionListTests.RefusedException();
             }
             remove
             {
@@ -624,6 +730,8 @@ public sealed class CollectionPropertyTests
         }
 
         public KeyedListSource<Row> List() => OahuKeyedList.FromCollection(this, nameof(Items), () => Items, ToRow);
+
+        public void Raise() => _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Items)));
     }
 
     // A view model whose Items property holds items of any kind that tells of its changes.
