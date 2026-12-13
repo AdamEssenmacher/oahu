@@ -105,9 +105,10 @@ let package = Package(
     <!--
         The inputs of the archive, and a file of the build's settings and of their paths, rewritten only when it changes.
         The archive is of everything here, and of nothing else:
-        - every file of the package's folder, wherever its targets' sources are, but for the folders SwiftPM, Xcode and
-          this file write into it, .build, .swiftpm and .oahu, the project's own bin and obj when the package is the
-          project's folder, and Finder's .DS_Store;
+        - every file of the package's folder, wherever its targets' sources are, but for what tools write into it
+          that no build reads: SwiftPM's, Xcode's and this file's folders, .build, .swiftpm and .oahu; Xcode's
+          xcuserdata wherever it is, and Finder's .DS_Store; and, for a package that is the project's folder or the
+          repository's root, git's .git, Visual Studio's .vs, Rider's .idea, and the project's own bin and obj;
         - the generated folder, also when it is outside the package's folder;
         - every file of the runtime's two XCFrameworks, each slice's binary, headers and module interfaces;
         - the OahuSwiftInput items, as a local package the app's package depends on;
@@ -129,7 +130,7 @@ let package = Package(
         </Exec>
         <ItemGroup>
             <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)**/*"
-                             Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
+                             Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$(_OahuSwiftPackageFolder).git/**;$(_OahuSwiftPackageFolder).vs/**;$(_OahuSwiftPackageFolder).idea/**;$(_OahuSwiftPackageFolder)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
             <_OahuSwiftInput Include="@(OahuSwiftInput)" />
             <_OahuSwiftInput Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework/**/*;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/**/*" />

@@ -140,7 +140,13 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             Path.Combine(package, "UI", "Screen.swift"), Path.Combine(package, "UI", "Generated", "Model.swift"),
             Path.Combine(_app.Root, "App", "Shared", "Generated", "Model.swift"), interface_,
         ];
-        string[] unwanted = [Path.Combine(package, ".build", "x.o"), Path.Combine(package, ".swiftpm", "xcode", "x"), Path.Combine(package, ".oahu", "OahuRuntime", "Package.swift"), Path.Combine(package, "UI", ".DS_Store")];
+        string[] unwanted =
+        [
+            Path.Combine(package, ".build", "x.o"), Path.Combine(package, ".swiftpm", "xcode", "x"),
+            Path.Combine(package, ".oahu", "OahuRuntime", "Package.swift"), Path.Combine(package, "UI", ".DS_Store"),
+            Path.Combine(package, ".git", "index"), Path.Combine(package, ".idea", "workspace.xml"), Path.Combine(package, ".vs", "x"),
+            Path.Combine(package, "Screens.xcworkspace", "xcuserdata", "adam.xcuserdatad", "UserInterfaceState.xcuserstate"),
+        ];
         foreach (var file in wanted.Concat(unwanted))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
