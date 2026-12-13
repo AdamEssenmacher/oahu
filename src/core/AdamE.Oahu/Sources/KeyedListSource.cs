@@ -216,6 +216,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
     internal int PendingCount => _pending.Count;
 
+    // The loop the source is bound to, or null. Any thread.
+    internal OahuLoop? Loop => Volatile.Read(ref _loop);
+
+    // For an adapter's own notification: on another thread than the bound loop's, a fault with the message, reported
+    // and thrown. Nothing is checked while the source is unbound.
+    internal void CheckThread(string message) => Volatile.Read(ref _loop)?.CheckThread(message);
+
     /// <summary>The rows now. A list it returned never changes: a batch gives a new list.</summary>
     /// <remarks>
     /// For a source made with <see cref="FromConnection"/> that has no subscription, the rows its read function gives
@@ -824,6 +831,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         private bool _dead;
 
         internal Connection(KeyedListSource<T> source) => _source = source;
+
+        // For Oahu's own adapters, which check the thread and raise faults on the source's loop.
+        internal KeyedListSource<T> Source => _source;
 
         /// <summary>
         /// Whether it is live: from the call to <c>connect</c>, during which it is, until the source disconnects or
