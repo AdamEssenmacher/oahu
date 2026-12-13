@@ -313,13 +313,15 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
-    [Fact]
-    public void A_new_collection_whose_item_refuses_its_handler_is_let_go_and_tried_again_at_the_next_event()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_new_collection_whose_item_refuses_its_handler_is_let_go_and_tried_again_at_the_next_event(bool strict)
     {
         using var test = new OahuTestLoop();
         var a = new Item("a");
         var refusing = new CollectionListTests.Refusing("r") { Throws = true };
-        var old = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("o")]);
+        var old = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("o")]) { Strict = strict };
         var owner = new AnyOwner { Items = old };
         var list = owner.List();
         using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
@@ -330,8 +332,10 @@ public sealed class CollectionPropertyTests
         Assert.Equal((0, 0, 0, 0), (old.Handlers, replacing.Handlers, a.Handlers, refusing.Handlers));
         Assert.Equal(["o"], list.Items.Select(row => row.Key));
 
+        // The old collection's handler was removed once, when it was let go: trying again does not remove it again.
         refusing.Throws = false;
         owner.Raise(nameof(AnyOwner.Items));
+        Assert.Equal(0, old.Handlers);
         Assert.Equal((1, 1, 1), (replacing.Handlers, a.Handlers, refusing.Handlers));
         Assert.Equal(["a", "r"], list.Items.Select(row => row.Key));
         test.RunPosted();
