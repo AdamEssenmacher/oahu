@@ -9,6 +9,7 @@ export POLL_COUNT_FILE="$test_dir/polls"
 export CLEAR_COUNT_FILE="$test_dir/clears"
 export STARTED_FILE="$test_dir/started"
 export LAUNCH_FILE="$test_dir/launched"
+export REPORTED_FILE="$test_dir/reported"
 
 # The runner's scan of the cleared log fails, as awk does on an error, in the scan_error cases. Every other awk call
 # runs the real awk.
@@ -87,7 +88,30 @@ case "$*" in
                 ;;
         esac
         ;;
-    "logcat -b events -d -v raw -s am_proc_bound:I")
+    # The event log, which the runner reads in each poll and once more for a failure report.
+    "logcat -b events -d -v time")
+        if [[ -e $REPORTED_FILE ]]; then
+            case "$SMOKE_CASE" in
+                # The report's read fails or stalls after the polls' reads answered.
+                events_report_fails)
+                    echo 'adb: device offline' >&2
+                    exit 1
+                    ;;
+                events_report_stalls) exec sleep 20 ;;
+            esac
+        fi
+        # Entries the report leaves out: another app's, the app's own lifecycle callbacks, a tag outside the activity
+        # manager's that names the package, and a line that is not an entry.
+        echo '--------- beginning of events'
+        echo '12-12 10:00:00.100 I/am_kill(  600): [0,999,com.example.other,900,empty #17]'
+        echo "12-12 10:00:00.200 I/am_on_resume_called( 1234): [0,$EXPECT_PACKAGE.ProbeActivity,RESUME_ACTIVITY]"
+        echo "12-12 10:00:00.300 I/sysui_action(  700): [$EXPECT_PACKAGE]"
+        if [[ $SMOKE_CASE != no_events ]]; then
+            echo "12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,$EXPECT_PACKAGE,activity,$EXPECT_PACKAGE/.Main]"
+            echo "12-12 10:00:00.500 I/am_kill(  600): [0,1234,$EXPECT_PACKAGE,0,simulated reason]"
+        fi
+        # The process starts, as the runner's poll finds them.
+        bound() { echo "12-12 10:00:00.600 I/am_proc_bound(  600): $1"; }
         case "$SMOKE_CASE:$polls:$started" in
             # A failed read says nothing, and the IDs found earlier still count.
             bound_read_fails:2:*|events_unavailable:*)
@@ -97,22 +121,24 @@ case "$*" in
             # A stalled read near the deadline must leave time to read the main log.
             stalled_event_read:1:*) exec sleep 20 ;;
             # The process attached and died between two pidof samples.
-            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1|liveness_fails:*|liveness_stalls:*|bound_exit_after_pass:*|ends_bound:*)
-                echo "[0,1234,$EXPECT_PACKAGE]"
+            early_crash:[1-9]:*|crash_after_bound:*|bound_slow_start:*:1|liveness_fails:*|liveness_stalls:*|bound_exit_after_pass:*|ends_bound:*|events_report_fails:*|events_report_stalls:*)
+                bound "[0,1234,$EXPECT_PACKAGE]"
                 ;;
             # Android 9 logs the entry before the process takes the package's name.
-            pre_initialized:*|bound_read_fails:[1-9]:*) echo "[0,4321,$EXPECT_PACKAGE]" ;;
+            pre_initialized:*|bound_read_fails:[1-9]:*) bound "[0,4321,$EXPECT_PACKAGE]" ;;
             # Another app's process, whose name only starts with this one's.
-            other_process:*) echo "[0,1234,$EXPECT_PACKAGE.other]" ;;
+            other_process:*) bound "[0,1234,$EXPECT_PACKAGE.other]" ;;
             # Another process of the same app, which is not the one launched.
-            remote_process:*) echo "[0,1234,$EXPECT_PACKAGE:remote]" ;;
+            remote_process:*) bound "[0,1234,$EXPECT_PACKAGE:remote]" ;;
+            # The entry's tag is not am_proc_bound, so it names no process start.
+            other_tag:*) echo "12-12 10:00:00.600 I/am_proc_died(  600): [0,1234,$EXPECT_PACKAGE]" ;;
         esac
         ;;
     # The device prints "gone" for each listed process that has no /proc entry.
     'shell for pid in 1234; do [ -d /proc/$pid ] || echo gone; done; echo checked')
         case "$SMOKE_CASE:$polls" in
             # The other processes have ended, which says nothing about the launched one.
-            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*|bound_exit_after_pass:*|ends_bound:*) echo gone ;;
+            early_crash:*|crash_after_bound:1|other_process:*|remote_process:*|bound_exit_after_pass:*|ends_bound:*|events_report_fails:*|events_report_stalls:*|other_tag:*) echo gone ;;
             liveness_fails:1)
                 echo 'adb: device offline' >&2
                 exit 1
@@ -200,7 +226,10 @@ case "$*" in
             exec sleep 20
         fi
         ;;
-    'logcat -b crash -d') echo 'crash diagnostics' ;;
+    'logcat -b crash -d')
+        touch "$REPORTED_FILE"
+        echo 'crash diagnostics'
+        ;;
     *)
         echo "Unexpected adb arguments: $*" >&2
         exit 2
@@ -218,7 +247,7 @@ runner_option=()
 start_args=''
 
 check() {
-    local scenario=$1 expected_status=$2 output status=0 apk=smoke.apk app=("${smoke_app[@]}")
+    local scenario=$1 expected_status=$2 output status=0 apk=smoke.apk app=("${smoke_app[@]}") events_error=
     shift 2
     if (( ${#runner_args[@]} )); then
         apk=app.apk
@@ -227,6 +256,7 @@ check() {
     echo 0 > "$POLL_COUNT_FILE"
     echo 0 > "$CLEAR_COUNT_FILE"
     echo 0 > "$STARTED_FILE"
+    rm -f "$REPORTED_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
     output=$(SMOKE_CASE="$scenario" EXPECT_APK="$apk" EXPECT_PACKAGE="${app[0]}" EXPECT_ACTIVITY="${app[1]}" \
         EXPECT_TAG="${app[2]-}" EXPECT_END_LINE="${app[3]-}" EXPECT_START_ARGS="$start_args" \
@@ -235,6 +265,31 @@ check() {
         status=$?
     if [[ $status != "$expected_status" ]]; then
         printf '%s returned %s (expected %s)\n%s\n' "$scenario" "$status" "$expected_status" "$output" >&2
+        exit 1
+    fi
+    # A failure report, which prints the crash log, ends with the activity manager's events for the package and only
+    # those, unless the case makes their read fail or find none. No other outcome prints them.
+    if [[ $output == *'crash diagnostics'* ]]; then
+        case "$scenario" in
+            # A failed read prints nothing about the events.
+            events_unavailable|events_report_fails|events_report_stalls)
+                [[ $output != *'activity manager'* ]] || events_error='printed events from a read that failed'
+                ;;
+            no_events)
+                [[ $output != *'at most the last 30'* ]] || events_error='printed a heading for no events'
+                ;;
+            *)
+                [[ $output == *"The activity manager's events for ${app[0]} since the launch, at most the last 30:"$'\n'"12-12 10:00:00.400 I/am_proc_start(  600): [0,1234,10073,${app[0]},activity,${app[0]}/.Main]"$'\n'"12-12 10:00:00.500 I/am_kill(  600): [0,1234,${app[0]},0,simulated reason]"* ]] ||
+                    events_error="did not print the activity manager's events for the package"
+                ;;
+        esac
+        [[ $output != *'com.example.other'* && $output != *am_on_resume_called* && $output != *sysui_action* && $output != *'beginning of events'* ]] ||
+            events_error='printed an event the report leaves out'
+    elif [[ $output == *'activity manager'* ]]; then
+        events_error='printed the activity manager events without a failure report'
+    fi
+    if [[ -n $events_error ]]; then
+        printf '%s %s\n%s\n' "$scenario" "$events_error" "$output" >&2
         exit 1
     fi
     local expected
@@ -295,6 +350,14 @@ SMOKE_TIMEOUT_SECONDS=3 check remote_process 1 'com.adamessenmacher.oahu.jnismok
 check stalled_diagnostics 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check never_started 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
 SMOKE_TIMEOUT_SECONDS=3 check no_result 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' 'main diagnostics' 'crash diagnostics'
+# An entry under another tag names no process start: its ID, gone from /proc, is not the app's process, and the
+# run times out.
+SMOKE_TIMEOUT_SECONDS=3 check other_tag 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
+# The events are read again for the report; a failed or stalled read leaves the failure as reported.
+check events_report_fails 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+check events_report_stalls 1 'The process of com.adamessenmacher.oahu.jnismoke exited without logging PASS or FAIL.' 'main diagnostics' 'crash diagnostics'
+SMOKE_TIMEOUT_SECONDS=3 check no_events 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' \
+    'The activity manager logged no events for com.adamessenmacher.oahu.jnismoke since the launch.'
 
 runner_args=("${registration_app[@]}")
 check registration 0 'com.adamessenmacher.oahu.registrationprobe passed.'

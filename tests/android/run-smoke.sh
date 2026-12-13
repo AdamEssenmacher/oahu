@@ -82,10 +82,44 @@ if ! launch=$(run_adb 10 shell am start -n "$package/$activity" "$@" 2>&1) ||
 fi
 printf '%s\n' "$launch"
 
+# The activity manager's event-log entries that name the package, in the order logged, with their times: among them
+# each process's start (am_proc_start, am_proc_bound), its end and the reason (am_kill, am_proc_died, am_crash, am_anr)
+# and each relaunch of the activity (am_restart_activity). The app's own lifecycle callbacks, am_on_*, are left out.
+# The arguments are the command that makes the adb call with its time bound. The logs were cleared before the
+# launch, so the entries are this run's.
+app_events() {
+    local entries
+    entries=$("$@" logcat -b events -d -v time) || return
+    # Each line is "MM-DD HH:MM:SS.mmm P/tag( PID): message".
+    SMOKE_PACKAGE=$package awk '
+        {
+            at = index($0, "): ")
+            if (at == 0) next
+            header = substr($0, 1, at)
+            slash = index(header, "/")
+            paren = index(header, "(")
+            if (slash == 0 || paren < slash) next
+            entry_tag = substr(header, slash + 1, paren - slash - 1)
+            sub(/ +$/, "", entry_tag)
+            if (entry_tag ~ /^am_/ && entry_tag !~ /^am_on_/ && index(substr($0, at + 3), ENVIRON["SMOKE_PACKAGE"]))
+                print
+        }' <<< "$entries"
+}
+
 report_logs() {
-    # The runtime's own message is in the main log, the signal in the crash log.
+    # The runtime's own message is in the main log, the signal in the crash log, and why the system ended or started a
+    # process in the activity manager's events. A failed read prints nothing more, and the run still fails as reported.
     run_adb 3 logcat -b main -d >&2 || true
     run_adb 3 logcat -b crash -d >&2 || true
+    local events
+    if events=$(app_events run_adb 3); then
+        if [[ -n $events ]]; then
+            echo "The activity manager's events for $package since the launch, at most the last 30:" >&2
+            tail -n 30 <<< "$events" >&2
+        else
+            echo "The activity manager logged no events for $package since the launch." >&2
+        fi
+    fi
 }
 
 # The runner's own tests shorten the wait.
@@ -130,8 +164,9 @@ report_result() {
 }
 
 # Each poll makes up to three adb calls, each of which answers, fails or stalls until its bound:
-#   1. The event log read (optional). Its am_proc_bound entries give the IDs of the package's process. On Android 9
-#      the entry comes before the process takes the package's name, so pidof cannot name it yet.
+#   1. The event log read (optional), the one a failure report prints. Its am_proc_bound entries give the IDs of the
+#      package's process. On Android 9 the entry comes before the process takes the package's name, so pidof cannot
+#      name it yet.
 #   2. The liveness check (optional): the /proc entry of each known ID, or, while no ID is known, pidof.
 #   3. The main log read, after the liveness check, so a result logged just before an exit is in it.
 # State kept between polls: the known IDs, which only grow; whether pidof has named the process; the deadline.
@@ -147,8 +182,8 @@ pids=()
 saw_process=
 while (( SECONDS < deadline )); do
     # Only an entry whose process name is exactly the package counts, not another process such as "$package:remote".
-    if bound=$(poll_optional logcat -b events -d -v raw -s am_proc_bound:I); then
-        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
+    if bound=$(app_events poll_optional); then
+        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'index($1, "/am_proc_bound(") && NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
             [[ " ${pids[*]-} " == *" $pid "* ]] || pids+=("$pid")
         done
     fi
