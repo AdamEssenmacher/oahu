@@ -1,7 +1,9 @@
 import Foundation
 import OahuRuntime
 import OahuSwiftUI
+import Observation
 import SwiftUI
+import UIKit
 
 // Screen providers for the smoke app's test contracts, found by the host by their Objective-C class names.
 // SmokeGreetingScreenProvider is written as the Swift emitter will write a model and its provider, except that it
@@ -20,6 +22,9 @@ public final class SmokeScreens: NSObject {
     static var providers = 0
     static var mismatchCreates = 0
     static var inheritedCount = -1
+    static var shown: String?
+    static var placementsComposed = 0
+    static var placementWindow: UIWindow?
 
     /// The greeting of the last screen created, or nil if none was.
     @objc public static func greeting() -> String? { greetingModel?.greeting }
@@ -51,8 +56,42 @@ public final class SmokeScreens: NSObject {
     /// The count the inherited provider's screen opened with, or -1 if none was created.
     @objc public static func inheritedOpenedCount() -> Int { inheritedCount }
 
+    /// What a greeting screen drew last, or nil if none drew since the last placement or reset.
+    @objc public static func shownGreeting() -> String? { shown }
+
+    /// How many times a placement appeared since the last placement or reset.
+    @objc public static func placementCount() -> Int { placementsComposed }
+
+    /// Whether a new placement of the ID would resolve a screen.
+    @objc public static func resolves(_ id: Int64) -> Bool { OahuMounts.isRegistered(id) }
+
+    /// Shows `OahuMountView(id:)` in a window of its own on the app's scene, replacing an earlier placement, and
+    /// returns true; or returns false if the app has no window scene yet.
+    @objc public static func place(_ id: Int64) -> Bool {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            return false
+        }
+        unplace()
+        shown = nil
+        placementsComposed = 0
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: SmokePlacement(id: id))
+        window.makeKeyAndVisible()
+        placementWindow = window
+        return true
+    }
+
+    /// Takes the placement out of the hierarchy, so it lets go of what it resolved.
+    @objc public static func unplace() {
+        placementWindow?.isHidden = true
+        placementWindow?.rootViewController = nil
+        placementWindow = nil
+    }
+
     /// Forgets the last screen, its port and handle, and the counts, except the live providers'.
     @objc public static func reset() {
+        shown = nil
+        placementsComposed = 0
         greetingModel = nil
         port = nil
         handle = nil
@@ -67,8 +106,9 @@ public final class SmokeScreens: NSObject {
 // stream 0 state Greeting: string
 // member 0 method Hold()
 @MainActor
+@Observable
 final class SmokeGreetingModel {
-    private let connection: OahuConnection
+    @ObservationIgnored private let connection: OahuConnection
     private(set) var greeting: String
 
     init(port: OahuPort) {
@@ -115,10 +155,34 @@ final class SmokeGreetingScreenProvider: SmokeCountedProvider, OahuScreenProvide
             SmokeScreens.closes += 1
             model.close()
         }) {
-            Text(model.greeting)
+            SmokeGreetingView(model: model)
         }
         SmokeScreens.handle = screen
         return screen
+    }
+}
+
+/// The greeting screen, which records what it draws.
+struct SmokeGreetingView: View {
+    let model: SmokeGreetingModel
+
+    var body: some View {
+        let greeting = model.greeting
+        SmokeScreens.shown = greeting
+        return Text(greeting)
+    }
+}
+
+/// A placement of a mount, as an app's view draws one.
+struct SmokePlacement: View {
+    let id: Int64
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            OahuMountView(id: id)
+        }
+        .onAppear { SmokeScreens.placementsComposed += 1 }
     }
 }
 
