@@ -1358,9 +1358,8 @@ internal static class OwnedFolder
 
     // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
     // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it; on
-    // Windows, which reads a link's target that is not fully qualified as text, a ".." in it is taken first, from the
-    // link's folder. From the first part that is not there, the rest is kept as given. Links that lead in a circle are
-    // given up after a number of them, the rest kept as given.
+    // Windows a link's target is read as FollowOnWindows says. From the first part that is not there, the rest is kept
+    // as given. Links that lead in a circle are given up after a number of them, the rest kept as given.
     internal static string Resolve(string path)
     {
         const int MostLinks = 40;
@@ -1400,48 +1399,146 @@ internal static class OwnedFolder
             }
 
             links++;
-            // A Windows junction names its target with the \\?\ prefix, which the rest of the path is not given with.
-            if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && !target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
-                target = target[4..];
-            // Windows takes a target that is not fully qualified from the link's folder, or, starting at a separator, from
-            // its root, and drops its "." and ".." parts as text before it follows any link the target goes through. It
-            // changes the parts no further: a trailing dot or space stays, as a device name does, which Path.GetFullPath
-            // would trim or map (review raf:b68944fe63). A ".." above the root, which Windows refuses to follow, stays at
-            // the root. Other systems, and Windows for a fully qualified target, take a ".." from where the part before it
-            // leads, below.
-            if (OperatingSystem.IsWindows() && (!Path.IsPathRooted(target) || target[0] is '\\' or '/'))
+            IEnumerable<string> parts;
+            if (OperatingSystem.IsWindows())
             {
-                var from = Path.IsPathRooted(target) ? Path.GetPathRoot(current)! : current;
-                current = Path.GetPathRoot(from)!;
-                var parts = new List<string>(from[current.Length..].Split(separators, StringSplitOptions.RemoveEmptyEntries));
-                foreach (var part in target.Split(separators, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (part == ".." && parts.Count > 0)
-                        parts.RemoveAt(parts.Count - 1);
-                    else if (part is not "." and not "..")
-                        parts.Add(part);
-                }
-
-                target = string.Join(Path.DirectorySeparatorChar, parts);
+                // A target the tool does not know how Windows follows is kept as given, with the rest after it.
+                if (FollowOnWindows(current, target) is not { } follow)
+                    return Path.Join([next, .. rest]);
+                (current, parts) = follow;
             }
-            // A target that is not fully qualified is from the link's folder, or, starting at a separator, from its root.
-            else if (Path.IsPathFullyQualified(target))
+            else
             {
-                current = Path.GetPathRoot(target)!;
-                target = target[current.Length..];
-            }
-            else if (Path.IsPathRooted(target))
-            {
-                current = Path.GetPathRoot(current)!;
+                // A target from the root starts at a separator; any other is from the link's folder.
+                if (target.StartsWith('/'))
+                    current = "/";
+                parts = target.Split(separators, StringSplitOptions.RemoveEmptyEntries);
             }
 
-            foreach (var part in target.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse())
+            foreach (var part in parts.Reverse())
                 rest.AddFirst(part);
         }
 
         return current;
     }
 
+    // The root a Windows link's target is followed from and the parts to follow from it, given the link's folder as
+    // resolved, or null for a target Windows does not follow or the tool cannot name the end of: the link is then kept
+    // as given. The target's shape, as WindowsShape reads it, decides (reviews raf:b68944fe63, raf:8ae0b7c1a2,
+    // raf:8297a174d4). "Measured" is a link made on Windows 11 by .NET and by mklink, a file written through it;
+    // LinkTarget is what .NET gives for the link, which is what this reads.
+    //
+    //   Target as made            LinkTarget gives          Shape          Resolve does                          Known
+    //   a\b, with . and ..        as made                   Relative       link's folder + parts, . and .. as    measured
+    //                                                                      text; a trailing dot or space and a
+    //                                                                      device name kept, as Windows keeps
+    //                                                                      them; a ".." above the root stays at
+    //                                                                      it (Windows refuses that link)
+    //   \a                        as made                   RootRelative   the link's root + parts, as Relative  measured
+    //   a/b, /a (any "/")         as made                   (looked at     null: Windows does not follow it      measured
+    //                                                       first)
+    //   C:a                       made full by .NET and     DriveRelative  null                                  assumed (1)
+    //                             mklink: C:\cwd\a
+    //   C:\a, C:/a, \\.\C:\a      C:\a: made full as text   DriveAbsolute  C:\ + parts, a ".." taken where the   measured
+    //                             by .NET and mklink                       part before it leads
+    //   \\?\C:\a                  C:\a, ".." kept           DriveAbsolute  as C:\a                               measured
+    //   \\server\share\a,         made full as text         Unc            \\server\share\ + parts               measured
+    //   //server/share/a                                                   (\\localhost\C$)
+    //   \\?\UNC\server\share\a    \\server\share\a, ".."    Unc            null when it has a "." or ".."        measured
+    //                             kept                                     part: Windows does not follow it
+    //   \??\C:\a                  as made                   Other          null: Windows does not follow it      measured
+    //   \\?\Volume{guid}\a        Volume{guid}\a            Relative       wrong: read from the link's folder,   measured,
+    //                                                                      as before                             #738
+    //   \\server, \\.\a,          as made, if ever          Other          null                                  assumed
+    //   \\?\ other
+    //
+    // (1) .NET and mklink make a drive-relative target full from the current folder when they make the link; one stored
+    //     as C:a needs the reparse point written by hand, and is not followed here.
+    internal static (string Root, ImmutableArray<string> Parts)? FollowOnWindows(string folder, string target)
+    {
+        if (target.Contains('/', StringComparison.Ordinal))
+            return null;
+        var link = WindowsShape(target);
+        var from = WindowsShape(folder);
+        var fromFolder = from.Kind is WindowsPathKind.DriveAbsolute or WindowsPathKind.Unc;
+        return link.Kind switch
+        {
+            WindowsPathKind.Relative when fromFolder => (from.Root, TextCollapse(from.Parts.Concat(link.Parts))),
+            WindowsPathKind.RootRelative when fromFolder => (from.Root, TextCollapse(link.Parts)),
+            WindowsPathKind.DriveAbsolute => (link.Root, link.Parts),
+            WindowsPathKind.Unc when !link.Parts.Any(part => part is "." or "..") => (link.Root, link.Parts),
+            WindowsPathKind.Relative or WindowsPathKind.RootRelative or WindowsPathKind.DriveRelative or WindowsPathKind.Unc
+                or WindowsPathKind.Other => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(target), link.Kind, "A shape of a Windows path that is not read."),
+        };
+    }
+
+    // The shape of a Windows path, its root, as C:\ or \\server\share\, and its parts after the root, either separator
+    // parting them. Every string has one shape: the cases are tried in order, the prefixed forms first, and what is left
+    // is relative.
+    internal static (WindowsPathKind Kind, string Root, ImmutableArray<string> Parts) WindowsShape(string path)
+    {
+        if (path.StartsWith(@"\??\", StringComparison.Ordinal))
+            return (WindowsPathKind.Other, "", []);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            var after = path[4..];
+            if (after.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+                return Unc(Split(after[4..]));
+            return IsDrive(after) && after.Length >= 3 && after[2] == '\\'
+                ? (WindowsPathKind.DriveAbsolute, after[..2] + @"\", Split(after[3..]))
+                : (WindowsPathKind.Other, "", []);
+        }
+
+        if (path.Length >= 2 && IsSeparator(path[0]) && IsSeparator(path[1]))
+        {
+            // \\.\ and \\?\ with a forward slash name a device, not a share.
+            return path.Length >= 3 && path[2] is '.' or '?' && (path.Length == 3 || IsSeparator(path[3]))
+                ? (WindowsPathKind.Other, "", [])
+                : Unc(Split(path[2..]));
+        }
+
+        if (path.Length >= 1 && IsSeparator(path[0]))
+            return (WindowsPathKind.RootRelative, "", Split(path));
+        if (IsDrive(path))
+        {
+            return path.Length >= 3 && IsSeparator(path[2])
+                ? (WindowsPathKind.DriveAbsolute, path[..2] + @"\", Split(path[3..]))
+                : (WindowsPathKind.DriveRelative, "", []);
+        }
+
+        return (WindowsPathKind.Relative, "", Split(path));
+
+        static bool IsSeparator(char character) => character is '\\' or '/';
+
+        static bool IsDrive(string path) => path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':';
+
+        static ImmutableArray<string> Split(string path) => [.. path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)];
+
+        // A share is named by a server and a share; a path with less names none.
+        static (WindowsPathKind, string, ImmutableArray<string>) Unc(ImmutableArray<string> parts) =>
+            parts.Length >= 2 ? (WindowsPathKind.Unc, $@"\\{parts[0]}\{parts[1]}\", parts[2..]) : (WindowsPathKind.Other, "", []);
+    }
+
+    // The parts with each "." dropped and each ".." taking the part before it, as text; one with none before it is dropped.
+    internal static ImmutableArray<string> TextCollapse(IEnumerable<string> parts)
+    {
+        var kept = new List<string>();
+        foreach (var part in parts)
+        {
+            if (part == "..")
+            {
+                if (kept.Count > 0)
+                    kept.RemoveAt(kept.Count - 1);
+            }
+            else if (part != ".")
+            {
+                kept.Add(part);
+            }
+        }
+
+        return [.. kept];
+    }
 
     private static FolderResult Refused(ImmutableArray<NativeDiagnostic>.Builder diagnostics, string message)
     {
@@ -1457,6 +1554,17 @@ internal static class OwnedFolder
     private sealed record Planned(string Path, byte[] Bytes, string Hash);
 
     private sealed record Entry(string Path, EntryKind Kind, bool IsFolder);
+
+    // The shapes of a Windows path that FollowOnWindows tells apart.
+    internal enum WindowsPathKind
+    {
+        Relative,
+        RootRelative,
+        DriveRelative,
+        DriveAbsolute,
+        Unc,
+        Other,
+    }
 
     private enum EntryKind
     {
