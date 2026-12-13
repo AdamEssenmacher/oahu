@@ -49,7 +49,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 // Not a scope, and how each is kept: the run's package, refused as OAHU205 when it is no Kotlin package or is kotlin,
 // java, android, androidx or kotlinx or inside one, and as OAHU401 when it is com.adamessenmacher.oahu or inside it in any letter case
 // (A_package_that_is_or_is_inside_Oahu_s_is_refused, A_package_of_the_Kotlin_library_or_the_JVM_is_refused,
-// A_package_that_is_not_a_Kotlin_package_name_is_refused); the model's own members, nested classes and locals, which start
+// A_package_of_a_library_the_generated_files_import_is_refused, A_package_that_is_not_a_Kotlin_package_name_is_refused); the model's own members, nested classes and locals, which start
 // with an underscore or are Preview and Companion, whose package types of those names are aliased; a provider's
 // imports, aliased past the run's providers (A_contract_named_as_another_s_provider_is_imported_under_an_alias); a
 // source file's path, the core's OAHU232 to OAHU234; a type named for a Windows device, whose file the core suffixes
