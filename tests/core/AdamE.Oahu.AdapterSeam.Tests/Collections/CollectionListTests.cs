@@ -406,6 +406,87 @@ public sealed class CollectionListTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_change_raised_as_the_source_disconnects_changes_nothing_through_the_handler_it_removed(
+        bool itemChange, bool subscribesAgain)
+    {
+        using var test = new OahuTestLoop();
+        var item = new Item("a");
+        var collection = new ObservableCollection<Item>([item]);
+        var list = OahuKeyedList.FromCollection(collection, ToRow);
+        IDisposable? subscription = null;
+        IDisposable? again = null;
+        var observer = new Recording<Batch>();
+        // Added before the source's own handlers, so an event calls it first, and then the handlers it had when it was
+        // raised, the source's among them, though this one removed them.
+        void Disconnect()
+        {
+            subscription!.Dispose();
+            if (subscribesAgain)
+                again = list.Subscribe(observer);
+        }
+
+        if (itemChange)
+            item.PropertyChanged += (_, _) => Disconnect();
+        else
+            collection.CollectionChanged += (_, _) => Disconnect();
+
+        test.Run(() => subscription = list.Subscribe(new Recording<Batch>()));
+        test.Run(() =>
+        {
+            if (itemChange)
+                item.Text = "A2";
+            else
+                collection.Add(new("b"));
+        });
+
+        Row[] expected = itemChange ? [new("a", "A2")] : [new("a", ""), new("b", "")];
+        Assert.Equal(expected, list.Items);
+        if (subscribesAgain)
+        {
+            // Connected again by the new subscription, which read the collection as it was after the change.
+            Assert.Equal([[new Op.Clear(), .. expected.Select((row, index) => (Op)new Op.Insert(index, row))]], observer.Values);
+            again!.Dispose();
+        }
+
+        Assert.Empty(test.TakeFailures());
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_item_change_raised_as_the_source_disconnects_after_a_failed_change_changes_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var item = new Item("a");
+        var collection = new ObservableCollection<Item>([item]);
+        var throws = false;
+        var list = OahuKeyedList.FromCollection(
+            collection, item => throws ? throw new InvalidOperationException("boom") : ToRow(item));
+        IDisposable? subscription = null;
+        var disconnects = false;
+        item.PropertyChanged += (_, _) =>
+        {
+            if (disconnects)
+                subscription!.Dispose();
+        };
+        test.Run(() => subscription = list.Subscribe(new Recording<Batch>()));
+
+        // A failed change leaves the connection to map the whole collection at the next one, which it would apply to a
+        // source it is no longer connected to.
+        throws = true;
+        Assert.Throws<InvalidOperationException>(() => item.Text = "A2");
+        throws = false;
+        disconnects = true;
+        item.Text = "A3";
+
+        Assert.Equal([new Row("a", "A3")], list.Items);
+        test.Finish();
+    }
+
     [Fact]
     public void Unobserved_its_rows_map_the_collection_at_each_read()
     {

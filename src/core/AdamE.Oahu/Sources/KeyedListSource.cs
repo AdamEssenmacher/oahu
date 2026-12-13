@@ -65,6 +65,15 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         "A keyed-list source made with KeyedListSource<T>.FromConnection was subscribed to by its own read or connect " +
         "function, or by the disposal of what connect returned. They must not subscribe to the source.";
 
+    private const string ChangedUnconnectedMessage =
+        "A keyed-list source made with KeyedListSource<T>.FromConnection was changed while it was not connected. Its " +
+        "rows are the other system's until an observer connects it: change it only from its connect function, or " +
+        "from what that function starts, while it is connected.";
+
+    private const string ReadReenteredMessage =
+        "A keyed-list source made with KeyedListSource<T>.FromConnection was read by its own read function. That " +
+        "function gives the source's rows, and must not read the source.";
+
     private const string NullConnectionMessage =
         "The connect function of a keyed-list source made with KeyedListSource<T>.FromConnection returned null. It " +
         "must return the disposable that ends the connection.";
@@ -108,6 +117,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     private IDisposable? _connection;
     private bool _connecting;
 
+    // The sources made with FromConnection whose read function this thread is running for Items or IndexOf, which
+    // may be read on any thread: while it runs, the source refuses to be subscribed to, or read, on that thread.
+    [ThreadStatic]
+    private static List<KeyedListSource<T>>? t_reading;
+
     /// <summary>Creates a keyed list with no rows.</summary>
     /// <remarks>On a thread with a loop, the first subscription or valid nonempty batch binds the source.</remarks>
     public KeyedListSource()
@@ -143,12 +157,21 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// it. A screen checks its loop, as it does for any keyed-list source.
     /// </para>
     /// <para>
+    /// <b>Changed only while connected.</b> While it is not connected, its rows are the other system's, and
+    /// <see cref="Apply"/> and <see cref="Reconcile"/> refuse with an <see cref="InvalidOperationException"/>, before
+    /// they check or bind anything: a change then would be to rows no reader sees. A change from
+    /// <paramref name="connect"/>, from what it starts while the source is connected, or from the disposal of what it
+    /// returned, is applied as on any source.
+    /// </para>
+    /// <para>
     /// <b>Failures.</b> What <paramref name="read"/> or <paramref name="connect"/> throws, a row of
     /// <paramref name="read"/> that is not valid, and a <paramref name="connect"/> that returns null, which is refused
     /// with an <see cref="InvalidOperationException"/>, go to the code that subscribed, and nothing is subscribed or
     /// stays connected. A disposable that throws when it is disposed is a fault of the loop, never thrown to the code
     /// that disposed the last subscription. <paramref name="read"/>, <paramref name="connect"/> and the disposable must
-    /// not subscribe to the source: such a subscribe throws an <see cref="InvalidOperationException"/>.
+    /// not subscribe to the source: such a subscribe throws an <see cref="InvalidOperationException"/>, as does a read
+    /// of <see cref="Items"/> or <see cref="IndexOf"/> by <paramref name="read"/> while those call it, and nothing is
+    /// subscribed or connected.
     /// </para>
     /// </remarks>
     /// <param name="read">Gives the rows now.</param>
@@ -190,23 +213,50 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// A source made with <see cref="FromConnection"/> has no subscription, and a row its read function gives is not
     /// valid, as for <see cref="Reconcile"/>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A source made with <see cref="FromConnection"/> was read by its own read function as this read called it.
+    /// </exception>
     public IReadOnlyList<T> Items => IsUnconnected ? ReadRows() : _items;
 
     // A source made with FromConnection that is not connected, and so is not told of changes: its rows are read
     // afresh. While it connects or disconnects, its own rows stand.
     private bool IsUnconnected => _read is not null && _connection is null && !_connecting;
 
+    // Reads the rows, on whichever thread reads the source. The read function, the enumeration of what it returns, and
+    // the rows' keys run the app's code, which must not subscribe to the source, or read it, on this thread: a
+    // subscribe would connect it, out of sight of the read, and a read would call read again without end.
     private ImmutableList<T> ReadRows()
     {
-        List<T> rows = [.. _read!()];
-        KeysOf(rows);
-        return [.. rows];
+        var reading = t_reading ??= [];
+        if (reading.Contains(this))
+            throw new InvalidOperationException(ReadReenteredMessage);
+
+        reading.Add(this);
+        try
+        {
+            List<T> rows = [.. _read!()];
+            KeysOf(rows);
+            return [.. rows];
+        }
+        finally
+        {
+            reading.Remove(this);
+        }
     }
+
+    private bool IsBeingReadHere => t_reading is { Count: > 0 } reading && reading.Contains(this);
 
     /// <summary>The index in <see cref="Items"/> of the row with <paramref name="key"/>, or -1 if no row has it.</summary>
     /// <remarks>Keys compare ordinally. The search reads the rows in order.</remarks>
     /// <param name="key">The key to look for.</param>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// A source made with <see cref="FromConnection"/> has no subscription, and a row its read function gives is not
+    /// valid, as for <see cref="Reconcile"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A source made with <see cref="FromConnection"/> was read by its own read function as this search called it.
+    /// </exception>
     public int IndexOf(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -254,8 +304,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// U+0000 or a lone surrogate.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
-    /// Nothing changes.
+    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch; or
+    /// the source was made with <see cref="FromConnection"/> and is not connected. Nothing changes.
     /// </exception>
     /// <exception cref="OverflowException">
     /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
@@ -267,7 +317,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     public void Apply(IReadOnlyList<ListOp<T>> batch)
     {
         ArgumentNullException.ThrowIfNull(batch);
-        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        CheckCanChange();
         ThrowIfBusy();
 
         // Copied first: reading the batch runs the caller's code, and the source may be bound by the time it returns.
@@ -297,8 +347,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// A row is null, a row's key is null or holds U+0000 or a lone surrogate, or two rows have one key.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
-    /// Nothing changes.
+    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch; or
+    /// the source was made with <see cref="FromConnection"/> and is not connected. Nothing changes.
     /// </exception>
     /// <exception cref="OverflowException">
     /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
@@ -310,11 +360,29 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     public void Reconcile(IEnumerable<T> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        CheckCanChange();
         ThrowIfBusy();
 
         // Read first: reading the rows runs the caller's code, and the source may be bound by the time it returns.
         Change(default, [.. rows]);
+    }
+
+    // A bound source is changed on its loop's thread only. A source made with FromConnection is changed only while it
+    // connects, is connected or disconnects: one that is not bound has never been connected, and the check of one that
+    // is reads fields of the loop's thread, so it comes after the thread check.
+    private void CheckCanChange()
+    {
+        var loop = Volatile.Read(ref _loop);
+        if (loop is null)
+        {
+            if (_read is not null)
+                throw new InvalidOperationException(ChangedUnconnectedMessage);
+            return;
+        }
+
+        loop.CheckThread(AppliedOffThreadMessage);
+        if (IsUnconnected)
+            throw new InvalidOperationException(ChangedUnconnectedMessage);
     }
 
     // Changes the rows by the operations, or, when rows is given, by the batch that leads to those rows. The path is
@@ -454,6 +522,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     {
         ArgumentNullException.ThrowIfNull(observer);
         ThrowIfBusy();
+        if (IsBeingReadHere)
+            throw new InvalidOperationException(SubscribedWhileConnectingMessage);
 
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)

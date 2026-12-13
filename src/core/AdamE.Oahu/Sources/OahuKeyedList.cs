@@ -35,7 +35,9 @@ public static class OahuKeyedList
     /// <see cref="INotifyPropertyChanged"/>: a <see cref="INotifyPropertyChanged.PropertyChanged"/> of any property
     /// maps the item again, and a row that is not equal to the one it had replaces it, by a remove and an insert if its
     /// key changed. It adds its handler to an item as the item enters the collection or the source connects, and
-    /// removes it as the last place of that item leaves the collection or the source disconnects.
+    /// removes it as the last place of that item leaves the collection or the source disconnects. An event that
+    /// disconnects the source still calls the handlers the source had when the event was raised; such a call changes
+    /// nothing.
     /// </para>
     /// <para>
     /// <b>Threads and faults.</b> A <see cref="INotifyCollectionChanged.CollectionChanged"/> or an item's
@@ -211,6 +213,12 @@ public static class OahuKeyedList
         // Set while the rows may not be those of the collection: after a change that failed, they are mapped again.
         private bool _diverged;
 
+        // Set when the source disconnects. An event that was being raised as it did can still call a handler removed
+        // then, as an event calls the handlers it had when it was raised: such a call does nothing, since the source
+        // refuses changes while it is not connected, and the source may since have connected again by another
+        // connection, which follows the change itself.
+        private bool _disposed;
+
         public CollectionConnection(
             IReadOnlyList<TItem> collection, INotifyCollectionChanged? notifying, Func<TItem, TRow> row,
             KeyedListSource<TRow> source)
@@ -240,6 +248,7 @@ public static class OahuKeyedList
 
         public void Dispose()
         {
+            _disposed = true;
             if (_notifying is not null)
                 _notifying.CollectionChanged -= OnCollectionChanged;
             foreach (var item in _followed.Keys)
@@ -249,6 +258,9 @@ public static class OahuKeyedList
 
         private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs change)
         {
+            if (_disposed)
+                return;
+
             // Set until the change is applied: after an event refused off the thread, or a row function that throws,
             // the rows may not be the collection's, and the next change maps it all again.
             var diverged = _diverged;
@@ -273,6 +285,9 @@ public static class OahuKeyedList
 
         private void OnItemChanged(object? sender, PropertyChangedEventArgs change)
         {
+            if (_disposed)
+                return;
+
             var diverged = _diverged;
             _diverged = true;
             _source.CheckThread(ItemOffThreadMessage);

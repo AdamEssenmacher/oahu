@@ -264,6 +264,110 @@ public sealed class ConnectedKeyedListTests
     }
 
     [Fact]
+    public void Unconnected_a_change_is_refused_before_it_binds_or_changes_anything()
+    {
+        using var host = new LoopHarness();
+        var store = new Store(A);
+        var source = store.Source();
+
+        // Never connected, and not bound: an append at the count of the rows readers see, and an insert at 0.
+        AssertRefused(() => source.Apply([new Op.Insert(1, B)]));
+        AssertRefused(() => source.Apply([new Op.Insert(0, B)]));
+        AssertRefused(() => source.Reconcile([B]));
+        AssertRefused(() => source.Apply([]));
+        Assert.Equal([A], source.Items);
+
+        // Bound by a first subscription, then disconnected: refused again, and the next connection reads the store.
+        source.Subscribe(new RecordingObserver<Batch>()).Dispose();
+        AssertRefused(() => source.Reconcile([B]));
+        AssertRefused(() => source.Apply([new Op.Insert(1, B)]));
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], Assert.Single(observer.Values));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+
+        static void AssertRefused(Action change) =>
+            Assert.StartsWith(
+                "A keyed-list source made with KeyedListSource<T>.FromConnection was changed while it was not connected",
+                Assert.Throws<InvalidOperationException>(change).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unconnected_a_change_off_the_loops_thread_of_a_bound_source_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var source = new Store(A).Source();
+        source.Subscribe(new RecordingObserver<Batch>()).Dispose();
+
+        Assert.IsType<OahuFaultException>(OtherThread.Catch(() => source.Reconcile([B])));
+
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void A_change_from_the_disconnect_is_applied()
+    {
+        using var host = new LoopHarness();
+        KeyedListSource<Row>? source = null;
+        source = KeyedListSource<Row>.FromConnection(() => [A], _ => new Stop(() => source!.Reconcile([B])));
+
+        source.Subscribe(new RecordingObserver<Batch>()).Dispose();
+
+        Assert.Equal([A], source.Items);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unconnected_a_subscribe_or_a_read_from_read_as_it_is_read_is_refused(bool lazily)
+    {
+        using var host = new LoopHarness();
+        KeyedListSource<Row>? source = null;
+        var asks = new List<Func<object>>();
+        var thrown = new List<Exception?>();
+        // As the read function runs, or as what it returns is enumerated. Each asks once, so that one that is not
+        // refused does not recurse.
+        source = KeyedListSource<Row>.FromConnection(lazily ? Lazily : Eagerly, _ => new Stop(() => { }));
+
+        asks.AddRange([() => source.Subscribe(new RecordingObserver<Batch>()), () => source.Items, () => source.IndexOf("a")]);
+        Assert.Equal([A], source.Items);
+        asks.AddRange([() => source.Subscribe(new RecordingObserver<Batch>()), () => source.Items, () => source.IndexOf("a")]);
+        Assert.Equal(0, source.IndexOf("a"));
+
+        Assert.Equal(6, thrown.Count);
+        Assert.All(thrown, exception => Assert.IsType<InvalidOperationException>(exception));
+        Assert.Equal(0, source.ObserverCount);
+        Assert.Equal(0, source.SubscriptionCount);
+        Assert.Empty(host.Sink.Faults);
+
+        // Once read, it is read and subscribed to as before.
+        Assert.Equal([A], source.Items);
+        using var subscription = source.Subscribe(new RecordingObserver<Batch>());
+        Assert.Equal(1, source.ObserverCount);
+
+        IEnumerable<Row> Eagerly()
+        {
+            Ask();
+            return [A];
+        }
+
+        IEnumerable<Row> Lazily()
+        {
+            Ask();
+            yield return A;
+        }
+
+        void Ask()
+        {
+            foreach (var ask in asks)
+                thrown.Add(Record.Exception(ask));
+            asks.Clear();
+        }
+    }
+
+    [Fact]
     public void A_batch_the_connection_applies_off_the_loops_thread_is_a_fault_that_changes_nothing()
     {
         using var host = new LoopHarness();
