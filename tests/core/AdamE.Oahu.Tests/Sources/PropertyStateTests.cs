@@ -328,7 +328,7 @@ public sealed class PropertyStateTests
     }
 
     [Fact]
-    public void A_state_over_a_command_typed_over_a_value_type_is_false_as_it_is_asked_with_null()
+    public void A_state_over_a_command_typed_over_a_non_nullable_value_type_is_false_as_it_is_asked_with_null()
     {
         using var host = new LoopHarness();
         var command = new Typed<int>(_ => true);
@@ -342,8 +342,21 @@ public sealed class PropertyStateTests
         Assert.Equal(0, command.Asked);
     }
 
-    // A command typed over its parameter, as CommunityToolkit's RelayCommand<T> is: a null for a value type is false,
-    // and its predicate is not asked.
+    [Fact]
+    public void A_state_over_a_command_typed_over_a_nullable_value_type_asks_its_predicate_with_null()
+    {
+        using var host = new LoopHarness();
+        var command = new Typed<int?>(parameter => parameter is null);
+        var observer = new RecordingObserver<bool>();
+
+        using var subscription = OahuState.FromCanExecute(command).Subscribe(observer);
+
+        Assert.Equal([true], observer.Values);
+        Assert.Equal(1, command.Asked);
+    }
+
+    // A command typed over its parameter, as CommunityToolkit's RelayCommand<T> is: a null for a non-nullable value
+    // type is false, and its predicate is not asked; for a nullable value type or a reference type, null is asked.
     private sealed class Typed<T>(Func<T?, bool> canExecute) : ICommand
     {
         public event EventHandler? CanExecuteChanged;

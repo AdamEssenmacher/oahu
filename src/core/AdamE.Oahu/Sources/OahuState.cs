@@ -410,9 +410,10 @@ public static class OahuState
     /// <see cref="ICommand.CanExecute"/> throws goes where a throw of the read goes. Each event is a signal, and one raised
     /// on another thread than the loop's is a fault, thrown to the code that raised it.
     /// <para>
-    /// It is for a command that takes no parameter, as it asks <c>CanExecute(null)</c>. A command typed over a value
-    /// type, such as CommunityToolkit's <c>RelayCommand&lt;int&gt;</c>, answers false to null without asking its
-    /// predicate, so a state over one is always false. Whether a row's command can run belongs in the row.
+    /// It is for a command that takes no parameter, as it asks <c>CanExecute(null)</c>. CommunityToolkit's
+    /// <c>RelayCommand&lt;T&gt;</c> over a non-nullable value type, such as <c>RelayCommand&lt;int&gt;</c>, answers
+    /// false to null without asking its predicate, so a state over one is always false; other commands decide for
+    /// themselves what null means. Whether a row's command can run belongs in the row.
     /// </para>
     /// </remarks>
     /// <param name="command">The command.</param>
