@@ -44,6 +44,8 @@ final class SessionPlayer {
     private(set) var problems: [String] = []
     /// The next step to play.
     private(set) var cursor = 0
+    /// What the player is doing, which decides the one port entry the model may make now.
+    private var performing = Performing.nothing
     private var model: SessionViewModel?
     /// Messages delivered while the model was opening, checked once it exists.
     private var opening: [SessionStep] = []
@@ -57,6 +59,46 @@ final class SessionPlayer {
 
     private var steps: [SessionStep] { file.steps }
 
+    /// What the player is doing now. Every subscribe, unsubscribe and run the model makes on the port must be the file's
+    /// next step, and must also be the step being performed or one recorded inside it: so a model that makes a call of
+    /// its own, during another call, a delivery or the close, or after it, fails, even when that call is the file's next.
+    private enum Performing {
+        /// Nothing: no port entry is the model's to make.
+        case nothing
+        /// The model opens: it subscribes each stream, steps inside nothing.
+        case opening
+        /// The player runs a call's member: the call's own step is the only entry.
+        case call(Int)
+        /// A step is under way, after its own entry: only a step recorded inside it.
+        case inside(Int)
+    }
+
+    // Whether the step may be the model's entry now, and what the player is doing once it is.
+    private func admits(_ step: SessionStep) -> Performing? {
+        switch performing {
+        case .opening where step.action == "subscribe" && step.inside == nil: .opening
+        case .call(let index) where step.index == index: .inside(index)
+        case .inside(let index) where step.inside == index: performing
+        default: nil
+        }
+    }
+
+    private var doing: String {
+        switch performing {
+        case .nothing: "no step"
+        case .opening: "the opening"
+        case .call(let index), .inside(let index): "step \(index)"
+        }
+    }
+
+    // Runs the work with the player doing what is given, and then what it did before.
+    private func during(_ doing: Performing, _ work: () -> Void) {
+        let before = performing
+        performing = doing
+        work()
+        performing = before
+    }
+
     private func problem(_ text: String) {
         problems.append(text)
     }
@@ -64,7 +106,9 @@ final class SessionPlayer {
     /// Plays the whole file: opens the model, then each step in order.
     func play() async {
         // A model subscribes every stream as it opens, in the order of their numbers: the file's first steps.
-        let model = SessionViewModel(connection: OahuConnection(port: port, stop: { _ in }))
+        var opened: SessionViewModel?
+        during(.opening) { opened = SessionViewModel(connection: OahuConnection(port: port, stop: { _ in })) }
+        guard let model = opened else { return }
         self.model = model
         if Set(opening.compactMap(\.stream)).count != opening.count {
             problem("the opening delivers two messages of one stream, so the model's value after it is not each one's")
@@ -93,13 +137,13 @@ final class SessionPlayer {
                 cursor += 1
                 deliver(step)
             case ("to-csharp", "call") where step.inside == nil:
-                perform(step)
+                during(.call(step.index)) { perform(step) }
                 if cursor <= step.index {
                     problem("step \(step.index): the model did not run member \(step.member ?? -1)")
                 }
             case ("to-csharp", "close"):
                 cursor += 1
-                model._close()
+                during(.inside(step.index)) { model._close() }
             default:
                 problem("step \(step.index): \(step.direction) \(step.action) came when the model made no call for it")
             }
@@ -140,6 +184,10 @@ final class SessionPlayer {
             return
         }
         let step = steps[cursor]
+        guard let next = admits(step) else {
+            problem("step \(step.index): the model made \(action) \(stream ?? member ?? -1) while the player was performing \(doing), of which step \(step.index) is not a part")
+            return
+        }
         guard step.direction == "to-csharp", step.action == action, step.stream == stream, step.member == member, step.bytes == bytes else {
             problem("step \(step.index): expected \(step.direction) \(step.action) \(step.stream ?? step.member ?? -1) \(step.bytes), and the model made \(action) \(stream ?? member ?? -1) \(bytes)")
             // A stream subscribed out of order still gets its recorded replay, so the model opens and the test reports
@@ -152,6 +200,7 @@ final class SessionPlayer {
             return
         }
         cursor += 1
+        performing = next
         // The messages recorded inside this call follow it in the file, and are delivered before it returns.
         while cursor < steps.count, steps[cursor].isMessage, steps[cursor].inside == step.index {
             let message = steps[cursor]
@@ -165,7 +214,7 @@ final class SessionPlayer {
             problem("step \(step.index): no sink to deliver to")
             return
         }
-        step.bytes.withUnsafeBytes { sink.receive(stream, bytes: $0.baseAddress, length: $0.count) }
+        during(.inside(step.index)) { step.bytes.withUnsafeBytes { sink.receive(stream, bytes: $0.baseAddress, length: $0.count) } }
         guard model != nil else {
             opening.append(step)
             return
@@ -176,7 +225,7 @@ final class SessionPlayer {
         // what the collectors receive is checked apart.
         while cursor < steps.count, steps[cursor].direction == "to-csharp", steps[cursor].action == "call", steps[cursor].inside == step.index {
             let call = steps[cursor]
-            perform(call)
+            during(.call(call.index)) { perform(call) }
             if cursor <= call.index {
                 problem("step \(call.index): the model did not run member \(call.member ?? -1) inside the delivery of step \(step.index)")
                 return
