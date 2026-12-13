@@ -969,6 +969,33 @@ public sealed class CollectionListTests
     }
 
     // raf:296ef4f384: an item that calls each handler it is given, at every add, is added once and its row read after.
+    // An item that loads as it is followed when the source connects is mapped once that is over.
+    [Fact]
+    public void An_item_that_loads_as_the_source_connects_shows_its_text_after()
+    {
+        using var test = new OahuTestLoop();
+        var loading = new Hooked("a")
+        {
+            OnAdd = (item, handler) =>
+            {
+                item.Text = "loaded";
+                handler(item, new PropertyChangedEventArgs(nameof(Hooked.Text)));
+            },
+        };
+        var collection = new Counted<INotifyPropertyChanged>([loading]);
+        var list = OahuKeyedList.FromCollection(collection, item => HookedRow((Hooked)item));
+
+        using (var check = OahuKeyedListCheck<Row>.Attach(list))
+        {
+            Assert.Equal([new Row("a", "loaded")], check.Rows);
+            Assert.Equal((1, 1), (loading.Adds, loading.Handlers));
+        }
+
+        Assert.Equal((0, 0), (collection.Handlers, loading.Handlers));
+        test.RunPosted();
+        test.Finish();
+    }
+
     [Fact]
     public void An_item_that_calls_each_new_handler_is_followed_with_one_add_and_shows_its_text_after()
     {
@@ -996,8 +1023,10 @@ public sealed class CollectionListTests
     }
 
     // An item whose add changes the collection: that change is owed, and the collection mapped once the add is over.
-    [Fact]
-    public void A_collection_changed_from_inside_an_items_add_is_mapped_after_it()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_collection_changed_from_inside_an_items_add_is_mapped_after_it(bool reset)
     {
         using var test = new OahuTestLoop();
         var collection = new Counted<INotifyPropertyChanged>([]);
@@ -1006,7 +1035,14 @@ public sealed class CollectionListTests
         var extra = new Hooked("b");
         var adding = new Hooked("a") { OnAdd = (item, _) => collection.Add(extra) };
 
-        test.Run(() => collection.Add(adding));
+        // As an add's item is followed, or as a reset follows the collection again.
+        test.Run(() =>
+        {
+            if (reset)
+                collection.ResetTo([adding]);
+            else
+                collection.Add(adding);
+        });
 
         Assert.Equal([new Row("a", "pending"), new Row("b", "pending")], check.Rows);
         Assert.Equal((1, 1), (adding.Handlers, extra.Handlers));
@@ -1031,6 +1067,8 @@ public sealed class CollectionListTests
 
         public Action<Hooked, PropertyChangedEventHandler>? OnAdd { get; set; }
 
+        public Action<Hooked>? OnRemove { get; set; }
+
         public event PropertyChangedEventHandler? PropertyChanged
         {
             add
@@ -1042,7 +1080,11 @@ public sealed class CollectionListTests
                 if (Adds <= 10 && value is not null)
                     OnAdd?.Invoke(this, value);
             }
-            remove => _handlers -= value;
+            remove
+            {
+                _handlers -= value;
+                OnRemove?.Invoke(this);
+            }
         }
 
         public void Raise() => _handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
