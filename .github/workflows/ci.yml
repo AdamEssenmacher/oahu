@@ -144,6 +144,10 @@ jobs:
       - name: Test the smoke runner
         run: bash tests/android/test-run-smoke.sh
 
+      # The Android package's NuGet dependencies must carry the versions its Kotlin is compiled against.
+      - name: Check the Android package's NuGet versions against the Gradle catalog
+        run: python3 tests/android/package/check_versions.py
+
       # The smoke build starts Gradle for the Kotlin runtime. Cache its distribution and dependencies, so that a
       # throttled Maven Central does not fail a pull request that changed nothing there. Runs on main write the
       # entry and pull requests read it.
@@ -163,6 +167,9 @@ jobs:
           # The smoke build's Gradle command builds the test screen providers with the Compose library, as the
           # Android Compose workflow does.
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Check the versions the Android package accepts
+        run: bash tests/android/package/test-version-rule.sh
 
       - name: Build the ARM64 smoke APK
         id: smoke-arm64-apk
@@ -206,7 +213,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-changed.log"
           dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-changed.log"
-          grep -F './gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar' "$RUNNER_TEMP/runtime-changed.log"
+          grep -F './gradlew :oahu-runtime:jniAbiJar :oahu-runtime:publishAllPublicationsToOahuRepository' "$RUNNER_TEMP/runtime-changed.log"
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
       # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
@@ -223,7 +230,8 @@ jobs:
           test ! -e "$runtime/kotlin-runtime-inputs.txt"
           test ! -e "$smoke/kotlin-probe.stamp"
           test ! -e "$smoke/kotlin-probe-inputs.txt"
-          test -s "$runtime/kotlin/oahu-runtime.jar"
+          ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-runtime/*/oahu-runtime-*.jar > /dev/null
+          ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-compose/*/oahu-compose-*.aar > /dev/null
           test -s "$runtime/kotlin/oahu-runtime-abi.jar"
           test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
           ls "$smoke/kotlin/screens/"*.aar > /dev/null
@@ -243,6 +251,22 @@ jobs:
         id: smoke-release-apk
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
+
+      # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
+      # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it.
+      - name: Pack the Android package
+        id: android-pack
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet pack src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -o "$RUNNER_TEMP/android-package"
+
+      - name: Check the Android package's layout
+        if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
+        run: python3 tests/android/package/check_package.py "$RUNNER_TEMP"/android-package/AdamE.Oahu.Android.*.nupkg
+
+      - name: Resolve the packed Compose library from a Gradle build
+        id: maven-consumer
+        if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/android/package/check-maven-consumer.sh "$RUNNER_TEMP"/android-package/AdamE.Oahu.Android.*.nupkg
 
       - name: Enable KVM for the emulator
         if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
@@ -293,7 +317,7 @@ jobs:
       # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
       # steps above that run after a failure still use the Gradle home.
       - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
-        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success') }}
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 

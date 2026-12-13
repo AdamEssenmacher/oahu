@@ -10,6 +10,13 @@
         <AndroidGenerateResourceDesigner>false</AndroidGenerateResourceDesigner>
     </PropertyGroup>
 
+    <PropertyGroup>
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.Android</PackageId>
+        <Description>Oahu for .NET (One App, Host-native UIs): the Android host, with the Kotlin runtime it calls and, in the package's maven folder, the runtime and the Compose library as a Maven repository for an app's Gradle module.</Description>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackKotlinMavenRepository</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
     <ItemGroup>
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
@@ -18,17 +25,22 @@
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
         <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
         <InputJar Include="$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
-        <AndroidLibrary Include="$(KotlinRuntimeJarDir)oahu-runtime.jar" Bind="false" />
+        <!-- The app gets the jar the package's maven folder holds, so a Gradle module built against that repository
+             compiles against the same bytes. -->
+        <AndroidLibrary Include="$(KotlinRuntimeMavenJar)" Bind="false" />
     </ItemGroup>
 
-    <!-- Every file that can change the runtime jars, and this project file, which holds the Gradle command. -->
+    <!-- Every file that can change the runtime jars and the published modules, and this project file, which holds the
+         Gradle command. The package version, which the modules carry, is part of the list too. -->
     <ItemGroup>
         <KotlinRuntimeInput Include="../oahu-runtime/src/main/**" />
         <KotlinRuntimeInput Include="../oahu-runtime/*.gradle.kts;../oahu-runtime/*.properties" />
+        <KotlinRuntimeInput Include="../oahu-compose/src/main/**" />
+        <KotlinRuntimeInput Include="../oahu-compose/*.gradle.kts;../oahu-compose/*.properties;../oahu-compose/*.pro" />
         <KotlinRuntimeInput Include="../*.gradle.kts;../*.properties;../gradlew;../gradlew.bat" />
         <KotlinRuntimeInput Include="../gradle/*.toml;../gradle/verification-metadata.xml;../gradle/wrapper/*" />
         <KotlinRuntimeInput Include="$(MSBuildProjectFile)" />
-        <KotlinRuntimeJar Include="$(KotlinRuntimeJarDir)oahu-runtime.jar;$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
+        <KotlinRuntimeJar Include="$(KotlinRuntimeMavenJar);$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" />
     </ItemGroup>
 
     <!-- Each target's own state, one per configuration, so that a clean of one configuration leaves another's jars
@@ -43,6 +55,9 @@
         <KotlinRuntimeJarDir>$(KotlinRuntimeStateDir)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(KotlinRuntimeStateDir)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
         <KotlinRuntimeStamp>$(KotlinRuntimeStateDir)kotlin-runtime.stamp</KotlinRuntimeStamp>
+        <!-- The Maven repository Gradle published, replaced whole by BuildKotlinRuntime and packed as maven/. -->
+        <KotlinRuntimeMavenDir>$(KotlinRuntimeJarDir)maven/</KotlinRuntimeMavenDir>
+        <KotlinRuntimeMavenJar>$(KotlinRuntimeMavenDir)com/adamessenmacher/oahu/oahu-runtime/$(Version)/oahu-runtime-$(Version).jar</KotlinRuntimeMavenJar>
         <!-- Per-run Gradle directories. Each is created by one run and deleted only by that run, never by clean, so
              nothing can delete a directory a running build of any configuration or runtime identifier uses. -->
         <KotlinRuntimeGradleRoot>$(BaseIntermediateOutputPath)kotlin-gradle/</KotlinRuntimeGradleRoot>
@@ -51,17 +66,21 @@
     <!-- The list holds each input's path and content hash, and is rewritten only when one of them changes. As the
          target's only input, it reruns Gradle for an edited, added, deleted or renamed file whatever its timestamp,
          and not for a file that was only touched.
-         The stamp holds the list as the build that wrote it captured it, and the name and content hash of each jar
-         that build's Gradle command produced. A stamp for other inputs or other jars is deleted, which reruns Gradle,
-         so neither an overlapping older build nor one that replaced the jars after another wrote its stamp can mark
-         the jars as built from the current inputs. -->
-    <Target Name="WriteKotlinRuntimeInputList" Condition="'$(DesignTimeBuild)' != 'true'">
+         The stamp holds the list as the build that wrote it captured it, and the name and content hash of the ABI jar
+         and of each file of the Maven repository that build's Gradle command produced. A stamp for other inputs or
+         other files is deleted, which reruns Gradle, so neither an overlapping older build nor one that replaced the
+         files after another wrote its stamp can mark them as built from the current inputs, and a missing or changed
+         repository file is published again. -->
+    <Target Name="WriteKotlinRuntimeInputList" DependsOnTargets="CheckKotlinModuleVersion" Condition="'$(DesignTimeBuild)' != 'true'">
         <GetFileHash Files="@(KotlinRuntimeInput)">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeInputHash" />
         </GetFileHash>
         <ItemGroup>
             <_KotlinRuntimeCaptured Include="@(_KotlinRuntimeInputHash->'%(Identity)|%(FileHash)')" />
-            <_KotlinRuntimeHeldJar Include="@(KotlinRuntimeJar)" Condition="Exists('%(FullPath)')" />
+            <_KotlinRuntimeCaptured Include="version|$(Version)" />
+            <_KotlinRuntimeHeldMavenFile Include="$(KotlinRuntimeMavenDir)**" />
+            <_KotlinRuntimeHeldJar Include="$(KotlinRuntimeJarDir)oahu-runtime-abi.jar" Condition="Exists('$(KotlinRuntimeJarDir)oahu-runtime-abi.jar')" StampName="oahu-runtime-abi.jar" />
+            <_KotlinRuntimeHeldJar Include="@(_KotlinRuntimeHeldMavenFile)" StampName="maven/%(_KotlinRuntimeHeldMavenFile.RecursiveDir)%(_KotlinRuntimeHeldMavenFile.Filename)%(_KotlinRuntimeHeldMavenFile.Extension)" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeInputList)" Lines="@(_KotlinRuntimeCaptured)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <!-- A jar can disappear between the check above and its hash, for example when obj is deleted. The hash then
@@ -76,12 +95,17 @@
         </PropertyGroup>
         <ItemGroup>
             <_KotlinRuntimeHeld Include="@(_KotlinRuntimeCaptured)" />
-            <_KotlinRuntimeHeld Include="@(_KotlinRuntimeHeldJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+            <_KotlinRuntimeHeld Include="@(_KotlinRuntimeHeldJarHash->'%(StampName)|%(FileHash)')" />
         </ItemGroup>
         <ReadLinesFromFile File="$(KotlinRuntimeStamp)" Condition="Exists('$(KotlinRuntimeStamp)')">
             <Output TaskParameter="Lines" ItemName="_KotlinRuntimeBuilt" />
         </ReadLinesFromFile>
-        <Delete Files="$(KotlinRuntimeStamp)" Condition="'$(_KotlinRuntimeHeldHashed)' != 'true' or '@(_KotlinRuntimeBuilt)' != '@(_KotlinRuntimeHeld)'" />
+        <!-- The repository's files come in the file system's order, so the stamp is compared as a set of lines. -->
+        <ItemGroup>
+            <_KotlinRuntimeUnmatched Include="@(_KotlinRuntimeBuilt)" Exclude="@(_KotlinRuntimeHeld)" />
+            <_KotlinRuntimeUnmatched Include="@(_KotlinRuntimeHeld)" Exclude="@(_KotlinRuntimeBuilt)" />
+        </ItemGroup>
+        <Delete Files="$(KotlinRuntimeStamp)" Condition="'$(_KotlinRuntimeHeldHashed)' != 'true' or '@(_KotlinRuntimeUnmatched)' != ''" />
     </Target>
 
     <!-- The build consumes jars in obj/<configuration>/kotlin, which only this target writes, so a Gradle run outside
@@ -110,21 +134,32 @@
         <PropertyGroup>
             <_KotlinRuntimeGradleDir>$(_KotlinRuntimeGradleCandidate)</_KotlinRuntimeGradleDir>
         </PropertyGroup>
-        <ItemGroup>
-            <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime.jar;$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" />
-        </ItemGroup>
+        <PropertyGroup>
+            <_KotlinRuntimeGradleTasks>:oahu-runtime:jniAbiJar :oahu-runtime:publishAllPublicationsToOahuRepository :oahu-compose:publishAllPublicationsToOahuRepository</_KotlinRuntimeGradleTasks>
+            <_KotlinRuntimeGradleEnvironment>ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinRuntimeGradleDir)'));ORG_GRADLE_PROJECT_oahuVersion=$([MSBuild]::Escape('$(Version)'))</_KotlinRuntimeGradleEnvironment>
+        </PropertyGroup>
         <Delete Files="$(KotlinRuntimeStamp)" />
-        <!-- Gradle reads the directory from the environment, so no shell or cmd.exe quoting applies to its path. -->
-        <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinRuntimeGradleDir)'))" Condition="'$(OS)' != 'Windows_NT'" />
-        <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" EnvironmentVariables="ORG_GRADLE_PROJECT_oahuBuildDirectory=$([MSBuild]::Escape('$(_KotlinRuntimeGradleDir)'))" Condition="'$(OS)' == 'Windows_NT'" />
+        <!-- Gradle reads the directory and the version from the environment, so no shell or cmd.exe quoting applies
+             to them. -->
+        <Exec WorkingDirectory=".." Command="./gradlew $(_KotlinRuntimeGradleTasks)" EnvironmentVariables="$(_KotlinRuntimeGradleEnvironment)" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory=".." Command="gradlew.bat $(_KotlinRuntimeGradleTasks)" EnvironmentVariables="$(_KotlinRuntimeGradleEnvironment)" Condition="'$(OS)' == 'Windows_NT'" />
+        <ItemGroup>
+            <_KotlinRuntimeGradleMavenFile Include="$(_KotlinRuntimeGradleDir)/maven/**" />
+            <_KotlinRuntimeGradleJar Include="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" StampName="oahu-runtime-abi.jar" />
+            <_KotlinRuntimeGradleJar Include="@(_KotlinRuntimeGradleMavenFile)" StampName="maven/%(_KotlinRuntimeGradleMavenFile.RecursiveDir)%(_KotlinRuntimeGradleMavenFile.Filename)%(_KotlinRuntimeGradleMavenFile.Extension)" />
+        </ItemGroup>
+        <Error Condition="!Exists('$(_KotlinRuntimeGradleDir)/maven/com/adamessenmacher/oahu/oahu-runtime/$(Version)/oahu-runtime-$(Version).jar')" Text="Gradle published no oahu-runtime $(Version) in '$(_KotlinRuntimeGradleDir)/maven'." />
         <GetFileHash Files="@(_KotlinRuntimeGradleJar)">
             <Output TaskParameter="Items" ItemName="_KotlinRuntimeProducedJarHash" />
         </GetFileHash>
-        <Move SourceFiles="@(_KotlinRuntimeGradleJar)" DestinationFolder="$(KotlinRuntimeJarDir)" OverwriteReadOnlyFiles="true" />
+        <Move SourceFiles="$(_KotlinRuntimeGradleDir)/libs/oahu-runtime-abi.jar" DestinationFolder="$(KotlinRuntimeJarDir)" OverwriteReadOnlyFiles="true" />
+        <!-- Replaced whole, so a version or a file the new publication lacks does not stay beside it. -->
+        <RemoveDir Directories="$(KotlinRuntimeMavenDir)" />
+        <Move SourceFiles="@(_KotlinRuntimeGradleMavenFile)" DestinationFiles="@(_KotlinRuntimeGradleMavenFile->'$(KotlinRuntimeMavenDir)%(RecursiveDir)%(Filename)%(Extension)')" OverwriteReadOnlyFiles="true" />
         <Touch Files="@(KotlinRuntimeJar)" />
         <ItemGroup>
             <_KotlinRuntimeProduced Include="@(_KotlinRuntimeCaptured)" />
-            <_KotlinRuntimeProduced Include="@(_KotlinRuntimeProducedJarHash->'%(Filename)%(Extension)|%(FileHash)')" />
+            <_KotlinRuntimeProduced Include="@(_KotlinRuntimeProducedJarHash->'%(StampName)|%(FileHash)')" />
         </ItemGroup>
         <WriteLinesToFile File="$(KotlinRuntimeStamp)" Lines="@(_KotlinRuntimeProduced)" Overwrite="true" />
         <!-- The stamp is already written. A directory Gradle's daemon still holds open is left, as a killed run's is. -->
@@ -136,6 +171,50 @@
          none of its own. -->
     <Target Name="RemoveKotlinRuntimeGradleDir">
         <RemoveDir Directories="$(_KotlinRuntimeGradleDir)" Condition="'$(_KotlinRuntimeGradleDir)' != ''" ContinueOnError="WarnAndContinue" />
+    </Target>
+
+    <!-- The one version the Maven modules, their file names, the props and the package all carry, checked before Gradle
+         starts. Gradle and Maven take the string as it is, while NuGet normalizes it: 1.0 becomes 1.0.0 and 1.2.3.0
+         becomes 1.2.3, and build metadata after + is not part of its identity. Maven gives a -SNAPSHOT publication
+         timestamped file names. So the version must be MAJOR.MINOR.PATCH with an optional pre-release label, in the
+         form NuGet keeps as it is (SemVer 2.0 without build metadata), and not a snapshot; and the package version, if
+         set, must be the same. -->
+    <Target Name="CheckKotlinModuleVersion">
+        <PropertyGroup>
+            <_KotlinModuleVersionNumber>(0|[1-9][0-9]*)</_KotlinModuleVersionNumber>
+            <_KotlinModuleVersionLabel>($(_KotlinModuleVersionNumber)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)</_KotlinModuleVersionLabel>
+            <!-- [.], not a backslash, which MSBuild on macOS and Linux would read as a path separator. -->
+            <_KotlinModuleVersionForm>^$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)[.]$(_KotlinModuleVersionNumber)(-$(_KotlinModuleVersionLabel)([.]$(_KotlinModuleVersionLabel))*)?$</_KotlinModuleVersionForm>
+        </PropertyGroup>
+        <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '$(_KotlinModuleVersionForm)')) or $(Version.ToUpperInvariant().EndsWith('SNAPSHOT'))" Text="The version '$(Version)' cannot name the Kotlin modules. Use MAJOR.MINOR.PATCH with an optional pre-release label and no build metadata, such as 1.2.4 or 1.2.4-preview.1, and not a -SNAPSHOT version: NuGet would rewrite the others, and Maven gives a snapshot timestamped file names." />
+        <!-- Compared with String.Equals, which is ordinal: MSBuild's != ignores case, and the props and the module
+             folders would then spell the label differently. -->
+        <Error Condition="!$(Version.Equals('$(PackageVersion)'))" Text="The package version $(PackageVersion) differs from the version $(Version) that names the Kotlin modules. Set Version instead." />
+    </Target>
+
+    <!-- The published repository as the package's maven folder, and the props that tell a consumer's build where that
+         folder is and which version it holds. Read at pack time, after the build has published the repository. -->
+    <Target Name="PackKotlinMavenRepository" DependsOnTargets="CheckKotlinModuleVersion">
+        <PropertyGroup>
+            <_KotlinPackageProps>$(IntermediateOutputPath)buildTransitive/AdamE.Oahu.Android.props</_KotlinPackageProps>
+        </PropertyGroup>
+        <ItemGroup>
+            <_KotlinPackageMavenFile Include="$(KotlinRuntimeMavenDir)**" />
+            <!-- WriteLinesToFile trims each line, so the file has no indentation. -->
+            <_KotlinPackagePropsLine Include="&lt;Project&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;!-- Written when the package was packed. --&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;PropertyGroup&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;OahuAndroidMavenRepository&gt;%24([MSBuild]::NormalizeDirectory('%24(MSBuildThisFileDirectory)', '..', 'maven'))&lt;/OahuAndroidMavenRepository&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;OahuAndroidVersion&gt;$(PackageVersion)&lt;/OahuAndroidVersion&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;/PropertyGroup&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;/Project&gt;" />
+        </ItemGroup>
+        <Error Condition="!Exists('$(KotlinRuntimeMavenJar)')" Text="No published oahu-runtime $(Version) in '$(KotlinRuntimeMavenDir)'. Build the project before packing it." />
+        <WriteLinesToFile File="$(_KotlinPackageProps)" Lines="@(_KotlinPackagePropsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(_KotlinPackageMavenFile)" PackagePath="maven/%(_KotlinPackageMavenFile.RecursiveDir)%(_KotlinPackageMavenFile.Filename)%(_KotlinPackageMavenFile.Extension)" />
+            <TfmSpecificPackageFile Include="$(_KotlinPackageProps)" PackagePath="buildTransitive/AdamE.Oahu.Android.props" />
+        </ItemGroup>
     </Target>
 
     <!-- Clean deletes this configuration's stamp and input list only. Without a stamp the next build runs Gradle, and

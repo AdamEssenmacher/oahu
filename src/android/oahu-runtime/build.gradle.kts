@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    `maven-publish`
 }
 
 // A .NET build names a directory that only its own Gradle command writes, so the classes, resources and JARs it takes
@@ -291,6 +292,27 @@ tasks.check { dependsOn(jniKeepRulesCheck) }
 
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
+}
+
+// The runtime as a Maven module, which the .NET package carries in its maven/ folder. The .NET build passes the package
+// version and publishes into its run's own directory; a Gradle run of its own publishes 0.0.0-local under build/maven.
+// The version is the publication's only, so the jar tasks keep their unversioned names.
+group = "com.adamessenmacher.oahu"
+publishing {
+    publications {
+        create<MavenPublication>("oahu") {
+            from(components["java"])
+            artifactId = "oahu-runtime"
+            version = providers.gradleProperty("oahuVersion").getOrElse("0.0.0-local")
+        }
+    }
+    repositories {
+        maven {
+            name = "oahu"
+            url = uri(providers.gradleProperty("oahuBuildDirectory").map { file(it).resolve("maven") }
+                .getOrElse(rootProject.layout.buildDirectory.dir("maven").get().asFile))
+        }
+    }
 }
 
 // .NET reads these signatures to generate JNI bindings. Devices receive the complete runtime jar.
