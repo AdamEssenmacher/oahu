@@ -68,8 +68,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <None Include="buildTransitive/AdamE.Oahu.Build.props" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="buildTransitive/AdamE.Oahu.Build.targets" Pack="true" PackagePath="buildTransitive/" />
+        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
     </ItemGroup>
 
     <Target Name="PackNativeTool">

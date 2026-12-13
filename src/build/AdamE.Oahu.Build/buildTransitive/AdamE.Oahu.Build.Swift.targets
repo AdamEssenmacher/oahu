@@ -1,0 +1,174 @@
+<Project>
+    <!--
+        The iOS build of the app's Swift package, after the generator wrote its files into it. The package is the app's
+        own, with its Package.swift: a dynamic library product named as the module, whose target holds the app's screens
+        and the generated folder, and that depends on the Oahu runtime through the package this file writes beside it:
+
+            dependencies: [.package(path: ".oahu/OahuRuntime")],
+            targets: [.target(name: "Screens", dependencies: [
+                .product(name: "OahuRuntime", package: "OahuRuntime"),
+                .product(name: "OahuSwiftUI", package: "OahuRuntime")])]
+
+        .oahu/OahuRuntime is a package of two links, to OahuRuntime.xcframework and OahuSwiftUI.xcframework in
+        $(OahuSwiftRuntimeFolder), with a .gitignore that leaves the folder out of source control.
+
+        OahuBuildSwiftPackage runs after Compile, and archives the package with xcodebuild for the build's runtime
+        identifier alone: the simulator's arm64 or x86_64, or a device's arm64. It makes <Module>.xcframework in the
+        project's intermediate folder, under oahu/swift, whose bundle identifier is $(ApplicationId).<Module> and whose
+        versions are the app's. It runs again only when an input changed: a file under the package's Sources, its
+        Package.swift or Package.resolved, an OahuSwiftInput item, the runtime's XCFrameworks, the Xcode in use, or a
+        setting of the build, which a file in that folder records with the list of the inputs, so that a file added,
+        removed or renamed is a change too. Each time, up to date or not, it adds the app's framework and the runtime's
+        two as native references, which the SDK embeds in the app.
+
+        A build that is not on macOS generates, and then warns that it builds no Swift. A build for several runtime
+        identifiers at once is not supported yet.
+    -->
+
+    <!--
+        A build for several runtime identifiers runs one build for each, and the Swift package's framework would be built
+        for each of them alone, so the app would embed one of them. Until the outer build archives them together, it is
+        an error, before anything is built.
+    -->
+    <Target Name="_OahuSwiftCheckRuntimeIdentifier"
+            BeforeTargets="PrepareForBuild"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Code="OAHU218" Condition="'$(RuntimeIdentifier)' == ''"
+               Text="The app is built for several runtime identifiers at once, $(RuntimeIdentifiers), and Oahu builds its Swift package for one. Build for one, as with dotnet build -r iossimulator-arm64, or set RuntimeIdentifier in place of RuntimeIdentifiers." />
+    </Target>
+
+    <!-- The settings of the Swift build, each checked, before anything is written. -->
+    <Target Name="_OahuSwiftSettings"
+            DependsOnTargets="_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
+        <PropertyGroup>
+            <_OahuSwiftRuntime Condition="'$(OahuSwiftRuntimeFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</_OahuSwiftRuntime>
+        </PropertyGroup>
+        <Error Code="OAHU220" Condition="'$(OahuSwiftRuntimeFolder)' == ''"
+               Text="OahuSwiftRuntimeFolder is not set, so the Swift package $(_OahuSwiftPackageFolder) has no Oahu runtime to build with. Set it to the folder that holds OahuRuntime.xcframework and OahuSwiftUI.xcframework." />
+        <Error Code="OAHU220" Condition="'$(_OahuSwiftRuntime)' != '' and (!Exists('$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist') or !Exists('$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist'))"
+               Text="The OahuSwiftRuntimeFolder $(_OahuSwiftRuntime) does not hold both OahuRuntime.xcframework and OahuSwiftUI.xcframework." />
+        <Error Code="OAHU221" Condition="'$(SupportedOSPlatformVersion)' == '' or $([MSBuild]::VersionLessThan('$(SupportedOSPlatformVersion)', '17.0'))"
+               Text="The app supports iOS $(SupportedOSPlatformVersion), and the Oahu runtime needs iOS 17 or later. Set SupportedOSPlatformVersion to 17.0 or later." />
+        <PropertyGroup>
+            <_OahuSwiftDestination Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64' or '$(RuntimeIdentifier)' == 'iossimulator-x64'">generic/platform=iOS Simulator</_OahuSwiftDestination>
+            <_OahuSwiftDestination Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">generic/platform=iOS</_OahuSwiftDestination>
+            <_OahuSwiftArchitecture Condition="'$(RuntimeIdentifier)' == 'iossimulator-x64'">x86_64</_OahuSwiftArchitecture>
+            <_OahuSwiftArchitecture Condition="'$(_OahuSwiftArchitecture)' == ''">arm64</_OahuSwiftArchitecture>
+        </PropertyGroup>
+        <Error Code="OAHU222" Condition="'$(RuntimeIdentifier)' != '' and '$(_OahuSwiftDestination)' == ''"
+               Text="The app is built for $(RuntimeIdentifier), and Oahu builds its Swift package for iossimulator-arm64, iossimulator-x64 and ios-arm64." />
+        <Warning Code="OAHU219" Condition="!$([MSBuild]::IsOSPlatform('OSX'))"
+                 Text="This build is not on macOS, so it builds no Swift: the generated Swift is written, and the app has none of the screens of the Swift package $(_OahuSwiftPackageFolder). Build the app on a Mac to run it." />
+        <PropertyGroup>
+            <_OahuSwiftBuildHere Condition="$([MSBuild]::IsOSPlatform('OSX'))">true</_OahuSwiftBuildHere>
+            <_OahuSwiftWork>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'oahu', 'swift'))</_OahuSwiftWork>
+            <_OahuSwiftFramework>$(_OahuSwiftWork)$(OahuSwiftModule).xcframework</_OahuSwiftFramework>
+            <_OahuSwiftConfiguration>Release</_OahuSwiftConfiguration>
+            <_OahuSwiftConfiguration Condition="'$(Configuration)' == 'Debug'">Debug</_OahuSwiftConfiguration>
+            <_OahuSwiftBundleId>$(ApplicationId).$(OahuSwiftModule)</_OahuSwiftBundleId>
+            <_OahuSwiftBundleId Condition="'$(ApplicationId)' == ''">$(OahuSwiftModule)</_OahuSwiftBundleId>
+            <_OahuSwiftWrapper>$(_OahuSwiftPackageFolder).oahu/OahuRuntime/</_OahuSwiftWrapper>
+        </PropertyGroup>
+    </Target>
+
+    <!-- The package of links to the runtime that the app's package depends on, rewritten only when it would change. -->
+    <Target Name="_OahuSwiftRuntimeWrapper" DependsOnTargets="_OahuSwiftSettings" Condition="'$(_OahuSwiftBuildHere)' == 'true'">
+        <PropertyGroup>
+            <_OahuSwiftWrapperManifest>
+// swift-tools-version:5.9
+// Written by AdamE.Oahu.Build on each build of the app: do not edit. It names the runtime's XCFrameworks, linked here.
+import PackageDescription
+
+let package = Package(
+    name: "OahuRuntime",
+    platforms: [.iOS(.v17)],
+    products: [
+        .library(name: "OahuRuntime", targets: ["OahuRuntime"]),
+        .library(name: "OahuSwiftUI", targets: ["OahuSwiftUI"]),
+    ],
+    targets: [
+        .binaryTarget(name: "OahuRuntime", path: "OahuRuntime.xcframework"),
+        .binaryTarget(name: "OahuSwiftUI", path: "OahuSwiftUI.xcframework"),
+    ]
+)</_OahuSwiftWrapperManifest>
+        </PropertyGroup>
+        <MakeDir Directories="$(_OahuSwiftWrapper)" />
+        <WriteLinesToFile File="$(_OahuSwiftPackageFolder).oahu/.gitignore" Lines="%2A" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_OahuSwiftWrapper)Package.swift" Lines="$(_OahuSwiftWrapperManifest.Trim())" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Exec Command="for module in OahuRuntime OahuSwiftUI; do target=&quot;$(_OahuSwiftRuntime)$module.xcframework&quot;; link=&quot;$module.xcframework&quot;; [ &quot;`readlink &quot;$link&quot;`&quot; = &quot;$target&quot; ] || ln -sfn &quot;$target&quot; &quot;$link&quot; || exit 1; done"
+              WorkingDirectory="$(_OahuSwiftWrapper)" EchoOff="true" />
+    </Target>
+
+    <!-- The inputs of the archive, and a file of the build's settings and of their paths, rewritten only when it changes. -->
+    <Target Name="_OahuSwiftInputs" DependsOnTargets="_OahuSwiftSettings" Condition="'$(_OahuSwiftBuildHere)' == 'true'">
+        <PropertyGroup>
+            <_OahuXcode>$(DEVELOPER_DIR)</_OahuXcode>
+        </PropertyGroup>
+        <Exec Condition="'$(_OahuXcode)' == ''" Command="xcode-select -p" ConsoleToMSBuild="true" StandardOutputImportance="low" EchoOff="true">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
+        </Exec>
+        <ItemGroup>
+            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Sources/**/*" />
+            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Package.swift" />
+            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)Package.resolved" Condition="Exists('$(_OahuSwiftPackageFolder)Package.resolved')" />
+            <_OahuSwiftInput Include="@(OahuSwiftInput)" />
+            <_OahuSwiftInput Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist" />
+            <_OahuSwiftInput Include="$(_OahuXcode)/../version.plist" Condition="Exists('$(_OahuXcode)/../version.plist')" />
+            <_OahuSwiftSetting Include="runtime identifier: $(RuntimeIdentifier)" />
+            <_OahuSwiftSetting Include="configuration: $(_OahuSwiftConfiguration)" />
+            <_OahuSwiftSetting Include="iOS: $(SupportedOSPlatformVersion)" />
+            <_OahuSwiftSetting Include="module: $(OahuSwiftModule)" />
+            <_OahuSwiftSetting Include="bundle: $(_OahuSwiftBundleId) $(ApplicationDisplayVersion) $(ApplicationVersion)" />
+            <_OahuSwiftSetting Include="xcode: $(_OahuXcode)" />
+            <_OahuSwiftSetting Include="runtime: $(_OahuSwiftRuntime)" />
+            <_OahuSwiftSetting Include="@(_OahuSwiftInput->'input: %(FullPath)')" />
+        </ItemGroup>
+        <MakeDir Directories="$(_OahuSwiftWork)" />
+        <WriteLinesToFile File="$(_OahuSwiftWork)settings.txt" Lines="@(_OahuSwiftSetting)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <!--
+        The archive and the XCFramework, when an input changed. The script writes xcodebuild's log beside them, and
+        prints each Swift error with its file, line and column, which are the build's errors; then this target gives one
+        error that names the log.
+    -->
+    <Target Name="_OahuArchiveSwiftPackage"
+            DependsOnTargets="_OahuSwiftRuntimeWrapper;_OahuSwiftInputs"
+            Condition="'$(_OahuSwiftBuildHere)' == 'true'"
+            Inputs="@(_OahuSwiftInput);$(_OahuSwiftWork)settings.txt"
+            Outputs="$(_OahuSwiftFramework)/Info.plist">
+        <Exec Command="/bin/bash &quot;$(MSBuildThisFileDirectory)oahu-swift-build.sh&quot; &quot;$(_OahuSwiftPackageFolder)&quot; &quot;$(OahuSwiftModule)&quot; &quot;$(_OahuSwiftDestination)&quot; &quot;$(_OahuSwiftArchitecture)&quot; &quot;$(_OahuSwiftConfiguration)&quot; &quot;$(SupportedOSPlatformVersion)&quot; &quot;$(_OahuSwiftWork)&quot; &quot;$(_OahuSwiftBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot;"
+              StandardOutputImportance="high"
+              IgnoreExitCode="true">
+            <Output TaskParameter="ExitCode" PropertyName="_OahuSwiftExitCode" />
+        </Exec>
+        <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
+               Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
+    </Target>
+
+    <Target Name="_OahuNoteNativeReferencesExpanded" AfterTargets="_ExpandNativeReferences">
+        <PropertyGroup>
+            <_OahuNativeReferencesExpanded>true</_OahuNativeReferencesExpanded>
+        </PropertyGroup>
+    </Target>
+
+    <!--
+        Builds the Swift package when it changed, and adds the frameworks the app embeds, whether it built or not. A
+        target that runs it later than the SDK reads the app's native references would leave them out of the app, which
+        is an error.
+    -->
+    <Target Name="OahuBuildSwiftPackage"
+            AfterTargets="Compile"
+            DependsOnTargets="OahuGenerateNative;_OahuSwiftSettings;_OahuArchiveSwiftPackage"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Code="OAHU224" Condition="'$(_OahuNativeReferencesExpanded)' == 'true'"
+               Text="OahuBuildSwiftPackage ran after the SDK read the app's native references, so the app would not embed the Swift package. Order no target that depends on it after _ExpandNativeReferences." />
+        <ItemGroup Condition="'$(_OahuSwiftBuildHere)' == 'true'">
+            <NativeReference Include="$(_OahuSwiftFramework);$(_OahuSwiftRuntime)OahuRuntime.xcframework;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework">
+                <Kind>Framework</Kind>
+                <SmartLink>false</SmartLink>
+            </NativeReference>
+        </ItemGroup>
+    </Target>
+</Project>
