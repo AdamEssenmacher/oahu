@@ -108,10 +108,15 @@ public sealed class SwiftEmitterTests
     }
 
     // A module the generated code can be in: an ASCII identifier, not a keyword, and none of the modules it imports. A
-    // type named like the module is allowed, as nothing generated names the module.
+    // type named like the module is allowed, as nothing generated names the module. A lone underscore is the keyword
+    // `_`, which an import refuses; a contextual word, such as `actor` or `some`, imports as any name does.
     [Theory]
     [InlineData("App", null)]
     [InlineData("_app2", null)]
+    [InlineData("__", null)]
+    [InlineData("actor", null)]
+    [InlineData("some", null)]
+    [InlineData("_", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
     [InlineData("Clock", null)]
     [InlineData("Time", null)]
     [InlineData("Combine", null)]
