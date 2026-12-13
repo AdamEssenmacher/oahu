@@ -279,7 +279,103 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    [Fact]
+    public void What_the_row_function_throws_as_a_new_collection_is_mapped_goes_to_the_raiser_as_itself_and_its_items_are_followed()
+    {
+        using var test = new OahuTestLoop();
+        var old = new Counting([new("a")]);
+        var owner = new Owner { Items = old };
+        var notValid = new ArgumentException("bad item");
+        var throws = false;
+        var list = OahuKeyedList.FromCollection(owner, nameof(Owner.Items), () => owner.Items, item =>
+            throws ? throw notValid : ToRow(item));
+        using var subscription = list.Subscribe(new Recording<Batch>());
+
+        var x = new Item("x");
+        var replacing = new Counting([x]);
+        throws = true;
+        Assert.Same(notValid, Record.Exception(() => owner.Items = replacing));
+        throws = false;
+
+        Assert.Empty(test.TakeFailures());
+        Assert.Equal([new Row("a", "")], list.Items);
+        Assert.Equal((0, 1, 1), (old.Handlers, replacing.Handlers, x.Handlers));
+
+        // The next change of the new collection maps it again.
+        replacing.Add(new("y"));
+        Assert.Equal(["x", "y"], list.Items.Select(row => row.Key));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_new_collection_whose_item_refuses_its_handler_is_let_go_and_tried_again_at_the_next_event()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new CollectionListTests.Refusing("r") { Throws = true };
+        var old = new CollectionListTests.Counted<INotifyPropertyChanged>([new Item("o")]);
+        var owner = new AnyOwner { Items = old };
+        var list = owner.List();
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
+
+        var replacing = new CollectionListTests.Counted<INotifyPropertyChanged>([a, refusing]);
+        Assert.Throws<CollectionListTests.RefusedException>(() => owner.Items = replacing);
+
+        Assert.Equal((0, 0, 0, 0), (old.Handlers, replacing.Handlers, a.Handlers, refusing.Handlers));
+        Assert.Equal(["o"], list.Items.Select(row => row.Key));
+
+        refusing.Throws = false;
+        owner.Raise(nameof(AnyOwner.Items));
+        Assert.Equal((1, 1, 1), (replacing.Handlers, a.Handlers, refusing.Handlers));
+        Assert.Equal(["a", "r"], list.Items.Select(row => row.Key));
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_collection_whose_item_refuses_its_handler_as_it_connects_leaves_nothing_connected()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var refusing = new CollectionListTests.Refusing("r") { Throws = true };
+        var items = new CollectionListTests.Counted<INotifyPropertyChanged>([a, refusing]);
+        var owner = new AnyOwner { Items = items };
+        var list = owner.List();
+
+        Assert.Throws<CollectionListTests.RefusedException>(
+            () => list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>()));
+
+        Assert.Equal((0, 0, 0, 0), (owner.Handlers, items.Handlers, a.Handlers, refusing.Handlers));
+        test.Finish();
+    }
+
     private static Row ToRow(Item item) => new(item.Key, item.Text);
+
+    // A view model whose Items property holds items of any kind that tells of its changes.
+    private sealed class AnyOwner : INotifyPropertyChanged
+    {
+        private IReadOnlyList<INotifyPropertyChanged>? _items;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public int Handlers => PropertyChanged?.GetInvocationList().Length ?? 0;
+
+        public IReadOnlyList<INotifyPropertyChanged>? Items
+        {
+            get => _items;
+            set
+            {
+                _items = value;
+                Raise(nameof(Items));
+            }
+        }
+
+        public KeyedListSource<CollectionListTests.AnyRow> List() =>
+            OahuKeyedList.FromCollection(this, nameof(Items), () => _items, CollectionListTests.ToAnyRow);
+
+        public void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 
     // A view model whose Items property it replaces whole.
     private sealed class Owner : INotifyPropertyChanged

@@ -679,15 +679,15 @@ public sealed class CollectionListTests
 
     private static Row ToRow(Item item) => new(item.Key, item.Text);
 
-    private static AnyRow ToAnyRow(INotifyPropertyChanged item) =>
+    internal static AnyRow ToAnyRow(INotifyPropertyChanged item) =>
         new(item is Item known ? known.Key : ((Refusing)item).Key);
 
     public sealed record AnyRow(string Key) : IOahuKeyed;
 
-    private sealed class RefusedException : Exception;
+    internal sealed class RefusedException : Exception;
 
     // An item whose PropertyChanged can refuse a handler.
-    private sealed class Refusing(string key) : INotifyPropertyChanged
+    internal sealed class Refusing(string key) : INotifyPropertyChanged
     {
         private PropertyChangedEventHandler? _handlers;
 
@@ -710,7 +710,7 @@ public sealed class CollectionListTests
     }
 
     // An observable collection that says how many handlers it has, and can reset to other items.
-    private sealed class Counted<T>(IEnumerable<T> items) : ObservableCollection<T>(items)
+    internal sealed class Counted<T>(IEnumerable<T> items) : ObservableCollection<T>(items)
     {
         public int Handlers { get; private set; }
 

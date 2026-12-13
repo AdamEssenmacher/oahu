@@ -103,7 +103,11 @@ public static class OahuKeyedList
     /// nothing. An event that reads the property again, raised on another thread than the loop's, is a fault, thrown to
     /// the code that raised it, and a new collection with a row that is not valid is a fault as a change to the
     /// collection is. An event for another property is not looked at, on any thread. An event that disconnects the
-    /// source still calls the handler the source had when the event was raised; that call changes nothing.
+    /// source still calls the handler the source had when the event was raised; that call changes nothing. What
+    /// <paramref name="row"/> throws as a new collection is mapped goes to the code that raised the event, as itself,
+    /// with the new collection's items followed and the rows as they were. A new collection whose item refuses its
+    /// handler throws to that code too, leaves nothing followed, and is connected again at the next event for the
+    /// property.
     /// </para>
     /// </remarks>
     /// <typeparam name="TItem">The type of an item of the collection.</typeparam>
@@ -130,7 +134,11 @@ public static class OahuKeyedList
     }
 
     // The handler on the owner's PropertyChanged, and the connection to the collection the property holds now, while a
-    // source made with FromCollection over a property has an observer.
+    // source made with FromCollection over a property has an observer. A replacement keeps the collection connection's
+    // rule: after it, either the rows and the followed items match the new collection, or the rows are as they were
+    // and the failure went to the raiser. A new collection is followed by a new connection, which follows its items as
+    // it is made, all or none, and then resyncs. If that connection cannot be made, none is kept: the old one is let go
+    // already, and the next event for the property connects to the collection it holds then, even the same one.
     private sealed class PropertyConnection<TItem, TRow> : IDisposable
         where TRow : IOahuKeyed
     {
@@ -192,7 +200,8 @@ public static class OahuKeyedList
 
             _source.CheckThread(OwnerOffThreadMessage);
             var collection = _read() ?? [];
-            if (!ReferenceEquals(collection, _collection))
+            // A connection that could not be made left the disposed one: the collection is connected again, even the same.
+            if (!ReferenceEquals(collection, _collection) || _connection.IsDisposed)
             {
                 // The old collection and its items are let go first, so nothing they raise from now on changes the rows.
                 _connection.Dispose();
@@ -269,7 +278,9 @@ public static class OahuKeyedList
             }
         }
 
-        // Maps the whole collection again and reconciles the rows to it. A row that is not valid is a fault.
+        public bool IsDisposed => _disposed;
+
+        // Follows the collection's items again, maps the whole collection again and reconciles the rows to it.
         public void MapAgain() => Resync();
 
         public static List<TRow> Map(IReadOnlyList<TItem> collection, Func<TItem, TRow> row)
