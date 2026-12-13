@@ -434,7 +434,142 @@ public sealed class CollectionPropertyTests
         test.Finish();
     }
 
+    [Fact]
+    public void An_owner_that_refuses_its_handler_as_the_list_connects_leaves_nothing_on_the_collection_or_its_items()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var items = new Counting([a]);
+        var owner = new Guarded { Items = items, AddThrows = true };
+        var list = owner.List();
+
+        Assert.Throws<CollectionListTests.RefusedException>(() => list.Subscribe(new Recording<Batch>()));
+
+        Assert.Equal((0, 0), (items.Handlers, a.Handlers));
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_owner_whose_handler_cannot_be_removed_still_lets_go_of_the_collection_and_its_items()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Item("a");
+        var items = new Counting([a]);
+        var owner = new Guarded { Items = items };
+        var list = owner.List();
+        var subscription = list.Subscribe(new Recording<Batch>());
+
+        owner.RemoveThrows = true;
+        subscription.Dispose();
+
+        Assert.Equal((0, 0), (items.Handlers, a.Handlers));
+
+        // What the remove threw is a fault of the loop, as for any disposal of a connection that throws.
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void An_item_whose_handler_cannot_be_removed_does_not_keep_the_others_followed()
+    {
+        using var test = new OahuTestLoop();
+        var refusing = new CollectionListTests.Refusing("r");
+        var b = new Item("b");
+        var items = new CollectionListTests.Counted<INotifyPropertyChanged>([refusing, b]);
+        var owner = new AnyOwner { Items = items };
+        var list = owner.List();
+        var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<CollectionListTests.AnyRow>>>());
+
+        refusing.RemoveThrows = true;
+        subscription.Dispose();
+
+        Assert.Equal((0, 0, 0), (owner.Handlers, items.Handlers, b.Handlers));
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void An_item_that_raises_its_change_with_another_sender_is_mapped_again()
+    {
+        using var test = new OahuTestLoop();
+        var forwarding = new Forwarding("f");
+        var owner = new AnyOwner { Items = new CollectionListTests.Counted<INotifyPropertyChanged>([forwarding]) };
+        var list = OahuKeyedList.FromCollection(
+            owner, nameof(AnyOwner.Items), () => owner.Items, item => new Row(((Forwarding)item).Key, ((Forwarding)item).Text));
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+
+        test.Run(() => forwarding.Text = "F2");
+
+        Assert.Equal([new Row("f", "F2")], list.Items);
+        test.Finish();
+    }
+
     private static Row ToRow(Item item) => new(item.Key, item.Text);
+
+    // A view model whose PropertyChanged can refuse to add or remove a handler.
+    private sealed class Guarded : INotifyPropertyChanged
+    {
+        private PropertyChangedEventHandler? _handlers;
+
+        public IReadOnlyList<Item>? Items { get; set; }
+
+        public bool AddThrows { get; set; }
+
+        public bool RemoveThrows { get; set; }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (AddThrows)
+                    throw new CollectionListTests.RefusedException();
+                _handlers += value;
+            }
+            remove
+            {
+                if (RemoveThrows)
+                    throw new CollectionListTests.RefusedException();
+                _handlers -= value;
+            }
+        }
+
+        public KeyedListSource<Row> List() => OahuKeyedList.FromCollection(this, nameof(Items), () => Items, ToRow);
+    }
+
+    // An item view model that forwards its event to the model it wraps: a handler is called with the model as sender.
+    private sealed class Forwarding(string key) : INotifyPropertyChanged
+    {
+        private readonly Model _model = new();
+
+        public string Key { get; } = key;
+
+        public string Text
+        {
+            get => _model.Text;
+            set => _model.Text = value;
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => _model.PropertyChanged += value;
+            remove => _model.PropertyChanged -= value;
+        }
+
+        private sealed class Model : INotifyPropertyChanged
+        {
+            private string _text = "";
+
+            public event PropertyChangedEventHandler? PropertyChanged;
+
+            public string Text
+            {
+                get => _text;
+                set
+                {
+                    _text = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+                }
+            }
+        }
+    }
 
     // A view model whose Items property holds items of any kind that tells of its changes.
     private sealed class AnyOwner : INotifyPropertyChanged

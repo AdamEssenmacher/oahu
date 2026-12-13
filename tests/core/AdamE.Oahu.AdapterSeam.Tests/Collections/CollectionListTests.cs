@@ -708,8 +708,15 @@ public sealed class CollectionListTests
                     throw new RefusedException();
                 _handlers += value;
             }
-            remove => _handlers -= value;
+            remove
+            {
+                if (RemoveThrows)
+                    throw new RefusedException();
+                _handlers -= value;
+            }
         }
+
+        public bool RemoveThrows { get; set; }
     }
 
     // An observable collection that says how many handlers it has, and can reset to other items.

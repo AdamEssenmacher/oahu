@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 
 namespace AdamE.Oahu;
 
@@ -34,7 +35,8 @@ public static class OahuKeyedList
     /// <b>Items.</b> While the source has an observer, it follows each item that implements
     /// <see cref="INotifyPropertyChanged"/>: a <see cref="INotifyPropertyChanged.PropertyChanged"/> of any property
     /// maps the item again, and a row that is not equal to the one it had replaces it, by a remove and an insert if its
-    /// key changed. It adds its handler to an item as the item enters the collection or the source connects, and
+    /// key changed. An event whose sender is no item of the collection, as from an item that forwards its event to the
+    /// object it wraps, maps the whole collection again. It adds its handler to an item as the item enters the collection or the source connects, and
     /// removes it as the last place of that item leaves the collection or the source disconnects. An event that
     /// disconnects the source still calls the handlers the source had when the event was raised; such a call changes
     /// nothing.
@@ -177,7 +179,17 @@ public static class OahuKeyedList
             _source = link.Source;
             _collection = read() ?? [];
             _connection = Connect(_collection);
-            owner.PropertyChanged += OnOwnerChanged;
+            try
+            {
+                owner.PropertyChanged += OnOwnerChanged;
+            }
+            catch
+            {
+                // The owner's handler cannot be added: the collection and its items are let go again.
+                _connection.Dispose();
+                throw;
+            }
+
             try
             {
                 // The source read the property as it connected; a read that gave another collection now is followed.
@@ -191,11 +203,14 @@ public static class OahuKeyedList
             }
         }
 
+        // Each release runs whatever another throws: a remove accessor that throws strands nothing else.
         public void Dispose()
         {
             _disposed = true;
-            _owner.PropertyChanged -= OnOwnerChanged;
-            _connection.Dispose();
+            List<Exception>? failures = null;
+            Release(ref failures, () => _owner.PropertyChanged -= OnOwnerChanged);
+            Release(ref failures, _connection.Dispose);
+            ThrowIfAny(failures);
         }
 
         private void OnOwnerChanged(object? sender, PropertyChangedEventArgs change)
@@ -313,14 +328,17 @@ public static class OahuKeyedList
             return rows;
         }
 
+        // Each handler is removed whatever another's remove throws, and the first failure is thrown after all of them.
         public void Dispose()
         {
             _disposed = true;
-            if (_notifying is not null)
-                _notifying.CollectionChanged -= OnCollectionChanged;
+            List<Exception>? failures = null;
+            if (_notifying is { } notifying)
+                Release(ref failures, () => notifying.CollectionChanged -= OnCollectionChanged);
             foreach (var item in _followed.Keys)
-                item.PropertyChanged -= OnItemChanged;
+                Release(ref failures, () => item.PropertyChanged -= OnItemChanged);
             _followed.Clear();
+            ThrowIfAny(failures);
         }
 
         private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs change)
@@ -383,19 +401,23 @@ public static class OahuKeyedList
             // and an insert, leaves the count as it is.
             var rows = _connection.Items;
             var batch = new List<ListOp<TRow>>();
+            var placed = false;
             for (var index = 0; index < _collection.Count && index < rows.Count; index++)
             {
                 var item = _collection[index];
                 if (!ReferenceEquals(item, sender))
                     continue;
 
+                placed = true;
                 var row = _row(item);
                 if (EqualityComparer<TRow>.Default.Equals(row, rows[index]))
                     continue;
                 AddReplace(batch, index, rows[index], row);
             }
 
-            if (!TryApply(batch))
+            // A sender that is in no place, as an item that forwards its event to an inner object raises it with that
+            // object as the sender, does not say which item changed: all of them are mapped again.
+            if (!placed || !TryApply(batch))
             {
                 Resync();
                 return;
@@ -591,5 +613,24 @@ public static class OahuKeyedList
                 item.PropertyChanged -= OnItemChanged;
             _followed.Clear();
         }
+    }
+
+    // Runs one release of a connection, keeping what it throws for after the others.
+    private static void Release(ref List<Exception>? failures, Action release)
+    {
+        try
+        {
+            release();
+        }
+        catch (Exception failure)
+        {
+            (failures ??= []).Add(failure);
+        }
+    }
+
+    private static void ThrowIfAny(List<Exception>? failures)
+    {
+        if (failures is { Count: > 0 })
+            ExceptionDispatchInfo.Throw(failures[0]);
     }
 }
