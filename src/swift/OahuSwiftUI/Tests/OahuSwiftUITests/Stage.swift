@@ -1,5 +1,5 @@
 import Observation
-import OahuSwiftUI
+@testable import OahuSwiftUI
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -8,7 +8,9 @@ import AppKit
 #endif
 
 /// What the stage shows: one mount view for each ID, in order, and a counter that redraws the stage itself. A
-/// scrolling stage puts them in a list, above `filler` tall rows, and scrolls to the row `scrollTarget` names.
+/// scrolling stage puts them in a list, above `filler` tall rows, and scrolls to the row `scrollTarget` names. A bare
+/// stage places the mount view's placement itself, without the mount view's identity, so a new ID at a position is a
+/// later evaluation of the same placement.
 @available(macOS 14, iOS 17, *)
 @Observable
 @MainActor
@@ -16,11 +18,13 @@ final class StageState {
     var ids: [Int64]
     var redraws = 0
     let filler: Int
+    let bare: Bool
     var scrollTarget: Int?
 
-    init(ids: [Int64], filler: Int = 0) {
+    init(ids: [Int64], filler: Int = 0, bare: Bool = false) {
         self.ids = ids
         self.filler = filler
+        self.bare = bare
     }
 }
 
@@ -35,9 +39,13 @@ struct StageView: View {
             // place, so only the mount view's own identity makes it a new placement.
             VStack {
                 ForEach(state.ids.indices, id: \.self) { position in
-                    // Reads the counter, so each redraw makes the mount view again, as an app's body may.
-                    OahuMountView(id: state.ids[position])
-                        .help("\(state.redraws)")
+                    if state.bare {
+                        MountPlacement(id: state.ids[position])
+                    } else {
+                        // Reads the counter, so each redraw makes the mount view again, as an app's body may.
+                        OahuMountView(id: state.ids[position])
+                            .help("\(state.redraws)")
+                    }
                 }
                 Text("\(state.redraws)")
             }
@@ -74,8 +82,8 @@ final class Stage {
     private let view: NSHostingView<StageView>
     #endif
 
-    init(_ ids: Int64..., filler: Int = 0) {
-        state = StageState(ids: ids, filler: filler)
+    init(_ ids: Int64..., filler: Int = 0, bare: Bool = false) {
+        state = StageState(ids: ids, filler: filler, bare: bare)
         #if canImport(UIKit)
         controller = UIHostingController(rootView: StageView(state: state))
         window.rootViewController = controller

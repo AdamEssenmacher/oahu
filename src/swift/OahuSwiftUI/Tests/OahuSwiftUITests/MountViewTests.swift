@@ -94,6 +94,25 @@ struct MountViewTests {
         mounted.screen.close()
     }
 
+    // SwiftUI skips the mount view's body while its ID is unchanged, so no redraw of the stage evaluates the placement
+    // again: the test above passes whether the placement keeps what it resolved or looks the ID up on each evaluation.
+    // A bare stage evaluates the same placement again by giving it a new ID in place, here one never registered, after
+    // the first is unregistered. It keeps drawing, and redrawing, the screen it resolved first.
+    @available(macOS 14, iOS 17, *)
+    @Test func aPlacementEvaluatedAgainAfterUnregisterKeepsWhatItResolved() async {
+        let mounted = mount("A")
+        let stage = Stage(mounted.id, bare: true)
+        #expect(await stage.settle { mounted.log.last == "A" })
+        OahuMounts.unregister(mounted.id)
+        stage.state.ids = [mounted.id + 1_000]
+        await stage.settle()
+        mounted.preview.setTitle("B")
+        #expect(await stage.settle { mounted.log.last == "B" })
+        #expect(!mounted.log.events.contains(DrawLog.left))
+        await stage.tearDown()
+        mounted.screen.close()
+    }
+
     // A list may let go of a row's views when it scrolls away and make them again on the way back. The row is the
     // same placement, so it keeps the screen it resolved, also after its ID was unregistered.
     @available(macOS 14, iOS 17, *)
