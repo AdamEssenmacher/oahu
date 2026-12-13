@@ -62,7 +62,7 @@ public static class OahuEditable
 
     // A state over a property, made from its notifications, that an edit sets through the property's setter.
     private sealed class PropertyEditable<T>(Func<T> read, Func<Action, IDisposable> listen, Action<T> write)
-        : NotificationState<T>(read, listen), IOahuEditable<T>, IOahuBuiltInEditable
+        : NotificationState<T>(read, listen, NotificationMessages.EditableFromProperty), IOahuEditable<T>, IOahuBuiltInEditable
     {
         private const string NoLoopMessage =
             "An editable made with OahuEditable.FromProperty was edited on a thread that has no Oahu loop. An edit " +

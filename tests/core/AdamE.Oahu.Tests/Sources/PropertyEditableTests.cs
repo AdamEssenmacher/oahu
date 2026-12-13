@@ -147,6 +147,21 @@ public sealed class PropertyEditableTests
     }
 
     [Fact]
+    public void Its_property_changing_off_the_loops_thread_is_a_fault_that_names_its_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new Owner { Value = 1 };
+        using var subscription = owner.Editable().Subscribe(new RecordingObserver<int>());
+
+        Assert.IsType<OahuFaultException>(OtherThread.Catch(() => owner.Change(2)));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(
+            "An editable made with OahuEditable.FromProperty was signalled off its loop's thread", fault.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_edit_on_a_thread_with_no_loop_before_it_is_bound_throws_and_the_setter_is_not_called()
     {
         var owner = new Owner { Value = 1 };
