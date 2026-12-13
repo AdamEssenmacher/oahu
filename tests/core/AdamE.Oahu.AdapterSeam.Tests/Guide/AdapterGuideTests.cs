@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.AdapterSeam.Tests.Guide;
@@ -16,15 +18,39 @@ public sealed partial class AdapterGuideTests
         var guide = Path.Combine(root, "tests", "core", "AdamE.Oahu.AdapterSeam.Tests", "Guide");
         var compiled = Normalized(File.ReadAllText(Path.Combine(guide, "AdapterGuide.cs"))) +
             Normalized(File.ReadAllText(Path.Combine(guide, "AdapterGuideTests.cs")));
+        var project = Normalized(File.ReadAllText(
+            Path.Combine(root, "tests", "core", "AdamE.Oahu.AdapterSeam.Tests", "AdamE.Oahu.AdapterSeam.Tests.csproj")));
 
-        var blocks = CodeBlock().Matches(page).Select(match => match.Groups[1].Value).ToList();
+        // A block from inside a class, as the test below, is on the page without the class's indentation; so is a
+        // project's item group.
+        AssertAllIn(CodeBlock().Matches(page), compiled);
+        AssertAllIn(ProjectBlock().Matches(page), project);
+    }
 
-        // A block from inside a class, as the test below, is on the page without the class's indentation.
-        Assert.NotEmpty(blocks);
-        Assert.All(blocks, block => Assert.True(
-            compiled.Contains(block, StringComparison.Ordinal) ||
-            compiled.Contains(Indented(block), StringComparison.Ordinal),
-            "The page's block is not in the samples as it is written:\n" + block));
+    // The edit-settlement check the page sets for this project is on, and an edit of the draft from a screen passes it.
+    [Fact]
+    public void An_edit_of_the_draft_from_a_screen_settles_before_the_call_returns()
+    {
+        Assert.True(AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var verifies) && verifies);
+        using var test = new OahuTestLoop();
+        var model = new TodoListViewModel();
+        var exporter = OahuExporter.Create<ITodoListViewModel>(new TodoListAdapter(model));
+        var sink = new Sink();
+
+        // The draft is the contract's second stream, and its edit is the exporter's first member.
+        test.RunAsNativeCall(() =>
+        {
+            exporter.Connect(sink);
+            exporter.Subscribe(1);
+        });
+        test.RunAsNativeCall(() =>
+            exporter.Run(0, new OahuWriter().WriteMessage("Milk", static (writer, value) => writer.WriteString(value))));
+
+        Assert.Equal("Milk", model.Draft);
+        Assert.Equal(2, sink.Received);
+        test.RunAsNativeCall(exporter.Dispose);
+        test.RunPosted();
+        test.Finish();
     }
 
     // <test>
@@ -120,6 +146,39 @@ public sealed partial class AdapterGuideTests
         test.Finish();
     }
 
+    [Fact]
+    public void A_store_whose_batch_is_refused_is_reconciled_to_its_notes_until_it_follows_them_again()
+    {
+        using var test = new OahuTestLoop();
+        var store = new NoteStore();
+        store.Add(new Note("n0", "First"));
+        var rows = NoteRows.From(store);
+        using var check = OahuKeyedListCheck<NoteRow>.Attach(rows);
+
+        // A second note with the same Id is refused, as a reconcile over both is: the rows stay.
+        test.Run(() => Assert.Throws<ArgumentException>(() => store.Add(new Note("n0", "Again"))));
+        Assert.Equal([new NoteRow("n0", "First")], check.Rows);
+
+        // The next notice reconciles the rows to the store, and the one after applies by index again.
+        test.Run(() =>
+        {
+            store.RemoveAt(0);
+            store.Add(new Note("n1", "Second"));
+        });
+        check.VerifyMatchesItems();
+        Assert.Equal([new NoteRow("n0", "Again"), new NoteRow("n1", "Second")], check.Rows);
+        test.Finish();
+    }
+
+    private static void AssertAllIn(MatchCollection matches, string text)
+    {
+        var blocks = matches.Select(match => match.Groups[1].Value).ToList();
+        Assert.NotEmpty(blocks);
+        Assert.All(blocks, block => Assert.True(
+            text.Contains(block, StringComparison.Ordinal) || text.Contains(Indented(block), StringComparison.Ordinal),
+            "The page's block is not in the samples as it is written:\n" + block));
+    }
+
     private static string Indented(string block) =>
         string.Join("\n", block.Split('\n').Select(line => line.Length == 0 ? line : "    " + line));
 
@@ -127,4 +186,14 @@ public sealed partial class AdapterGuideTests
 
     [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
     private static partial Regex CodeBlock();
+
+    [GeneratedRegex("```xml\\n(.*?)```", RegexOptions.Singleline)]
+    private static partial Regex ProjectBlock();
+
+    private sealed class Sink : IOahuSink
+    {
+        public int Received { get; private set; }
+
+        public void Receive(int stream, ReadOnlySpan<byte> message) => Received++;
+    }
 }

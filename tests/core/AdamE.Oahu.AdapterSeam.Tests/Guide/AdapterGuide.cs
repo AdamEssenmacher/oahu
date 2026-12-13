@@ -194,7 +194,28 @@ public static class NoteRows
         () => store.Notes.Select(ToRow),
         connection =>
         {
-            void OnChanged(NoteChange change) => connection.Apply([ToOperation(change)]);
+            // Once a batch is refused, the rows no longer follow the store by index: each notice reconciles them to
+            // the store's notes, until a reconcile is taken.
+            var behind = false;
+            void OnChanged(NoteChange change)
+            {
+                if (!behind)
+                {
+                    try
+                    {
+                        connection.Apply([ToOperation(change)]);
+                        return;
+                    }
+                    catch (ArgumentException)
+                    {
+                        behind = true;
+                    }
+                }
+
+                connection.Reconcile(store.Notes.Select(ToRow));
+                behind = false;
+            }
+
             store.Changed += OnChanged;
             return new Unsubscriber(() => store.Changed -= OnChanged);
         });

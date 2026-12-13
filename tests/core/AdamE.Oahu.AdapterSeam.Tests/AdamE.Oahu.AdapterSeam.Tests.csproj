@@ -17,6 +17,11 @@
         <PackageReference Include="xunit.v3" />
     </ItemGroup>
 
+    <!-- The adapter guide's edit-settlement check, as the page sets it; its test reads this group. -->
+    <ItemGroup>
+        <RuntimeHostConfigurationOption Include="AdamE.Oahu.VerifyEditSettlement" Value="true" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\testing\AdamE.Oahu.Testing\AdamE.Oahu.Testing.csproj" />
         <ProjectReference Include="..\..\..\src\analyzers\AdamE.Oahu.Analyzers\AdamE.Oahu.Analyzers.csproj"

@@ -208,7 +208,28 @@ public static class NoteRows
         () => store.Notes.Select(ToRow),
         connection =>
         {
-            void OnChanged(NoteChange change) => connection.Apply([ToOperation(change)]);
+            // Once a batch is refused, the rows no longer follow the store by index: each notice reconciles them to
+            // the store's notes, until a reconcile is taken.
+            var behind = false;
+            void OnChanged(NoteChange change)
+            {
+                if (!behind)
+                {
+                    try
+                    {
+                        connection.Apply([ToOperation(change)]);
+                        return;
+                    }
+                    catch (ArgumentException)
+                    {
+                        behind = true;
+                    }
+                }
+
+                connection.Reconcile(store.Notes.Select(ToRow));
+                behind = false;
+            }
+
             store.Changed += OnChanged;
             return new Unsubscriber(() => store.Changed -= OnChanged);
         });
@@ -229,7 +250,7 @@ public static class NoteRows
 }
 ```
 
-The source reads the store and connects at its first subscription, and disconnects at the last one's disposal. While it is not connected, its `Items` reads the store afresh. A connection is live from the call to `connect` until the source disconnects; after that, its `Apply` and `Reconcile` change nothing, so a change on its way as the screen closed does not reach a later connection. [Writing an adapter](loop.md#writing-an-adapter) gives every rule, and what to do for a store changed on another thread.
+The source reads the store and connects at its first subscription, and disconnects at the last one's disposal. While it is not connected, its `Items` reads the store afresh. A connection is live from the call to `connect` until the source disconnects; after that, its `Apply` and `Reconcile` change nothing, so a change on its way as the screen closed does not reach a later connection. A batch the source refuses, as an insert of a second note with an `Id` the rows have already, changes nothing, while the store has changed: the rows are then one change behind it, and an index from the store no longer points at the same row. So the sample reconciles the rows to the store's notes at that notice and at each later one, until a reconcile is taken; a reconcile refused too, as one over two notes with the same `Id`, throws to the code that changed the store. [Writing an adapter](loop.md#writing-an-adapter) gives every rule, and what to do for a store changed on another thread.
 
 ## Threads
 
@@ -248,6 +269,7 @@ An edit from a screen of another loop is a fault too, before the setter runs. A 
 - **Another property's event.** A state over a property hears only events for that property's name, or with a null or empty name. A property computed from others, and not raised by name when they change, is not followed: raise it, or derive a state with `OahuState.Derive`.
 - **A setter that applies the value late.** An editable reads the property back at its delivery. A setter that applies the value after an `await`, a timer or a posted callback leaves the old value delivered, and the settlement check passes it, as [Writing an adapter](loop.md#writing-an-adapter) says.
 - **A typed command asked with null.** `FromCanExecute` asks `CanExecute(null)`. CommunityToolkit's `RelayCommand<T>` over a non-nullable value type answers false to null, so a state over one is always false. Whether a row's command can run belongs in the row.
+- **An item that is a value.** A struct that implements `INotifyPropertyChanged`, as one that forwards the event to the model it wraps, is mapped but not followed, also in a collection of an interface or of `object`: each event gives a new box of it, by which no handler could be found again to remove. Its row changes only as the collection changes or is mapped again.
 - **A plain list changed in place.** A collection property that holds a `List<T>`, or any collection that does not raise `CollectionChanged`, is followed through a copy of its items. A change made in place is seen only when the collection is mapped again, as when the property is raised.
 - **A row function that does more than read.** The row function maps an item to its row. One that changes the view model, raises an event or replaces the collection runs inside the list's handling of a change; the list then gives way to what that change caused, but the function must still only read.
 
