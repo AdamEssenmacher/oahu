@@ -5,9 +5,10 @@ import PackageDescription
 // tool: the C# test SwiftConformanceSourcesTests fails when it is not what the emitter writes now, and writes it with
 // OAHU_WRITE_SWIFT_VECTORS=1. The tools version gives Swift 6 language mode and complete concurrency checking, as the
 // runtime's package has. Warnings are errors in CI's one debug build and run, through `-Xswiftc -warnings-as-errors`.
+// macOS 14 is the first with the Observation module the generated models name; the runtime itself needs only 13.
 let package = Package(
     name: "EmitterConformance",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     dependencies: [
         .package(path: "../../../src/swift/OahuRuntime")
     ],
