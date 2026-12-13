@@ -167,6 +167,29 @@ public sealed class KotlinScreenProviderTests
             emitted.Files.Select(file => file.Path.Relative));
     }
 
+    // Each way a model is not generated, after it declared its own name, reserves nothing it derives: a contract
+    // HomeScreen, read after it, keeps its model and its provider, and the one mistake is one diagnostic. Its members'
+    // names fail is A_model_that_fails_reserves_neither_its_screen_nor_its_provider; a model whose name clashes
+    // declares nothing, as A_contract_named_as_another_s_screen_is_a_clash says.
+    [Theory]
+    [InlineData("com.example.app", "oahu 1 contract Home\nstream 0 state Mode: Mode\ntype Mode = enum {name}", "OAHU230", "com/example/app/")]
+    [InlineData("com.example.app", "oahu 1 contract Home\nstream 0 state Shown: Wide\ntype Wide = record {Wide: int, wide: int}", "OAHU231", "com/example/app/")]
+    [InlineData("com.adamessenmacher.oahu.screens", "oahu 1 contract Home\nstream 0 state Shown: HomeScreenProvider\ntype HomeScreenProvider = record {Size: int}", "OAHU231", "com/adamessenmacher/oahu/screens/")]
+    public void A_model_not_generated_reserves_neither_its_screen_nor_its_provider(string package, string home, string rule, string folder)
+    {
+        var emitted = KotlinEmitterTests.Unchecked(
+            package,
+            ("App.IHomeViewModel", home),
+            ("App.IHomeScreenViewModel", "oahu 1 contract HomeScreen\nstream 0 state Title: string"));
+
+        Assert.Equal(rule, Assert.Single(emitted.Diagnostics).Id);
+        Assert.Contains($"{folder}HomeScreen.kt", emitted.Files.Select(file => file.Path.Relative));
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Home");
+        Assert.Equal(
+            ["HomeScreenScreenProvider"],
+            emitted.Files.Where(file => file.Text.Contains("override fun createScreen(", StringComparison.Ordinal)).Select(file => file.Path.Stem));
+    }
+
     // A contract named as another's provider is in another package: its model is beside the types, and its provider's
     // file, in the providers' package, imports the model under an alias, as the other provider is found first there.
     [Fact]
