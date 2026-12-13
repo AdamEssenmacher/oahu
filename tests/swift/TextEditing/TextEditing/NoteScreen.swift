@@ -227,8 +227,15 @@ final class KeyLog {
         for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
             observers.append(
                 NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
-                    let text = (note.object as? UITextField)?.text ?? (note.object as? UITextView)?.text ?? "?"
-                    MainActor.assumeIsolated { KeyLog.shared.record(text) }
+                    // UIKit posts these on the main thread, and with no queue the block runs there, as it is posted.
+                    // The field is read inside the isolated block: its text belongs to the main actor, and the
+                    // compiler of Xcode 26 refuses a read of it from this block, which is not isolated. The object
+                    // is not sendable, and it never leaves this thread.
+                    nonisolated(unsafe) let object = note.object
+                    MainActor.assumeIsolated {
+                        let text = (object as? UITextField)?.text ?? (object as? UITextView)?.text ?? "?"
+                        KeyLog.shared.record(text)
+                    }
                 })
         }
     }
