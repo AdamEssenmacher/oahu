@@ -398,7 +398,7 @@ A check answers whether a write would change anything. A file the generator did 
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
-No emitter is compiled into the tool yet. The Swift emitter comes with milestone 9 of the [roadmap](roadmap.md), and the Kotlin emitter with milestone 16. Until then, asking for a language is `OAHU212`, exit 2, and no folder is touched.
+The Kotlin emitter is compiled into the tool: `--kotlin-out` and `--kotlin-package` write each contract's value types with their codecs, and its model with its preview, in that package. The Swift emitter is not compiled in yet; it comes with milestone 9 of the [roadmap](roadmap.md). Until then, asking for Swift is `OAHU212`, exit 2, and no folder of the run is touched, the Kotlin one included.
 
 ## Layers
 
@@ -432,7 +432,7 @@ Three properties hold across the layers:
 | Package | Holds |
 | --- | --- |
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
-| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift emitter, and the build targets that run it. |
+| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule. It brings the core, with its analyzer and C# generator. |
 

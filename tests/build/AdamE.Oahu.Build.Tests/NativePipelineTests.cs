@@ -199,15 +199,20 @@ public sealed class NativePipelineTests : IDisposable
         Assert.False(Directory.Exists(Kotlin));
     }
 
+    // The tool's own registry has Kotlin's emitter and not Swift's yet: a run of both is one error, Swift's, and touches
+    // neither folder. NativeToolKotlinTests runs the registered emitter through every step.
     [Fact]
-    public void The_tool_s_own_registry_has_no_emitter_yet_so_any_language_is_an_error()
+    public void The_tool_s_own_registry_has_no_Swift_emitter_yet_so_Swift_is_an_error()
     {
-        var result = NativePipeline.Run(Request(false, SwiftAt(Swift), KotlinAt(Kotlin)), TestContext.Current.CancellationToken);
+        var kotlin = new LanguageRequest("kotlin", Kotlin, Options(("package", "app.screens")));
+        var result = NativePipeline.Run(Request(false, SwiftAt(Swift), kotlin), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, result.ExitCode);
-        Assert.Equal([NativeRules.NoEmitter, NativeRules.NoEmitter], result.Diagnostics.Select(diagnostic => diagnostic.Id));
-        Assert.StartsWith("[kotlin]", result.Diagnostics[0].Message, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.NoEmitter, diagnostic.Id);
+        Assert.StartsWith("[swift]", diagnostic.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Swift));
+        Assert.False(Directory.Exists(Kotlin));
     }
 
     [Theory]

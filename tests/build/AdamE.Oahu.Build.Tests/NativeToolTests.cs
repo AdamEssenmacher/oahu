@@ -119,8 +119,8 @@ public sealed class NativeToolTests : IDisposable
     }
 
     // The tool built as it ships, run with dotnet exec in another current folder: its streams are UTF-8 with no byte
-    // order mark and line feeds only. With no emitter compiled in yet, a run that reaches the pipeline is exit 2 too;
-    // exits 0 and 1 are shown in process above.
+    // order mark and line feeds only. Swift has no emitter compiled in yet, so a run of it is exit 2; exits 0 and 1 are
+    // shown in process above, and a Kotlin run below, with the emitter the tool ships.
     [Theory]
     [InlineData("usage")]
     [InlineData("no emitter")]
@@ -155,6 +155,23 @@ public sealed class NativeToolTests : IDisposable
         }
 
         Assert.False(Directory.Exists(Path.Combine(folder, "Swift")));
+    }
+
+    // The built tool writes Kotlin with the emitter compiled into it.
+    [Fact]
+    public void The_built_tool_writes_Kotlin_with_dotnet_exec()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Généré")).FullName;
+        File.Copy(Assembly, Path.Combine(folder, "App.Contracts.dll"));
+
+        var (exit, output, error) = Exec(folder, ["--assembly", "App.Contracts.dll", "--kotlin-out", "Kotlin", "--kotlin-package", "com.example.app"]);
+
+        Assert.Equal(0, exit);
+        Assert.Empty(error);
+        var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(output);
+        Assert.StartsWith("kotlin: 3 written, 0 deleted, 0 unchanged in ", text, StringComparison.Ordinal);
+        Assert.EndsWith($"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Kotlin\n", text, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(folder, "Kotlin", "com", "example", "app", "ScreenViewModel.kt")));
     }
 
     private static (int Exit, byte[] Output, byte[] Error) Exec(string currentFolder, string[] args)
