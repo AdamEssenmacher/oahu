@@ -54,7 +54,7 @@ public sealed partial class ProjectTask
         _phase.Set(EditPhase.Idle);
     }
 
-    public async Task Save(bool simulateFailure, CancellationToken screen)
+    public async Task Save(bool simulateFailure, CancellationToken cancellation)
     {
         if (!CanSave.Current)
             return;
@@ -64,8 +64,8 @@ public sealed partial class ProjectTask
         _phase.Set(EditPhase.Saving);
 
         // Simulate an asynchronous store. Keep the saved task untouched until it accepts the draft.
-        await Task.Delay(500, screen);
-        screen.ThrowIfCancellationRequested();
+        await Task.Delay(500, cancellation);
+        cancellation.ThrowIfCancellationRequested();
         if (simulateFailure)
         {
             _phase.Set(EditPhase.Failed);

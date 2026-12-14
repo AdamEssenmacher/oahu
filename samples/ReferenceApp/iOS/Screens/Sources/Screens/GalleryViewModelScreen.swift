@@ -36,6 +36,11 @@ struct GalleryViewModelScreen: View {
                         } label: {
                             Label("Counter", systemImage: "plus.forwardslash.minus")
                         }
+                        NavigationLink {
+                            OahuMountView(id: model.loadsId)
+                        } label: {
+                            Label("View cancellation", systemImage: "stop.circle")
+                        }
                     }
                     Section("Input") {
                         NavigationLink {

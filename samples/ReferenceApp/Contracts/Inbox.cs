@@ -14,7 +14,7 @@ public interface IInboxViewModel
     IOahuState<bool> Holding { get; }
     IOahuEvents<RefreshOutcome> Finished { get; }
 
-    Task Refresh(ReplyMode mode, CancellationToken screen);
+    Task Refresh(ReplyMode mode, CancellationToken cancellation);
     void ReleaseReply();
     void Cancel();
     void Accept();
@@ -37,12 +37,12 @@ public sealed class Inbox(Action<string> addTask) : IInboxViewModel
     public IOahuState<bool> Holding => _holding;
     public IOahuEvents<RefreshOutcome> Finished => _finished;
 
-    public async Task Refresh(ReplyMode mode, CancellationToken screen)
+    public async Task Refresh(ReplyMode mode, CancellationToken cancellation)
     {
         if (mode == ReplyMode.Held && _held != null)
             return;
 
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(screen);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         // Keep a deliberately held reply alive to demonstrate a late completion.
         var previous = _latest;
         _latest = request;

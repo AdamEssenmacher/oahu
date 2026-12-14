@@ -33,6 +33,7 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
             Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
             ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
+            LoadsId = Register(OahuScreens.Mount<ILoadsViewModel>(new Loads()));
             PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
         }
         catch
@@ -51,6 +52,7 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
     public IOahuState<long> InboxId { get; }
     public IOahuState<long> EditingId { get; }
     public IOahuState<long> ControlsId { get; }
+    public IOahuState<long> LoadsId { get; }
     public IOahuState<long> PasswordFormId { get; }
     public IOahuState<long> CounterId { get; }
     public IOahuEditable<Workspace> Selection { get; } = new EditableSource<Workspace>(Workspace.Studio);

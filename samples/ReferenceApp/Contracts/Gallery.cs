@@ -26,6 +26,7 @@ public interface IGalleryViewModel
     IOahuState<long> CounterId { get; }
     IOahuState<long> EditingId { get; }
     IOahuState<long> ControlsId { get; }
+    IOahuState<long> LoadsId { get; }
     IOahuState<long> PasswordFormId { get; }
     IOahuEditable<Workspace> Selection { get; }
     IOahuState<string> Project { get; }
@@ -53,7 +54,7 @@ public interface ITaskDetailViewModel
     void BeginEdit();
     void Discard();
     IOahuState<EditPhase> Phase { get; }
-    Task Save(bool simulateFailure, CancellationToken screen);
+    Task Save(bool simulateFailure, CancellationToken cancellation);
 
     IOahuEditable<CalendarDay?> DueDay { get; }
     IOahuEditable<ClockTime> Reminder { get; }

@@ -16,7 +16,7 @@ Each outcome of the current refresh goes through `IOahuEvents<RefreshOutcome>`. 
 
 ## Await one invocation
 
-The C# contract declares `Task Refresh(ReplyMode mode, CancellationToken screen)`. Oahu generates two Swift overloads. The **Refresh inbox** button calls `model.refresh(.normal)` and returns immediately. For pull-to-refresh, let SwiftUI keep its indicator active for this call.
+The C# contract declares `Task Refresh(ReplyMode mode, CancellationToken cancellation)`. Oahu generates two Swift overloads. The **Refresh inbox** button calls `model.refresh(.normal)` and returns immediately. For pull-to-refresh, let SwiftUI keep its indicator active for this call.
 
 ```swift
 .refreshable { await model.refresh(.normal) }
@@ -30,7 +30,9 @@ The await returns no value and does not throw. It ends when that invocation fini
 
 ## Cancel a request or leave the screen
 
-[Gallery.cs](../iOS/Gallery.cs) keeps the workspace inbox registered for the scene. Oahu supplies a cancellation token for the screen that called the method. Cancelling the waiting Swift task alone neither stops C# nor ends the wait. Linking a per-request token to the screen token lets the Cancel button stop work while keeping the screen open. The screen token is cancelled when the mount closes. Going Back only removes the SwiftUI placement, so the view explicitly calls `cancel()` in `onDisappear`. That also stops work on a tab switch. The last successful suggestion stays with the workspace.
+[Gallery.cs](../iOS/Gallery.cs) keeps the workspace inbox registered for the scene. When Swift awaits a token-taking method, Oahu supplies a token for that invocation. Cancelling the awaiting task requests cancellation in C#. The caller still waits for the method to finish or the mount to close. The [preview example](cancellation.md) shows SwiftUI cancelling one such task automatically.
+
+The inbox also starts work from buttons. **Refresh inbox** uses the synchronous overload, whose token lasts until screen close. **Hold next reply** creates an independent Swift task. Removing the inbox view alone does not cancel either of those calls. The model links each request to its supplied token so **Cancel** can stop work too. Going Back or switching tabs triggers `onDisappear`, where the inbox explicitly calls `cancel()` to cover all these paths. The workspace keeps the last successful suggestion.
 
 This policy fits an inbox with one visible placement. For a shared task displayed in two tabs, leaving one tab should not cancel work the other still needs. Put that decision with the owner of the shared work.
 

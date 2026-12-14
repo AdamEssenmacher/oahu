@@ -2,6 +2,35 @@ import XCTest
 
 final class ReferenceAppTests: XCTestCase {
     @MainActor
+    func testRemovingPreviewCancelsOnlyItsInvocation() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["View cancellation"].tap()
+        let details = app.staticTexts["loads.details"]
+        let preview = app.staticTexts["loads.preview"]
+        let returns = app.staticTexts["loads.returns"]
+        XCTAssertTrue(details.wait(for: \.label, toEqual: "Details: Loading", timeout: 10))
+        app.buttons["Show preview"].tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Preview: Loading", timeout: 5))
+        app.buttons["Hide preview"].tap()
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "Preview: Cleaning up", timeout: 5))
+        XCTAssertEqual(details.label, "Details: Loading")
+        XCTAssertEqual(returns.label, "Preview calls returned: 0")
+
+        app.buttons["Finish details"].tap()
+        XCTAssertTrue(details.wait(for: \.label, toEqual: "Details: Loaded", timeout: 5))
+        XCTAssertTrue(returns.wait(for: \.label, toEqual: "Preview calls returned: 1", timeout: 5))
+        XCTAssertEqual(preview.label, "Preview: Cancelled")
+
+        app.buttons["Show preview"].tap()
+        app.buttons["Finish preview"].tap()
+        XCTAssertTrue(returns.wait(for: \.label, toEqual: "Preview calls returned: 2", timeout: 5))
+        XCTAssertEqual(preview.label, "Preview: Loaded")
+    }
+
+    @MainActor
     func testCounterRoundTrip() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")

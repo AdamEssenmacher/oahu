@@ -17,6 +17,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
 | [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
+| [cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | Explore → View cancellation | `testRemovingPreviewCancelsOnlyItsInvocation` |
 | [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss` |
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
 | [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
@@ -84,4 +85,20 @@ db7c91d04b594f71876f326e2b38e4f3d38e2053689e5e2a52f5514ad4836300  AdamE.Oahu.iOS
 
 In `testInboxRefreshOrderRetryAndImport`, request 2 succeeded while the held caller still showed zero returns. Releasing request 1 resumed that caller once without a second success event or a change to the suggestion. Explicit managed cancellation also resumed a held caller. In the planner, a failed awaited save retained the draft, Retry committed it and an awaited inline rename updated both tabs.
 
-Two disposable iOS 17.5 builds tested the overlap assertion. One omitted `await` on the held call. The other started it synchronously and awaited the next event. Both reported one return before release and failed the expected zero-return assertion. Cancelling a Swift task still does not cancel the managed operation.
+Two disposable iOS 17.5 builds tested the overlap assertion. One omitted `await` on the held call. The other started it synchronously and awaited the next event. Both reported one return before release and failed the expected zero-return assertion. At the #800 baseline, Swift task cancellation did not reach the managed operation.
+
+## Invocation cancellation on December 14, 2026
+
+Built the runtime frameworks and three packages from PR #809 at `650e7ac5`. The isolated consumer used an empty package cache. All three restored archives matched the local feed byte for byte. The unsigned Native AOT publish produced the device object for `ios-arm64`. Both simulators ran the same fully trimmed Release build for `iossimulator-arm64`.
+
+```text
+fcfa9429dbb136b233ccd9dc0e626e6ea893241b5711d073c79c5c6f2b357849  AdamE.Oahu.0.0.0-cancel.809.nupkg
+6ce840f8fa60eeb13c3196c852af1768df43b6a6aeb968471c840852c31afaeb  AdamE.Oahu.Build.0.0.0-cancel.809.nupkg
+f19d256951c8c7e1e203aaae4f5fc447401fe68bff442fd991e32f9c4794f8aa  AdamE.Oahu.iOS.0.0.0-cancel.809.nupkg
+```
+
+In `testRemovingPreviewCancelsOnlyItsInvocation`, hiding the preview on a live mount put C# into cleanup while the independent details call kept loading. Swift still showed zero returns. Finishing details let cleanup complete, the preview published Cancelled and the caller returned once. Showing the preview again and completing it normally advanced the count to two.
+
+For a negative control, a disposable copy on iOS 17.5 replaced `await model.loadPreview()` with `await Task { await model.loadPreview() }.value`. The same test failed waiting for **Preview: Cleaning up** after hiding the view. The independent Swift task kept the call alive.
+
+The full suite passed 21 of 21 cases on iPhone 15 Pro (iOS 17.5) and 21 of 21 on iPhone 18 Pro (iOS 27.2). Device verification covered publishing only.

@@ -12,7 +12,7 @@
 
 ## Commit the draft only after success
 
-[The task contract](../Contracts/Gallery.cs) exposes the saved values, editable draft, save eligibility and edit phase. [TaskEditor.cs](../Contracts/TaskEditor.cs) snapshots the accepted title and duration before awaiting the simulated write. During the write, the managed model rejects further edits, duplicate saves and discard. The mounted screen supplies the cancellation token.
+[The task contract](../Contracts/Gallery.cs) exposes the saved values, editable draft, save eligibility and edit phase. [TaskEditor.cs](../Contracts/TaskEditor.cs) snapshots the accepted title and duration before awaiting the simulated write. During the write, the managed model rejects further edits, duplicate saves and discard. The [Save button](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) starts an independent Swift task to await the write. Removing the button leaves the write running. Cancelling that task or closing the mount requests cancellation through the supplied token. For work that should stop as soon as its view disappears, [await directly in the view’s task](cancellation.md).
 
 On failure, the saved values stay intact. The native switch resets when starting the request, so Retry can succeed. The user can also keep editing or discard. On success, the model updates both saved values, refreshes the keyed row and publishes the saved phase.
 
