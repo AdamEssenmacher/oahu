@@ -540,6 +540,11 @@ public abstract class OahuExporter : IDisposable
     /// native side's: the exporter only hands it back, to <see cref="IOahuSink.Complete"/>.
     /// </para>
     /// <para>
+    /// Unlike <see cref="Run"/>, it needs the sink, because the completion goes to it: a call before
+    /// <see cref="Connect"/> is a fault, reported before the member is invoked, so the member does not run, and the
+    /// call returns <see langword="true"/>. Nothing is sent for it after a later <see cref="Connect"/>.
+    /// </para>
+    /// <para>
     /// It returns <see langword="true"/> when the member's work was over when the call returned: a method that returns
     /// nothing, an edit, a method that threw, a <see cref="Task"/> that had already ended when the method returned,
     /// whatever its outcome, and a call that was a fault. No completion is sent for such a call. An outermost call
@@ -587,6 +592,15 @@ public abstract class OahuExporter : IDisposable
             // the default end of the app prints the message only of such a type.
             if (_disposed)
                 throw new OahuFaultException($"Member {Number(member)} was run after the exporter was disposed.");
+
+            // The native side awaits through the sink it connected, so an awaited run without one is a broken seam:
+            // its completion would have nowhere to go. A plain run needs no sink.
+            if (awaitedCall is not null && _sink is null)
+            {
+                throw new OahuFaultException(
+                    $"Member {Number(member)} was run awaited, but the exporter has no sink yet. Connect it before " +
+                    "running a member awaited.");
+            }
 
             (_call, _member, _awaitedCall) = (CallState.Expected, member, awaitedCall);
             CallMember(member, argument);
@@ -1608,14 +1622,15 @@ public abstract class OahuExporter : IDisposable
     {
         // A close that began in the report or the delivery has emptied the route, so this is not reached after it. The
         // loop can have ended in either, by a dispatcher that refused work, which does not fault it: no completion is
-        // sent then. Nor is one to a screen that never connected.
-        if (!_loop.TakesWork || _sink is not { } sink)
+        // sent then. The sink is here: a route is made only by an awaited run, which needs the sink, and only the
+        // disposal takes the sink away, as it empties the route.
+        if (!_loop.TakesWork)
             return;
 
         _loop.EnterNativeCall();
         try
         {
-            sink.Complete(call);
+            _sink!.Complete(call);
         }
         catch (Exception fault)
         {

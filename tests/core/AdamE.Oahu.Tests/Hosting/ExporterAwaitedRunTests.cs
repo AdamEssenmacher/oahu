@@ -120,6 +120,50 @@ public sealed class ExporterAwaitedRunTests
         Assert.Empty(screen.Log);
     }
 
+    // The completion goes to the sink, so an awaited run needs one. The fault comes before the member is invoked: the
+    // method does not run, and nothing of the call reaches a sink connected later.
+    [Fact]
+    public void An_awaited_run_before_the_sink_is_connected_is_a_fault_runs_nothing_and_sends_nothing_later()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var viewModel = new ViewModel();
+        var exporter = new AwaitedExporter(viewModel);
+        var pending = viewModel.Pending();
+        var ran = false;
+        viewModel.BeforeLoad = () => ran = true;
+
+        Assert.True(exporter.RunAwaited(Load, 1, NoValue));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("no sink", fault.Message, StringComparison.Ordinal);
+        Assert.False(ran);
+        Assert.Same(pending.Task, Assert.Single(viewModel.Loads));
+        exporter.Connect(new LoggingSink(log));
+        exporter.Subscribe(Count);
+        pending.SetResult();
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["receive 0:1"], log);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_plain_run_before_the_sink_is_connected_still_runs_the_member()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var viewModel = new ViewModel();
+        var exporter = new AwaitedExporter(viewModel);
+
+        exporter.Run(Increment, NoValue);
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(2, viewModel.Count.Current);
+        exporter.Connect(new LoggingSink(log));
+        exporter.Subscribe(Count);
+        Assert.Equal(["receive 0:2"], log);
+    }
+
     [Fact]
     public void A_task_still_running_returns_false_and_its_completion_is_sent_once_with_its_id_in_a_later_pass()
     {

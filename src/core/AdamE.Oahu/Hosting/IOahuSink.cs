@@ -32,6 +32,10 @@ public interface IOahuSink
     /// <see cref="IOahuFailureSink"/>.
     /// </para>
     /// <para>
+    /// A call is completed through the sink the exporter had when the member ran: running a member awaited before
+    /// <see cref="OahuExporter.Connect"/> is a fault, and runs nothing.
+    /// </para>
+    /// <para>
     /// The native side may call the exporter back during the call, as during <see cref="Receive"/>. An exception it
     /// throws is a fault.
     /// </para>
