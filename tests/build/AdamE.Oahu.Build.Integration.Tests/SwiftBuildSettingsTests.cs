@@ -45,6 +45,33 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         return System.Text.Json.JsonDocument.ParseValue(ref reader);
     }
 
+    // As an iOS class library: neither RuntimeIdentifier nor RuntimeIdentifiers. Without the summary, which repeats
+    // each error, the error is one line.
+    [Fact]
+    public void A_project_with_no_runtime_identifier_at_all_is_one_error_that_says_where_to_declare_the_package()
+    {
+        var run = Settings("-p:RuntimeIdentifier=", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
+        Assert.Contains(
+            "error OAHU218: App has no runtime identifier, so Oahu cannot build its Swift package Screens. Declare the package in the app's project, which has one, or build with one",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    // As the review ran it: the Swift target alone, which checks the identifier before it generates.
+    [Fact]
+    public void The_Swift_target_run_alone_with_no_runtime_identifier_is_the_error_before_anything_is_generated()
+    {
+        var run = _app.MSBuild(
+            "-t:OahuBuildSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:SupportedOSPlatformVersion=17.0",
+            $"-p:OahuSwiftRuntimeFolder={Runtime}", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
+        Assert.False(Directory.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources")));
+    }
+
     [Fact]
     public void A_runtime_folder_that_is_not_set_is_an_error()
     {
@@ -162,7 +189,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any
     // system: no destination, no archive, no native reference.
     [Fact]
-    public void A_build_with_no_runtime_identifier_builds_no_Swift_and_gives_no_error()
+    public void The_outer_build_of_an_app_for_several_runtime_identifiers_builds_no_Swift_and_gives_no_error()
     {
         var run = Settings("-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64", "-getProperty:_OahuSwiftDestination").Succeeded();
 
