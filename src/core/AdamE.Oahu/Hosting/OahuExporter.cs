@@ -1085,7 +1085,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        Observe(task, tokenSource: null);
+        Observe(task, tokenSource: null, call: null);
     }
 
     /// <summary>Calls a method that takes a value and returns a <see cref="Task"/>.</summary>
@@ -1113,7 +1113,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        Observe(task, tokenSource: null);
+        Observe(task, tokenSource: null, call: null);
     }
 
     /// <summary>
@@ -1146,7 +1146,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        ObserveWithToken(task, source, call);
+        Observe(task, source, call);
     }
 
     /// <summary>
@@ -1182,7 +1182,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        ObserveWithToken(task, source, call);
+        Observe(task, source, call);
     }
 
     /// <summary>Proposes a value for an editable: the edit the screen makes.</summary>
@@ -1510,25 +1510,16 @@ public abstract class OahuExporter : IDisposable
 
     // The call can no longer be cancelled: its method threw, or its task had ended, or the pass that observes its end
     // has begun. Its source leaves the table, unless a Cancel or the close took it out first, and the same id may name
-    // another call since then.
+    // another call since then. A call with no id or no source, of a plain run or a method that takes no token, has no
+    // entry.
     private static void EndCancellable(
-        Dictionary<long, CancellationTokenSource>? calls, long? call, CancellationTokenSource source)
+        Dictionary<long, CancellationTokenSource>? calls, long? call, CancellationTokenSource? source)
     {
-        if (call is { } id && calls is not null && calls.TryGetValue(id, out var current)
+        if (call is { } id && source is not null && calls is not null && calls.TryGetValue(id, out var current)
             && ReferenceEquals(current, source))
         {
             calls.Remove(id);
         }
-    }
-
-    // Observes the task of a method that takes a token. A call whose task has ended, or that is a fault for want of
-    // one, can no longer be cancelled, before its outcome is reported, so a failure sink that cancels it finds nothing.
-    private void ObserveWithToken(Task? task, CancellationTokenSource source, long? call)
-    {
-        if (task is not { IsCompleted: false })
-            EndCancellable(_cancellable, call, source);
-
-        Observe(task, source);
     }
 
     // A cancellation is expected once the method's token is cancelled, whatever token it carries: by the close, or for
@@ -1556,13 +1547,24 @@ public abstract class OahuExporter : IDisposable
     // method disposes it, is given no route: its call still says that the task is running, and no completion follows,
     // as after any close. A route made then would never be emptied, and would keep the disposed exporter. The
     // disposal emptied the table too, so its token's source has no entry to take out.
-    private void Observe(Task? task, CancellationTokenSource? tokenSource)
+    //
+    // The token's source is given for a method that takes one, and the call's id for one the native side runs awaited
+    // with a token of its call's own, the id that names it in the table. A task can end on another thread at any
+    // moment, so it is read once whether it has ended, and that one read decides both what the run returns and when
+    // the call leaves the table: now, when the run returns true, or as the pass that observes the end begins, when a
+    // completion follows. A call whose task has ended, or that is a fault for want of one, leaves it before its
+    // outcome is reported, so a failure sink that cancels it finds nothing.
+    private void Observe(Task? task, CancellationTokenSource? tokenSource, long? call)
     {
         if (task is null)
+        {
+            EndCancellable(_cancellable, call, tokenSource);
             throw new OahuFaultException("A Task method returned null instead of a Task.");
+        }
 
         if (task.IsCompleted)
         {
+            EndCancellable(_cancellable, call, tokenSource);
             ReportOutcome(_loop, task, tokenSource);
             return;
         }
@@ -1570,17 +1572,19 @@ public abstract class OahuExporter : IDisposable
         if (_awaitedCall is not null)
             _completesLater = true;
 
+        // A task that ends after the read above, before the continuation is attached, runs it at once, on this thread:
+        // it posts the report as for a task that ends later, and the report takes the call out of the table.
         Action ended;
-        if (_awaitedCall is not { } call || _disposed)
+        if (_awaitedCall is not { } awaited || _disposed)
         {
             ended = new RunningMethod(_loop, task, tokenSource).Ended;
         }
         else
         {
             // The table only for a call that is in it: one whose method takes a token, and was given one of its own.
-            var cancellable = tokenSource is null ? null : _cancellable;
+            var cancellable = call is null ? null : _cancellable;
             var route = _completions ??= new CompletionRoute(this);
-            ended = new AwaitedMethod(_loop, task, tokenSource, cancellable, route, call).Ended;
+            ended = new AwaitedMethod(_loop, task, tokenSource, cancellable, route, awaited).Ended;
         }
 
         task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(ended);
@@ -1846,8 +1850,7 @@ public abstract class OahuExporter : IDisposable
         // the call's source stays in the table until the close empties it.
         private void Report()
         {
-            if (tokenSource is not null)
-                EndCancellable(cancellable, call, tokenSource);
+            EndCancellable(cancellable, call, tokenSource);
             ReportOutcome(loop, task, tokenSource);
             loop.WhenDelivered(Complete, Dropped);
         }

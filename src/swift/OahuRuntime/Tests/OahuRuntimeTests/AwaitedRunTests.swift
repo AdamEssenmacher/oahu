@@ -37,6 +37,21 @@ struct AwaitedRunTests {
         for _ in 0..<100 { await Task.yield() }
     }
 
+    /// Lets the main actor run tasks until `done` holds, for what another thread does. If ten seconds pass first, it
+    /// records an issue naming `what` and returns false, so a wait that would never end fails the test rather than
+    /// hanging it.
+    private func yield(until done: () -> Bool, _ what: String) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !done() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Waited ten seconds for \(what).")
+                return false
+            }
+            await Task.yield()
+        }
+        return true
+    }
+
     private var returned: [String] { log.all.filter { $0.hasPrefix("returned") } }
 
     private var runs: [String] { log.all.filter { $0.hasPrefix("run") } }
@@ -474,17 +489,19 @@ struct AwaitedRunTests {
         port.onRunAwaited = { _, _ in false }
         let task = start(5)
         await settle()
-        // The report holds the other thread until the test lets it go.
+        // The report holds the other thread until the test lets it go, which it does however the test ends: a signal
+        // more than the waits leaves the semaphore above its start, which is allowed.
         let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         port.onFault = { release.wait() }
         Thread { [connection] in connection.complete(1) }.start()
-        while log.faults.isEmpty { await Task.yield() }
+        guard await yield(until: { !log.faults.isEmpty }, "the fault's report on the other thread") else { return }
         task.cancel()
         await settle()
         #expect(cancels.isEmpty)
         #expect(returned.isEmpty)
         release.signal()
-        while !returned.contains("returned 5") { await Task.yield() }
+        guard await yield(until: { returned.contains("returned 5") }, "the return after the stop") else { return }
         #expect(log.faults == ["fault Call 1 completed off the main thread. [secondary thread]"])
         #expect(cancels.isEmpty)
     }
@@ -543,7 +560,9 @@ struct AwaitedRunTests {
         port.complete(2)
         port.complete(1)
         await settle()
-        #expect(returned == ["returned 6", "returned 5"])
+        // Each call is a task of its own, and the order in which the main actor runs two tasks that are ready is not
+        // the connection's to promise.
+        #expect(returned.sorted() == ["returned 5", "returned 6"])
         #expect(cancels == ["cancel 2"])
     }
 
@@ -567,9 +586,10 @@ struct AwaitedRunTests {
         let latest = Latest()
         connection.openInts(1, log: log) { latest.value = $0 }
         port.onRunAwaited = { _, _ in false }
-        port.onCancel = { [port] call in
-            if during.hasPrefix("delivers") { port.sendInt(1, 9) }
-            if during.hasSuffix("completes") { port.complete(call) }
+        // Weakly: the port holds the hook and its sink, the connection, which would otherwise outlive the test.
+        port.onCancel = { [weak port] call in
+            if during.hasPrefix("delivers") { port?.sendInt(1, 9) }
+            if during.hasSuffix("completes") { port?.complete(call) }
         }
         let task = Task { [connection, log] in
             await connection.runAwaited(5) { _ in }
