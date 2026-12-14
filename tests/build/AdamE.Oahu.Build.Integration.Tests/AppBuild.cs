@@ -51,8 +51,8 @@ internal sealed class AppBuild : IDisposable
     /// <param name="appItems">The app's items in place of its one <c>OahuNativeLanguage</c>.</param>
     /// <param name="targetFrameworks">
     /// The app's <c>TargetFrameworks</c>, in place of its one <c>TargetFramework</c>: it then imports the targets as NuGet
-    /// does, <c>buildMultiTargeting/</c> in the build of the project as a whole and <c>buildTransitive/</c> in each
-    /// framework's, and references the library in <see cref="Framework"/>'s alone.
+    /// does, in each framework's build and not in the build of the project as a whole, and references the library in
+    /// <see cref="Framework"/>'s build alone.
     /// </param>
     internal AppBuild(string contract = Counter, string? appItems = null, string? targetFrameworks = null)
     {
@@ -76,9 +76,6 @@ internal sealed class AppBuild : IDisposable
             ? $"<TargetFramework>{Framework}</TargetFramework>"
             : $"<TargetFrameworks>{targetFrameworks}</TargetFrameworks>";
         var inFramework = targetFrameworks is null ? "" : """ Condition="'$(TargetFramework)' != ''" """;
-        var multiTargeting = targetFrameworks is null
-            ? ""
-            : $"""<Import Project="{Escaped(Beside("BuildMultiTargeting", "AdamE.Oahu.Build.targets"))}" Condition="'$(TargetFramework)' == ''" />""";
         var library = targetFrameworks is null ? "" : $""" Condition="'$(TargetFramework)' == '{Framework}'" """;
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
@@ -93,7 +90,6 @@ internal sealed class AppBuild : IDisposable
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
-              {multiTargeting}
               <Target Name="AfterGeneration" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true' and '@(OahuNativeLanguage)' != ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)after-generation" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
               </Target>
@@ -130,6 +126,9 @@ internal sealed class AppBuild : IDisposable
 
     /// <summary>Runs <c>dotnet msbuild</c> on the app.</summary>
     internal BuildRun MSBuild(params string[] arguments) => Dotnet(["msbuild", "App/App.csproj", .. arguments]);
+
+    /// <summary>Runs <c>dotnet</c> in the folder that holds the projects, with the arguments given.</summary>
+    internal BuildRun Run(params string[] arguments) => Dotnet(arguments);
 
     public void Dispose()
     {
