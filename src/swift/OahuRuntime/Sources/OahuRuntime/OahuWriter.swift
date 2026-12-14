@@ -450,7 +450,8 @@ public struct OahuWriter: ~Copyable {
 
     /// Writes a keyed list's batch, writing each inserted or replacing row with `writeRow`.
     /// Each operation is checked before any of its bytes: an empty batch, a negative index and a key that
-    /// `key` returns with U+0000 are refused.
+    /// `key` returns with U+0000 are refused. A collection that iterates more or fewer operations than its count is
+    /// refused with `.listCountMismatch`, as `writeList` refuses one.
     @inlinable
     public mutating func writeBatch<Operations: Collection, Row>(
         _ operations: Operations,
@@ -458,8 +459,11 @@ public struct OahuWriter: ~Copyable {
         _ writeRow: (inout OahuWriter, Row) throws(OahuWriteError) -> Void
     ) throws(OahuWriteError) where Operations.Element == ListOp<Row> {
         guard !operations.isEmpty else { throw refuse(.emptyBatch) }
-        try writeCount(operations.count)
+        var left = operations.count
+        try writeCount(left)
         for operation in operations {
+            guard left > 0 else { throw refuse(.listCountMismatch) }
+            left -= 1
             switch operation {
             case .insert(let index, let item):
                 try writeBatchRow(tag: 0, index: index, item: item, key: key, writeRow)
@@ -479,6 +483,7 @@ public struct OahuWriter: ~Copyable {
                 writeVarUInt(4)
             }
         }
+        guard left == 0 else { throw refuse(.listCountMismatch) }
     }
 
     @inlinable
