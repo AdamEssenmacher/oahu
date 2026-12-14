@@ -27,7 +27,9 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// <item><term>keyed list</term><description><c>private(set) var x: OahuRuntime.OahuKeyedList&lt;Row&gt;</c>;
 /// <c>openList</c>, whose change sets the property.</description></item>
 /// <item><term>method</term><description><c>func x()</c> or <c>func x(_ value: T)</c>, with no argument label; it runs
-/// the member and returns nothing: the result comes back as state.</description></item>
+/// the member and returns nothing: the result comes back as state. A method that returns a <c>Task</c> has a second
+/// function of the same name and parameter, <c>async</c>, which runs the member with <c>runAwaited</c> and returns
+/// when the call has completed or the screen has closed, with no value.</description></item>
 /// </list>
 /// The initializer, <c>init(connection:)</c>, opens every stream in stream order, then stores the replayed values, then
 /// registers the change handlers, which hold the model weakly. <c>_close()</c> closes the connection.
@@ -236,22 +238,41 @@ internal sealed class SwiftModel(ContractModel model)
         _ => _codec.Spell(stream.Type),
     };
 
+    // A method's function, and for a method that returns a Task a second, async one of the same name and parameter,
+    // which awaits the call's completion. A call with `await` picks the async one, and a call without it the other.
     private void Method(MemberModel method)
     {
         var value = method.Value;
         var parameter = value is null ? "" : $"_ {Member(value.Name)}: {_codec.Spell(value.Type)}";
-        W.Line($"/// The method `{method.Name}`.");
-        W.Block($"func {Member(method.Name)}({parameter})", () =>
+        if (!method.ReturnsTask)
         {
-            if (value is null)
-            {
-                W.Line($"_connection.run({Number(method.Number)}) {{ (_: inout {Writer}) throws({WriteError}) in }}");
-                return;
-            }
+            W.Line($"/// The method `{method.Name}`.");
+            W.Block($"func {Member(method.Name)}({parameter})", () => Call(method, "_connection.run"));
+            return;
+        }
 
-            W.Braced($"_connection.run({Number(method.Number)}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
-                W.Line($"try Self._writeMember{Number(method.Number)}(&_writer, {Member(value.Name)})"));
-        });
+        W.Line($"/// The method `{method.Name}`. This form starts the call and returns without waiting for the method's work.");
+        W.Line("/// The `async` form waits.");
+        W.Block($"func {Member(method.Name)}({parameter})", () => Call(method, "_connection.run"));
+        W.Line();
+        W.Line($"/// The method `{method.Name}`, awaited. It returns when this call's work has ended, whatever its outcome, or when");
+        W.Line("/// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.");
+        W.Line("/// Cancelling the Swift task neither cancels the method nor ends the wait.");
+        W.Block($"func {Member(method.Name)}({parameter}) async", () => Call(method, "await _connection.runAwaited"));
+    }
+
+    // The call of a method's member through the connection's function, with the writer of its value.
+    private void Call(MemberModel method, string run)
+    {
+        var value = method.Value;
+        if (value is null)
+        {
+            W.Line($"{run}({Number(method.Number)}) {{ (_: inout {Writer}) throws({WriteError}) in }}");
+            return;
+        }
+
+        W.Braced($"{run}({Number(method.Number)}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
+            W.Line($"try Self._writeMember{Number(method.Number)}(&_writer, {Member(value.Name)})"));
     }
 
     private void Storage()

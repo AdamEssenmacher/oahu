@@ -106,7 +106,8 @@ public sealed class SwiftConformanceSourcesTests
     /// streams named as Swift keywords, as members of the model's own (<c>Connection</c>, <c>Registrar</c>) and as its
     /// handle (<c>Preview</c>); a keyed list and a nullable value of the type <c>Preview</c>, which the model's handle
     /// hides; a method whose parameter is named <c>self</c>; and editables, unit and valued events, and methods with and
-    /// without a value, which the package's tests play on a preview port.
+    /// without a value, of which one of each returns a <c>Task</c>, so has an <c>async</c> form too, which the package's tests
+    /// play on a preview port.
     /// </summary>
     internal const string Hostile = """
         oahu 2 contract Hostile
@@ -120,8 +121,8 @@ public sealed class SwiftConformanceSourcesTests
         stream 7 state Registrar: list<list<ID?>>?
         member 0 edit Class: stream 1
         member 1 edit Operator: stream 5
-        member 2 method Return(self: Preview?)
-        member 3 method Close()
+        member 2 method Return(self: Preview?) task
+        member 3 method Close() task
         member 4 method Run(value: list<ID>)
         member 5 method Value(connection: string)
         type Preview = keyed union {Card {Key: string, Owner: ID, Others: list<ID>}, Header {Key: string, Maybe: ID?}}

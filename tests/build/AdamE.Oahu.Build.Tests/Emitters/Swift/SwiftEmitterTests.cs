@@ -27,7 +27,7 @@ public sealed class SwiftEmitterTests
         member 0 edit Note: stream 2
         member 1 method Cancel()
         member 2 method SaveTo(destination: Destination)
-        member 3 method Retry()
+        member 3 method Retry() task
         type DownloadStatus = union {Waiting {}, Running {Fraction: double, Attempt: int}, Failed {Reason: string, ReportedBy: Owner?}, Default {Took: duration, At: instant}}
         type Owner = record {Name: string, Manager: Owner?}
         type PartRow = keyed record {Key: string, Name: string, Bytes: long, Tint: color}

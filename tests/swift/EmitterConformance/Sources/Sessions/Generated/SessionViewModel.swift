@@ -82,9 +82,19 @@ final class SessionViewModel: Observation.Observable {
         }
     }
 
-    /// The method `Load`.
+    /// The method `Load`. This form starts the call and returns without waiting for the method's work.
+    /// The `async` form waits.
     func load(_ query: Query) {
         _connection.run(3) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+            try Self._writeMember3(&_writer, query)
+        }
+    }
+
+    /// The method `Load`, awaited. It returns when this call's work has ended, whatever its outcome, or when
+    /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
+    /// Cancelling the Swift task neither cancels the method nor ends the wait.
+    func load(_ query: Query) async {
+        await _connection.runAwaited(3) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
             try Self._writeMember3(&_writer, query)
         }
     }
