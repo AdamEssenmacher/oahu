@@ -189,7 +189,9 @@ internal static class NativeCommandLine
                 continue;
             }
 
-            var resolved = OwnedFolder.Resolve(path);
+            // The path is only told from those being read, as text: a link the walk cannot follow leaves it as given, and
+            // the depth limit stops a circle through such a link.
+            var resolved = OwnedFolder.Resolve(path).Path;
             if (reading.Any(each => string.Equals(each.Resolved, resolved, StringComparison.Ordinal)))
             {
                 errors.Add(Error($"the response file {path} names itself, through {string.Join(", then ", reading.Select(each => each.Path))}."));

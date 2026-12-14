@@ -406,7 +406,7 @@ dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--reference <path>...] [-
 
 An argument that starts with `@` names a response file, read as `dotnet` and the C# compiler read one. Its arguments stand in its place, set apart by white space. A line that starts with `#` is a comment. Double quotes keep white space inside one argument, and are dropped. A response file may name another, but not one that is being read already, and not more than 32 deep.
 
-The generator owns each output folder whole. It writes a `.oahu-generated` file there that lists the files it wrote, and deletes a file it wrote that a run no longer plans. It does not write to a folder that holds files and no such list, nor over a file it did not write. A file or folder it did not write is left where it is, and named in a warning, `OAHU210`. Two languages need two folders, neither inside the other, compared after following links.
+The generator owns each output folder whole. It writes a `.oahu-generated` file there that lists the files it wrote, and deletes a file it wrote that a run no longer plans. It does not write to a folder that holds files and no such list, nor over a file it did not write. A file or folder it did not write is left where it is, and named in a warning, `OAHU210`. Two languages need two folders, neither inside the other, compared after following links. A folder whose path goes through a link the tool cannot follow, one whose target it cannot read, or one past the 40 links it follows in one path, is refused, `OAHU204`, as is one whose input assembly is reached so: it cannot be compared, so it is named without that link. A link that leads to no folder is refused for that.
 
 | Exit code | Meaning |
 | --- | --- |

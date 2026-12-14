@@ -197,7 +197,9 @@ internal static class NativePipeline
 
     // Two languages' folders that are one, or one inside the other: each write would find the other's marker and refuse,
     // after the first had written. Each folder is resolved as the owned folder's rails resolve it, every link followed
-    // and a part not there yet kept as given, and compared as they compare, letter case ignored.
+    // and a part not there yet kept as given, and compared as they compare, letter case ignored. A folder whose path goes
+    // through a link the walk cannot follow is compared with none: its own rails refuse it, once, before anything is
+    // written.
     private static IEnumerable<NativeDiagnostic> Overlaps(List<LanguageRequest> languages)
     {
         var resolved = languages.Select(language => OwnedFolder.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(language.Folder)))).ToList();
@@ -205,7 +207,9 @@ internal static class NativePipeline
         {
             for (var other = one + 1; other < languages.Count; other++)
             {
-                var (a, b) = (resolved[one], resolved[other]);
+                if (resolved[one].Unfollowed is not null || resolved[other].Unfollowed is not null)
+                    continue;
+                var (a, b) = (resolved[one].Path, resolved[other].Path);
                 if (!OwnedFolder.Within(a, b) && !OwnedFolder.Within(b, a))
                     continue;
 

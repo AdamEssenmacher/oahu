@@ -184,6 +184,35 @@ public sealed class WindowsLinkTargetTests
         Assert.Equal(expected, found is { } path ? $"{path.Root} {string.Join('\\', path.Parts)}" : "none");
     }
 
+    // Each shape of a Windows link's target is one of three things to the walk: followed from its text; followed to where
+    // the file system says the link finally leads, for a text the tool does not read; or a link the walk cannot follow,
+    // when neither names its end. Each row: the target, where the link finally leads ("none" when that cannot be had),
+    // whether the volume is there, and the reading.
+    [Theory]
+    [InlineData("Real", "none", false, @"Followed C:\ p\Real")]
+    [InlineData(@"D:\Out", "none", false, @"Followed D:\ Out")]
+    [InlineData(@"\\server\share\Out", "none", false, @"Followed \\server\share\ Out")]
+    [InlineData(@"\??\D:\Out", @"D:\Out", false, @"Followed D:\ Out")]
+    [InlineData(@"\??\D:\Out", "none", false, "Unfollowed")]
+    [InlineData("C:Out", @"C:\cwd\Out", false, @"Followed C:\ cwd\Out")]
+    [InlineData("C:Out", "none", false, "Unfollowed")]
+    [InlineData("Out/Gen", "none", false, "Unfollowed")]
+    [InlineData(@"\\?\UNC\server\share\a\..\b", @"\\server\share\b", false, @"Followed \\server\share\ b")]
+    [InlineData(@"\??\D:\Out", @"C:\p\A", false, "Unfollowed")]
+    [InlineData($@"{Volume}\Out", "none", true, $@"Followed \\?\{Volume}\ Out")]
+    [InlineData($@"{Volume}\Out", @"D:\Out", true, @"Followed D:\ Out")]
+    public void A_windows_link_is_followed_from_its_text_or_where_it_leads_or_not_at_all(string target, string final, bool volumeThere, string expected)
+    {
+        var reading = OwnedFolder.ReadOnWindows(@"C:\p", @"C:\p\A", target, () => final == "none" ? null : final, _ => volumeThere);
+
+        Assert.Equal(expected, reading.Kind == OwnedFolder.PartKind.Followed ? $"Followed {reading.Root} {string.Join('\\', reading.Parts)}" : reading.Kind.ToString());
+    }
+
+    // A link under a root the walk does not know, named like a volume that is not there, with no end named: not followed.
+    [Fact]
+    public void A_windows_link_under_an_unknown_root_with_no_end_is_not_followed() =>
+        Assert.Equal(OwnedFolder.PartKind.Unfollowed, OwnedFolder.ReadOnWindows(@"\??\C:\p", @"\??\C:\p\A", $@"{Volume}\Out", () => null, _ => false).Kind);
+
     // On Windows, through a real link: a folder given with the \\?\ prefix and reached through a link with a relative
     // target resolves to the string the folder named directly with the prefix does.
     [Fact]
@@ -198,9 +227,9 @@ public sealed class WindowsLinkTargetTests
             NativePipelineTests.Linked(Path.Combine(directory.FullName, "Alias"), "Out");
             var prefixed = @"\\?\" + directory.FullName;
 
-            var through = OwnedFolder.Resolve(Path.Combine(prefixed, "Alias", "Gen"));
+            var through = OwnedFolder.Resolve(Path.Combine(prefixed, "Alias", "Gen")).Path;
 
-            Assert.Equal(OwnedFolder.Resolve(Path.Combine(prefixed, "Out", "Gen")), through);
+            Assert.Equal(OwnedFolder.Resolve(Path.Combine(prefixed, "Out", "Gen")).Path, through);
             Assert.StartsWith(@"\\?\", through, StringComparison.Ordinal);
         }
         finally
@@ -240,7 +269,7 @@ public sealed class WindowsLinkTargetTests
             }
 
             Assert.True(File.Exists(Path.Combine(directory.FullName, "Out", "probe")));
-            Assert.Equal(expected, OwnedFolder.Resolve(Path.Combine(alias, "Gen")), ignoreCase: true);
+            Assert.Equal(expected, OwnedFolder.Resolve(Path.Combine(alias, "Gen")).Path, ignoreCase: true);
         }
         finally
         {
