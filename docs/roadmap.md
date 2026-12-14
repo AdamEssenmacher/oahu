@@ -2,7 +2,7 @@
 
 Oahu is built in a planned order, so that each part lands on top of the parts it depends on. The [architecture](architecture.md) describes the design this order builds.
 
-When considering new work, [compare the example with an equivalent native app](architecture.md#evaluating-a-change). Identify the difficulty the seam adds and how the change would reduce it.
+When considering new work, choose an interaction the change would affect and [compare it with the same interaction in a native app](architecture.md#evaluating-a-change). Identify the difficulty the seam adds and how the change would reduce it.
 
 ## How work lands
 

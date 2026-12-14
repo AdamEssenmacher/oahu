@@ -712,9 +712,9 @@ var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
 var faded = new Category("Archive", new OahuColor(0x1e, 0x88, 0xe5, 128));
 ```
 
-Use `OahuColor` when color is part of the application's data. A painting app can save the color the user picked for a brush, and a calendar can share a category's color across devices. A common representation spares each screen from guessing whether the alpha byte comes first or last.
+Use `OahuColor` when color is part of the application's data. A painting app can save the color the user picked for a brush, and a calendar can share a category's color across devices. A user can also save a custom theme's palette as application data. A common representation spares each screen from guessing whether the alpha byte comes first or last.
 
-Keep styling in the native screen. For example, the model can report a validation error and the screen can choose how to present it for the current appearance and accessibility settings. The screen also chooses its fonts, spacing and control styles. See [Minimize the cost of the seam](architecture.md#minimize-the-cost-of-the-seam).
+Keep styling in the native screen. For example, the model can report a validation error and the screen can choose how to present it for the current appearance and accessibility settings. Fixed colors such as a toolbar's brand accent belong in the native screen along with fonts, spacing and control styles. See [Minimize the cost of the seam](architecture.md#minimize-the-cost-of-the-seam).
 
 - **Components.** The red, green and blue are sRGB. The alpha is the opacity, from 0, fully transparent, to 255, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha.
 - **Building one.** A color has two constructors, and each names every component it sets: `new OahuColor(red, green, blue)` is opaque, with an alpha of 255, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast.
