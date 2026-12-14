@@ -102,10 +102,10 @@ internal static partial class ContractSignature
             return new ContractModel(name, streams.ToImmutable(), members.ToImmutable(), types.ToImmutable(), "", "", false);
         }
 
-        // "oahu 1 contract " and the contract's native name.
+        // "oahu ", the version, " contract " and the contract's native name.
         private string Contract()
         {
-            const string starts = "a signature starts with `oahu 1 contract ` and the contract's native name.";
+            var starts = $"a signature starts with `oahu {Version.ToString(CultureInfo.InvariantCulture)} contract ` and the contract's native name.";
             if (!Takes("oahu "))
                 Fail(starts);
             var version = Digits();
@@ -150,8 +150,8 @@ internal static partial class ContractSignature
             throw new InvalidOperationException();
         }
 
-        // After "member ": its number, then "method", its name and in parentheses its value parameter or nothing, or
-        // "edit", the editable's name, ": stream " and the editable's number.
+        // After "member ": its number, then "method", its name, in parentheses its value parameter or nothing, and " task"
+        // if it returns a Task, or "edit", the editable's name, ": stream " and the editable's number.
         private MemberModel Member(int number)
         {
             Number(number, "member");
@@ -169,7 +169,7 @@ internal static partial class ContractSignature
                     Expect(")");
                 }
 
-                return new MemberModel(number, MemberKind.Method, name, value, null, false);
+                return new MemberModel(number, MemberKind.Method, name, value, null, Takes(" " + TaskWord));
             }
 
             if (Takes("edit "))
