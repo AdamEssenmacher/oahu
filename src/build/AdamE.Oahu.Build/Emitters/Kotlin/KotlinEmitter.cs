@@ -92,11 +92,13 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   compiler's x$delegate. What the model calls on the runtime and Compose it calls in its nested classes, where
         //   no member of the model is in scope, or on an explicit receiver: a method named mutableStateOf or checkNotNull
         //   hides nothing.
-        // - A model's preview, the nested class N.Preview: a function for each stream and method, set, on or emit and the
-        //   contract's name with its first letter in upper case, compared with letter case. Two can have one name only
-        //   if two of the contract's names do, as an editable's setX and onX differ, which the contracts' rules refuse
-        //   too. A prefix and an upper-case letter never spell a keyword or a method of every JVM object, so nothing is
-        //   reserved. Its parameters, value, settle, handler and rows, and its locals are fixed names, which shadow any
+        // - A model's preview, the nested class N.Preview: a function for each stream and method, set, update, on or emit
+        //   and the contract's name with its first letter in upper case, compared with letter case; a keyed list has set
+        //   and update. Two can have one name only if two of the contract's names do, as the prefixes differ in their
+        //   first letter and each is followed by an upper-case one, and an editable's setX and onX differ, which the
+        //   contracts' rules refuse too. A prefix and an upper-case letter never spell a keyword or a method of every JVM
+        //   object, so nothing is reserved. Its parameters, value, settle, handler, rows and operations, and its locals
+        //   are fixed names, which shadow any
         //   member of the model's of their spelling, as the preview calls nothing of the model's by a simple name. The
         //   nested classes Preview and Companion hide a type of the package of their names in the model's class, so the
         //   model's file imports such a type under an alias, as KotlinModel.NestedTypes says.

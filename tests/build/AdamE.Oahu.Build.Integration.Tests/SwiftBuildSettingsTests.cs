@@ -1,0 +1,172 @@
+using Xunit;
+
+namespace AdamE.Oahu.Build.Integration.Tests;
+
+/// <summary>
+/// The settings the Swift build checks before it builds anything, read without building, so on any system: a build for
+/// several runtime identifiers, the runtime's folder, the iOS version, the runtime identifier, and a host that is not
+/// macOS, which builds no Swift. As in <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
+/// </summary>
+public sealed class SwiftBuildSettingsTests : IDisposable
+{
+    private readonly AppBuild _app = new(appItems: """<OahuSwiftPackage Include="Screens" />""");
+
+    public SwiftBuildSettingsTests()
+    {
+        Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Screens", "Package.swift"), "// swift-tools-version: 5.9\n");
+        foreach (var module in new[] { "OahuRuntime", "OahuSwiftUI" })
+        {
+            Directory.CreateDirectory(Path.Combine(Runtime, $"{module}.xcframework"));
+            File.WriteAllText(Path.Combine(Runtime, $"{module}.xcframework", "Info.plist"), "");
+        }
+
+        _app.Build("-t:Restore").Succeeded();
+    }
+
+    public void Dispose() => _app.Dispose();
+
+    private string Runtime => Path.Combine(_app.Root, "runtime");
+
+    // The settings target with an iOS build's properties, and those given after them.
+    private BuildRun Settings(params string[] properties) => _app.MSBuild(
+    [
+        "-t:_OahuSwiftSettings", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+        "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-getProperty:_OahuSwiftBuildHere",
+        .. properties,
+    ]);
+
+    // The JSON that -getProperty and -getItem print, read alone: a warning of the targets that ran, as OAHU219 off macOS,
+    // is printed after it.
+    private static System.Text.Json.JsonDocument Json(string output)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(output[output.IndexOf('{', StringComparison.Ordinal)..]);
+        var reader = new System.Text.Json.Utf8JsonReader(bytes, new System.Text.Json.JsonReaderOptions { AllowMultipleValues = true });
+        return System.Text.Json.JsonDocument.ParseValue(ref reader);
+    }
+
+    [Fact]
+    public void A_build_for_several_runtime_identifiers_is_an_error_that_names_the_way_around_it()
+    {
+        var run = Settings("-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(
+            "error OAHU218: The app is built for several runtime identifiers at once, iossimulator-arm64;iossimulator-x64, and Oahu builds its Swift package for one. Build for one, as with dotnet build -r iossimulator-arm64",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_runtime_folder_that_is_not_set_is_an_error()
+    {
+        var run = Settings("-p:OahuSwiftRuntimeFolder=");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU220: OahuSwiftRuntimeFolder is not set", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_runtime_folder_without_both_frameworks_is_an_error()
+    {
+        Directory.Delete(Path.Combine(Runtime, "OahuSwiftUI.xcframework"), recursive: true);
+
+        var run = Settings();
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("does not hold both OahuRuntime.xcframework and OahuSwiftUI.xcframework.", run.Output, StringComparison.Ordinal);
+        Assert.Contains("error OAHU220: The OahuSwiftRuntimeFolder ", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_iOS_version_below_17_is_an_error()
+    {
+        var run = Settings("-p:SupportedOSPlatformVersion=16.4");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU221: The app supports iOS 16.4, and the Oahu runtime needs iOS 17 or later.", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_runtime_identifier_with_no_Swift_destination_is_an_error()
+    {
+        var run = Settings("-p:RuntimeIdentifier=maccatalyst-arm64");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU222: The app is built for maccatalyst-arm64", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Off_macOS_the_build_warns_and_builds_no_Swift()
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "On macOS the build builds the Swift package.");
+
+        var run = Settings().Succeeded();
+
+        Assert.Contains("warning OAHU219: This build is not on macOS, so it builds no Swift", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("true", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void On_macOS_the_build_builds_the_Swift_package_without_a_warning()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+
+        var run = Settings().Succeeded();
+
+        Assert.Equal("true", run.Output.Trim());
+    }
+
+    [Fact]
+    public void A_module_name_with_a_character_a_bundle_identifier_cannot_hold_is_a_hyphen_in_the_frameworks_identifier()
+    {
+        var run = Settings("-p:OahuSwiftModule=App_Screens", "-p:ApplicationId=com.example.app", "-getProperty:_OahuSwiftBundleId").Succeeded();
+
+        using var json = Json(run.Output);
+        Assert.Equal("com.example.app.App-Screens", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBundleId").GetString());
+    }
+
+    // What the archive is built again for: a file of the package wherever its target's sources are, as a generated folder
+    // outside Sources; the generated folder also where it is outside the package, as one a link in the package leads to;
+    // a file inside a runtime framework's slice; and the targets and their script. And not what SwiftPM, Xcode and the
+    // targets themselves write into the package.
+    [Fact]
+    public void The_archives_inputs_are_every_file_it_depends_on_and_none_that_a_build_writes()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var package = Path.Combine(_app.Root, "App", "Screens");
+        var interface_ = Path.Combine(Runtime, "OahuRuntime.xcframework", "ios-arm64", "OahuRuntime.framework", "Modules", "OahuRuntime.swiftmodule", "arm64-apple-ios.swiftinterface");
+        string[] wanted =
+        [
+            Path.Combine(package, "UI", "Screen.swift"), Path.Combine(package, "UI", "Generated", "Model.swift"),
+            Path.Combine(_app.Root, "App", "Shared", "Generated", "Model.swift"), interface_,
+        ];
+        string[] unwanted =
+        [
+            Path.Combine(package, ".build", "x.o"), Path.Combine(package, ".swiftpm", "xcode", "x"),
+            Path.Combine(package, ".oahu", "OahuRuntime", "Package.swift"), Path.Combine(package, "UI", ".DS_Store"),
+            Path.Combine(package, ".git", "index"), Path.Combine(package, ".idea", "workspace.xml"), Path.Combine(package, ".vs", "x"),
+            Path.Combine(package, "Screens.xcworkspace", "xcuserdata", "adam.xcuserdatad", "UserInterfaceState.xcuserstate"),
+        ];
+        foreach (var file in wanted.Concat(unwanted))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "");
+        }
+
+        var run = _app.MSBuild(
+        [
+            "-t:_OahuSwiftSettings;_OahuSwiftInputs", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+            "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-p:OahuSwiftGeneratedFolder=Shared/Generated",
+            "-getItem:_OahuSwiftInput",
+        ]).Succeeded();
+
+        using var json = Json(run.Output);
+        var inputs = json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftInput").EnumerateArray()
+            .Select(item => item.GetProperty("FullPath").GetString()!).ToHashSet(StringComparer.Ordinal);
+        Assert.All(wanted, file => Assert.Contains(file, inputs));
+        Assert.All(unwanted, file => Assert.DoesNotContain(file, inputs));
+        Assert.Contains(inputs, input => input.EndsWith("AdamE.Oahu.Build.Swift.targets", StringComparison.Ordinal));
+        Assert.Contains(inputs, input => input.EndsWith("oahu-swift-build.sh", StringComparison.Ordinal));
+        Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
+    }
+}

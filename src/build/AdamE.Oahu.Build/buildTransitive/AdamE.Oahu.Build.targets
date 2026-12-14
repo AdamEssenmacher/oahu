@@ -132,4 +132,6 @@
         <Error Code="OAHU215" Condition="'$(_OahuNativeCheckExitCode)' != '' and '$(_OahuNativeCheckExitCode)' != '0' and '$(_OahuNativeCheckExitCode)' != '1' and !$(_OahuNativeCheckOutput.Contains(': error OAHU'))"
                Text="The native code generator exited with $(_OahuNativeCheckExitCode) and no error of its own: $(_OahuNativeCommand) --check" />
     </Target>
+
+    <Import Project="$(MSBuildThisFileDirectory)AdamE.Oahu.Build.Swift.targets" />
 </Project>

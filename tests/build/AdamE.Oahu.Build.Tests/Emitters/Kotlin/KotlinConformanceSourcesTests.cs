@@ -262,6 +262,6 @@ public sealed class KotlinConformanceSourcesTests
 
     private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string Root { get; } =
+    internal static string Root { get; } =
         typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
 }

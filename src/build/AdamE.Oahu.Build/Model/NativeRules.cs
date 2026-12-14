@@ -88,4 +88,37 @@ internal static class NativeRules
 
     /// <summary>The build targets' own: <c>OahuCheckNative</c> found generated files that a build would change.</summary>
     internal const string NotCurrent = "OAHU217";
+
+    /// <summary>
+    /// The Swift build's own: the iOS app is built for several runtime identifiers at once, and the Swift package is
+    /// built for one.
+    /// </summary>
+    internal const string SeveralRuntimeIdentifiers = "OAHU218";
+
+    /// <summary>The Swift build's own: the build is not on macOS, so it builds no Swift. A warning.</summary>
+    internal const string NotOnMacOS = "OAHU219";
+
+    /// <summary>
+    /// The Swift build's own: <c>OahuSwiftRuntimeFolder</c> is not set, or does not hold both of the runtime's
+    /// XCFrameworks.
+    /// </summary>
+    internal const string NoSwiftRuntime = "OAHU220";
+
+    /// <summary>The Swift build's own: the app supports an iOS before 17, which the runtime does not.</summary>
+    internal const string IosTooOld = "OAHU221";
+
+    /// <summary>The Swift build's own: the build's runtime identifier is not one the Swift package is built for.</summary>
+    internal const string NoSwiftDestination = "OAHU222";
+
+    /// <summary>
+    /// The Swift build's own: xcodebuild could not build the Swift package. Each Swift error is the build's error at its
+    /// file and line, without an ID; this one names the log.
+    /// </summary>
+    internal const string SwiftBuildFailed = "OAHU223";
+
+    /// <summary>
+    /// The Swift build's own: <c>OahuBuildSwiftPackage</c> ran after the SDK read the app's native references, so the
+    /// app would not embed its frameworks.
+    /// </summary>
+    internal const string NativeReferencesRead = "OAHU224";
 }
