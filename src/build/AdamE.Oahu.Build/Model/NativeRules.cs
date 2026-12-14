@@ -124,8 +124,8 @@ internal static class NativeRules
     internal const string NativeReferencesRead = "OAHU224";
 
     /// <summary>
-    /// The targets' own: a project with several target frameworks has an <c>OahuNativeLanguage</c> item in each
-    /// framework's build, whose generator runs would write its folder at the same time.
+    /// The build targets' own: two target frameworks' builds of one project generate into the same folder, and they can
+    /// run at the same time.
     /// </summary>
     internal const string LanguageInEachFramework = "OAHU225";
 }

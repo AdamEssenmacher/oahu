@@ -424,7 +424,7 @@ Both emitters are compiled into the tool. `--swift-out` and `--swift-module` wri
 
 ### In an app's build
 
-The `AdamE.Oahu.Build` package runs the generator in an app's build. It is a development dependency: an app references it, and the app's own dependents do not get it. It holds the generator under `tools/net11.0/any/`, framework-dependent and one for every system, run as `"$(DOTNET_HOST_PATH)" exec`, with the `dotnet` on the path when the build gives no host. It runs on .NET 11 when the machine has it, and otherwise rolls forward to the lowest later major version the machine has, as `RollForward` `Major` does. Its build targets are in `buildTransitive/`, and the check of a project with several target frameworks in `buildMultiTargeting/`.
+The `AdamE.Oahu.Build` package runs the generator in an app's build. It is a development dependency: an app references it, and the app's own dependents do not get it. It holds the generator under `tools/net11.0/any/`, framework-dependent and one for every system, run as `"$(DOTNET_HOST_PATH)" exec`, with the `dotnet` on the path when the build gives no host. It runs on .NET 11 when the machine has it, and otherwise rolls forward to the lowest later major version the machine has, as `RollForward` `Major` does. Its build targets are in `buildTransitive/`.
 
 Each language the app is built with is one `OahuNativeLanguage` item. Its `Folder` is the folder the generator owns for that language, relative to the project's folder, and its `Name` is the Swift module or the Kotlin package of the files:
 
@@ -438,7 +438,7 @@ The generator reads every assembly the project references, as `--reference`, so 
 
 The generator's diagnostics are the build's, each with the assembly at fault as its file. An error stops the build before the compiler, and before any target ordered after `OahuGenerateNative`, with `OAHU215`. `OAHU215` also reports a generator that exited with no error of its own, as when the host cannot run it, and a generator that is not where the targets look for it. `OAHU216` is an `OahuNativeLanguage` without its `Folder` or its `Name`.
 
-`OahuCheckNative`, run on request as `dotnet msbuild -t:OahuCheckNative`, checks that each language's files are what a build would write, and writes nothing, for a CI that builds no app. Each difference is one line, and then `OAHU217` fails the check. A project with several target frameworks runs it for the one whose build writes the files, as `dotnet msbuild -t:OahuCheckNative -p:TargetFramework=net11.0-ios`: the package's generation targets are imported in each framework's own build and not in the build of the project as a whole, which has no `OahuCheckNative`.
+`OahuCheckNative`, run on request as `dotnet msbuild -t:OahuCheckNative`, checks that each language's files are what a build would write, and writes nothing, for a CI that builds no app. Each difference is one line, and then `OAHU217` fails the check. A project with several target frameworks runs it for the one whose build writes the files, as `dotnet msbuild -t:OahuCheckNative -p:TargetFramework=net11.0-ios`: the package's targets are imported in each framework's own build and not in the build of the project as a whole, which has no `OahuCheckNative`.
 
 An iOS build adds `swift` itself when the project declares its Swift package, the folder of its own `Package.swift`, with `<OahuSwiftPackage Include="Screens" />`. The module is the folder's name unless `OahuSwiftModule` names it, and the files go to `<package>/Sources/<module>/Generated` unless `OahuSwiftGeneratedFolder` says where. `OahuSwift` set to `false` leaves Swift out. Declaring more than one package, or a folder without a `Package.swift`, is `OAHU216`. An Android build will add `kotlin` the same way, with milestone 16.
 
@@ -460,16 +460,15 @@ The outer build compiles nothing. A target that runs `Compile` or `OahuBuildSwif
 
 A build that is not on macOS generates the Swift, then warns, `OAHU219`, and builds none: the app it makes has no native screens.
 
-A project with several target frameworks is built as a whole once, and that build runs one build for each framework, at the same time under `-m`. Each framework's build generates its own languages, from its own references, which may differ by framework. Two of them that generated the same language would write its folder together, so a language is one framework's, by one rule, which `buildMultiTargeting/` in the package checks in the build of the project as a whole, where `TargetFramework` is empty:
+A project with several target frameworks builds one of them in each of its builds, and those builds can run at the same time: under `-m`, in a static graph build, or as a referencing project's builds of it, as a test project's that targets the same frameworks. Each framework's build generates from its own references, which may differ by framework, so two of them that generated into one folder would write it together. A folder is one framework's to generate into, by one rule, which each framework's build checks before it generates:
 
-| The `OahuNativeLanguage` item | The build of the project as a whole |
+| The `OahuNativeLanguage` item's folder | That framework's build |
 |---|---|
-| Conditioned on one framework, as `Condition="'$(TargetFramework)' == 'net11.0-ios'"`, or with `StartsWith` or `GetTargetPlatformIdentifier`, false without a framework | Does not see it; that framework's build generates it |
-| Added by a framework's build, as the `swift` an iOS build adds for its `OahuSwiftPackage` | Does not see it; that framework's build generates it |
-| In each framework's build: unconditioned, or conditioned on what is true in each, as the system or a property | `OAHU225` for each item, and no framework's build runs |
-| In a project whose `TargetFrameworks` holds one framework | No error: that framework's build generates it |
+| Generated by this framework's build alone: an item conditioned on it, as `Condition="'$(TargetFramework)' == 'net11.0-ios'"`, the `swift` an iOS build adds for its `OahuSwiftPackage`, or a `Folder` that holds `$(TargetFramework)` | Generates |
+| Generated by another framework's build too: an unconditioned item, or one whose condition is true in both | `OAHU225`, which names the folder and the frameworks, and generates nothing; each of those frameworks' builds says so, however they are built, a framework's build alone, as `dotnet build -f` or an IDE's runs, included |
+| In a project whose `TargetFrameworks` holds one framework, a design-time build, or a build that an outer build generated for | Not checked |
 
-A framework's build run alone, as `dotnet build -f net11.0-ios` or an IDE's build of one framework, has no build of the project as a whole: it generates its languages, as a project with one `TargetFramework` does. That build sees an item whose condition is true without a framework, so it cannot tell `'$(TargetFramework)' != 'net11.0-android'`, true there and in one framework's build only, from a condition true in each: that is `OAHU225` too, and the condition is written for the framework that generates, with `==`.
+Each framework's build asks the project's build for each framework for the folders it generates into, with an MSBuild task call on the project itself, which reuses a build of that framework that ran, or evaluates it and runs that one step, and builds nothing. Folders compare as full paths, so `Swift/Generated`, `./Swift/Generated/` and its absolute path are one folder, and without regard to case, as the file systems of macOS and Windows are by default: two folders whose names differ only in case are one folder for the check on Linux too.
 
 #### Your first build
 

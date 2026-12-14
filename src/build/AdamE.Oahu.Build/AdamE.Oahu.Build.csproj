@@ -70,7 +70,6 @@
 
     <ItemGroup>
         <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="buildMultiTargeting/*" Pack="true" PackagePath="buildMultiTargeting/" />
     </ItemGroup>
 
     <Target Name="PackNativeTool">
