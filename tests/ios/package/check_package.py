@@ -28,6 +28,8 @@ SLICES = {
 }
 # What NuGet itself writes into every package.
 NUGET_FILES = ("[Content_Types].xml", "_rels/", "package/")
+# The repository's SDK pin, which MSBuild, run outside the repository, would not find; absent from an exported copy.
+GLOBAL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "global.json")
 TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md")
 
 
@@ -103,18 +105,24 @@ def evaluate_props(package_path):
     if dotnet is None:
         print("Skipped evaluating the props: dotnet is not on the path.")
         return []
+    # MSBuild runs in another folder, where a relative entry of PATH would name nothing.
+    dotnet = os.path.abspath(dotnet)
     with tempfile.TemporaryDirectory() as work:
         extracted = os.path.join(work, "package")
         with zipfile.ZipFile(package_path) as package:
             package.extractall(extracted)
         # The project and the package sit in one folder, which MSBuild runs in, so neither the command line nor the
         # Import names the temporary folder, whose path may hold characters that either would need quoted or escaped.
+        # The project has no SDK, so it imports nothing but the props: no Directory.Build.props from above the folder.
         with open(os.path.join(work, "app.proj"), "w") as file:
             file.write(f'<Project><Import Project="package/{PROPS}" /></Project>')
+        if os.path.isfile(GLOBAL_JSON):
+            shutil.copy(GLOBAL_JSON, work)
         result = subprocess.run([dotnet, "msbuild", "app.proj", "-getProperty:OahuSwiftRuntimeFolder"],
                                 cwd=work, capture_output=True, text=True, check=False)
         if result.returncode != 0:
-            return [f"MSBuild could not evaluate {PROPS}: {result.stdout}{result.stderr}"]
+            return [f"MSBuild could not evaluate {PROPS}, and exited with {result.returncode}: "
+                    f"{result.stdout}{result.stderr}"]
         folder = result.stdout.strip()
         expected = os.path.join(os.path.realpath(extracted), "xcframeworks") + os.sep
         if os.path.realpath(folder) + os.sep != expected or not folder.endswith(("/", "\\")):
