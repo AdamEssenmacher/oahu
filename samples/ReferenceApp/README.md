@@ -2,6 +2,8 @@
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label are SwiftUI views.
 
+[How do I put Oahu screens in tabs?](Guides/tabs.md) Share one task across two navigation stacks while preserving each tab's history.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run
@@ -10,7 +12,7 @@ Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching
 bash tests/ios/ReferenceApp/check.sh
 ```
 
-This packs three local NuGet packages, builds an independent copy of the sample, publishes an unsigned Native AOT device build and runs the counter UI test on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
+This packs three local NuGet packages, builds an independent copy of the sample, publishes an unsigned Native AOT device build and runs the UI tests on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
 
 To interact with the app, start one iPhone in Simulator and run these commands from that workspace. They install the app on the booted simulator, replacing any previous installation of this sample.
 

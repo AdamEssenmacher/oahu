@@ -1,0 +1,60 @@
+import OahuSwiftUI
+import SwiftUI
+
+struct GalleryViewModelScreen: View {
+    let model: GalleryViewModel
+
+    var body: some View {
+        TabView {
+            NavigationStack {
+                List {
+                    Section("First steps") {
+                        NavigationLink {
+                            OahuMountView(id: model.counterId)
+                        } label: {
+                            Label("Counter", systemImage: "plus.forwardslash.minus")
+                        }
+                    }
+                }
+                .navigationTitle("Explore")
+            }
+            .tabItem { Label("Explore", systemImage: "safari") }
+
+            NavigationStack {
+                List {
+                    NavigationLink {
+                        List { taskLink }
+                            .navigationTitle("Field guide")
+                    } label: {
+                        Label("Field guide", systemImage: "book.closed")
+                    }
+                }
+                .navigationTitle("Projects")
+            }
+            .tabItem { Label("Projects", systemImage: "folder") }
+
+            NavigationStack {
+                List {
+                    if model.isFavorite { taskLink }
+                }
+                .overlay {
+                    if !model.isFavorite {
+                        ContentUnavailableView("No favorites", systemImage: "star",
+                            description: Text("Open a project task and add it to Favorites."))
+                    }
+                }
+                .navigationTitle("Favorites")
+            }
+            .tabItem { Label("Favorites", systemImage: "star") }
+            .badge(model.isFavorite ? 1 : 0)
+        }
+    }
+
+    private var taskLink: some View {
+        NavigationLink {
+            OahuMountView(id: model.taskId)
+        } label: {
+            Label(model.taskTitle, systemImage: model.isFavorite ? "star.fill" : "doc.text")
+        }
+    }
+}

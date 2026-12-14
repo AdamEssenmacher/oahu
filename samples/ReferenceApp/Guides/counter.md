@@ -1,6 +1,6 @@
 # How do I show my first screen?
 
-[Run the reference app](../README.md#run-the-example). It opens directly to **Counter**. The first value is 41. Tap **Increment** for 42, then **Reset** for 41. Tap Reset again. The value stays at 41 because setting a state to its current value publishes no change.
+[Run the reference app](../README.md#run-the-example). Choose **Explore → Counter**. The first value is 41. Tap **Increment** for 42, then **Reset** for 41. Tap Reset again. The value stays at 41 because setting a state to its current value publishes no change.
 
 ## Give C# the count
 
@@ -14,7 +14,9 @@ Write [CounterViewModelScreen.swift](../iOS/Screens/Sources/Screens/CounterViewM
 
 ## Host the screen
 
-In [Main.cs](../iOS/Main.cs), initialize Oahu on the main thread. When the scene connects, pass a new counter to `OahuScreens.CreateContainer<ICounterViewModel>`. Present the container's view controller as the window root and retain the container until the scene disconnects. Dispose it then to close the screen.
+In [Main.cs](../iOS/Main.cs), initialize Oahu on the main thread. For a single-screen app, create the root with `OahuScreens.CreateContainer<ICounterViewModel>(new Counter())`. Present its view controller as the window root, retain the container and dispose it when the scene disconnects.
+
+The reference app hosts a gallery instead. [Gallery.cs](../iOS/Gallery.cs) mounts the same counter with `OahuScreens.Mount<ICounterViewModel>`. The [Explore stack](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) places it with `OahuMountView(id: model.counterId)`. Navigate back and open Counter again. The count survives because the gallery still owns the mount. [See how the tabs work](tabs.md).
 
 Try changing the initial value in the C# implementation and rebuilding. The first label and the reset value should change together. If the Swift model is missing, check the contracts project reference and the path from `OahuSwiftPackage` to the manifest.
 

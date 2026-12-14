@@ -1,0 +1,17 @@
+# How do I put Oahu screens in tabs?
+
+[Run the app](../README.md#run-the-example). In **Projects → Field guide → Check the proof**, tap **Add to Favorites**. Look for the badge on Favorites. Switch to that tab and open the same task. Go back, reopen it and remove the favorite. Switch to Projects. You should still be two levels deep, looking at a task you can add again. Back takes you to Field guide.
+
+## Give each tab its own history
+
+[GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) puts a separate SwiftUI `NavigationStack` inside each tab. The links present `OahuMountView` just like other destinations. SwiftUI owns which tab is selected, each visit and the Back gesture. Keep the tab roots stable when a badge changes. The detail view needs no knowledge of which tab presented it.
+
+## Share the task
+
+[ProjectTask](../Contracts/Gallery.cs) owns a single favorite flag. [TaskDetailViewModelScreen.swift](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) calls the generated `toggleFavorite()` method. The gallery exposes the same source, so the button, star, list membership and tab badge all follow the same C# change. This example seeds one task, so the badge can only be zero or one.
+
+## Keep the registration as long as its owner
+
+[Gallery.cs](../iOS/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated Swift model receives the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
+
+[Main.cs](../iOS/Main.cs) passes the gallery as both the root model and the resource owned by its container. Disconnecting the scene disposes the container and then releases the child registrations. Never persist these process-local IDs. Save a domain key if you need to find a task after relaunch.

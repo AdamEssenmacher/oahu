@@ -22,8 +22,8 @@
         };
         A10000000000000000000004 = {
             isa = PBXNativeTarget;
-            name = CounterTests;
-            productName = CounterTests;
+            name = ReferenceAppTests;
+            productName = ReferenceAppTests;
             productReference = A10000000000000000000007;
             productType = "com.apple.product-type.bundle.ui-testing";
             buildConfigurationList = A10000000000000000000008;
@@ -38,13 +38,13 @@
         A10000000000000000000006 = {
             isa = PBXFileReference;
             lastKnownFileType = sourcecode.swift;
-            path = CounterTests.swift;
+            path = ReferenceAppTests.swift;
             sourceTree = "<group>";
         };
         A10000000000000000000007 = {
             isa = PBXFileReference;
             explicitFileType = wrapper.cfbundle;
-            path = CounterTests.xctest;
+            path = ReferenceAppTests.xctest;
             sourceTree = BUILT_PRODUCTS_DIR;
         };
         A10000000000000000000008 = {
@@ -61,7 +61,7 @@
             name = Debug;
             buildSettings = {
                 GENERATE_INFOPLIST_FILE = YES;
-                PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.CounterTests;
+                PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.ReferenceAppTests;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 TARGETED_DEVICE_FAMILY = "1,2";
             };

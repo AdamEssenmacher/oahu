@@ -31,7 +31,8 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     [Export("scene:willConnectToSession:options:")]
     public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        _container = OahuScreens.CreateContainer<ICounterViewModel>(new Counter());
+        var gallery = new Gallery();
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(gallery, gallery);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
         Window.MakeKeyAndVisible();
     }

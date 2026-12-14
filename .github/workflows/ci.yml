@@ -585,7 +585,7 @@ jobs:
         if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
 
-      - name: Publish the packaged consumer and test its counter on the simulator
+      - name: Publish the packaged consumer and test its SwiftUI screens on the simulator
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           feed="$RUNNER_TEMP/ios-package"

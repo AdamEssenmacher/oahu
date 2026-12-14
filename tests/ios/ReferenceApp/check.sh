@@ -67,5 +67,5 @@ if [[ -z $id ]]; then
 fi
 xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$output/iossimulator-arm64/ReferenceApp.app"
-xcodebuild test -project "$here/CounterTests.xcodeproj" -scheme CounterTests \
+xcodebuild test -project "$here/ReferenceAppTests.xcodeproj" -scheme ReferenceAppTests \
     -destination "platform=iOS Simulator,id=$id" -derivedDataPath "$work/DerivedData" -parallel-testing-enabled NO
