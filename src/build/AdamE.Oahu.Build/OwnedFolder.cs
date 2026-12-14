@@ -1348,13 +1348,39 @@ internal static class OwnedFolder
             yield return parent;
     }
 
-    // Whether two resolved paths are one, letter case ignored.
+    // Whether two resolved paths are one, letter case ignored, each read in the form it is compared in.
     private static bool Same(string one, string other) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(one), Path.TrimEndingDirectorySeparator(other), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Path.TrimEndingDirectorySeparator(Compared(one)), Path.TrimEndingDirectorySeparator(Compared(other)), StringComparison.OrdinalIgnoreCase);
 
-    // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored.
+    // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored, each read in
+    // the form it is compared in.
     internal static bool Within(string folder, string path) =>
-        Same(folder, path) || path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        Same(folder, path) ||
+        Compared(path).StartsWith(Path.TrimEndingDirectorySeparator(Compared(folder)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    // The form a resolved path is compared in: on Windows as WindowsCompared gives it, elsewhere the path itself.
+    private static string Compared(string path) => OperatingSystem.IsWindows() ? WindowsCompared(path) : path;
+
+    // The form a resolved Windows path is compared in, and never opened or shown: one folder has one form whether it is
+    // named with the \\?\ or \\.\ prefix or without it (#741, #742). A prefixed path on a drive or a share is read with
+    // the root a path without the prefix has, C:\ or \\server\share\, and the same parts, as given: a part the prefix
+    // keeps, as "Out." or "Out ", stays apart from "Out", as it is another folder, and a path without the prefix has
+    // already lost such an ending to Path.GetFullPath. Any other prefixed path, as \\?\Volume{guid}\a, keeps the \\?\
+    // prefix, the one both prefixes name; one with a "/" after the prefix, which the prefix does not read as a separator,
+    // is kept as given; a path without a prefix is kept as given.
+    internal static string WindowsCompared(string path)
+    {
+        if (!path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return path;
+        var after = path[4..];
+        if (after.Contains('/', StringComparison.Ordinal))
+            return path;
+        if (after.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + after[4..];
+        if (after.Length >= 3 && char.IsAsciiLetter(after[0]) && after[1] == ':' && after[2] == '\\')
+            return after;
+        return @"\\?\" + after;
+    }
 
     // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
     // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it; on
@@ -1403,7 +1429,8 @@ internal static class OwnedFolder
             if (OperatingSystem.IsWindows())
             {
                 // A target the tool does not know how Windows follows is kept as given, with the rest after it.
-                if (FollowOnWindows(current, target) is not { } follow)
+                var followed = VolumeName(target) is not null ? FollowVolumeOnWindows(current, next, target) : FollowOnWindows(current, target);
+                if (followed is not { } follow)
                     return Path.Join([next, .. rest]);
                 (current, parts) = follow;
             }
@@ -1431,8 +1458,9 @@ internal static class OwnedFolder
     // What the overlap check needs is that two paths to one folder resolve to one string. A path that stays on the
     // folder's own root keeps that root as given, a \\?\ prefix included, so it reads as the folder named directly does
     // (reviews raf:f39e3e868e, raf:23d047e3c9); a target with its own root gives that root, as C:\ or \\server\share\.
-    // Known limit, as on main: one folder named with \\?\ and named without are two strings, as Resolve's result is
-    // also opened and shown, and is not made to differ from the path given.
+    // One folder named with \\?\ and named without stays two strings here, as Resolve's result is also opened and shown,
+    // and is not made to differ from the path given; Same and Within compare the two in one form, as WindowsCompared
+    // gives it. A target on a volume named by its GUID is read by FollowVolumeOnWindows, before this.
     //
     //   Target as made         LinkTarget gives        Shape          Root of the result   Parts                 Known
     //   a\b, with . and ..     as made                 Relative       the folder's, as     the folder's, then    measured
@@ -1453,8 +1481,9 @@ internal static class OwnedFolder
     //   \\?\UNC\server\share\a \\server\share\a, ".."  Unc            none when a part is "." or "..": Windows   measured
     //                          kept                                   does not follow it; else as \\server\share\a
     //   \??\C:\a               as made                 Other          none: Windows does not follow it           measured
-    //   \\?\Volume{guid}\a     Volume{guid}\a          Relative       wrong: read from the link's folder, as     measured,
-    //                                                                 before                                     #738
+    //   \\?\Volume{guid}\a     Volume{guid}\a, as a    Relative       not read here: FollowVolumeOnWindows       measured
+    //                          relative link to a                     reads it (#738)
+    //                          folder of that name
     //   \\server, \\.\a,       as made, if ever        Other          none                                       assumed
     //   other \\?\ forms
     //
@@ -1479,6 +1508,52 @@ internal static class OwnedFolder
                 or WindowsPathKind.Other => null,
             _ => throw new ArgumentOutOfRangeException(nameof(target), link.Kind, "A shape of a Windows path that is not read."),
         };
+    }
+
+    // The root and parts a link whose target LinkTarget gives as Volume{guid}\a leads to, given the link's folder as
+    // resolved and the link, or null where that cannot be told: the link is then kept as given (#738). .NET cuts the
+    // \??\ from the target of a junction, a volume's mount folder or a full symbolic link, so one to \\?\Volume{guid}\a
+    // reads as a relative symbolic link to a folder named Volume{guid} does (measured on Windows 11). The file system is
+    // asked first where the link finally leads, which it names with the volume's drive letter where it has one; that
+    // is taken only when it is there, as .NET otherwise gives a path made full from the current folder. Failing that,
+    // as when the volume has no drive letter or the folder the link leads to is not there yet, the target is the volume
+    // when the volume is there and the link's folder holds nothing of its name, a relative target when only the folder
+    // holds one, and not told when both or neither are there.
+    private static (string Root, ImmutableArray<string> Parts)? FollowVolumeOnWindows(string folder, string link, string target)
+    {
+        string? final;
+        try
+        {
+            final = new DirectoryInfo(link).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            final = null;
+        }
+
+        if (final is not null && Path.Exists(final) && FollowOnWindows(folder, final) is { } found)
+            return found;
+
+        var name = VolumeName(target)!;
+        var volume = $@"\\?\{name}\";
+        return (Directory.Exists(volume), Path.Exists(Path.Join(folder, name))) switch
+        {
+            (true, false) => (volume, [.. target[name.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)]),
+            (false, true) => FollowOnWindows(folder, target),
+            _ => null,
+        };
+    }
+
+    // The first part of a link's target as LinkTarget gives it when that part names a volume by its GUID, as
+    // Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d} does, or null.
+    internal static string? VolumeName(string target)
+    {
+        var end = target.IndexOf('\\', StringComparison.Ordinal);
+        var name = end < 0 ? target : target[..end];
+        return name.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase) && name.EndsWith('}') &&
+            Guid.TryParseExact(name["Volume{".Length..^1], "D", out _)
+                ? name
+                : null;
     }
 
     // The shape of a Windows path, its root, as C:\ or \\server\share\, the root as given, with a \\?\ or \\?\UNC\

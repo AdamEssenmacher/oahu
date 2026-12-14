@@ -95,6 +95,42 @@ public sealed class WindowsLinkTargetTests
     public void Each_path_has_one_shape(string path, string kind) =>
         Assert.Equal(kind, OwnedFolder.WindowsShape(path).Kind.ToString());
 
+    // The form a resolved Windows path is compared in, on every system: a prefixed path on a drive or a share reads as the
+    // path without the prefix, its parts as given, and any other path keeps its form (#741, #742).
+    [Theory]
+    [InlineData(@"\\?\C:\p\Out", @"C:\p\Out")]
+    [InlineData(@"\\.\C:\p\Out", @"C:\p\Out")]
+    [InlineData(@"\\?\c:\P\out", @"c:\P\out")]
+    [InlineData(@"\\?\C:\", @"C:\")]
+    [InlineData(@"\\?\C:\p\Out.", @"C:\p\Out.")]
+    [InlineData(@"\\?\C:\p\Out ", @"C:\p\Out ")]
+    [InlineData(@"\\?\C:\p\..\Out", @"C:\p\..\Out")]
+    [InlineData(@"\\?\UNC\server\share\a", @"\\server\share\a")]
+    [InlineData(@"\\?\unc\server\share", @"\\server\share")]
+    [InlineData(@"\\.\UNC\server\share\a", @"\\server\share\a")]
+    [InlineData(@"\\?\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a", @"\\?\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a")]
+    [InlineData(@"\\.\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a", @"\\?\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a")]
+    [InlineData(@"\\?\C:/p", @"\\?\C:/p")]
+    [InlineData(@"\\?\C:", @"\\?\C:")]
+    [InlineData(@"C:\p\Out", @"C:\p\Out")]
+    [InlineData(@"\\server\share\a", @"\\server\share\a")]
+    [InlineData(@"\??\C:\a", @"\??\C:\a")]
+    public void A_resolved_windows_path_is_compared_in_one_form_whatever_its_prefix(string path, string compared) =>
+        Assert.Equal(compared, OwnedFolder.WindowsCompared(path));
+
+    // The first part of a target as LinkTarget gives it names a volume only as Volume{ and a GUID in its usual form.
+    [Theory]
+    [InlineData(@"Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a\b", "Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}")]
+    [InlineData(@"Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\", "Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}")]
+    [InlineData("volume{9DFE258A-8F1D-46DB-A680-B9E8D6DBF73D}", "volume{9DFE258A-8F1D-46DB-A680-B9E8D6DBF73D}")]
+    [InlineData(@"Volume{0}\a", null)]
+    [InlineData(@"Volume{9dfe258a8f1d46dba680b9e8d6dbf73d}\a", null)]
+    [InlineData(@"a\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}", null)]
+    [InlineData(@"\\?\Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}\a", null)]
+    [InlineData(@"C:\a", null)]
+    public void A_target_names_a_volume_only_by_its_guid_first(string target, string? name) =>
+        Assert.Equal(name, OwnedFolder.VolumeName(target));
+
     // On Windows, through a real link: a folder given with the \\?\ prefix and reached through a link with a relative
     // target resolves to the string the folder named directly with the prefix does.
     [Fact]

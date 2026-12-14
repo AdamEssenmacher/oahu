@@ -382,6 +382,141 @@ public sealed class NativePipelineTests : IDisposable
         }
     }
 
+    // One folder named with the \\?\ prefix and without it, or a folder inside it named the other way, is one folder to
+    // the overlap check, which compares the two in one form, and no folder is touched (#741, #742).
+    [Theory]
+    [InlineData(true, "Gen", "Gen", "one folder")]
+    [InlineData(false, "Gen", "Gen", "one folder")]
+    [InlineData(true, "Gen", @"Gen\Swift", "one inside the other")]
+    [InlineData(false, "Gen", @"Gen\Swift", "one inside the other")]
+    [InlineData(true, "gen", "GEN", "one folder")]
+    public void On_Windows_one_folder_named_with_and_without_the_long_path_prefix_is_one_folder(bool kotlinPrefixed, string kotlin, string swift, string how)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows has the \\\\?\\ prefix.");
+        var (plain, prefixed) = (Path.Combine(_directory.FullName, "Out"), @"\\?\" + Path.Combine(_directory.FullName, "Out"));
+        var (kotlinFolder, swiftFolder) = kotlinPrefixed
+            ? (Path.Combine(prefixed, kotlin), Path.Combine(plain, swift))
+            : (Path.Combine(plain, kotlin), Path.Combine(prefixed, swift));
+
+        var result = Run(Request(false, SwiftAt(swiftFolder), KotlinAt(kotlinFolder)));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains($"are {how}, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(plain));
+    }
+
+    // A folder ending in a dot, named through the \\?\ prefix, is another folder than the one without the dot: the form
+    // the overlap check compares in keeps the part as the prefix gives it, and each language writes its own folder.
+    [Fact]
+    public void On_Windows_a_folder_ending_in_a_dot_named_with_the_prefix_is_not_the_folder_without_it()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows trims a trailing dot from a path.");
+        var plain = Path.Combine(_directory.FullName, "Out");
+        var dotted = @"\\?\" + Path.Combine(_directory.FullName, "Out.");
+        try
+        {
+            var result = Run(Request(false, SwiftAt(dotted), KotlinAt(plain)));
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.True(File.Exists(Path.Combine(plain, ".oahu-generated")));
+            Assert.True(File.Exists(Path.Combine(dotted, ".oahu-generated")));
+            Assert.NotEqual(File.ReadAllText(Path.Combine(plain, ".oahu-generated")), File.ReadAllText(Path.Combine(dotted, ".oahu-generated")));
+        }
+        finally
+        {
+            if (Directory.Exists(dotted))
+                Directory.Delete(dotted, recursive: true);
+        }
+    }
+
+    // A junction whose target names its folder by the volume's GUID, as mklink /J makes it, leads where the file system
+    // says, and a folder through it is the folder named by its drive letter, with or without the \\?\ prefix (#738).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void On_Windows_a_folder_through_a_junction_to_a_volume_path_is_the_folder_named_by_its_drive(bool prefixed)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows names a volume by its GUID.");
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
+        var junction = Path.Combine(_directory.FullName, "Junction");
+        Junction(junction, OnVolume(real));
+        try
+        {
+            var direct = Path.Combine(prefixed ? @"\\?\" + real : real, "Gen");
+
+            var result = Run(Request(false, SwiftAt(Path.Combine(junction, "Gen")), KotlinAt(direct)));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.Contains("are one folder, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(real));
+        }
+        finally
+        {
+            Directory.Delete(junction);
+        }
+    }
+
+    // Two junctions to one volume path whose folder is not there yet, which the file system cannot name by a drive
+    // letter, lead to that path on the volume, and a folder through each is one folder (#738); before, each was read as
+    // a folder named Volume{guid} beside its junction, and only the junctions that lead to no folder were refused.
+    [Fact]
+    public void On_Windows_folders_through_two_junctions_to_one_volume_path_not_there_yet_are_one_folder()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows names a volume by its GUID.");
+        var target = OnVolume(Path.Combine(_directory.FullName, "Later"));
+        var (one, other) = (Path.Combine(_directory.FullName, "A", "J"), Path.Combine(_directory.FullName, "B", "K"));
+        Directory.CreateDirectory(Path.GetDirectoryName(one)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        Junction(one, target);
+        Junction(other, target);
+        try
+        {
+            Assert.Equal(target + @"\Gen", OwnedFolder.Resolve(Path.Combine(one, "Gen")), ignoreCase: true);
+
+            var result = Run(Request(false, SwiftAt(Path.Combine(one, "Gen")), KotlinAt(Path.Combine(other, "Gen"))));
+
+            // Each folder is also refused for its junction that leads to no folder yet.
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("are one folder, and each language owns its folder whole", StringComparison.Ordinal));
+            Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "Later")));
+        }
+        finally
+        {
+            Directory.Delete(one);
+            Directory.Delete(other);
+        }
+    }
+
+    // The path as its volume's GUID names it, \\?\Volume{guid}\ and the path after the drive's root, as mountvol gives
+    // the volume.
+    private static string OnVolume(string path)
+    {
+        var root = Path.GetPathRoot(path)!;
+        var volume = Command("mountvol", $"{root} /L").Trim();
+        Assert.StartsWith(@"\\?\Volume{", volume, StringComparison.Ordinal);
+        return volume + path[root.Length..];
+    }
+
+    // Makes a junction, as mklink /J does.
+    private static void Junction(string link, string target) => Command("cmd", $"/c mklink /J \"{link}\" \"{target}\"");
+
+    private static string Command(string file, string arguments)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, arguments) { RedirectStandardOutput = true })!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+        return output;
+    }
+
     // Hop leads to Real/Nested, and Alias to Hop/../Out, both as relative targets; Out is beside Hop, and Real/Out beside
     // Hop's target. The Kotlin folder is Out/Gen, the Swift folder Alias/Gen.
     private (string Kotlin, string Swift, string Beside, string Through) UpThroughALink()
