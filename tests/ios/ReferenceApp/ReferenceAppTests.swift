@@ -255,4 +255,41 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Check the proof"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testDependentControls() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Dependent controls"].tap()
+        let toggle = app.switches["Alerts"].switches.firstMatch
+        let summary = app.staticTexts["controls.summary"]
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertEqual(summary.label, "Alerts off")
+        app.buttons["Allow alerts"].tap()
+        toggle.tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: "Daily · 50% · 1x", timeout: 5))
+        app.buttons["Weekly"].tap()
+        app.steppers.buttons["Increment"].tap()
+        let slider = app.sliders["Volume"]
+        slider.adjust(toNormalizedSliderPosition: 0.73)
+        let value = try XCTUnwrap(slider.value as? String)
+        let level = try XCTUnwrap(Int(value.prefix(while: { $0.isNumber })))
+        XCTAssertGreaterThan(level, 50)
+        XCTAssertEqual(level % 5, 0)
+        XCTAssertEqual(summary.label, "Weekly · \(level)% · 2x")
+        app.buttons["Lower maximum to 30%"].tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: "Weekly · 30% · 2x", timeout: 5))
+        XCTAssertEqual(slider.value as? String, "30 percent")
+        app.buttons["Reset"].tap()
+        XCTAssertFalse(slider.exists)
+        XCTAssertEqual(summary.label, "Alerts off")
+        app.buttons["Allow alerts"].tap()
+        toggle.tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: "Daily · 50% · 1x", timeout: 5))
+        XCTAssertTrue(app.buttons["Lower maximum to 30%"].isEnabled)
+        XCTAssertEqual(slider.value as? String, "50 percent")
+    }
 }

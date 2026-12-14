@@ -13,6 +13,7 @@ public interface IGalleryViewModel
 {
     IOahuState<long> CounterId { get; }
     IOahuState<long> EditingId { get; }
+    IOahuState<long> ControlsId { get; }
     IOahuState<long> PasswordFormId { get; }
     IOahuEditable<Workspace> Selection { get; }
     IOahuState<string> Project { get; }

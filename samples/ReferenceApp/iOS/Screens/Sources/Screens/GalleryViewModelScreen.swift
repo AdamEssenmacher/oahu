@@ -29,6 +29,11 @@ struct GalleryViewModelScreen: View {
                         } label: {
                             Label("Password form", systemImage: "lock")
                         }
+                        NavigationLink {
+                            OahuMountView(id: model.controlsId)
+                        } label: {
+                            Label("Dependent controls", systemImage: "slider.horizontal.3")
+                        }
                     }
                 }
                 .navigationTitle("Explore")

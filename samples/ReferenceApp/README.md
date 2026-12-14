@@ -14,6 +14,8 @@
 
 [How do I guard a draft in a sheet?](Guides/sheets.md) Compare a managed editor with a native filter drawer.
 
+[How do I bind dependent controls?](Guides/controls.md) Refuse a toggle, round slider edits and reset a form from C#.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run
