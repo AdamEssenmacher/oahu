@@ -259,7 +259,8 @@ struct CodecFaultReportTests {
         #expect(seen.trapped, "\(seen.output)")
     }
 
-    // A preview port's member reader is the preview's code, not the screen's codec.
+    // A preview port's member reader is the preview's code, not the screen's codec. The connection's `run` calls the
+    // port with no mark, so this holds through the connection's own scope.
     @Test func aPreviewPortsMemberReaderFaultInsideADecodeIsNotReportedAsTheStream() async {
         let rule = "A list item must consume at least one byte."
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
@@ -274,6 +275,29 @@ struct CodecFaultReportTests {
                     // An argument of one item, a 0 of one byte, which the member's reader reads as nothing.
                     connection.run(9) { writer throws(OahuWriteError) in
                         try writer.writeList([Int32(0)]) { writer, value throws(OahuWriteError) in writer.writeInt(value) }
+                    }
+                }
+                port.setState(4) { writer throws(OahuWriteError) in writer.writeInt(1) }
+                StderrLine.write("returned")
+            }
+        }
+        let seen = Self.seen(result, message: rule)
+        #expect(seen.lines.isEmpty)
+        #expect(seen.trapped, "\(seen.output)")
+        #expect(!seen.output.contains("Stream 4"))
+    }
+
+    // The decoder calls the preview port itself, so only the port's own scope clears the decoder's mark.
+    @Test func aPreviewPortsWriterFaultInsideADecodeIsNotReportedAsTheStream() async {
+        let rule = "A list item must occupy at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let port = OahuPreviewPort(stop: { StderrLine.write("stop preview: \($0)") })
+                let connection = OahuConnection(port: port, stop: { StderrLine.write("stop A: \($0)") })
+                Self.open(connection, 4) { reader throws(OahuFormatError) in
+                    _ = try reader.readInt()
+                    port.setState(6) { writer throws(OahuWriteError) in
+                        try writer.writeList([Int32(0)]) { _, _ throws(OahuWriteError) in }
                     }
                 }
                 port.setState(4) { writer throws(OahuWriteError) in writer.writeInt(1) }
