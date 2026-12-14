@@ -50,7 +50,8 @@ public interface ITaskDetailViewModel
     IOahuState<bool> CanSave { get; }
     void BeginEdit();
     void Discard();
-    void Save();
+    IOahuState<EditPhase> Phase { get; }
+    Task Save(bool simulateFailure, CancellationToken screen);
 
     IOahuEditable<CalendarDay?> DueDay { get; }
     IOahuEditable<ClockTime> Reminder { get; }

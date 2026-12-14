@@ -58,6 +58,8 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["editing.saved"].wait(for: \.label, toEqual: "Saved: ABC", timeout: 5))
         XCTAssertEqual(title.value as? String, "ABC")
 
+        // Saving with the software keyboard visible can scroll the policy offscreen.
+        if !app.buttons["Refuse"].exists { app.staticTexts["editing.saved"].swipeDown() }
         app.buttons["Refuse"].tap()
         title.tap()
         for _ in 0..<2 {
@@ -578,5 +580,90 @@ final class ReferenceAppTests: XCTestCase {
         app.navigationBars["Task"].buttons.firstMatch.tap()
         row.tap()
         XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testPlannerJourney() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        let projects = app.tabBars.buttons["Projects"]
+        let favorites = app.tabBars.buttons["Favorites"]
+        let title = app.textFields["Title"]
+        let heading = app.staticTexts["editor.heading"]
+        let interval = app.staticTexts["schedule.interval"]
+
+        projects.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["New task"].tap()
+        let newTitle = app.textFields["Task title"]
+        newTitle.tap()
+        newTitle.typeText("Night walk")
+        app.buttons["Add"].tap()
+        app.buttons["Night walk"].tap()
+        app.buttons["Schedule"].tap()
+        app.steppers.buttons["Increment"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "01:30 → 03:45 · 75 min", timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+
+        // Fail the first write. The saved title and duration must both survive.
+        app.buttons["Edit task"].tap()
+        app.buttons["Sheet Grabber"].swipeUp()
+        app.steppers.buttons["Increment"].tap()
+        app.switches["Fail next save"].switches.firstMatch.tap()
+        title.tap()
+        title.typeText(" outside")
+        let draft = try XCTUnwrap(title.value as? String)
+        XCTAssertTrue(draft.contains("outside"))
+        app.buttons["Save"].tap()
+        let saved = app.staticTexts["editor.saved"]
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "Saved: Night walk · 75 min", timeout: 5))
+        XCTAssertEqual(title.value as? String, draft)
+        XCTAssertEqual(app.steppers.firstMatch.value as? String, "90")
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[draft].waitForExistence(timeout: 5))
+
+        app.buttons["Add to Favorites"].tap()
+        XCTAssertEqual(favorites.value as? String, "1 item")
+        favorites.tap()
+        app.buttons[draft].tap()
+        app.buttons["Schedule"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "01:30 → 04:00 · 90 min", timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+
+        // Rename from Favorites while Projects still has its own visit to this task.
+        app.buttons["Rename in place"].tap()
+        title.tap()
+        title.typeText(" today")
+        let renamed = try XCTUnwrap(title.value as? String)
+        XCTAssertTrue(renamed.contains("today"))
+        app.buttons["Save title"].tap()
+        XCTAssertTrue(app.staticTexts[renamed].waitForExistence(timeout: 5))
+        projects.tap()
+        XCTAssertTrue(app.staticTexts[renamed].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Remove from Favorites"].exists)
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        let row = app.buttons[renamed]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons[draft].exists)
+        XCTAssertEqual(favorites.value as? String, "1 item")
+
+        // The new task is the last row. Filter to keep it visible on compact screens.
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        row.swipeLeft()
+        if app.buttons["Delete"].exists { app.buttons["Delete"].tap() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let badge = favorites.value
+        XCTAssertTrue(badge == nil || badge as? String == "", "Expected no Favorites badge")
+        favorites.tap()
+        XCTAssertTrue(app.staticTexts["Task deleted"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Edit task"].exists)
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
     }
 }

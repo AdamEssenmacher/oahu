@@ -76,6 +76,8 @@ Reuse the focused [text-editing tests](https://github.com/AdamEssenmacher/oahu/t
 
 ## Handoff to milestone 13
 
+See the [acceptance record](../tests/ios/ReferenceApp/acceptance.md) for the guide and test mapping, package identities and remaining manual checks.
+
 - [ ] A fresh consumer can follow the first guide from an empty package cache and run the interactive gallery without Oahu source dependencies.
 - [ ] All rows above have working examples, linked guides and passing acceptance checks. The integrated planner journey passes against the same packages as the counter.
 - [ ] Simulator results, manual observations, package identities and the Native AOT device publish are recorded for one candidate set. Failures affecting advertised scenarios are resolved or the claim and scope are explicitly revised.

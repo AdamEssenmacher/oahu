@@ -6,6 +6,7 @@ repo=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d)
 echo "Reference app workspace: $work"
 cd "$repo"
+python3 "$here/check_guides.py"
 version=${2:-0.0.0-local}
 if [[ $# == 0 ]]; then
     feed=$work/feed

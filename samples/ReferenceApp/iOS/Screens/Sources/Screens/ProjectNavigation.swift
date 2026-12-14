@@ -23,6 +23,8 @@ final class ProjectNavigation {
     func request(_ action: @escaping () -> Void) {
         if let sheet, sheet.editing.wrappedValue {
             sheet.requestClose(then: action)
+        } else if inlineEditor?.model.phase == .saving {
+            pending = action
         } else if inlineEditor?.model.hasChanges == true {
             pending = action
             confirming = true
@@ -38,9 +40,13 @@ final class ProjectNavigation {
     }
 
     func discardAndContinue() {
+        inlineEditor?.model.discard()
+        finishInlineEdit()
+    }
+
+    func finishInlineEdit() {
         let action = pending
         pending = nil
-        inlineEditor?.model.discard()
         inlineEditor = nil
         action?()
     }

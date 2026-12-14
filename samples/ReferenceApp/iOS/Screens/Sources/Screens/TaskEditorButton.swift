@@ -53,7 +53,7 @@ struct EditorPresenter: UIViewControllerRepresentable {
         }
 
         func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
-            !model.hasChanges
+            model.phase != .saving && !model.hasChanges
         }
 
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -66,6 +66,10 @@ struct EditorPresenter: UIViewControllerRepresentable {
         }
 
         func requestClose(then action: (() -> Void)? = nil) {
+            if model.phase == .saving {
+                if let action { afterClose = action }
+                return
+            }
             afterClose = action
             guard model.hasChanges else {
                 close()
@@ -74,13 +78,12 @@ struct EditorPresenter: UIViewControllerRepresentable {
             confirming = true
         }
 
-        func close(save: Bool = false) {
-            if save {
-                guard model.canSave else { return }
-                model.save()
-            } else {
-                model.discard()
-            }
+        func close() {
+            model.discard()
+            dismiss()
+        }
+
+        func dismiss() {
             editing.wrappedValue = false
             let action = afterClose
             afterClose = nil
@@ -92,22 +95,38 @@ struct EditorPresenter: UIViewControllerRepresentable {
 private struct TaskEditor: View {
     @Bindable var model: TaskDetailViewModel
     @Bindable var coordinator: EditorPresenter.Coordinator
+    @State private var failNext = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button("Cancel") { coordinator.requestClose() }
+                    .disabled(model.phase == .saving)
                 Spacer()
                 Text("Edit task").font(.headline).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("editor.heading")
                 Spacer()
-                Button("Save") { coordinator.close(save: true) }
+                if model.phase == .saving {
+                    ProgressView("Saving")
+                } else {
+                    Button(model.phase == .failed ? "Retry" : "Save") {
+                        model.save(failNext)
+                        failNext = false
+                    }
                     .disabled(!model.canSave)
                     .bold()
+                }
             }
             .buttonStyle(.bordered)
             .padding()
             .padding(.top, 16)
+            if model.phase == .failed {
+                Text("Save failed. Your draft is here.")
+                    .foregroundStyle(.red)
+                Text("Saved: \(model.title) · \(model.duration.components.seconds / 60) min")
+                    .font(.footnote)
+                    .accessibilityIdentifier("editor.saved")
+            }
             Form {
                 OahuSettled($model.draftTitle) { text in
                     TextField("Title", text: text)
@@ -115,6 +134,15 @@ private struct TaskEditor: View {
                         .textInputAutocapitalization(.never)
                 }
                 Stepper("Minutes: \(model.draftMinutes)", value: $model.draftMinutes, in: 15...480, step: 15)
+                Toggle("Fail next save", isOn: $failNext)
+            }
+            .disabled(model.phase == .saving)
+        }
+        .onChange(of: model.phase) {
+            if model.phase == .saved {
+                coordinator.dismiss()
+            } else if model.phase == .failed, coordinator.afterClose != nil {
+                coordinator.confirming = true
             }
         }
         .alert("Discard changes?", isPresented: $coordinator.confirming) {

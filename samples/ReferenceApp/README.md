@@ -24,6 +24,8 @@
 
 [How do I open a task from a link?](Guides/links.md) Open a workspace by key, guard a dirty edit and handle a missing task.
 
+[How do I combine these pieces?](Guides/journey.md) Schedule a task, recover from a failed save, edit it from Favorites and delete it from Projects.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run
