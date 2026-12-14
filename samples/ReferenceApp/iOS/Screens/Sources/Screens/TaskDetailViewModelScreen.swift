@@ -65,7 +65,10 @@ private struct InlineTitleEditor: View {
                     .textInputAutocapitalization(.never)
             }
             Button("Save title") {
-                model.save(false)
+                Task {
+                    await model.save(false)
+                    if model.phase == .saved { navigation.finishInlineEdit() }
+                }
             }
             .disabled(!model.canSave)
             Button("Cancel", role: .cancel) {
@@ -73,9 +76,6 @@ private struct InlineTitleEditor: View {
             }
         }
         .disabled(model.phase == .saving)
-        .onChange(of: model.phase) {
-            if model.phase == .saved { navigation.finishInlineEdit() }
-        }
         .alert("Discard changes?", isPresented: $navigation.confirming) {
             Button("Keep editing", role: .cancel) { navigation.keepEditing() }
             Button("Discard", role: .destructive) { navigation.discardAndContinue() }

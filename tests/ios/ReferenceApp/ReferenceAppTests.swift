@@ -467,12 +467,18 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Task inbox"].tap()
         let count = app.staticTexts["inbox.completions"]
         let hold = app.buttons["Hold next reply"]
+        let returns = app.staticTexts["inbox.heldReturns"]
         hold.tap()
         XCTAssertTrue(app.staticTexts["Refreshing inbox"].waitForExistence(timeout: 5))
         app.buttons["Refresh inbox"].tap()
         let second = app.staticTexts["Review delivery 2"]
         XCTAssertTrue(second.waitForExistence(timeout: 5))
+        // Delivery 2 published a success, but the first invocation is still suspended.
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "Completed refreshes: 1", timeout: 5))
+        XCTAssertEqual(returns.label, "Held calls returned: 0")
         app.buttons["Release reply"].tap()
+        // A superseded call emits no event. Its own await must still resume.
+        XCTAssertTrue(returns.wait(for: \.label, toEqual: "Held calls returned: 1", timeout: 5))
         XCTAssertTrue(hold.waitForExistence(timeout: 5))
         XCTAssertTrue(second.exists)
         XCTAssertEqual(count.label, "Completed refreshes: 1")
@@ -501,6 +507,7 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Task inbox"].tap()
         let count = app.staticTexts["inbox.completions"]
         let hold = app.buttons["Hold next reply"]
+        let returns = app.staticTexts["inbox.heldReturns"]
         let first = app.staticTexts["Review delivery 1"]
         let start = app.staticTexts["Pull down to fetch a task."].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 460)),
@@ -509,6 +516,7 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(count.wait(for: \.label, toEqual: "Completed refreshes: 1", timeout: 5))
         hold.tap()
         app.buttons["Cancel"].tap()
+        XCTAssertTrue(returns.wait(for: \.label, toEqual: "Held calls returned: 1", timeout: 5))
         XCTAssertTrue(hold.waitForExistence(timeout: 5))
         XCTAssertTrue(first.exists)
         XCTAssertEqual(count.label, "Completed refreshes: 1")

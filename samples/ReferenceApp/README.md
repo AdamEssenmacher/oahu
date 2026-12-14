@@ -18,7 +18,7 @@
 
 [How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder, delete a selection and undo the deletion.
 
-[How do I refresh, cancel and report errors?](Guides/refresh.md) Handle late replies, retry a failed request and observe repeated completion events.
+[How do I refresh, cancel and report errors?](Guides/refresh.md) Await a specific refresh, handle late replies and count successful events independently.
 
 [How do I reuse an existing view model?](Guides/adapters.md) Bind .NET properties, command availability and a replaceable observable collection to a settings form.
 

@@ -71,3 +71,17 @@ The same three archives above restored into an empty package cache. The isolated
 - iPad Pro 11-inch (M5) on iPadOS 27.2 passed both link cases, sidebar selection and the Explore drawer case. Separate simulator checks at accessibility-large exercised drawer selection, Save, Retry, Cancel and rotation. The failed draft retained 75 minutes while the saved task showed 60. After Retry, reopening showed 75. Garden stayed active across portrait, landscape and portrait again.
 
 The automated checks supplement the manual checklist. VoiceOver focus and announcements, Reduce Motion, marked text, paste, AutoFill and broader accessibility-size scrolling still need hands-on review. No physical device was used.
+
+## Awaitable calls on December 14, 2026
+
+Built the runtime frameworks and all three packages locally from PR #800 at `8e9acc11`. The isolated consumer restored byte-identical packages into an empty cache. The unsigned Native AOT device publish passed. The same fully trimmed simulator build passed 20 of 20 tests on the iPhone 15 Pro (17.5) and 20 of 20 on the iPhone 18 Pro (27.2).
+
+```text
+1cf776c524ace60c49bda862769a56a9a022ad33c58035977fb28c4124b20fa4  AdamE.Oahu.0.0.0-await.800.nupkg
+9a4a3ba643ceec7d2c605f8d82031ac028d809ccaeff3413b26b86875ff3c286  AdamE.Oahu.Build.0.0.0-await.800.nupkg
+db7c91d04b594f71876f326e2b38e4f3d38e2053689e5e2a52f5514ad4836300  AdamE.Oahu.iOS.0.0.0-await.800.nupkg
+```
+
+In `testInboxRefreshOrderRetryAndImport`, request 2 succeeded while the held caller still showed zero returns. Releasing request 1 resumed that caller once without a second success event or a change to the suggestion. Explicit managed cancellation also resumed a held caller. In the planner, a failed awaited save retained the draft, Retry committed it and an awaited inline rename updated both tabs.
+
+Two disposable iOS 17.5 builds tested the overlap assertion. One omitted `await` on the held call. The other started it synchronously and awaited the next event. Both reported one return before release and failed the expected zero-return assertion. Cancelling a Swift task still does not cancel the managed operation.

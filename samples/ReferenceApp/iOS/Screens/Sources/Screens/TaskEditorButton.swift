@@ -74,14 +74,30 @@ struct EditorPresenter: UIViewControllerRepresentable {
                 bar.rightBarButtonItem = UIBarButtonItem(customView: progress)
             } else {
                 let action = UIAction(title: model.phase == .failed ? "Retry" : "Save") { [weak self] _ in
-                    guard let self, model.canSave else { return }
-                    model.save(failNext)
-                    failNext = false
+                    Task { await self?.save() }
                 }
                 let save = UIBarButtonItem(primaryAction: action)
                 save.style = .done
                 save.isEnabled = model.canSave
                 bar.rightBarButtonItem = save
+            }
+        }
+
+        private func save() async {
+            guard editing.wrappedValue, model.canSave else { return }
+            let simulateFailure = failNext
+            failNext = false
+            await model.save(simulateFailure)
+
+            // Completion alone does not mean the write succeeded.
+            if model.phase == .saved {
+                dismiss()
+            } else if model.phase == .failed {
+                if afterClose != nil {
+                    confirming = true
+                } else {
+                    UIAccessibility.post(notification: .announcement, argument: "Save failed. Your draft is here. Retry available.")
+                }
             }
         }
 
@@ -163,18 +179,7 @@ private struct TaskEditor: View {
         }
         .disabled(model.phase == .saving)
         .onChange(of: model.canSave) { coordinator.updateActions() }
-        .onChange(of: model.phase) {
-            coordinator.updateActions()
-            if model.phase == .saved {
-                coordinator.dismiss()
-            } else if model.phase == .failed {
-                if coordinator.afterClose != nil {
-                    coordinator.confirming = true
-                } else {
-                    UIAccessibility.post(notification: .announcement, argument: "Save failed. Your draft is here. Retry available.")
-                }
-            }
-        }
+        .onChange(of: model.phase) { coordinator.updateActions() }
         .alert("Discard changes?", isPresented: $coordinator.confirming) {
             Button("Keep editing", role: .cancel) { coordinator.afterClose = nil }
             Button("Discard", role: .destructive) { coordinator.close() }

@@ -14,9 +14,9 @@
 
 [The task contract](../Contracts/Gallery.cs) exposes the saved values, editable draft, save eligibility and edit phase. [TaskEditor.cs](../Contracts/TaskEditor.cs) snapshots the accepted title and duration before awaiting the simulated write. During the write, the managed model rejects further edits, duplicate saves and discard. The mounted screen supplies the cancellation token.
 
-On failure, the saved values stay intact. The native switch resets after sending the request, so Retry can succeed. The user can also keep editing or discard. On success, the model updates both saved values, refreshes the keyed row and publishes the saved phase.
+On failure, the saved values stay intact. The native switch resets when starting the request, so Retry can succeed. The user can also keep editing or discard. On success, the model updates both saved values, refreshes the keyed row and publishes the saved phase.
 
-[The sheet](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) closes when it observes success. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) uses the same operation. [ProjectNavigation.swift](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) defers navigation requested during a save. A failed sheet save still requires the user to decide whether to leave the draft.
+[The sheet](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) awaits `model.save(simulateFailure)` and dismisses only if `model.phase == .saved`. The await can also end after failure or screen closure. The phase drives the toolbar while the write is in progress. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) uses the same operation. [ProjectNavigation.swift](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) defers navigation requested during a save. A failed sheet save still requires the user to decide whether to leave the draft.
 
 ## Keep identity stable
 

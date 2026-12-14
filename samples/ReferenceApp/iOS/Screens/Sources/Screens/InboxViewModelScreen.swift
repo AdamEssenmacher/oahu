@@ -3,6 +3,7 @@ import SwiftUI
 struct InboxViewModelScreen: View {
     let model: InboxViewModel
     @State private var completions = 0
+    @State private var heldCallsReturned = 0
 
     var body: some View {
         List {
@@ -39,17 +40,26 @@ struct InboxViewModelScreen: View {
                 if model.holding {
                     Button("Release reply") { model.releaseReply() }
                 } else {
-                    Button("Hold next reply") { model.refresh(.held) }
+                    Button("Hold next reply") {
+                        Task {
+                            await model.refresh(.held)
+                            heldCallsReturned += 1
+                        }
+                    }
                 }
             } header: {
                 Text("Example controls")
             } footer: {
-                Text("Hold a reply, refresh again, then release the older reply. The newer task should stay.")
+                VStack(alignment: .leading) {
+                    Text("Held calls returned: \(heldCallsReturned)")
+                        .accessibilityIdentifier("inbox.heldReturns")
+                    Text("Hold a reply, refresh again, then release the older reply. The newer task should stay.")
+                }
             }
         }
         .navigationTitle("Task inbox")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await pullToRefresh() }
+        .refreshable { await model.refresh(.normal) }
         // Back removes this placement. The workspace still owns the mounted screen.
         .onDisappear { model.cancel() }
         .task {
@@ -57,13 +67,5 @@ struct InboxViewModelScreen: View {
                 if outcome == .succeeded { completions += 1 }
             }
         }
-    }
-
-    // A generated method starts the request. Its return does not mean the service finished.
-    @MainActor
-    private func pullToRefresh() async {
-        var outcomes = model.finished.makeAsyncIterator()
-        model.refresh(.normal)
-        _ = await outcomes.next()
     }
 }
