@@ -17,6 +17,10 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
     {
         try
         {
+            var studioInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_studio.Add)));
+            var homeInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_home.Add)));
+            InboxId = OahuState.Derive(Selection, choice =>
+                choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
             _studio.Add("Check the proof");
             _studio.Add("Review illustrations");
@@ -41,6 +45,7 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
         return new StateSource<long>(mount.Id);
     }
 
+    public IOahuState<long> InboxId { get; }
     public IOahuState<long> EditingId { get; }
     public IOahuState<long> ControlsId { get; }
     public IOahuState<long> PasswordFormId { get; }

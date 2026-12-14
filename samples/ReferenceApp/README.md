@@ -18,6 +18,8 @@
 
 [How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder and delete a selection.
 
+[How do I refresh, cancel and report errors?](Guides/refresh.md) Handle late replies, retry a failed request and observe repeated completion events.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

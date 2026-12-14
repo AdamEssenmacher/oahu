@@ -2,6 +2,8 @@ import OahuSwiftUI
 import SwiftUI
 
 struct GalleryViewModelScreen: View {
+    private enum ProjectRoute: Hashable { case tasks, inbox(Int64) }
+
     @Bindable var model: GalleryViewModel
 
     var body: some View {
@@ -39,10 +41,17 @@ struct GalleryViewModelScreen: View {
 
             WorkspaceBrowser(selection: $model.selection) {
                 List {
-                    NavigationLink {
-                        TaskList(model: model)
-                    } label: {
+                    NavigationLink(value: ProjectRoute.tasks) {
                         Label(model.project, systemImage: "folder")
+                    }
+                    NavigationLink(value: ProjectRoute.inbox(model.inboxId)) {
+                        Label("Task inbox", systemImage: "tray")
+                    }
+                }
+                .navigationDestination(for: ProjectRoute.self) { route in
+                    switch route {
+                    case .tasks: TaskList(model: model)
+                    case .inbox(let id): OahuMountView(id: id)
                     }
                 }
                 .navigationTitle("Projects")

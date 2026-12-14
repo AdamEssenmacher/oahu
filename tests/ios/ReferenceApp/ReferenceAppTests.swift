@@ -135,6 +135,11 @@ final class ReferenceAppTests: XCTestCase {
             let start = drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.75))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -45, dy: 0)))
             XCTAssertTrue(app.buttons["Home"].isHittable)
+        } else {
+            // A sidebar can replace the workspace while the old detail is still visible.
+            app.buttons["Task inbox"].tap()
+            app.buttons["Hold next reply"].tap()
+            XCTAssertTrue(app.buttons["Release reply"].waitForExistence(timeout: 5))
         }
         app.buttons["Home"].tap()
         XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
@@ -152,6 +157,11 @@ final class ReferenceAppTests: XCTestCase {
         if menu.exists { menu.tap() }
         app.buttons["Studio"].tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        if !menu.exists {
+            app.buttons["Task inbox"].tap()
+            XCTAssertTrue(app.buttons["Hold next reply"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Release reply"].exists)
+        }
     }
 
     @MainActor
@@ -368,5 +378,80 @@ final class ReferenceAppTests: XCTestCase {
         search.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["Check the proof"].waitForExistence(timeout: 5))
         XCTAssertFalse(added.exists)
+    }
+
+    @MainActor
+    func testInboxRefreshOrderRetryAndImport() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Task inbox"].tap()
+        let count = app.staticTexts["inbox.completions"]
+        let hold = app.buttons["Hold next reply"]
+        hold.tap()
+        XCTAssertTrue(app.staticTexts["Refreshing inbox"].waitForExistence(timeout: 5))
+        app.buttons["Refresh inbox"].tap()
+        let second = app.staticTexts["Review delivery 2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        app.buttons["Release reply"].tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.exists)
+        XCTAssertEqual(count.label, "Completed refreshes: 1")
+
+        app.buttons["Simulate offline"].tap()
+        XCTAssertTrue(app.staticTexts["Inbox is offline."].waitForExistence(timeout: 5))
+        XCTAssertTrue(second.exists)
+        XCTAssertEqual(count.label, "Completed refreshes: 1")
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "Completed refreshes: 2", timeout: 5))
+        XCTAssertFalse(app.staticTexts["Inbox is offline."].exists)
+        XCTAssertTrue(app.staticTexts["Review delivery 4"].exists)
+        app.buttons["Add to project"].tap()
+        app.navigationBars["Task inbox"].buttons.firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        XCTAssertTrue(app.buttons["Review delivery 4"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testInboxPullCancelAndDismiss() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Task inbox"].tap()
+        let count = app.staticTexts["inbox.completions"]
+        let hold = app.buttons["Hold next reply"]
+        let first = app.staticTexts["Review delivery 1"]
+        let start = app.staticTexts["Pull down to fetch a task."].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 460)),
+                    withVelocity: .default, thenHoldForDuration: 0.4)
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "Completed refreshes: 1", timeout: 5))
+        hold.tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.exists)
+        XCTAssertEqual(count.label, "Completed refreshes: 1")
+
+        // Switching tabs hides this placement but keeps its navigation history.
+        hold.tap()
+        XCTAssertTrue(app.buttons["Release reply"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Favorites"].tap()
+        app.tabBars.buttons["Projects"].tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.exists)
+        XCTAssertEqual(count.label, "Completed refreshes: 1")
+
+        hold.tap()
+        XCTAssertTrue(app.buttons["Release reply"].waitForExistence(timeout: 5))
+        app.navigationBars["Task inbox"].buttons.firstMatch.tap()
+        app.buttons["Task inbox"].tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Cancel"].exists)
+        XCTAssertTrue(first.exists)
+        XCTAssertEqual(count.label, "Completed refreshes: 0")
     }
 }

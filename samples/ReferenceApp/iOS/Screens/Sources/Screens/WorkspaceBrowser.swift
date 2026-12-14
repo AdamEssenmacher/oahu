@@ -5,15 +5,20 @@ struct WorkspaceBrowser<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var path = NavigationPath()
     @State private var open = false
     @GestureState private var translation: CGFloat = 0
 
     var body: some View {
+        browser.onChange(of: selection) { path = NavigationPath() }
+    }
+
+    @ViewBuilder private var browser: some View {
         if sizeClass == .regular {
             NavigationSplitView {
                 workspaces
             } detail: {
-                NavigationStack { content() }.id(selection)
+                NavigationStack(path: $path) { content() }
             }
             .navigationSplitViewStyle(.balanced)
         } else {
@@ -21,7 +26,7 @@ struct WorkspaceBrowser<Content: View>: View {
                 let width = max(1, min(320, geometry.size.width * 0.82))
                 let offset = min(0, max(-width, (open ? 0 : -width) + translation))
                 ZStack(alignment: .leading) {
-                    NavigationStack {
+                    NavigationStack(path: $path) {
                         content()
                             .toolbar {
                                 ToolbarItem(placement: .topBarLeading) {
@@ -35,7 +40,6 @@ struct WorkspaceBrowser<Content: View>: View {
                                     .accessibilityHidden(true)
                             }
                     }
-                    .id(selection)
                     .accessibilityHidden(open)
                     if open || translation > 0 {
                         Color.black.opacity(0.25 * (1 + offset / width))
