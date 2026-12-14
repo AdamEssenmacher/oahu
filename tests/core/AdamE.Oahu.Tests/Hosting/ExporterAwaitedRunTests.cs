@@ -497,6 +497,110 @@ public sealed class ExporterAwaitedRunTests
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
 
+    // A standalone exporter is disposed at once, even inside a native call. A method run awaited that disposes it and
+    // returns a task still running: the call says the task is running, but the screen has closed, so no completion
+    // follows. The task's end raises no fault, and its outcome is reported as for a plain run after the close.
+    [Theory]
+    [InlineData("succeeds")]
+    [InlineData("fails")]
+    [InlineData("is cancelled by the screen's token")]
+    public void A_method_that_disposes_its_standalone_exporter_and_returns_a_running_task_returns_false_and_sends_no_completion(
+        string outcome)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.Exporter.Subscribe(Count);
+        var pending = new TaskCompletionSource();
+        var screenToken = CancellationToken.None;
+        screen.ViewModel.RefreshTask = token =>
+        {
+            screenToken = token;
+            screen.Exporter.Dispose();
+            return pending.Task;
+        };
+
+        Assert.False(screen.Exporter.RunAwaited(Refresh, 5, NoValue));
+        var broken = new InvalidOperationException("Broken after the close.");
+        Action end = outcome switch
+        {
+            "succeeds" => pending.SetResult,
+            "fails" => () => pending.SetException(broken),
+            _ => () => pending.SetCanceled(screenToken),
+        };
+        CompleteAndWaitForPost(host, end);
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(host.Sink.Faults);
+        if (outcome == "fails")
+        {
+            Assert.Same(broken, Assert.Single(host.Failures.Failures));
+            Assert.Equal(["receive 0:1", "failure"], screen.Log);
+        }
+        else
+        {
+            Assert.Empty(host.Failures.Failures);
+            Assert.Equal(["receive 0:1"], screen.Log);
+        }
+    }
+
+    // The same, with the task over when the method returns: the call returns true, and the outcome is reported in it.
+    [Theory]
+    [InlineData("succeeded")]
+    [InlineData("failed")]
+    [InlineData("was cancelled by the screen's token")]
+    public void A_method_that_disposes_its_standalone_exporter_and_returns_an_ended_task_returns_true(string outcome)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var broken = new InvalidOperationException("Broken before the method returned.");
+        screen.ViewModel.RefreshTask = token =>
+        {
+            screen.Exporter.Dispose();
+            return outcome switch
+            {
+                "succeeded" => Task.CompletedTask,
+                "failed" => Task.FromException(broken),
+                _ => Task.FromCanceled(token),
+            };
+        };
+
+        Assert.True(screen.Exporter.RunAwaited(Refresh, 5, NoValue));
+        if (outcome == "failed")
+            Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        else
+            Assert.Empty(host.Failures.Failures);
+
+        host.Dispatcher.RunPosted();
+        Assert.DoesNotContain(screen.Log, entry => entry.StartsWith("complete", StringComparison.Ordinal));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The method that disposed its standalone exporter holds what a method run plainly holds, and no route: not the
+    // exporter, its sink or its view model.
+    [Theory]
+    [InlineData(Load)]
+    [InlineData(Refresh)]
+    public void A_method_that_disposes_its_standalone_exporter_and_is_still_running_keeps_nothing_of_the_screen_alive(
+        int member)
+    {
+        using var host = new LoopHarness();
+        var pending = new TaskCompletionSource();
+        var (exporter, sink, viewModel) = RunAwaitedThatDisposesItsExporter(host, member, pending.Task);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(exporter.IsAlive, "The disposed exporter is still reachable.");
+        Assert.False(sink.IsAlive, "The disposed exporter's sink is still reachable.");
+        Assert.False(viewModel.IsAlive, "The disposed exporter's view model is still reachable.");
+        var broken = new InvalidOperationException("Broken after the close.");
+        CompleteAndWaitForPost(host, () => pending.SetException(broken));
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData("disposed")]
     [InlineData("stopped")]
@@ -711,6 +815,23 @@ public sealed class ExporterAwaitedRunTests
         screen.ViewModel.RefreshTask = _ => task;
         Assert.False(screen.Exporter.RunAwaited(member, 5, NoValue));
         screen.Exporter.Dispose();
+        return (new WeakReference(screen.Exporter), new WeakReference(screen.Sink), new WeakReference(screen.ViewModel));
+    }
+
+    // Opens a standalone screen and runs the member awaited, whose method disposes the exporter and returns the task.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Exporter, WeakReference Sink, WeakReference ViewModel) RunAwaitedThatDisposesItsExporter(
+        LoopHarness host, int member, Task task)
+    {
+        var screen = new Screen(host);
+        screen.ViewModel.Loads.Enqueue(task);
+        screen.ViewModel.BeforeLoad = screen.Exporter.Dispose;
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            screen.Exporter.Dispose();
+            return task;
+        };
+        Assert.False(screen.Exporter.RunAwaited(member, 5, NoValue));
         return (new WeakReference(screen.Exporter), new WeakReference(screen.Sink), new WeakReference(screen.ViewModel));
     }
 

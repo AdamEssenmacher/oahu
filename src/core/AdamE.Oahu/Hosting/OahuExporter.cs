@@ -1396,7 +1396,9 @@ public abstract class OahuExporter : IDisposable
     // A method the native side runs awaited holds the route as well, which the close empties, so that it then reaches
     // nothing of the screen either. One run as the native close runs, after the close has begun, is given a route that
     // the end of that close, the exporter's disposal, empties: the report waits for the native call to end, so no
-    // completion is sent for it.
+    // completion is sent for it. One whose exporter is disposed already, as a standalone exporter is at once when the
+    // method disposes it, is given no route: its call still says that the task is running, and no completion follows,
+    // as after any close. A route made then would never be emptied, and would keep the disposed exporter.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -1408,16 +1410,14 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        Action ended;
-        if (_awaitedCall is not { } call)
-        {
-            ended = new RunningMethod(_loop, task, closing).Ended;
-        }
-        else
-        {
+        if (_awaitedCall is not null)
             _completesLater = true;
+
+        Action ended;
+        if (_awaitedCall is not { } call || _disposed)
+            ended = new RunningMethod(_loop, task, closing).Ended;
+        else
             ended = new AwaitedMethod(_loop, task, closing, _completions ??= new CompletionRoute(this), call).Ended;
-        }
 
         task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(ended);
     }
@@ -1627,8 +1627,8 @@ public abstract class OahuExporter : IDisposable
     {
         // A close that began in the report or the delivery has emptied the route, so this is not reached after it. The
         // loop can have ended in either, by a dispatcher that refused work, which does not fault it: no completion is
-        // sent then. The sink is here: a route is made only by an awaited run, which needs the sink, and only the
-        // disposal takes the sink away, as it empties the route.
+        // sent then. The sink is here: a route is made only by an awaited run, which needs the sink, of an exporter not
+        // yet disposed, and only the disposal takes the sink away, as it empties the route.
         if (!_loop.TakesWork)
             return;
 
