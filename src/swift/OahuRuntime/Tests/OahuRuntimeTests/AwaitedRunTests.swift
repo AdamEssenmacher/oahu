@@ -50,6 +50,39 @@ struct AwaitedRunTests {
         #expect(log.faults == ["fault Call 1 completed, but no call with that id is waiting."])
     }
 
+    // A call the port answers at once does not suspend: the continuation is resumed inside its own body, so the code
+    // after the await runs in the same turn, before a main-actor task queued earlier.
+    @Test func aCallThePortAnswersTrueForReturnsWithoutSuspending() async {
+        Task { [log] in log.add("queued task ran") }
+        await connection.runAwaited(5) { writer in writer.writeInt(5) }
+        log.add("returned 5")
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["run 5 call 1 [10]", "returned 5", "queued task ran"])
+    }
+
+    // So a call started inside a delivery, as Task.immediate can, and answered at once returns before that delivery
+    // has finished: what the member changed is applied when the delivery ends, as for run.
+    @Test func aCallStartedInsideADeliveryAndAnsweredAtOnceReturnsBeforeTheMembersChangeIsApplied() async {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let latest = Latest()
+        connection.openInts(1, log: log, onApply: { [connection, log] value in
+            latest.value = value
+            guard value == 1 else { return }
+            Task.immediate {
+                await connection.runAwaited(5) { _ in }
+                log.add("returned seeing \(latest.value)")
+            }
+        })
+        // The member's change arrives during the call, inside the delivery of 1.
+        port.onRunAwaited = { [weak port] _, _ in
+            port?.sendInt(1, 2)
+            return true
+        }
+        port.sendInt(1, 1)
+        #expect(returned == ["returned seeing 1"])
+        #expect(latest.value == 2)
+    }
+
     @Test func aCallThePortAnswersFalseForWaitsForItsOwnCompletion() async {
         port.onRunAwaited = { _, _ in false }
         start(5)
