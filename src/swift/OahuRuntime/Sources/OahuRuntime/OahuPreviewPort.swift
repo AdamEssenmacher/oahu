@@ -328,11 +328,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     }
 
     /// Runs preview code under the guard, and puts back what was running before, so a nested run cannot clear it.
+    /// It runs with no connection's codec mark: a fault the preview's own codec stops on is the preview's, not a
+    /// stream's or member's of the screen whose decoder or writer called the port, so it stops with the rule alone.
     private func runningPreviewCode<Value>(_ code: String, _ body: () -> Value) -> Value {
         let outer = running
         running = code
         defer { running = outer }
-        return body()
+        return CodecRun.unmarked(body)
     }
 
     /// Encodes one message with preview code, or returns nil, having reported the refusal if `reportingRefusal`. A
