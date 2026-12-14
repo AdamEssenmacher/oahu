@@ -15,6 +15,7 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
             TaskId = Register(OahuScreens.Mount<ITaskDetailViewModel>(_task));
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
+            PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
         }
         catch
         {
@@ -30,6 +31,7 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
     }
 
     public IOahuState<long> EditingId { get; }
+    public IOahuState<long> PasswordFormId { get; }
     public IOahuState<long> CounterId { get; }
     public IOahuState<long> TaskId { get; }
     public IOahuState<string> TaskTitle => _task.Title;

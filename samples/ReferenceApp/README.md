@@ -6,6 +6,8 @@
 
 [How do I settle typed text?](Guides/editing.md) Accept, transform and refuse proposals in title, multiline and search fields.
 
+[How do I validate two secure fields?](Guides/password.md) Derive submit availability from two editables and keep focus and visibility native.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

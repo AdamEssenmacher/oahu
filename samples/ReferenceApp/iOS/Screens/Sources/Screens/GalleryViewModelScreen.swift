@@ -21,6 +21,11 @@ struct GalleryViewModelScreen: View {
                         } label: {
                             Label("Text editing", systemImage: "text.cursor")
                         }
+                        NavigationLink {
+                            OahuMountView(id: model.passwordFormId)
+                        } label: {
+                            Label("Password form", systemImage: "lock")
+                        }
                     }
                 }
                 .navigationTitle("Explore")

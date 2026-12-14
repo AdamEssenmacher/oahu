@@ -86,4 +86,38 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Pocket map"].exists)
         XCTAssertFalse(app.staticTexts["Atlas"].exists)
     }
+
+    @MainActor
+    func testPasswordConfirmation() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Password form"].tap()
+        let submit = app.buttons["Submit"]
+        let reset = app.buttons["Reset"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        let first = app.secureTextFields["Password"]
+        let second = app.secureTextFields["Confirm password"]
+        first.tap()
+        first.typeText("abc\n")
+        second.typeText("ab")
+        XCTAssertFalse(submit.isEnabled)
+        second.typeText("c")
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons["Show password"].tap()
+        XCTAssertTrue(app.textFields["Password"].exists)
+        app.buttons["Hide password"].tap()
+        XCTAssertTrue(first.exists)
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        XCTAssertFalse(reset.isEnabled)
+        XCTAssertFalse(submit.isEnabled)
+        first.tap()
+        first.typeText("a")
+        XCTAssertTrue(reset.isEnabled)
+        reset.tap()
+        XCTAssertFalse(reset.isEnabled)
+    }
 }

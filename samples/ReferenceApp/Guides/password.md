@@ -1,0 +1,18 @@
+# How do I validate two secure fields?
+
+[Run the app](../README.md#run-the-example) and open **Explore → Password form**. Use synthetic text only. This form demonstrates matching two entries. It creates no account and sends nothing to a server.
+
+1. Type `abc` in Password and press Next. The confirmation field receives focus.
+2. Type `ab`. Submit stays disabled. Add `c` and Submit becomes available.
+3. Show and hide the first entry. Both controls bind to the same editable, so the match should survive.
+4. Submit. Both fields clear and the first field is secure again. Try Reset with just one entry, or leave the screen and return.
+
+## Share the decision
+
+[PasswordForm.cs](../Contracts/PasswordForm.cs) exposes two editable strings. `OahuState.Derive` computes whether they match and are nonempty. The action rechecks that decision before clearing the fields. Reset is available while either value is nonempty. No status label needs to display the underlying values.
+
+## Keep focus and visibility local
+
+[PasswordFormViewModelScreen.swift](../iOS/Screens/Sources/Screens/PasswordFormViewModelScreen.swift) uses SwiftUI focus to move between fields and local state to choose between a secure field and a text field. Both receive the binding from `OahuSettled`. The confirmation field always stays secure.
+
+The gallery retains the model between visits, so this example explicitly clears the entries on disappearance, including tab switches. The values cross the seam as strings. Clearing the form is a UI reset and gives no guarantee of erasing string copies from memory. For flows where shared code only needs the outcome, keep the input native and pass back the result.
