@@ -61,9 +61,12 @@ struct AwaitedRunTests {
     }
 
     // So a call started inside a delivery, as Task.immediate can, and answered at once returns before that delivery
-    // has finished: what the member changed is applied when the delivery ends, as for run.
+    // has finished: what the member changed is applied when the delivery ends, as for run. Task.immediate needs a
+    // Swift 6.2 compiler and macOS or iOS 26: an older compiler leaves the test out, and an older system reports it
+    // skipped.
+    #if compiler(>=6.2)
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func aCallStartedInsideADeliveryAndAnsweredAtOnceReturnsBeforeTheMembersChangeIsApplied() async {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let latest = Latest()
         connection.openInts(1, log: log, onApply: { [connection, log] value in
             latest.value = value
@@ -82,6 +85,7 @@ struct AwaitedRunTests {
         #expect(returned == ["returned seeing 1"])
         #expect(latest.value == 2)
     }
+    #endif
 
     @Test func aCallThePortAnswersFalseForWaitsForItsOwnCompletion() async {
         port.onRunAwaited = { _, _ in false }

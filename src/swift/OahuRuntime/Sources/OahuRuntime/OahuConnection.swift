@@ -127,7 +127,9 @@ public final class OahuConnection: NSObject, OahuSink {
     ///
     /// The member's work is over when the port says so: at once for a method that returns nothing, an edit, a method
     /// that threw, a `Task` that had already ended and a call the exporter refused as a fault, and otherwise when the
-    /// method's `Task` ends, after what it changed before then has been delivered. The call returns, without waiting,
+    /// method's `Task` ends, after what it changed before then has been delivered. The one exception is a C# event
+    /// source that holds occurrences for its first observer: what it holds, and what it publishes while it waits to
+    /// release them, arrive after its release, which can come after the completion. The call returns, without waiting,
     /// in every case where ``run(_:_:)`` does nothing: after close, after a fault, once the port is gone, and after a
     /// refused write, which is a fault. It also returns, without the member having completed, when the screen closes
     /// while it waits, and when a fault's stop returns, as in a test. It says nothing about the outcome: a method that
