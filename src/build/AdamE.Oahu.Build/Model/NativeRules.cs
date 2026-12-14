@@ -122,4 +122,10 @@ internal static class NativeRules
     /// app would not embed its frameworks.
     /// </summary>
     internal const string NativeReferencesRead = "OAHU224";
+
+    /// <summary>
+    /// The build targets' own: two target frameworks' builds of one project generate into the same folder, and they can
+    /// run at the same time.
+    /// </summary>
+    internal const string LanguageInEachFramework = "OAHU225";
 }
