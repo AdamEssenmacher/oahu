@@ -436,6 +436,26 @@ struct AwaitedRunTests {
         #expect(cancels.isEmpty)
     }
 
+    // A nested turn of the main run loop, as a modal one, could land a cancel inside the close, once the screen has
+    // closed and before the waiting calls return. The test makes the cancel's entry from a stream's finishing step,
+    // which the close runs then: it sends nothing.
+    @Test func aCancelThatLandsInsideTheCloseSendsNothing() async {
+        port.onRunAwaited = { _, _ in false }
+        connection.open(
+            stream: 1, requiresReplay: false,
+            handler: StreamHandler(
+                decode: { _ throws(StreamDecodeFailure) in {} },
+                finish: { [connection, log] in
+                    connection.cancelIfWaiting(1)
+                    log.add("finish 1")
+                }))
+        start(5)
+        await settle()
+        connection.close()
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["subscribe 1", "run 5 call 1 [10]", "finish 1", "unsubscribe 1", "returned 5"])
+    }
+
     @Test func aCancelAfterAFaultWhoseStopReturnedSendsNothing() async {
         port.onRunAwaited = { _, _ in false }
         let task = start(5)
@@ -446,6 +466,27 @@ struct AwaitedRunTests {
         #expect(returned == ["returned 5"])
         #expect(cancels.isEmpty)
         #expect(log.faults == ["fault Stream 77 received a message but is not open."])
+    }
+
+    // A fault raised on another thread latches at once, and returns the waiting calls only once its report and stop
+    // have returned there: a cancel that lands in between finds the call waiting, and sends nothing to the port.
+    @Test func aCancelWhileAFaultOnAnotherThreadIsBeingReportedSendsNothing() async {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        // The report holds the other thread until the test lets it go.
+        let release = DispatchSemaphore(value: 0)
+        port.onFault = { release.wait() }
+        Thread { [connection] in connection.complete(1) }.start()
+        while log.faults.isEmpty { await Task.yield() }
+        task.cancel()
+        await settle()
+        #expect(cancels.isEmpty)
+        #expect(returned.isEmpty)
+        release.signal()
+        while !returned.contains("returned 5") { await Task.yield() }
+        #expect(log.faults == ["fault Call 1 completed off the main thread. [secondary thread]"])
+        #expect(cancels.isEmpty)
     }
 
     @Test func aPortReleasedBeforeTheCancelLandsGetsNothing() async {
