@@ -544,7 +544,7 @@ public sealed class NativePipelineTests : IDisposable
         Junction(other, target);
         try
         {
-            Assert.Equal(target + @"\Gen", OwnedFolder.Resolve(Path.Combine(one, "Gen")), ignoreCase: true);
+            Assert.Equal(target + @"\Gen", OwnedFolder.Resolve(Path.Combine(one, "Gen")).Path, ignoreCase: true);
 
             var result = Run(Request(false, SwiftAt(Path.Combine(one, "Gen")), KotlinAt(Path.Combine(other, "Gen"))));
 
@@ -586,6 +586,279 @@ public sealed class NativePipelineTests : IDisposable
         {
             Directory.Delete(alias);
         }
+    }
+
+    // Each part of a path is one of three things to the walk, on a real folder and link: no link, a link that is followed,
+    // or one past the most links a walk follows.
+    [Fact]
+    public void A_part_of_a_path_is_no_link_a_followed_link_or_one_the_walk_cannot_follow()
+    {
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
+        var alias = Path.Combine(_directory.FullName, "Alias");
+        Linked(alias, real);
+
+        Assert.Equal(OwnedFolder.PartKind.NotLink, OwnedFolder.ReadPart(_directory.FullName, real, 0).Kind);
+        Assert.Equal(OwnedFolder.PartKind.Followed, OwnedFolder.ReadPart(_directory.FullName, alias, 0).Kind);
+        Assert.Equal(OwnedFolder.PartKind.Followed, OwnedFolder.ReadPart(_directory.FullName, alias, 39).Kind);
+        Assert.Equal(OwnedFolder.PartReading.Unfollowed(OwnedFolder.UnfollowedCause.PastMostLinks), OwnedFolder.ReadPart(_directory.FullName, alias, 40));
+        OwnedFolder.LinkTargetReader.Value = UnreadableAt("Alias");
+        try
+        {
+            Assert.Equal(OwnedFolder.PartReading.Unfollowed(OwnedFolder.UnfollowedCause.TargetUnreadable), OwnedFolder.ReadPart(_directory.FullName, alias, 0));
+            Assert.Equal(OwnedFolder.PartReading.Unfollowed(OwnedFolder.UnfollowedCause.TargetUnreadable), OwnedFolder.ReadPart(_directory.FullName, alias, 40));
+            Assert.Equal(OwnedFolder.PartReading.NotLink, OwnedFolder.ReadPart(_directory.FullName, real, 0));
+        }
+        finally
+        {
+            OwnedFolder.LinkTargetReader.Value = null;
+        }
+    }
+
+    // A link whose target cannot be read, with the reading of its target made to fail, is refused once, wherever it is on
+    // the output folder's path, in a write and in a check alike, and nothing is written; each message's advice is one the
+    // user can take there (raf:b2c29360d2, raf:2a3284a822, raf:cf6eaaf5c2, raf:64ab722e67). A link above the folder, a
+    // part further up or the nearest folder above it that is there, is left out by naming the folder by a path without
+    // it. The folder itself a link is not followed, its target read or not, so the folder named by its target is the
+    // only way round it: the advice is a folder of its own, as for a link whose target is read.
+    [Theory]
+    [InlineData("Alias/Sub/Gen", "further up", false, "Name the folder by a path without that link.")]
+    [InlineData("Alias/Sub/Gen", "further up", true, "Name the folder by a path without that link.")]
+    [InlineData("Alias/Gen", "the nearest folder above", false, "Name the folder by a path without that link.")]
+    [InlineData("Alias/Gen", "the nearest folder above", true, "Name the folder by a path without that link.")]
+    [InlineData("Alias", "the folder itself", false, "Give the output a folder of its own.")]
+    [InlineData("Alias", "the folder itself", true, "Give the output a folder of its own.")]
+    public void A_folder_through_a_link_whose_target_cannot_be_read_is_refused_once(string through, string place, bool check, string advice)
+    {
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real", "Sub")).Parent!.FullName;
+        Linked(Path.Combine(_directory.FullName, "Alias"), real);
+        var swift = Path.Combine(_directory.FullName, through.Replace('/', Path.DirectorySeparatorChar));
+        OwnedFolder.LinkTargetReader.Value = UnreadableAt("Alias");
+        try
+        {
+            var result = Run(Request(check, SwiftAt(swift), KotlinAt(Kotlin)));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            if (place == "the folder itself")
+            {
+                Assert.Equal($"The output folder {swift} is a link whose target the tool cannot read. {advice}", diagnostic.Message);
+            }
+            else
+            {
+                Assert.StartsWith($"The output folder {swift} cannot be checked: ", diagnostic.Message, StringComparison.Ordinal);
+                Assert.EndsWith(
+                    $"{Path.DirectorySeparatorChar}Alias is a link whose target the tool cannot read. {advice}",
+                    diagnostic.Message,
+                    StringComparison.Ordinal);
+            }
+
+            Assert.Equal(["Sub"], Directory.GetFileSystemEntries(real).Select(Path.GetFileName));
+            Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(real, "Sub")));
+            Assert.False(Directory.Exists(Kotlin));
+        }
+        finally
+        {
+            OwnedFolder.LinkTargetReader.Value = null;
+        }
+    }
+
+    // An input assembly whose path goes through a link whose target cannot be read, its folder's or its own, cannot be
+    // told to be outside the output folder: the folder is refused once, before anything is written, and the advice, an
+    // input named by a path without that link, by the folder or the file the link leads to, is one the user can take.
+    [Theory]
+    [InlineData("its folder", "Name the input assembly by a path without that link.")]
+    [InlineData("itself", "Name the input assembly by a path without that link.")]
+    public void An_input_through_a_link_whose_target_cannot_be_read_is_refused_once(string place, string advice)
+    {
+        var name = place == "itself" ? "Input.dll" : "Alias";
+        var link = Path.Combine(_directory.FullName, name);
+        if (place == "itself")
+            LinkedFile(link, Assembly);
+        else
+            Linked(link, Path.GetDirectoryName(Assembly)!);
+        var input = place == "itself" ? link : Path.Combine(link, Path.GetFileName(Assembly));
+        OwnedFolder.LinkTargetReader.Value = UnreadableAt(name);
+        try
+        {
+            var result = Run(new PipelineRequest(ImmutableArray.Create(input), ImmutableArray.Create(SwiftAt(Swift)), false));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.StartsWith($"The output folder {Swift} cannot be checked against the input assembly {input}: ", diagnostic.Message, StringComparison.Ordinal);
+            Assert.EndsWith(
+                $"{Path.DirectorySeparatorChar}{name} is a link whose target the tool cannot read. {advice}",
+                diagnostic.Message,
+                StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Swift));
+        }
+        finally
+        {
+            OwnedFolder.LinkTargetReader.Value = null;
+        }
+    }
+
+    // A link target reader that reads each link as the file system does, but fails for the part of the name given.
+    private static Func<string, string?> UnreadableAt(string name) => path =>
+        Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) == name
+            ? throw new IOException("The target cannot be read.")
+            : new FileInfo(path).LinkTarget;
+
+    // On Windows, a link to \\?\UNC\…\a\..\b, which Windows does not follow, leads to no folder, and is refused for that
+    // alone: it is not taken to lead to the share's b, which .NET makes of its text when it cannot open the link, and so
+    // is no overlap with a folder there (#804).
+    [Fact]
+    public void On_Windows_a_folder_through_a_link_windows_does_not_follow_is_refused_as_leading_to_no_folder()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows has \\\\?\\UNC\\ targets.");
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "b")).FullName;
+        var root = Path.GetPathRoot(real)!;
+        var share = $@"\\localhost\{root[0]}$\{real[root.Length..]}";
+        if (!Directory.Exists(share))
+            Assert.Skip("This system does not let the test reach its drive's administrative share.");
+        var alias = Path.Combine(_directory.FullName, "Alias");
+        Linked(alias, $@"\\?\UNC\localhost\{root[0]}$\{_directory.FullName[root.Length..]}\a\..\b");
+
+        var result = Run(Request(false, SwiftAt(Path.Combine(alias, "Gen")), KotlinAt(Path.Combine(share, "Gen"))));
+
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains($"{alias} is a link that leads to no folder", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(real));
+    }
+
+    // On Windows, an input assembly reached through a file link to its volume path, \\?\Volume{guid}\…, which the walk
+    // asks the file system to follow, is followed to its file while another handle holds it with no reading shared: the
+    // file is reached, though not read (#805). The file is in the output folder, which is refused for holding it; the
+    // assembly is reported as one that cannot be read too, as the run reads each input whatever the folders' rails say.
+    [Fact]
+    public void On_Windows_an_input_through_a_file_link_to_a_file_held_with_no_reading_shared_is_followed()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows names a volume by its GUID.");
+        var output = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Out")).FullName;
+        var held = Path.Combine(output, Path.GetFileName(Assembly));
+        File.Copy(Assembly, held);
+        var input = Path.Combine(_directory.FullName, "Input.dll");
+        LinkedFile(input, OnVolume(held));
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var result = Run(new PipelineRequest(ImmutableArray.Create(input), ImmutableArray.Create(SwiftAt(output)), false));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics, each => each.Id == NativeRules.FolderRefused);
+            Assert.Equal($"The output folder {output} holds the input assembly {input}. Give the output a folder of its own.", diagnostic.Message);
+            Assert.Single(result.Diagnostics, each => each.Id == NativeRules.UnreadableAssembly && each.Assembly == input);
+            Assert.Equal(2, result.Diagnostics.Length);
+            Assert.Equal([Path.GetFileName(held)], Directory.GetFileSystemEntries(output).Select(Path.GetFileName));
+        }
+    }
+
+    // A folder through two links that lead to each other is past the most links a walk follows, and leads to no folder:
+    // it is refused once, for that, and the other language's folder is not touched.
+    [Fact]
+    public void A_folder_through_a_circle_of_links_is_refused_once_as_leading_to_no_folder()
+    {
+        var (one, two) = (Path.Combine(_directory.FullName, "One"), Path.Combine(_directory.FullName, "Two"));
+        Linked(one, two);
+        Linked(two, one);
+        var swift = Path.Combine(one, "Gen");
+
+        var result = Run(Request(false, SwiftAt(swift), KotlinAt(Kotlin)));
+
+        Assert.True(OwnedFolder.Resolve(swift) is { Unfollowed: not null, Cause: OwnedFolder.UnfollowedCause.PastMostLinks });
+        Assert.Equal(2, result.ExitCode);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+        Assert.Contains($"{one} is a link that leads to no folder", diagnostic.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Kotlin));
+    }
+
+    // A folder through more links in a row than a walk follows, which Windows follows, up to 63, cannot be compared with
+    // the other language's folder: it is refused, once, in a write and in a check alike, before anything is written. The
+    // link past the most is reached through the first, whether that is the nearest folder above the folder or a part
+    // further up, and the folder named by a path without it is one the walk can check. The folder itself the first link
+    // is never past the most: it is refused first as a link, which the tool does not follow, with a folder of its own
+    // for advice (raf:64ab722e67).
+    [Theory]
+    [InlineData("the nearest folder above", false, "Name the folder by a path without that link.")]
+    [InlineData("the nearest folder above", true, "Name the folder by a path without that link.")]
+    [InlineData("further up", false, "Name the folder by a path without that link.")]
+    [InlineData("further up", true, "Name the folder by a path without that link.")]
+    [InlineData("the folder itself", false, "Give the output a folder of its own.")]
+    [InlineData("the folder itself", true, "Give the output a folder of its own.")]
+    public void On_Windows_a_folder_through_more_links_than_the_walk_follows_is_refused(string place, bool check, string advice)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows follows more links in one path than the walk does.");
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
+        if (place == "further up")
+            Directory.CreateDirectory(Path.Combine(real, "Gen"));
+        var chain = Chain(real, 45);
+        try
+        {
+            var swift = place == "the folder itself" ? chain[0] : Path.Combine(chain[0], "Gen");
+
+            var result = Run(Request(check, SwiftAt(swift), KotlinAt(Path.Combine(real, "Kotlin"))));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.Equal(
+                place == "the folder itself"
+                    ? $"The output folder {swift} is a link, which the tool does not follow. {advice}"
+                    : $"The output folder {swift} cannot be checked: {chain[40]} is a link past the 40 links the tool follows in one path. {advice}",
+                diagnostic.Message);
+            Assert.Equal(place == "further up" ? new[] { "Gen" } : [], Directory.GetFileSystemEntries(real).Select(Path.GetFileName));
+            if (place == "further up")
+                Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(real, "Gen")));
+        }
+        finally
+        {
+            foreach (var junction in chain)
+                Directory.Delete(junction);
+        }
+    }
+
+    // An input assembly whose path goes through more links than a walk follows cannot be told to be outside the output
+    // folder: the folder is refused, once, before anything is written.
+    [Fact]
+    public void On_Windows_an_input_through_more_links_than_the_walk_follows_is_refused()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows follows more links in one path than the walk does.");
+        var chain = Chain(Path.GetDirectoryName(Assembly)!, 45);
+        try
+        {
+            var input = Path.Combine(chain[0], Path.GetFileName(Assembly));
+
+            var result = Run(new PipelineRequest(ImmutableArray.Create(input), ImmutableArray.Create(SwiftAt(Swift)), false));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.Equal(
+                $"The output folder {Swift} cannot be checked against the input assembly {input}: {chain[40]} is a link past the 40 " +
+                "links the tool follows in one path. Name the input assembly by a path without that link.",
+                diagnostic.Message);
+            Assert.False(Directory.Exists(Swift));
+        }
+        finally
+        {
+            foreach (var junction in chain)
+                Directory.Delete(junction);
+        }
+    }
+
+    // Junctions in a row, each to the next and the last to the folder, in the order they are followed.
+    private string[] Chain(string folder, int count)
+    {
+        var chain = Enumerable.Range(0, count).Select(at => Path.Combine(_directory.FullName, $"J{at}")).ToArray();
+        for (var at = count - 1; at >= 0; at--)
+            Junction(chain[at], at == count - 1 ? folder : chain[at + 1]);
+        return chain;
     }
 
     // The path as its volume's GUID names it, \\?\Volume{guid}\ and the path after the drive's root, as mountvol gives
@@ -740,6 +1013,19 @@ public sealed class NativePipelineTests : IDisposable
         }
 
         Assert.Skip("This user reads what its mode forbids, as root does.");
+    }
+
+    // A symbolic link to a file, or a skip where the system does not let the test make one.
+    private static void LinkedFile(string path, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(path, target);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This system does not let the test make a symbolic link.");
+        }
     }
 
     // Links the path to the folder, or skips the test where the system does not let it.
