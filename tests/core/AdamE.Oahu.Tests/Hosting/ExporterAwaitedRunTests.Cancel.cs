@@ -409,6 +409,31 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.Contains("complete 5", screen.Log);
     }
 
+    // A call whose method threw, or whose task had failed when it returned, can no longer be cancelled before the run
+    // reports the failure, so a cancel made as it is reported finds nothing.
+    [Theory]
+    [InlineData("threw")]
+    [InlineData("returned a failed task")]
+    public void A_cancel_made_as_the_run_reports_its_methods_failure_finds_nothing(string method)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var token = CancellationToken.None;
+        var broken = new InvalidOperationException("The method broke.");
+        screen.ViewModel.RefreshTask = given =>
+        {
+            token = given;
+            return method == "threw" ? throw broken : Task.FromException(broken);
+        };
+        host.Failures.Reporting = _ => screen.Exporter.Cancel(5);
+
+        Assert.True(screen.Exporter.RunAwaited(Refresh, 5, NoValue));
+
+        Assert.False(token.IsCancellationRequested);
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_callback_on_a_calls_token_that_throws_is_a_failure_reported_on_the_UI_thread_before_the_cancel_returns()
     {
@@ -736,6 +761,76 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.False(second.IsCancellationRequested);
         screen.Exporter.Cancel(4);
         Assert.True(second.IsCancellationRequested);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A task can end on another thread at any moment of the run, and one read of whether it has ended decides both what
+    // the run returns and when the call leaves the table: a run that returns true has left nothing to cancel, and one
+    // that returns false leaves its call to the pass that observes the end. Nothing the run calls lies between two such
+    // reads for a test to end the task in, so a second thread ends each task as soon as its method hands it over, and
+    // the method returns a little later each time, sweeping the end across the moment the run reads it. When the run
+    // read it twice, some runs saw it end between the reads, returned true and left the call in the table, and the
+    // cancel after them cancelled the token of a call that was over: this test failed so on every run, mostly within
+    // its first hundred calls.
+    [Fact]
+    public void A_task_that_ends_on_another_thread_as_the_awaited_run_returns_leaves_nothing_to_cancel_once_over()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var token = CancellationToken.None;
+        TaskCompletionSource? handed = null;
+        var stopped = false;
+        var spins = 0;
+        screen.ViewModel.RefreshTask = given =>
+        {
+            token = given;
+            var pending = new TaskCompletionSource();
+            Volatile.Write(ref handed, pending);
+            for (var i = 0; i < spins; i++)
+                _ = Volatile.Read(ref stopped);
+
+            return pending.Task;
+        };
+        var ender = new Thread(() =>
+        {
+            while (!Volatile.Read(ref stopped))
+            {
+                if (Interlocked.Exchange(ref handed, null) is not { } pending)
+                    continue;
+
+                pending.SetResult();
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        ender.Start();
+        try
+        {
+            for (var call = 0L; call < 2048; call++)
+            {
+                spins = (int)(call % 512);
+                var queued = host.Dispatcher.PostedCount;
+                if (!screen.Exporter.RunAwaited(Refresh, call, NoValue))
+                {
+                    Assert.True(
+                        SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromSeconds(10)),
+                        "The exporter did not post the completed task's outcome.");
+                    host.Dispatcher.RunPosted();
+                    Assert.Equal($"complete {call}", screen.Log[^1]);
+                }
+
+                screen.Exporter.Cancel(call);
+                Assert.False(token.IsCancellationRequested, $"The cancel of call {call}, which was over, reached it.");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stopped, true);
+            ender.Join();
+        }
+
         Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
