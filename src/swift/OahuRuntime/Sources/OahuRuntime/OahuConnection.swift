@@ -139,8 +139,9 @@ public final class OahuConnection: NSObject, OahuSink {
     /// release them, arrive after its release, which can come after the completion. The call returns, without waiting,
     /// in every case where ``run(_:_:)`` does nothing: after close, after a fault, once the port is gone, and after a
     /// refused write, which is a fault. It also returns, without the member having completed, when the screen closes
-    /// while it waits, and when a fault's stop returns, as in a test. It says nothing about the outcome: a method that
-    /// failed has completed too, and its failure is the host's to hear.
+    /// while it waits, and when a fault's stop returns, as in a test, except after a fault a codec stops on, such as
+    /// one in this call's argument's writer, which the codec's trap follows even when the stop returns. It says
+    /// nothing about the outcome: a method that failed has completed too, and its failure is the host's to hear.
     ///
     /// Where the code after the `await` runs depends on whether the call waited. When it did not, because the port
     /// answered that the work was already over or the call did nothing, it returns without suspending, after the port

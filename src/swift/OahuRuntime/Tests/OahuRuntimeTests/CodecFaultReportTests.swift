@@ -310,6 +310,83 @@ struct CodecFaultReportTests {
         #expect(!seen.output.contains("Stream 4"))
     }
 
+    // MARK: Awaited calls
+
+    // The port's run would write a line, so the lines show that the member did not run, and the call never returns:
+    // the trap follows the stop, as for run.
+    @Test func anAwaitedArgumentWithAnIndexOutOfRangeIsReportedThenStopped() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await Self.runAwaitedAlone()
+        }
+        Self.expectReportedThenStopped(
+            result,
+            "Member 7 failed while writing its argument: An index must be below the number of values or cases.")
+    }
+
+    // A completion is an entry from the sink, as a message is: it puts back the mark it found, so a decode that a
+    // completion arrives in faults through its own stream after it.
+    @Test func aCompletionInsideADecodeLeavesTheDecodersMark() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await Self.completeInsideADecode()
+        }
+        Self.expectReportedThenStopped(
+            result,
+            "Stream 4 failed during delivery: An enum or union has at least one value or case.")
+    }
+
+    // Task.immediate runs the awaited call inside the decode, under the decoder's mark, so these show what the call
+    // marks itself. It needs macOS 26: an older system reports them skipped.
+    @available(macOS 26.0, *)
+    @Test func aFaultInAnotherConnectionsAwaitedArgumentInsideADecodeIsThatConnectionsAlone() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let (portA, a) = Self.connect("A")
+                let (portB, b) = Self.connect("B")
+                Self.open(a, 4) { reader throws(OahuFormatError) in
+                    _ = try reader.readInt()
+                    Task.immediate {
+                        await b.runAwaited(9) { writer throws(OahuWriteError) in writer.writeIndex(-1, count: 2) }
+                        StderrLine.write("returned")
+                    }
+                }
+                portA.send(4, [2])
+                StderrLine.write("returned")
+                withExtendedLifetime(portB) {}
+            }
+        }
+        Self.expectReportedThenStopped(
+            result, port: "B",
+            "Member 9 failed while writing its argument: An index must be below the number of values or cases.")
+    }
+
+    @available(macOS 26.0, *)
+    @Test func aFaultInAPortsAwaitedRunInsideADecodeIsNotTheDecodersStream() async {
+        let rule = "A list item must consume at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let (portA, a) = Self.connect("A")
+                let (portB, b) = Self.connect("B")
+                // B's port runs a codec of its own that faults, after B's argument was written.
+                portB.onRun = {
+                    var reader = OahuReader([1, 0])
+                    _ = try? reader.readList { _ throws(OahuFormatError) in 0 }
+                }
+                Self.open(a, 4) { reader throws(OahuFormatError) in
+                    _ = try reader.readInt()
+                    Task.immediate {
+                        await b.runAwaited(9) { writer throws(OahuWriteError) in writer.writeBool(true) }
+                    }
+                }
+                portA.send(4, [2])
+                StderrLine.write("returned")
+                withExtendedLifetime(portB) {}
+            }
+        }
+        let seen = Self.seen(result, message: rule)
+        #expect(seen.lines.isEmpty)
+        #expect(seen.trapped, "\(seen.output)")
+    }
+
     // MARK: A reader or writer dropped inside a value
 
     @Test func aReaderADecoderDropsInsideAValueIsReportedThenStopped() async {
@@ -345,6 +422,33 @@ struct CodecFaultReportTests {
     }
 
     // MARK: Helpers
+
+    /// Runs member 7 awaited with an argument whose writer faults, on a port whose run writes a line.
+    @MainActor
+    private static func runAwaitedAlone() async {
+        let (port, connection) = connect("A")
+        port.onRun = { StderrLine.write("port A ran member 7") }
+        await connection.runAwaited(7) { writer throws(OahuWriteError) in writer.writeIndex(3, count: 3) }
+        StderrLine.write("returned")
+        withExtendedLifetime(port) {}
+    }
+
+    /// Leaves call 1 waiting, then completes it inside the decode of a message whose decoder faults after that.
+    @MainActor
+    private static func completeInsideADecode() async {
+        let (port, connection) = connect("A")
+        port.completesAtOnce = false
+        let call = Task { await connection.runAwaited(7) { writer throws(OahuWriteError) in writer.writeBool(true) } }
+        // Lets the call reach its wait.
+        for _ in 0..<100 { await Task.yield() }
+        open(connection, 4) { reader throws(OahuFormatError) in
+            port.sink!.complete(1)
+            _ = try reader.readIndex(count: 0)
+        }
+        port.send(4, [0])
+        StderrLine.write("returned")
+        withExtendedLifetime(call) {}
+    }
 
     /// A port named `name` whose reports, and a connection whose stop, write a line to standard error and return.
     @MainActor
@@ -394,9 +498,12 @@ final class LinePort: NSObject, OahuPort, @unchecked Sendable {
     var onRun: () -> Void = {}
     func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { onRun() }
 
+    /// What the awaited run answers: true when the member's work is over at once.
+    var completesAtOnce = true
+
     func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
         onRun()
-        return true
+        return completesAtOnce
     }
 
     func reportFault(_ message: String) {
