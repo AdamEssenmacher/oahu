@@ -208,8 +208,9 @@ struct CodecFaultReportTests {
         #expect(!output.contains("Member 7"))
     }
 
+    // The report is the port's code, which runs with no mark: the fault in it stops with the rule alone.
     @Test func aCodecFaultDuringTheReportIsNotReportedAgainAndStopsThere() async {
-        let inner = "Member 7 failed while writing its argument: A list item must consume at least one byte."
+        let inner = "A list item must consume at least one byte."
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
@@ -229,6 +230,94 @@ struct CodecFaultReportTests {
                 + "values or cases.",
         ])
         #expect(seen.trapped, "\(seen.output)")
+    }
+
+    // MARK: Code the connection calls out to
+
+    @Test func aFaultInAPortsRunInsideADecodeIsNotTheDecodersStream() async {
+        let rule = "A list item must consume at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let (portA, a) = Self.connect("A")
+                let (portB, b) = Self.connect("B")
+                // B's port runs a codec of its own that faults, after B's argument was written.
+                portB.onRun = {
+                    var reader = OahuReader([1, 0])
+                    _ = try? reader.readList { _ throws(OahuFormatError) in 0 }
+                }
+                Self.open(a, 4) { reader throws(OahuFormatError) in
+                    _ = try reader.readInt()
+                    b.run(9) { writer throws(OahuWriteError) in writer.writeBool(true) }
+                }
+                portA.send(4, [2])
+                StderrLine.write("returned")
+                withExtendedLifetime(portB) {}
+            }
+        }
+        let seen = Self.seen(result, message: rule)
+        #expect(seen.lines.isEmpty)
+        #expect(seen.trapped, "\(seen.output)")
+    }
+
+    // A preview port's member reader is the preview's code, not the screen's codec.
+    @Test func aPreviewPortsMemberReaderFaultInsideADecodeIsNotReportedAsTheStream() async {
+        let rule = "A list item must consume at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let port = OahuPreviewPort(stop: { StderrLine.write("stop preview: \($0)") })
+                let connection = OahuConnection(port: port, stop: { StderrLine.write("stop A: \($0)") })
+                port.on(9, read: { reader throws(OahuFormatError) in
+                    try reader.readList { _ throws(OahuFormatError) in Int32(0) }
+                }, perform: { _, _ in })
+                Self.open(connection, 4) { reader throws(OahuFormatError) in
+                    _ = try reader.readInt()
+                    // An argument of one item, a 0 of one byte, which the member's reader reads as nothing.
+                    connection.run(9) { writer throws(OahuWriteError) in
+                        try writer.writeList([Int32(0)]) { writer, value throws(OahuWriteError) in writer.writeInt(value) }
+                    }
+                }
+                port.setState(4) { writer throws(OahuWriteError) in writer.writeInt(1) }
+                StderrLine.write("returned")
+            }
+        }
+        let seen = Self.seen(result, message: rule)
+        #expect(seen.lines.isEmpty)
+        #expect(seen.trapped, "\(seen.output)")
+        #expect(!seen.output.contains("Stream 4"))
+    }
+
+    // MARK: A reader or writer dropped inside a value
+
+    @Test func aReaderADecoderDropsInsideAValueIsReportedThenStopped() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let (port, connection) = Self.connect("A")
+                Self.open(connection, 4) { reader throws(OahuFormatError) in
+                    try reader.nested { reader throws(OahuFormatError) in reader = OahuReader([1]) }
+                }
+                port.send(4, [1])
+                StderrLine.write("returned")
+            }
+        }
+        Self.expectReportedThenStopped(
+            result, "Stream 4 failed during delivery: A reader was dropped inside a record or union value.")
+    }
+
+    @Test func aWriterAnArgumentsWriterDropsInsideAValueIsReportedThenStopped() async {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await MainActor.run {
+                let (port, connection) = Self.connect("A")
+                connection.run(7) { writer throws(OahuWriteError) in
+                    try writer.nested { writer throws(OahuWriteError) in
+                        _ = try? OahuWriter.encode { other throws(OahuWriteError) in swap(&writer, &other) }
+                    }
+                }
+                StderrLine.write("returned")
+                withExtendedLifetime(port) {}
+            }
+        }
+        Self.expectReportedThenStopped(
+            result, "Member 7 failed while writing its argument: A writer was dropped inside a record or union value.")
     }
 
     // MARK: Helpers
@@ -278,7 +367,8 @@ final class LinePort: NSObject, OahuPort, @unchecked Sendable {
     func connect(_ sink: OahuSink) { self.sink = sink }
     func subscribe(_ stream: Int32) {}
     func unsubscribe(_ stream: Int32) {}
-    func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) {}
+    var onRun: () -> Void = {}
+    func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { onRun() }
 
     func reportFault(_ message: String) {
         StderrLine.write("port \(name) reported: \(message)")

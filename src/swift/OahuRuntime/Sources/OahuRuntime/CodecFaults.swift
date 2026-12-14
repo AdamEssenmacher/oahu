@@ -14,24 +14,36 @@ import Foundation
 //   report is synchronous, on the main thread where the codec runs, as the port's contract asks. A stop that returns,
 //   as the one a test gives with `onStop` does, is followed by a trap here, so these functions never return: the
 //   test sees one report, then its stop, then the process ends. A connection that has already faulted reports nothing
-//   more and the trap follows at once. So does a codec fault inside the port's report, since the fault is latched
-//   before the report: the trap then comes inside the report, and the stop does not run.
+//   more and the trap follows at once.
 // - With no mark, as for a codec a test or tool runs on its own, the process stops with the rule alone.
 //
 // Either way the stop is a `fatalError`, which keeps its message in every build, where a `preconditionFailure` loses
 // it in an optimized one. Under a mark the message names the stream or member, in the form Kotlin's connection
 // reports a codec misuse in a decode, `Stream 4 failed during delivery: A list item must consume at least one byte.`
 //
+// A mark covers exactly the codec the connection hands to the runtime for a stream or a member: the stream handler's
+// decode, and the writer passed to `run`. Everything else the connection calls runs with no mark, because each of its
+// entry points, `open`, `run`, `unsubscribe`, `close`, the sink's `receive`, the apply of a held value, a fault and
+// the connect in its initializer, clears the mark for its whole body and sets one only around that codec. So these
+// run unmarked: the port's `connect`, `subscribe`, `unsubscribe`, `run` and `reportFault`, the connection's stop
+// (`onStop` in a test), each apply and each handler's finishing step. A preview port's own writers, row keys and
+// member readers run unmarked too, as its code and not the screen's, even when the screen's codec called the port.
+// A codec fault in any of them stops with the rule alone, as a fault inside the port's report does: the fault the
+// report is for was latched before it.
+//
 // The mark is a static of the main actor. A connection is isolated to the main actor and runs every codec it marks
 // there, so only the main thread ever sets it, and a codec running on any other thread is never under one: there the
-// stop reads no mark. Each run puts back the mark it found when it ends, by return or by throw, so a codec run nested
-// inside another faults through the connection whose run is innermost: when a decoder or an argument's writer runs a
-// member of another connection, a fault in that argument's writer is the other connection's, and one in the outer
-// codec after the call returns is its own again; a message that a decoder causes to be delivered to the same
-// connection is decoded under its own stream's mark. A codec that a marked run itself calls, such as a reader over
-// other bytes inside a decoder, is that run's and faults through it. The connection marks nothing else: a preview
-// port's writers and member readers, a value's apply and a member's port call run with the mark that was in place
-// before, which outside a marked run is none.
+// stop reads no mark. Each scope puts back the mark it found when it ends, by return or by throw, so nested runs
+// fault through the innermost: when a decoder or an argument's writer runs a member of another connection, a fault
+// in that argument's writer is the other connection's, the other port's `run` is unmarked, and once that `run`
+// returns the outer codec is under its own mark again. A message that a decoder causes to be delivered to the same
+// connection is decoded under its own stream's mark. A codec that a marked codec calls directly, such as a reader
+// over other bytes inside a decoder, is part of it and faults through its mark.
+//
+// A reader or writer dropped inside a record or union value is seen only by its deinit, so that fault belongs to the
+// codec run in which it is dropped, which is where a codec that swaps readers or writers inside a value drops it. A
+// codec that keeps the swapped one in storage that outlives its run has it attributed to wherever it is released: to
+// another marked run if released inside one, and otherwise, on another thread or outside any run, to none.
 
 /// The connection whose codec runs on the main thread, and the stream or member it runs for.
 @MainActor
@@ -53,6 +65,14 @@ enum CodecRun {
         return try body()
     }
 
+    /// Runs `body` with no mark, and puts back the mark it found when `body` returns or throws.
+    static func unmarked<Value, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        let outer = current
+        current = nil
+        defer { current = outer }
+        return try body()
+    }
+
     /// Raises the fault through the marked connection, if there is one, and returns the message to stop with.
     fileprivate static func raise(_ fault: String) -> String {
         guard let (connection, purpose) = current else { return fault }
@@ -70,6 +90,13 @@ enum CodecRun {
 private func stopOnCodecFault(_ fault: String) -> Never {
     let message = Thread.isMainThread ? MainActor.assumeIsolated { CodecRun.raise(fault) } : fault
     fatalError(message)
+}
+
+/// Stops for a reader or writer dropped inside a value. Only its deinit can see the drop, so the fault belongs to the
+/// codec run in which it is dropped.
+@inline(never)
+func stopOnDroppedInsideValue(_ what: String) -> Never {
+    stopOnCodecFault("A \(what) was dropped inside a record or union value.")
 }
 
 @usableFromInline @inline(never)
