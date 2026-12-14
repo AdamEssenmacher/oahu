@@ -17,6 +17,7 @@ import sys
 import tempfile
 import zipfile
 from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
@@ -96,6 +97,13 @@ def check_sources(names):
     return errors
 
 
+def msbuild_attribute(path):
+    """The path as a double-quoted attribute of a project file: escaped for MSBuild, % first, and then for XML."""
+    for character in "%$@;'*?":
+        path = path.replace(character, f"%{ord(character):02X}")
+    return escape(path, {'"': "&quot;"})
+
+
 def evaluate_props(package_path):
     """The folder the props give an app's build, as MSBuild evaluates it from the extracted package."""
     dotnet = shutil.which("dotnet")
@@ -108,7 +116,7 @@ def evaluate_props(package_path):
             package.extractall(extracted)
         project = os.path.join(work, "app.proj")
         with open(project, "w") as file:
-            file.write(f'<Project><Import Project="{os.path.join(extracted, PROPS)}" /></Project>')
+            file.write(f'<Project><Import Project="{msbuild_attribute(os.path.join(extracted, PROPS))}" /></Project>')
         result = subprocess.run([dotnet, "msbuild", project, "-getProperty:OahuSwiftRuntimeFolder"],
                                 capture_output=True, text=True, check=False)
         if result.returncode != 0:

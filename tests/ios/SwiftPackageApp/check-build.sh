@@ -13,20 +13,43 @@ set -Eeuo pipefail
 # 7. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
 #    embeds the three frameworks of its own architecture, and the merged app has both of each;
 # 8. that build again with only the app's C# changed: neither architecture archives the Swift package again;
-# and last builds the app as it is checked in, for the simulator run.
+# and last builds the app as it is checked in, for the simulator run: from the checkout, or, given PACKAGE_FOLDER, cold
+# from the packed packages, as an app that installs them is built, with the generated Swift written again.
 #
-# Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER. RUNTIME_FOLDER is build-xcframeworks.sh's output. COPY_FOLDER must
-# not exist: the script copies the app, the checkout's build settings and the runtime into it, and builds and edits only
-# that copy, so it writes nothing of the checkout but the build output of the checkout's projects the app references.
+# Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER [PACKAGE_FOLDER]. RUNTIME_FOLDER is build-xcframeworks.sh's output.
+# COPY_FOLDER must not exist: the script copies the app, the checkout's build settings and the runtime into it, and
+# builds and edits only that copy, so it writes nothing of the checkout but the build output of the checkout's projects
+# the app references. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and AdamE.Oahu.iOS, packed at one version; the
+# last build restores them from it alone, into a packages folder of the copy's own, so no other cache serves them.
 # The copy stays, with each step's log in its logs folder, and the app it last builds is
 # COPY_FOLDER/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app.
-if (( $# != 2 )) || [[ ! -d $1 ]]; then
-    echo 'Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER' >&2
+if (( $# < 2 || $# > 3 )) || [[ ! -d $1 ]] || [[ $# == 3 && ! -d $3 ]]; then
+    echo 'Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER [PACKAGE_FOLDER]' >&2
     exit 2
 fi
 if [[ -e $2 ]]; then
     echo "check-build.sh: $2 exists, and the script copies the app into a folder of its own." >&2
     exit 2
+fi
+packages=
+if (( $# == 3 )); then
+    packages=$(cd "$3" && pwd)
+    # The packages' one version, from the iOS package's file name.
+    shopt -s nullglob
+    ios_packages=("$packages"/AdamE.Oahu.iOS.[0-9]*.nupkg)
+    shopt -u nullglob
+    if (( ${#ios_packages[@]} != 1 )); then
+        echo "check-build.sh: $packages must hold one AdamE.Oahu.iOS package, and holds ${#ios_packages[@]}." >&2
+        exit 2
+    fi
+    version=$(basename "${ios_packages[0]}" .nupkg)
+    version=${version#AdamE.Oahu.iOS.}
+    for id in AdamE.Oahu AdamE.Oahu.Build; do
+        if [[ ! -f $packages/$id.$version.nupkg ]]; then
+            echo "check-build.sh: $packages has no $id.$version.nupkg, the version of its AdamE.Oahu.iOS package." >&2
+            exit 2
+        fi
+    done
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
@@ -206,8 +229,62 @@ skipped=$(grep -cF 'Skipping target "_OahuArchiveSwiftPackage" because all outpu
 architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
 sync_sources
 
-step 'The app as it is checked in' last
-build || fail 'The last build failed.'
+if [[ -z $packages ]]; then
+    step 'The app as it is checked in' last
+    build || fail 'The last build failed.'
+else
+    step "The app as it is checked in, cold from the packages $version" last
+    # The copy's sources are the checkout's, and its build output and generated Swift are removed. The restore takes
+    # Oahu's packages from the package folder only, and nuget.org the rest, into a folder of the copy's own.
+    rm -rf "${app:?}/bin" "$app/obj" "$app/.oahu" "$screens/Generated" "$copy/SwiftPackageApp/Contracts/bin" \
+        "$copy/SwiftPackageApp/Contracts/obj" "$copy/packages"
+    # The folder's path in a double-quoted XML attribute, with & first so that no entity is escaped twice.
+    source=$(printf '%s' "$packages" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')
+    cat > "$copy/NuGet.config" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+    <packageSources>
+        <clear />
+        <add key="oahu" value="$source" />
+        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    </packageSources>
+    <packageSourceMapping>
+        <packageSource key="oahu">
+            <package pattern="AdamE.Oahu" />
+            <package pattern="AdamE.Oahu.*" />
+        </packageSource>
+        <packageSource key="nuget.org">
+            <package pattern="*" />
+        </packageSource>
+    </packageSourceMapping>
+</configuration>
+XML
+    listed=$(dotnet nuget list source --configfile "$copy/NuGet.config" --format short)
+    grep -qxF "E $packages" <<< "$listed" || fail "NuGet reads the package folder from the copy's NuGet.config as: $listed"
+    # OahuRepository names a folder that does not exist, so a path into the checkout that the switch fails to remove
+    # resolves to nothing. A missing import fails the build; a missing project reference is only MSBuild's warning
+    # MSB9008, and the build goes on, so any mention of the folder in the log fails the step.
+    nowhere=$copy/no-checkout/
+    (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
+        "-p:RestorePackagesPath=$copy/packages" "-p:OahuRepository=$nowhere" -v:n) > "$log" 2>&1 ||
+        fail 'The last build, from the packages, failed.'
+    if grep -qF "$nowhere" "$log"; then
+        grep -m 3 -F "$nowhere" "$log" >&2
+        fail "The build from the packages still refers to the checkout through OahuRepository."
+    fi
+    # Every Oahu assembly, target and framework came from the copy's packages folder, and nothing of the checkout's.
+    # NuGet names a version's folder in lower case.
+    folder_version=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
+    for id in adame.oahu adame.oahu.build adame.oahu.ios; do
+        [[ -d $copy/packages/$id/$folder_version ]] ||
+            fail "The build did not restore $id $version into the copy's packages."
+    done
+    if grep -qF "$repository/src/" "$log"; then
+        grep -m 3 -F "$repository/src/" "$log" >&2
+        fail "The build from the packages used the checkout's sources."
+    fi
+    [[ -f $screens/Generated/CounterViewModel.swift ]] || fail "The packed generator wrote no CounterViewModel.swift."
+fi
 [[ $(providers) == 'OBJC_CLASS_$_OAHUCounterViewModelScreenProvider' ]] || fail "The last build's providers are $(providers)."
 embedded
 echo "check-build.sh: every step passed. The app is $bundle."
