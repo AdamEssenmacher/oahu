@@ -597,10 +597,10 @@ internal static class OwnedFolder
     // The reason the tool refuses the folder before looking into it, or null. The folder is given as the run names it
     // and as the file system resolves it, and each "is it, or is it in it" is told of resolved paths. Each link is read
     // as ReadLink reads it, the walk's own reading. In order: the root of a file system; the folder itself a link, one
-    // whose target cannot be read refused for that; a file; the nearest folder above it that is there, when it is not,
-    // a file, a link that leads to no folder, or a link whose target cannot be read; a link the walk could not follow on
-    // the folder's path, as nothing about it can be told; an owned folder around it; an input assembly in it, or one
-    // whose path goes through a link the walk could not follow; .git.
+    // whose target cannot be read refused for that, both with a folder of its own for advice; a file; the nearest folder
+    // above it that is there, when it is not, a file, a link that leads to no folder, or a link whose target cannot be
+    // read; a link the walk could not follow on the folder's path, as nothing about it can be told; an owned folder
+    // around it; an input assembly in it, or one whose path goes through a link the walk could not follow; .git.
     private static string? Rail(string full, Resolution resolution, IEnumerable<string> inputs)
     {
         var resolved = resolution.Path;
@@ -610,7 +610,7 @@ internal static class OwnedFolder
 
         var folderState = ReadLink(full).State;
         if (folderState == LinkState.Unreadable)
-            return CannotBeChecked(full, full, UnfollowedCause.TargetUnreadable);
+            return $"The output folder {full} is a link whose target the tool cannot read. Give the output a folder of its own.";
         if (folderState == LinkState.Link)
             return $"The output folder {full} is a link, which the tool does not follow. Give the output a folder of its own.";
         if (File.Exists(full))
@@ -684,7 +684,10 @@ internal static class OwnedFolder
         return null;
     }
 
-    // The refusal of a folder whose path goes through a link the walk cannot follow.
+    // The refusal of a folder whose path goes through a link the walk cannot follow: the folder named by a path without
+    // that link is one the walk can check. The folder itself a link is refused before this, its target read or not, as
+    // one the tool does not follow, with a folder of its own for advice; so the link here, past the most links or with a
+    // target the tool cannot read, is always one above the folder or one the walk reaches through it.
     private static string CannotBeChecked(string full, string link, UnfollowedCause cause) =>
         $"The output folder {full} cannot be checked: {Unfollowable(link, cause)}. Name the folder by a path without that link.";
 
