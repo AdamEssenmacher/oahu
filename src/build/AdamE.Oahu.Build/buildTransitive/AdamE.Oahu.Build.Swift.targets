@@ -25,25 +25,33 @@
         them, in an intermediate folder of its own, and the SDK merges their apps, joining each framework's binaries into
         one with lipo. So each of those builds archives the package for its own identifier, as a build for one does, and
         the merged app's framework has the slice of each. They share the generated files, which the outer build writes
-        once before them. That outer build has no RuntimeIdentifier, and builds no Swift: it compiles nothing, and a
-        target that runs Compile or OahuBuildSwiftPackage in it anyway, as dotnet msbuild -t:Compile does, leaves the
-        Swift package alone. A project with neither RuntimeIdentifier nor RuntimeIdentifiers, as an iOS class library,
-        is an error, OAHU218: there is no identifier to build the package for.
+        once before them. Which builds build Swift is one rule, by the build's runtime identifier:
+
+            RuntimeIdentifier set (a build for one, or the SDK's build for one of several)    Swift for it
+            none, and the SDK runs a build for each of RuntimeIdentifiers (an app's outer      no Swift, no error;
+              build: the SDK's own _CanOutputAppBundle is true, as for an app or extension)    generates once
+            none otherwise (none at all, or a library's RuntimeIdentifiers, which the SDK      OAHU218, before
+              never builds one by one)                                                          generation
+
+        The outer build compiles nothing; a target that runs Compile or OahuBuildSwiftPackage in it anyway, as dotnet
+        msbuild -t:Compile does, archives nothing and adds no native reference, as _OahuSwiftBuildHere needs a
+        RuntimeIdentifier.
 
         A build that is not on macOS generates, and then warns that it builds no Swift.
     -->
 
     <!--
-        A project that declares a Swift package and has no runtime identifier, nor several, has none to build it for, as
-        an iOS class library has none: an error, on any system, before anything is generated or built, as it runs before
-        PrepareForBuild and first of OahuBuildSwiftPackage's targets. The outer build of an app built for several has
-        RuntimeIdentifiers, and is not one.
+        The third row of the rule above: an error, on any system, before anything is generated or built, as it runs
+        before PrepareForBuild and first of OahuBuildSwiftPackage's targets. The second row is the SDK's own decision to
+        run _RunRidSpecificBuild: it schedules it when _CanOutputAppBundle is true and RuntimeIdentifiers is set, and the
+        target runs when RuntimeIdentifier is not. Were the SDK to rename _CanOutputAppBundle, every such outer build
+        would be this error, which check-build.sh's build for both simulator architectures shows.
     -->
     <Target Name="_OahuSwiftCheckRuntimeIdentifier"
             BeforeTargets="PrepareForBuild"
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <Error Code="OAHU218" Condition="'$(RuntimeIdentifier)' == '' and '$(RuntimeIdentifiers)' == ''"
-               Text="$(MSBuildProjectName) has no runtime identifier, so Oahu cannot build its Swift package @(OahuSwiftPackage). Declare the package in the app's project, which has one, or build with one, as with dotnet build -r iossimulator-arm64." />
+        <Error Code="OAHU218" Condition="'$(RuntimeIdentifier)' == '' and !('$(RuntimeIdentifiers)' != '' and '$(_CanOutputAppBundle)' == 'true')"
+               Text="$(MSBuildProjectName) is not built for one runtime identifier, so Oahu cannot build its Swift package @(OahuSwiftPackage). Declare the package in the app's project, or build with one, as with dotnet build -r iossimulator-arm64." />
     </Target>
 
     <!-- The settings of the Swift build, each checked, before anything is written. -->

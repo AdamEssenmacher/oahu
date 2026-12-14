@@ -153,9 +153,10 @@ public sealed class GenerationBuildTests : IDisposable
         _app.Build("-t:Restore").Succeeded();
 
         // One identifier the SDK of this app knows, and no app host, which would need its pack: the targets read only
-        // whether RuntimeIdentifiers is set and RuntimeIdentifier is not.
-        // At normal verbosity, which shows the generator's summary line, one for each run.
-        var run = _app.MSBuild("-t:_RunRidSpecificBuild", "-p:RuntimeIdentifiers=osx-arm64", "-p:UseAppHost=false", "-v:n").Succeeded();
+        // whether RuntimeIdentifiers is set and RuntimeIdentifier is not, in an app, which the iOS SDK marks with its
+        // _CanOutputAppBundle. At normal verbosity, which shows the generator's summary line, one for each run.
+        var run = _app.MSBuild(
+            "-t:_RunRidSpecificBuild", "-p:RuntimeIdentifiers=osx-arm64", "-p:_CanOutputAppBundle=true", "-p:UseAppHost=false", "-v:n").Succeeded();
 
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, @"swift: \d+ written, \d+ deleted, \d+ unchanged in "));
         Assert.Equal(["CounterViewModel.swift", "CounterViewModelScreenProvider.swift"], _app.SwiftFiles);

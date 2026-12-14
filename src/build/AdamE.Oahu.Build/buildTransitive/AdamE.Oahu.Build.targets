@@ -31,12 +31,14 @@
     <!--
         The outer build of an app built for several runtime identifiers, as RuntimeIdentifiers asks, compiles nothing of
         its own: it resolves the references, then runs one build for each identifier, in _RunRidSpecificBuild, and
-        merges their apps. It generates once, after the references and before those builds.
+        merges their apps. It generates once, after the references and before those builds. The condition is the SDK's
+        own for running _RunRidSpecificBuild: an app or extension, its _CanOutputAppBundle, with RuntimeIdentifiers set
+        and no RuntimeIdentifier.
     -->
     <Target Name="_OahuGenerateNativeBeforeRuntimeIdentifiers"
             BeforeTargets="_RunRidSpecificBuild"
             DependsOnTargets="OahuGenerateNative"
-            Condition="'$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''" />
+            Condition="'$(_CanOutputAppBundle)' == 'true' and '$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''" />
 
     <!-- The iOS build's Swift language, from the project's Swift package. -->
     <Target Name="_OahuAddSwiftLanguage"
