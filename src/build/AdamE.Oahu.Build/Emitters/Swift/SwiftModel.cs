@@ -251,14 +251,13 @@ internal sealed class SwiftModel(ContractModel model)
             return;
         }
 
-        W.Line($"/// The method `{method.Name}`. This form starts the call and returns: what the method changes before its first");
-        W.Line("/// wait has reached the model by then. It does not wait for the method's work; the `async` form does.");
+        W.Line($"/// The method `{method.Name}`. This form starts the call and returns without waiting for the method's work.");
+        W.Line("/// The `async` form waits.");
         W.Block($"func {Member(method.Name)}({parameter})", () => Call(method, "_connection.run"));
         W.Line();
-        W.Line($"/// The method `{method.Name}`, awaited. It returns when this call's `Task` has ended, whatever its outcome, after what");
-        W.Line("/// the method changed has reached the model, or when the screen closes. It returns no value and says nothing of the");
-        W.Line("/// outcome, which the model's streams carry. Cancelling the Swift task does not cancel the method and does not end");
-        W.Line("/// the wait.");
+        W.Line($"/// The method `{method.Name}`, awaited. It returns when this call's work has ended, whatever its outcome, or when");
+        W.Line("/// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.");
+        W.Line("/// Cancelling the Swift task neither cancels the method nor ends the wait.");
         W.Block($"func {Member(method.Name)}({parameter}) async", () => Call(method, "await _connection.runAwaited"));
     }
 

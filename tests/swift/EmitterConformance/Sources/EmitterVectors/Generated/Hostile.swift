@@ -113,34 +113,32 @@ final class Hostile: Observation.Observable {
         }
     }
 
-    /// The method `Return`. This form starts the call and returns: what the method changes before its first
-    /// wait has reached the model by then. It does not wait for the method's work; the `async` form does.
+    /// The method `Return`. This form starts the call and returns without waiting for the method's work.
+    /// The `async` form waits.
     func `return`(_ `self`: _OahuOuter_Preview?) {
         _connection.run(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
             try Self._writeMember2(&_writer, `self`)
         }
     }
 
-    /// The method `Return`, awaited. It returns when this call's `Task` has ended, whatever its outcome, after what
-    /// the method changed has reached the model, or when the screen closes. It returns no value and says nothing of the
-    /// outcome, which the model's streams carry. Cancelling the Swift task does not cancel the method and does not end
-    /// the wait.
+    /// The method `Return`, awaited. It returns when this call's work has ended, whatever its outcome, or when
+    /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
+    /// Cancelling the Swift task neither cancels the method nor ends the wait.
     func `return`(_ `self`: _OahuOuter_Preview?) async {
         await _connection.runAwaited(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
             try Self._writeMember2(&_writer, `self`)
         }
     }
 
-    /// The method `Close`. This form starts the call and returns: what the method changes before its first
-    /// wait has reached the model by then. It does not wait for the method's work; the `async` form does.
+    /// The method `Close`. This form starts the call and returns without waiting for the method's work.
+    /// The `async` form waits.
     func close() {
         _connection.run(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
     }
 
-    /// The method `Close`, awaited. It returns when this call's `Task` has ended, whatever its outcome, after what
-    /// the method changed has reached the model, or when the screen closes. It returns no value and says nothing of the
-    /// outcome, which the model's streams carry. Cancelling the Swift task does not cancel the method and does not end
-    /// the wait.
+    /// The method `Close`, awaited. It returns when this call's work has ended, whatever its outcome, or when
+    /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
+    /// Cancelling the Swift task neither cancels the method nor ends the wait.
     func close() async {
         await _connection.runAwaited(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
     }
