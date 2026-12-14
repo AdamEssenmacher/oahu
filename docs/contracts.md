@@ -454,13 +454,47 @@ func refresh()
 func refresh() async
 ```
 
-An awaited call returns when this call's `Task` has ended, however it ended, or when the screen closes, even while the method is still at work. It returns no value and does not throw. When it returns because the `Task` ended, the model has what the method changed before then, with the same exception: what an event source holds for its first observer, and what it publishes while it waits to release those occurrences, can arrive after the call returns, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. A call whose work was over when the method returned does not wait, and returns in the same turn of the main actor: so one started inside a delivery, as with `Task.immediate`, returns before that delivery has finished, and what the method changed arrives when the delivery ends, as [The Swift connection](architecture.md#the-swift-connection) says. The outcome is in the streams, as for any call. A failure the view model expects is caught by the view model and published as state. An unexpected one is a [failure](#failures) reported to the host, and the await still returns. So code that acts on success reads the state after the await. For a view model that publishes a refused save in a state `Problem`:
+An awaited call returns when this call's `Task` has ended, however it ended, or when the screen closes, even while the method is still at work. It returns no value and does not throw. When it returns because the `Task` ended, the model has what the method changed before then, with the same exception: what an event source holds for its first observer, and what it publishes while it waits to release those occurrences, can arrive after the call returns, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. A call whose work was over when the method returned does not wait, and returns in the same turn of the main actor: so one started inside a delivery, as with `Task.immediate`, returns before that delivery has finished, and what the method changed arrives when the delivery ends, as [The Swift connection](architecture.md#the-swift-connection) says. The outcome is in the streams, as for any call. A failure the view model expects is caught by the view model and published as state. An unexpected one is a [failure](#failures) reported to the host, and the await still returns. So code that acts on success reads, after the await, a state that says the work succeeded. The absence of a problem is not success: the await also returns after an unexpected failure, which published nothing, and when the screen closes during the work. For a view model that publishes the state of its save, and refuses a save while one is running:
+
+```csharp
+public enum SaveStatus { Editing, Saving, Saved, Refused }
+
+[OahuContract]
+public interface IEditorViewModel
+{
+    IOahuState<SaveStatus> Status { get; }
+    Task Save();
+}
+```
+
+Its `Save` sets `Saved` only when the save succeeded:
+
+```csharp
+public async Task Save()
+{
+    if (_status.Current == SaveStatus.Saving)
+        return;
+
+    _status.Set(SaveStatus.Saving);
+    try
+    {
+        _status.Set(await _store.TrySave(_draft) ? SaveStatus.Saved : SaveStatus.Refused);
+    }
+    finally
+    {
+        if (_status.Current == SaveStatus.Saving)
+            _status.Set(SaveStatus.Editing);
+    }
+}
+```
+
+The screen dismisses only when the status is `Saved`. A save the view model refused because another was running returns at once, while the status is still `Saving`:
 
 ```swift
 Button("Save") {
     Task {
         await model.save()
-        if model.problem == nil { dismiss() }
+        if model.status == .saved { dismiss() }
     }
 }
 ```
