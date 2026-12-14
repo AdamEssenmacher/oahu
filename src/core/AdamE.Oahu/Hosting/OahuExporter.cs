@@ -19,16 +19,18 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
 /// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
-/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Dispose()"/>, and the values its streams deliver. Which
+/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Cancel"/>, <see cref="Dispose()"/>, and the values its
+/// streams deliver. Which
 /// contract it is for is not something it does: <see cref="ContractName"/> and <see cref="ContractHash"/> never change,
 /// and may be read on any thread.
 /// </para>
 /// <para>
 /// No call the native side makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>,
-/// <see cref="Unsubscribe"/>, <see cref="Run"/> or <see cref="RunAwaited"/> is a fault, reported through the loop,
-/// and the call returns. A rule the exporter checks itself is reported as an <see cref="OahuFaultException"/> whose
-/// message says which rule was broken. A method that throws, or whose <see cref="Task"/> fails, is a failure instead:
-/// the loop reports it to its <see cref="IOahuFailureSink"/>, and the app goes on.
+/// <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="RunAwaited"/> or <see cref="Cancel"/> is a fault,
+/// reported through the loop, and the call returns. A rule the exporter checks itself is reported as an
+/// <see cref="OahuFaultException"/> whose message says which rule was broken. A method that throws, or whose
+/// <see cref="Task"/> fails, is a failure instead: the loop reports it to its <see cref="IOahuFailureSink"/>, and the
+/// app goes on.
 /// </para>
 /// <para>
 /// A method's argument reader and a stream's codec may only read. When <c>AdamE.Oahu.VerifyEditSettlement</c>
@@ -36,7 +38,8 @@ namespace AdamE.Oahu.Hosting;
 /// comparison used to verify settlement.
 /// While one runs, every way into an exporter of the loop is a fault and does nothing:
 /// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
-/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Dispose()"/>, and a value a stream delivers. The sink is not
+/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Cancel"/>, <see cref="Dispose()"/>, and a value a stream
+/// delivers. The sink is not
 /// such code, and neither is a method: the native side may call in while it receives a message, and from a method
 /// once its argument has been read.
 /// </para>
@@ -97,9 +100,16 @@ public abstract class OahuExporter : IDisposable
     // What an awaited method still running holds to reach the sink: made at the first one, emptied by the close.
     private CompletionRoute? _completions;
 
-    // The screen's token, given to each method that takes one, and cancelled when the exporter is disposed. Made at
-    // the first such call, so a screen that never makes one allocates nothing.
+    // The screen's token, given to each method that takes one and is run plainly, and cancelled when the exporter is
+    // disposed. Made at the first such call, so a screen that never makes one allocates nothing.
     private CancellationTokenSource? _closing;
+
+    // The token sources of the calls the native side runs awaited whose methods take a token, by the call's id, for as
+    // long as the call can be cancelled. Made at the first such call. Cancel takes one out and cancels it, and the
+    // disposal empties it and cancels what was left. The task of such a call still running holds the table too, to
+    // take its own out when it ends, whether or not the screen's close has begun: the table holds nothing of the
+    // exporter, and is empty after the close.
+    private Dictionary<long, CancellationTokenSource>? _cancellable;
 
     // Read once from the test executable's startup configuration (RuntimeHostConfigurationOption).
     private static readonly bool VerifyEditSettlement =
@@ -511,9 +521,10 @@ public abstract class OahuExporter : IDisposable
     /// Whatever the method changes before it returns to this call reaches the screen before an outermost call
     /// returns, as for any call the native side makes. A method that throws, or whose <see cref="Task"/> fails or is
     /// cancelled, is a failure, reported to the loop's <see cref="IOahuFailureSink"/> and not thrown here. The one
-    /// exception: an <see cref="OperationCanceledException"/> from a method that takes the screen's
-    /// <see cref="CancellationToken"/>, once <see cref="Dispose()"/> has cancelled the token, is expected and is not
-    /// reported. A <see cref="Task"/> method that returns null is a fault.
+    /// exception: an <see cref="OperationCanceledException"/> from a method that takes a
+    /// <see cref="CancellationToken"/>, once its token has been cancelled, is expected and is not reported. A method run
+    /// here is given the screen's token, which <see cref="Dispose()"/> cancels. A <see cref="Task"/> method that
+    /// returns null is a fault.
     /// </para>
     /// <para>
     /// The exporter does not wait for a <see cref="Task"/>: the screen can call again while an earlier call waits at
@@ -569,6 +580,22 @@ public abstract class OahuExporter : IDisposable
     /// Until the close, a method still running holds a route to this exporter, by which the completion reaches the
     /// sink. The close empties the route, so after it the method keeps nothing of the screen, as for <see cref="Run"/>.
     /// </para>
+    /// <para>
+    /// A method that takes a <see cref="CancellationToken"/> is given a token of this call's own, not the screen's.
+    /// <see cref="Cancel"/> with <paramref name="call"/> cancels it, until the call can no longer be cancelled: until
+    /// the method has thrown, its <see cref="Task"/> had ended when it returned, or the pass that observes the end of
+    /// its <see cref="Task"/> has begun. <see cref="Dispose()"/> cancels it too, if it has not been cancelled, after the
+    /// screen's token. Cancelling asks: the call still completes when the method's <see cref="Task"/> ends, as above,
+    /// and an <see cref="OperationCanceledException"/> it ends with then is not reported, as <see cref="Run"/> says. The
+    /// token is never disposed: code the method gave it to may still use it.
+    /// </para>
+    /// <para>
+    /// While such a call can be cancelled, its id names it. An awaited run of a method that takes a token, with the id
+    /// of a call that can still be cancelled, is a fault, raised after the argument is read and before the method is
+    /// called, so the method does not run, and the call returns <see langword="true"/>. The id may be used again once
+    /// the call can no longer be cancelled. A call whose method takes no token, of a method that returns nothing, and of
+    /// an edit keeps no id, so its id is not checked against others, and a cancel with it does nothing.
+    /// </para>
     /// </remarks>
     /// <param name="member">The member's number in its contract.</param>
     /// <param name="call">The call's id, given by the native side, and handed back to it in the completion.</param>
@@ -583,6 +610,54 @@ public abstract class OahuExporter : IDisposable
     /// exporter. So the native side lets a call it still waits for return when its screen closes.
     /// </returns>
     public bool RunAwaited(int member, long call, ReadOnlySpan<byte> argument) => RunMember(member, call, argument);
+
+    /// <summary>Cancels the token of a call the screen ran with <see cref="RunAwaited"/> that has not completed.</summary>
+    /// <remarks>
+    /// <para>
+    /// A method that takes a <see cref="CancellationToken"/> and is run with <see cref="RunAwaited"/> is given a token
+    /// of its call's own, and this cancels it, here, on this thread. What is registered on it runs before this returns,
+    /// as <see cref="Dispose()"/> says for the screen's token, and what a callback throws is a failure, reported to the
+    /// loop's <see cref="IOahuFailureSink"/> before this returns, under the same rules. A callback may call into an
+    /// exporter, as a method may, and may dispose this one. Before an outermost call returns, a delivery turn delivers
+    /// what the callbacks changed.
+    /// </para>
+    /// <para>
+    /// Cancelling asks, and ends nothing: the method decides when its <see cref="Task"/> ends, and the completion
+    /// follows then, as <see cref="RunAwaited"/> says. An <see cref="OperationCanceledException"/> the method throws or
+    /// its <see cref="Task"/> ends with, once its token is cancelled, is expected and is not reported.
+    /// </para>
+    /// <para>
+    /// An id that names no call that can be cancelled is left alone, since a cancel can cross the call's completion on
+    /// its way: an id never given, one whose call has completed or whose <see cref="Task"/> had ended when
+    /// <see cref="RunAwaited"/> returned, one already cancelled, and the id of a call whose method takes no token, of a
+    /// method that returns nothing, or of an edit. So is every id after <see cref="Dispose()"/>, which cancels what is
+    /// left, and once the loop has ended. A call on another thread or while code that reads or writes a value is
+    /// running is a fault, and cancels nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="call">The call's id, as the native side gave it to <see cref="RunAwaited"/>.</param>
+    public void Cancel(long call)
+    {
+        if (!TryEnter(out var outermost))
+            return;
+
+        try
+        {
+            // Out of the table before it is cancelled, so that a callback that cancels the call again finds nothing,
+            // and a callback that runs the member awaited with the same id is not refused. Nothing is read once the
+            // callbacks have run: they may have disposed the exporter.
+            if (_loop.TakesWork && _cancellable is { } calls && calls.Remove(call, out var source))
+                CancelAndReport(source, _loop.ReportFailure);
+        }
+        catch (Exception fault)
+        {
+            _loop.RaiseFault(fault);
+        }
+        finally
+        {
+            _loop.ExitNativeCall(outermost);
+        }
+    }
 
     // Runs a member for Run, with no call id, or for RunAwaited. True when no completion follows.
     private bool RunMember(int member, long? awaitedCall, ReadOnlySpan<byte> argument)
@@ -647,7 +722,10 @@ public abstract class OahuExporter : IDisposable
     /// For a standalone exporter, the host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
     /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, unless it
-    /// was registered to run in a <see cref="SynchronizationContext"/>, as the next paragraph says. A call on another
+    /// was registered to run in a <see cref="SynchronizationContext"/>, as the next paragraph says. After it, the token
+    /// of each call run with <see cref="RunAwaited"/> that can still be cancelled, as <see cref="Cancel"/> says, is
+    /// cancelled the same way, in the order of the calls' ids, and what this and the next paragraphs say of the screen's
+    /// token holds for each. A call on another
     /// thread, while code that reads or writes a value is running, or from inside the dispatcher's
     /// <see cref="IOahuDispatcher.TryPost"/> on this thread, is a fault and ends nothing, and so is a second call made
     /// there. A second call made where a call is allowed does nothing.
@@ -687,7 +765,7 @@ public abstract class OahuExporter : IDisposable
     /// </para>
     /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
-    /// cancellation from a method that takes the token.
+    /// cancellation from a method that takes a token.
     /// </para>
     /// <para>
     /// A disposed exporter may be kept. It keeps nothing of the screen by that, as the remarks of the class say.
@@ -732,6 +810,14 @@ public abstract class OahuExporter : IDisposable
         CloseCompletions();
         _settling = null;
         _writers.Clear();
+
+        // Taken now, so that the calls' tokens are cancelled below, by this, in order, and not by a Cancel that a
+        // callback or a stream's end makes first. The table is emptied, not only let go of: a method still running
+        // holds it. A disposed exporter keeps none of them.
+        var cancellable = _cancellable?.OrderBy(entry => entry.Key).ToArray();
+        _cancellable?.Clear();
+        _cancellable = null;
+
         var subscriptions = _subscriptions.Values.ToArray();
         _subscriptions.Clear();
         foreach (var subscription in subscriptions)
@@ -747,10 +833,29 @@ public abstract class OahuExporter : IDisposable
             }
         }
 
-        // After the streams, so that nothing a method does as it stops reaches the screen that closed.
+        // After the streams, so that nothing a method does as it stops reaches the screen that closed. Then each call's
+        // own, in the order of the calls' ids.
+        if (_closing is { } closing)
+            CancelAndReport(closing, reportFailure);
+
+        foreach (var (_, source) in cancellable ?? [])
+            CancelAndReport(source, reportFailure);
+    }
+
+    // Cancels the source of a method's token, and reports what its callbacks threw. It throws nothing: Cancel and the
+    // close each go on afterwards. The close's rule for the screen's token is the rule for every token a method is
+    // given, so a call's own is cancelled by this too, by the close and by Cancel.
+    //
+    // A call's source is not linked to the screen's, though the close cancels both: a linked source cancels from a
+    // callback on the screen's token, and throws its own callbacks' exceptions to the screen's cancel wrapped in an
+    // aggregate of its own, which the close would report whole, as one failure, and it would turn a callback's
+    // cancellation, which is expected, into that reported failure. Nor is a call's source ever disposed, as the
+    // screen's is not: code the method gave its token to may still use the token, after the call and after the close.
+    private static void CancelAndReport(CancellationTokenSource source, Action<Exception> reportFailure)
+    {
         try
         {
-            _closing?.Cancel();
+            source.Cancel();
         }
         catch (AggregateException thrown) when (thrown.InnerExceptions.Count > 0)
         {
@@ -769,8 +874,8 @@ public abstract class OahuExporter : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Thrown by the UI culture, as below: a cancellation, which after the close is not reported, as it is not
-            // when the culture's aggregate holds one, above.
+            // Thrown by the UI culture, as below: a cancellation, which once the token is cancelled is not reported, as
+            // it is not when the culture's aggregate holds one, above.
         }
         catch (Exception thrown)
         {
@@ -781,9 +886,9 @@ public abstract class OahuExporter : IDisposable
             // and the wrapper, with what the callbacks threw, was never made, so which of them threw what cannot be
             // known. What the culture threw is reported as a failure in their place: it is the app's code that threw,
             // and this throws nothing to the host. So is an empty aggregate, which only the culture throws, reported
-            // whole. This is the close's own rule. A method's task that ends after the close reports nothing that
-            // replaces its cancellation, since that cancellation is expected, while here a callback threw, which may
-            // have been a failure.
+            // whole. This is the cancel's own rule. A method's task that ends once its token is cancelled reports
+            // nothing that replaces its cancellation, since that cancellation is expected, while here a callback
+            // threw, which may have been a failure.
             reportFailure(thrown);
         }
     }
@@ -980,7 +1085,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        Observe(task, closing: null);
+        Observe(task, tokenSource: null, call: null);
     }
 
     /// <summary>Calls a method that takes a value and returns a <see cref="Task"/>.</summary>
@@ -1008,49 +1113,54 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        Observe(task, closing: null);
+        Observe(task, tokenSource: null, call: null);
     }
 
     /// <summary>
-    /// Calls a method that takes no value, takes the screen's <see cref="CancellationToken"/>, and returns a
-    /// <see cref="Task"/>.
+    /// Calls a method that takes no value, takes a <see cref="CancellationToken"/>, and returns a <see cref="Task"/>.
     /// </summary>
     /// <remarks>
     /// Called from <see cref="CallMember"/> only. A null <paramref name="method"/> is a fault that names the member.
-    /// The token is cancelled when the exporter is disposed. What the method throws, and a <see cref="Task"/> that
-    /// fails or is cancelled, is a failure, except an <see cref="OperationCanceledException"/> once the token is
-    /// cancelled. A <see cref="Task"/> that is null is a fault.
+    /// For <see cref="Run"/> the token is the screen's, which is cancelled when the exporter is disposed. For
+    /// <see cref="RunAwaited"/> it is the call's own, which <see cref="Cancel"/> cancels, and the disposal too; an id
+    /// that names a call that can still be cancelled is a fault, and the method is not called. What the method throws,
+    /// and a <see cref="Task"/> that fails or is cancelled, is a failure, except an
+    /// <see cref="OperationCanceledException"/> once the token is cancelled. A <see cref="Task"/> that is null is a
+    /// fault.
     /// </remarks>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it: it must have no bytes.</param>
     /// <param name="method">Calls the view model's method with the token.</param>
     protected void CallTask(ReadOnlySpan<byte> argument, Func<CancellationToken, Task> method)
     {
         StartCall(argument, method, nameof(CallTask));
-        var closing = Closing();
+        var (source, call) = MethodToken();
         Task? task;
         try
         {
-            task = method(closing.Token);
+            task = method(source.Token);
         }
         catch (Exception failure)
         {
-            ReportUnlessClosed(failure, closing);
+            EndCancellable(_cancellable, call, source);
+            ReportUnlessCancelled(failure, source);
             return;
         }
 
-        Observe(task, closing);
+        Observe(task, source, call);
     }
 
     /// <summary>
-    /// Calls a method that takes a value, takes the screen's <see cref="CancellationToken"/>, and returns a
-    /// <see cref="Task"/>.
+    /// Calls a method that takes a value, takes a <see cref="CancellationToken"/>, and returns a <see cref="Task"/>.
     /// </summary>
     /// <remarks>
     /// Called from <see cref="CallMember"/> only. A null <paramref name="read"/> or <paramref name="method"/> is a
-    /// fault that names the member. A value that does not read is a fault, and the method is not called. The token is
-    /// cancelled when the exporter is disposed. What the method throws, and a <see cref="Task"/> that fails or is
-    /// cancelled, is a failure, except an <see cref="OperationCanceledException"/> once the token is cancelled. A
-    /// <see cref="Task"/> that is null is a fault.
+    /// fault that names the member. A value that does not read is a fault, and the method is not called. For
+    /// <see cref="Run"/> the token is the screen's, which is cancelled when the exporter is disposed. For
+    /// <see cref="RunAwaited"/> it is the call's own, which <see cref="Cancel"/> cancels, and the disposal too; an id
+    /// that names a call that can still be cancelled is a fault, and the method is not called. What the method throws,
+    /// and a <see cref="Task"/> that fails or is cancelled, is a failure, except an
+    /// <see cref="OperationCanceledException"/> once the token is cancelled. A <see cref="Task"/> that is null is a
+    /// fault.
     /// </remarks>
     /// <typeparam name="T">The type of the method's value.</typeparam>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it.</param>
@@ -1059,19 +1169,20 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, CancellationToken, Task> method)
     {
         var value = StartCall(argument, read, method, nameof(CallTask));
-        var closing = Closing();
+        var (source, call) = MethodToken();
         Task? task;
         try
         {
-            task = method(value, closing.Token);
+            task = method(value, source.Token);
         }
         catch (Exception failure)
         {
-            ReportUnlessClosed(failure, closing);
+            EndCancellable(_cancellable, call, source);
+            ReportUnlessCancelled(failure, source);
             return;
         }
 
-        Observe(task, closing);
+        Observe(task, source, call);
     }
 
     /// <summary>Proposes a value for an editable: the edit the screen makes.</summary>
@@ -1375,72 +1486,129 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // The source of the screen's token, made at the first call that takes it, once its argument has read. The dispose
-    // cancels it.
-    private CancellationTokenSource Closing() => _closing ??= new CancellationTokenSource();
-
-    // A cancellation is expected once the screen's token is cancelled, whatever token it carries.
-    private void ReportUnlessClosed(Exception failure, CancellationTokenSource closing)
+    // The source of the token a method that takes one is given, once its argument has read, and the id that names its
+    // call while it can be cancelled. A plain run's is the screen's, made at the first such run, which the dispose
+    // cancels, and it has no id. An awaited run's is the call's own, put in the table before the method is called, so
+    // that a Cancel the native side makes while the method runs, before it returns its task, finds it.
+    private (CancellationTokenSource Source, long? Call) MethodToken()
     {
-        if (failure is OperationCanceledException && closing.IsCancellationRequested)
+        if (_awaitedCall is not { } call)
+            return (_closing ??= new CancellationTokenSource(), null);
+
+        var calls = _cancellable ??= [];
+        if (calls.ContainsKey(call))
+        {
+            throw new OahuFaultException(
+                $"Member {Number(_member)} was run awaited as call {Number(call)}, the id of a call that has not " +
+                "completed and can still be cancelled. The native side gives each call an id of its own.");
+        }
+
+        var source = new CancellationTokenSource();
+        calls.Add(call, source);
+        return (source, call);
+    }
+
+    // The call can no longer be cancelled: its method threw, or its task had ended, or the pass that observes its end
+    // has begun. Its source leaves the table, unless a Cancel or the close took it out first, and the same id may name
+    // another call since then. A call with no id or no source, of a plain run or a method that takes no token, has no
+    // entry.
+    private static void EndCancellable(
+        Dictionary<long, CancellationTokenSource>? calls, long? call, CancellationTokenSource? source)
+    {
+        if (call is { } id && source is not null && calls is not null && calls.TryGetValue(id, out var current)
+            && ReferenceEquals(current, source))
+        {
+            calls.Remove(id);
+        }
+    }
+
+    // A cancellation is expected once the method's token is cancelled, whatever token it carries: by the close, or for
+    // a call run awaited, by a cancel of that call.
+    private void ReportUnlessCancelled(Exception failure, CancellationTokenSource source)
+    {
+        if (failure is OperationCanceledException && source.IsCancellationRequested)
             return;
 
         _loop.ReportFailure(failure);
     }
 
     // Reports the outcome of a method's task: now if it has ended, or through the loop, on its thread, once it ends.
-    // A task still running holds only the loop and the screen's token source, not the exporter: a method can outlive its
-    // screen, and the screen, its sink and its view model are not kept for it. Nor is the execution context of the
-    // call that started it, which holds whatever the app's async locals held then: UnsafeOnCompleted captures none,
-    // where ContinueWith and OnCompleted capture it for as long as the task runs. Nothing here needs one: the report
-    // runs on the loop's thread, as the dispatcher runs it.
+    // A task still running holds only the loop and its token's source, not the exporter: a method can outlive its
+    // screen, and the screen, its sink and its view model are not kept for it. The source is the screen's, or an
+    // awaited call's own, which the exporter's table holds while the call can be cancelled, and which holds nothing of
+    // the exporter. Nor is the execution context of the call that started it, which holds whatever the app's async
+    // locals held then: UnsafeOnCompleted captures none, where ContinueWith and OnCompleted capture it for as long as
+    // the task runs. Nothing here needs one: the report runs on the loop's thread, as the dispatcher runs it.
     //
     // A method the native side runs awaited holds the route as well, which the close empties, so that it then reaches
     // nothing of the screen either. One run as the native close runs, after the close has begun, is given a route that
     // the end of that close, the exporter's disposal, empties: the report waits for the native call to end, so no
     // completion is sent for it. One whose exporter is disposed already, as a standalone exporter is at once when the
     // method disposes it, is given no route: its call still says that the task is running, and no completion follows,
-    // as after any close. A route made then would never be emptied, and would keep the disposed exporter.
-    private void Observe(Task? task, CancellationTokenSource? closing)
+    // as after any close. A route made then would never be emptied, and would keep the disposed exporter. The
+    // disposal emptied the table too, so its token's source has no entry to take out.
+    //
+    // The token's source is given for a method that takes one, and the call's id for one the native side runs awaited
+    // with a token of its call's own, the id that names it in the table. A task can end on another thread at any
+    // moment, so it is read once whether it has ended, and that one read decides both what the run returns and when
+    // the call leaves the table: now, when the run returns true, or as the pass that observes the end begins, when a
+    // completion follows. A call whose task has ended, or that is a fault for want of one, leaves it before its
+    // outcome is reported, so a failure sink that cancels it finds nothing.
+    private void Observe(Task? task, CancellationTokenSource? tokenSource, long? call)
     {
         if (task is null)
+        {
+            EndCancellable(_cancellable, call, tokenSource);
             throw new OahuFaultException("A Task method returned null instead of a Task.");
+        }
 
         if (task.IsCompleted)
         {
-            ReportOutcome(_loop, task, closing);
+            EndCancellable(_cancellable, call, tokenSource);
+            ReportOutcome(_loop, task, tokenSource);
             return;
         }
 
         if (_awaitedCall is not null)
             _completesLater = true;
 
+        // A task that ends after the read above, before the continuation is attached, still runs the continuation, on
+        // whichever thread the runtime picks: it posts the report as for a task that ends later, and the report takes
+        // the call out of the table.
         Action ended;
-        if (_awaitedCall is not { } call || _disposed)
-            ended = new RunningMethod(_loop, task, closing).Ended;
+        if (_awaitedCall is not { } awaited || _disposed)
+        {
+            ended = new RunningMethod(_loop, task, tokenSource).Ended;
+        }
         else
-            ended = new AwaitedMethod(_loop, task, closing, _completions ??= new CompletionRoute(this), call).Ended;
+        {
+            // The table only for a call that is in it: one whose method takes a token, and was given one of its own.
+            var cancellable = call is null ? null : _cancellable;
+            var route = _completions ??= new CompletionRoute(this);
+            ended = new AwaitedMethod(_loop, task, tokenSource, cancellable, route, awaited).Ended;
+        }
 
         task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(ended);
     }
 
     // On the loop's thread. A failed task reports the first of its exceptions that is not a fault this loop already
-    // reported, which the method let go, and once the screen's token is cancelled, for a method that takes it, not a
+    // reported, which the method let go, and once the method's token is cancelled, for a method that takes one, not a
     // cancellation either: a real failure is not hidden behind them. One whose exceptions are all such reports
     // nothing. Otherwise that first exception is what awaiting the task throws. A cancelled task reports what awaiting
-    // it throws, unless the token is cancelled.
-    private static void ReportOutcome(OahuLoop loop, Task task, CancellationTokenSource? closing)
+    // it throws, unless the token is cancelled. Whether it is cancelled is read here, as the end is observed: by the
+    // close, or for a call run awaited, by a cancel of that call, before now.
+    private static void ReportOutcome(OahuLoop loop, Task task, CancellationTokenSource? tokenSource)
     {
         if (task.IsCompletedSuccessfully)
             return;
 
-        var closed = closing is { IsCancellationRequested: true };
+        var cancelled = tokenSource is { IsCancellationRequested: true };
         if (task.IsCanceled)
         {
-            // What awaiting it throws, which is a cancellation, never a fault. After the close, the cancellation is
-            // expected, the task is not awaited, and nothing is reported. Dispose, which always cancels the token, has
-            // a rule of its own for what the culture throws as it builds the token's wrapper.
-            if (!closed)
+            // What awaiting it throws, which is a cancellation, never a fault. Once the token is cancelled, the
+            // cancellation is expected, the task is not awaited, and nothing is reported. The cancel of the token has a
+            // rule of its own for what the culture throws as it builds the token's wrapper.
+            if (!cancelled)
                 loop.ReportFailure(Cancellation(task));
 
             return;
@@ -1451,7 +1619,7 @@ public abstract class OahuExporter : IDisposable
         // first is passed over: a faulted task whose first exception is an ordinary failure has it reported whatever
         // the app's UI culture does.
         var first = Thrown(task);
-        if (!PassedOver(loop, first, closed))
+        if (!PassedOver(loop, first, cancelled))
         {
             loop.ReportFailure(first);
             return;
@@ -1472,7 +1640,7 @@ public abstract class OahuExporter : IDisposable
 
         for (var i = 1; i < exceptions.Count; i++)
         {
-            if (!PassedOver(loop, exceptions[i], closed))
+            if (!PassedOver(loop, exceptions[i], cancelled))
             {
                 loop.ReportFailure(exceptions[i]);
                 return;
@@ -1493,9 +1661,10 @@ public abstract class OahuExporter : IDisposable
         return thrown is OperationCanceledException ? thrown : new TaskCanceledException("A task was canceled.", thrown);
     }
 
-    // A fault this loop already reported, which the method let go, and a cancellation after the close.
-    private static bool PassedOver(OahuLoop loop, Exception thrown, bool closed) =>
-        loop.HasReported(thrown) || (closed && thrown is OperationCanceledException);
+    // A fault this loop already reported, which the method let go, and a cancellation once the method's token is
+    // cancelled.
+    private static bool PassedOver(OahuLoop loop, Exception thrown, bool cancelled) =>
+        loop.HasReported(thrown) || (cancelled && thrown is OperationCanceledException);
 
     // What awaiting a task that has ended and not succeeded throws.
     private static Exception Thrown(Task task)
@@ -1537,6 +1706,8 @@ public abstract class OahuExporter : IDisposable
     // so it can be negative, and .NET formats a negative number with the current culture's sign. Reading the culture
     // is the app's code, which can throw or block: it has no place where a fault is being raised.
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
 
     // Checks the caller and marks the start of a call from the native side. False when the caller is on another
     // thread, or is code that reads or writes a value: the check reported that fault, and the call does nothing.
@@ -1649,19 +1820,25 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // What a method's task holds until it ends: the loop and the screen's token source, and nothing of the screen.
-    private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? closing)
+    // What a method's task holds until it ends: the loop and its token's source, and nothing of the screen.
+    private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? tokenSource)
     {
         // On the thread that ended the task, or a pool thread.
         public void Ended() => loop.Post(Report);
 
-        private void Report() => ReportOutcome(loop, task, closing);
+        private void Report() => ReportOutcome(loop, task, tokenSource);
     }
 
     // What the task of a method the native side runs awaited holds until it ends: what a running method holds, the
-    // exporter's route and the call's id. Nothing of the screen once the close has emptied the route.
+    // exporter's route, the call's id and, for a method that takes a token, the exporter's table of the calls that can
+    // be cancelled. Nothing of the screen once the close has emptied the route and the table.
     private sealed class AwaitedMethod(
-        OahuLoop loop, Task task, CancellationTokenSource? closing, CompletionRoute route, long call)
+        OahuLoop loop,
+        Task task,
+        CancellationTokenSource? tokenSource,
+        Dictionary<long, CancellationTokenSource>? cancellable,
+        CompletionRoute route,
+        long call)
     {
         // On the thread that ended the task, or a pool thread.
         public void Ended() => loop.Post(Report);
@@ -1669,16 +1846,20 @@ public abstract class OahuExporter : IDisposable
         // In a run of its own, posted work: the outcome first, as for a plain run, then the completion as the last
         // phase of this run's delivery, after the turn that follows this work has delivered what is queued. What the
         // method changed before its task ended is queued by now, or was delivered already. A loop that has ended, or
-        // that the report ends, drops the completion.
+        // that the report ends, drops the completion. Before all that, the call can no longer be cancelled, so a cancel
+        // that the failure's report or the delivery makes finds nothing. A loop that has ended never runs this, and
+        // the call's source stays in the table until the close empties it.
         private void Report()
         {
-            ReportOutcome(loop, task, closing);
+            EndCancellable(cancellable, call, tokenSource);
+            ReportOutcome(loop, task, tokenSource);
             loop.WhenDelivered(Complete, Dropped);
         }
 
         private void Complete() => route.Complete(call);
 
-        // The route is the exporter's, and the close empties it: nothing is held for the loop to let go of.
+        // The route and the table are the exporter's, and the close empties them: nothing is held for the loop to let
+        // go of.
         private static void Dropped()
         {
         }
