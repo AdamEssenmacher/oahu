@@ -3,11 +3,12 @@ import Foundation
 /// One screen's managed exporter, after the host has checked the contract hash.
 ///
 /// C# implements it and native code calls it. The connection calls ``connect(_:)``, ``subscribe(_:)``,
-/// ``unsubscribe(_:)`` and ``run(_:bytes:length:)`` on the UI thread, and a call may deliver messages to the sink
-/// before it returns. The host owns the port until the screen closes.
+/// ``unsubscribe(_:)``, ``run(_:bytes:length:)`` and ``run(_:call:bytes:length:)`` on the UI thread, and a call may
+/// deliver messages to the sink before it returns. The host owns the port until the screen closes.
 ///
 /// The Objective-C names are fixed, because the .NET host binds them: protocol `OAHUPort`, selectors `connectSink:`,
-/// `subscribeStream:`, `unsubscribeStream:`, `runMember:bytes:length:` and `reportFault:`.
+/// `subscribeStream:`, `unsubscribeStream:`, `runMember:bytes:length:`, `runMember:call:bytes:length:` and
+/// `reportFault:`.
 @objc(OAHUPort)
 public protocol OahuPort: NSObjectProtocol {
     /// Attaches the screen's single sink, before any stream is subscribed.
@@ -30,6 +31,19 @@ public protocol OahuPort: NSObjectProtocol {
     @objc(runMember:bytes:length:)
     func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int)
 
+    /// Runs a member as ``run(_:bytes:length:)`` does, and says whether the sink is to be told later that its work has
+    /// completed.
+    ///
+    /// `call` is the native side's id for the call, which the port only hands back, to ``OahuSink/complete(_:)``. The
+    /// port returns true when the member's work was over when the call returned: a method that returns nothing, an
+    /// edit, a method that threw, a `Task` that had already ended, and a call that was a fault. No completion follows
+    /// then. It returns false when the method's `Task` is still running: the sink's ``OahuSink/complete(_:)`` is then
+    /// called once with `call`, in a later pass of the UI thread's run loop, after what the method changed has been
+    /// delivered, unless the screen's close begins or the managed loop ends first. The bytes follow the rules of
+    /// ``run(_:bytes:length:)``.
+    @objc(runMember:call:bytes:length:)
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool
+
     /// Reports a fault the connection detected, synchronously, on the thread where it detected it.
     ///
     /// The connection calls it for each fault it detects. The port reports the fault to the host once, and the host
@@ -43,10 +57,11 @@ public protocol OahuPort: NSObjectProtocol {
 /// The screen's sink: receives each message, with the number of the stream it belongs to.
 ///
 /// The native connection implements it and C# calls it, on the UI thread only. One sink receives every stream of the
-/// screen. It may call the port back during ``receive(_:bytes:length:)``, to subscribe, unsubscribe or run a member.
+/// screen, and the completion of each call the port ran awaited. It may call the port back during
+/// ``receive(_:bytes:length:)`` and ``complete(_:)``, to subscribe, unsubscribe or run a member.
 ///
-/// The Objective-C names are fixed, because the .NET host binds them: protocol `OAHUSink`, selector
-/// `receiveStream:bytes:length:`.
+/// The Objective-C names are fixed, because the .NET host binds them: protocol `OAHUSink`, selectors
+/// `receiveStream:bytes:length:` and `completeCall:`.
 @objc(OAHUSink)
 public protocol OahuSink: NSObjectProtocol {
     /// Receives one message of one stream: the bytes of one value, or of one keyed-list batch.
@@ -56,4 +71,10 @@ public protocol OahuSink: NSObjectProtocol {
     /// `length` is a fault.
     @objc(receiveStream:bytes:length:)
     func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int)
+
+    /// Is told that a call the port ran with ``OahuPort/run(_:call:bytes:length:)``, and for which it returned false,
+    /// has completed. It comes once for such a call, outside any other call to the port or the sink, after the
+    /// messages that carry what the method changed. It carries no value and no outcome.
+    @objc(completeCall:)
+    func complete(_ call: Int64)
 }

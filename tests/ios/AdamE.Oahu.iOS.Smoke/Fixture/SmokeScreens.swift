@@ -19,6 +19,7 @@ public final class SmokeScreens: NSObject {
     static weak var handle: OahuScreen?
     static var liveProviders = 0
     static var closes = 0
+    static var holdReturns = 0
     static var providers = 0
     static var mismatchCreates = 0
     static var inheritedCount = -1
@@ -31,6 +32,18 @@ public final class SmokeScreens: NSObject {
 
     /// Calls the last screen's method Hold.
     @objc public static func hold() { greetingModel?.hold() }
+
+    /// Calls the last screen's method Hold awaited, in a task that counts the call's return.
+    @objc public static func holdAwaited() {
+        guard let model = greetingModel else { return }
+        Task {
+            await model.holdAwaited()
+            holdReturns += 1
+        }
+    }
+
+    /// How many awaited calls of Hold have returned.
+    @objc public static func holdReturnCount() -> Int { holdReturns }
 
     /// How many times a greeting screen closed its model.
     @objc public static func closeCount() -> Int { closes }
@@ -96,6 +109,7 @@ public final class SmokeScreens: NSObject {
         port = nil
         handle = nil
         closes = 0
+        holdReturns = 0
         providers = 0
         mismatchCreates = 0
         inheritedCount = -1
@@ -121,6 +135,8 @@ final class SmokeGreetingModel {
     }
 
     func hold() { connection.run(0) { _ in } }
+
+    func holdAwaited() async { await connection.runAwaited(0) { _ in } }
 
     func close() { connection.close() }
 }

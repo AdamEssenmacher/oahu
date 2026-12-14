@@ -48,6 +48,9 @@ import Foundation
 /// Something the preview gave the port, such as a row, a row codec or a member handler, is released only when the
 /// call that displaced it returns, after its delivery, so a deinitializer that calls the port finds it consistent.
 ///
+/// A member the screen runs awaited is run the same way, and has completed when its handler returns, so the screen's
+/// call returns then. The port never completes a call later.
+///
 /// Use it on the main actor. A port belongs to one screen.
 @MainActor
 public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
@@ -296,6 +299,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
             return fail("Member \(member) has an argument that does not decode: \(failure.reason) at byte \(failure.offset).")
         }
         perform?(self)
+    }
+
+    /// Runs the member as ``run(_:bytes:length:)`` does, and returns true: the handler has returned, so the call has
+    /// completed, and no completion follows. A call awaited on a preview port returns once its handler has.
+    public func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        run(member, bytes: bytes, length: length)
+        return true
     }
 
     nonisolated public func reportFault(_ message: String) {

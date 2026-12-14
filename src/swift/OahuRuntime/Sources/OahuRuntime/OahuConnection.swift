@@ -10,6 +10,9 @@ import Foundation
 ///
 /// A broken rule of the seam is a fault. The connection reports it to the port once, synchronously on the thread
 /// where it detected it, and then stops the process there with `fatalError`, without unwinding.
+///
+/// A call run with ``runAwaited(_:_:)`` waits until the port says its work has completed, the screen closes, or a
+/// fault's stop returns, whichever comes first, and nothing else ends the wait.
 @MainActor
 public final class OahuConnection: NSObject, OahuSink {
     private let faultLine: FaultLine
@@ -27,6 +30,8 @@ public final class OahuConnection: NSObject, OahuSink {
     private var delivering = false
     private var taken = 0
     private var closed = false
+    // The id of the last call run awaited. Ids start at 1 and are never reused.
+    private var lastCall: Int64 = 0
     // A preview has no host to own its port, so the connection keeps it until close. The port holds this connection
     // weakly, so the model alone keeps both.
     private var previewPort: OahuPreviewPort?
@@ -118,6 +123,46 @@ public final class OahuConnection: NSObject, OahuSink {
         argument.withUnsafeBytes { port.run(member, bytes: $0.baseAddress, length: $0.count) }
     }
 
+    /// Runs a member as ``run(_:_:)`` does, and returns once its work has completed.
+    ///
+    /// The member's work is over when the port says so: at once for a method that returns nothing, an edit, a method
+    /// that threw, a `Task` that had already ended and a call the exporter refused as a fault, and otherwise when the
+    /// method's `Task` ends, after what it changed before then has been delivered. The call returns, without waiting,
+    /// in every case where ``run(_:_:)`` does nothing: after close, after a fault, once the port is gone, and after a
+    /// refused write, which is a fault. It also returns, without the member having completed, when the screen closes
+    /// while it waits, and when a fault's stop returns, as in a test. It says nothing about the outcome: a method that
+    /// failed has completed too, and its failure is the host's to hear.
+    ///
+    /// The code after the `await` runs in a later turn of the main actor, never inside the call that ran the member or
+    /// the one that completed it. By then more may have been delivered, and the screen may have closed.
+    ///
+    /// Cancelling the task that awaits does nothing: the call goes on waiting until it completes or the screen closes,
+    /// and the member's work in C# is not cancelled. A waiting call keeps the connection alive until then.
+    public func runAwaited(_ member: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void) async {
+        guard !isClosed, faultLine.port != nil else { return }
+        let argument: [UInt8]
+        do throws(OahuWriteError) {
+            argument = try OahuWriter.encode(write)
+        } catch {
+            fault("Member \(member) has an argument the wire format refuses: \(error).")
+            return
+        }
+        // The codec may have closed the screen or caused a fault.
+        guard !isClosed, faultLine.port != nil else { return }
+        lastCall += 1
+        let call = lastCall
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            // The port is taken only here, so the waiting call does not keep it alive, as the connection does not.
+            // Registered before the port is called, so a close, a fault or a completion during the call finds it. A
+            // waiter is resumed only by whoever takes it out of the table, so it is resumed once.
+            guard let port = faultLine.port, faultLine.wait(call, continuation) else { return continuation.resume() }
+            let completed = argument.withUnsafeBytes {
+                port.run(member, call: call, bytes: $0.baseAddress, length: $0.count)
+            }
+            if completed { faultLine.takeWaiter(call)?.resume() }
+        }
+    }
+
     /// Ends the stream's handler at once, then detaches the stream from the port. A message that arrives for the
     /// stream while the port detaches it is ignored. Unsubscribing a stream that is not open does nothing.
     public func unsubscribe(_ stream: Int32) {
@@ -148,6 +193,8 @@ public final class OahuConnection: NSObject, OahuSink {
         clearPending()
         // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
         previewPort = nil
+        // Calls still waiting return. Their code runs in a later turn, so this close has finished by then.
+        faultLine.resumeWaiters()
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.
@@ -162,6 +209,26 @@ public final class OahuConnection: NSObject, OahuSink {
         let message = length >= 0 && (bytes != nil || length == 0)
             ? Array(UnsafeRawBufferPointer(start: bytes, count: length)) : nil
         MainActor.assumeIsolated { deliver(stream, message: message, length: length) }
+    }
+
+    /// Is told that a call run with ``runAwaited(_:_:)`` has completed, and lets it return. Called on any other thread
+    /// than the main thread, it is a fault. On a closed screen, or once the port is gone, it is ignored, as a late
+    /// message is. A completion for an id that is not waiting is a fault.
+    nonisolated public func complete(_ call: Int64) {
+        guard Thread.isMainThread else {
+            // Only the lock-guarded state can be read here. A closed screen ignores the call.
+            faultLine.raiseIfConnected("Call \(call) completed off the main thread.")
+            return
+        }
+        MainActor.assumeIsolated { completed(call) }
+    }
+
+    private func completed(_ call: Int64) {
+        guard !isClosed, faultLine.port != nil else { return }
+        guard let waiter = faultLine.takeWaiter(call) else {
+            return fault("Call \(call) completed, but no call with that id is waiting.")
+        }
+        waiter.resume()
     }
 
     private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
@@ -437,13 +504,17 @@ private final class Registration {
     }
 }
 
-/// The state the fault path reads, which a call on another thread can reach: the port, the latch and whether the
-/// screen has closed. The port stays here after close so a later fault can still be reported.
+/// The state the fault path reads, which a call on another thread can reach: the port, the latch, whether the screen
+/// has closed, and the calls waiting for their completion, which a fault's stop that returns lets go. The port stays
+/// here after close so a later fault can still be reported.
 private final class FaultLine: @unchecked Sendable {
     private let lock = NSLock()
     private weak var port_: OahuPort?
     private var faulted = false
     private var closed = false
+    // Calls run awaited that have not returned, by id. A waiter leaves the table before it is resumed, under the lock,
+    // and is resumed outside it, so it is resumed once, and never while the lock is held.
+    private var waiters: [Int64: CheckedContinuation<Void, Never>] = [:]
     private let stop: @Sendable (String) -> Void
 
     init(port: OahuPort, stop: @escaping @Sendable (String) -> Void) {
@@ -457,7 +528,31 @@ private final class FaultLine: @unchecked Sendable {
 
     func markClosed() { lock.withLock { closed = true } }
 
-    /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing.
+    /// Adds a waiter for `call`, unless the screen has closed or the connection has faulted. Returns whether it did.
+    func wait(_ call: Int64, _ waiter: CheckedContinuation<Void, Never>) -> Bool {
+        lock.withLock {
+            guard !faulted, !closed else { return false }
+            waiters[call] = waiter
+            return true
+        }
+    }
+
+    /// Takes the waiter for `call` out of the table, for its caller to resume, or returns nil if there is none.
+    func takeWaiter(_ call: Int64) -> CheckedContinuation<Void, Never>? {
+        lock.withLock { waiters.removeValue(forKey: call) }
+    }
+
+    /// Takes every waiter out of the table and resumes them, in the order their calls were made.
+    func resumeWaiters() {
+        let taken = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { waiters = [:] }
+            return waiters.sorted { $0.key < $1.key }.map(\.value)
+        }
+        for waiter in taken { waiter.resume() }
+    }
+
+    /// Latches, reports to the port if it is still alive, then stops. A second fault does nothing. If the stop
+    /// returns, as in a test, the calls still waiting return.
     func raise(_ message: String, reportingToPort: Bool = true) {
         let (first, port) = lock.withLock { () -> (Bool, OahuPort?) in
             defer { faulted = true }
@@ -467,6 +562,7 @@ private final class FaultLine: @unchecked Sendable {
         // Outside the lock: the port may call the sink back, and the host normally ends the process here.
         if reportingToPort { port?.reportFault(message) }
         stop(message)
+        resumeWaiters()
     }
 
     /// Raises the fault only while the screen is open and its port alive, as a message to a closed screen is ignored.
@@ -479,5 +575,6 @@ private final class FaultLine: @unchecked Sendable {
         guard let port else { return }
         port.reportFault(message)
         stop(message)
+        resumeWaiters()
     }
 }

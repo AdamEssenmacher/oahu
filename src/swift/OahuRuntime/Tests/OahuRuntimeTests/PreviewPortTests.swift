@@ -728,6 +728,7 @@ struct OtherRow: OahuKeyedRow {
 final class RecordingSink: NSObject, OahuSink, @unchecked Sendable {
     var received: [Int32] = []
     func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) { received.append(stream) }
+    func complete(_ call: Int64) {}
 }
 
 /// Logs its release, and then sets stream 0 of the port to 9, as an object a preview's codec or handler holds may do
