@@ -39,7 +39,11 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Remove from Favorites"].tap()
         tabs["Projects"].tap()
         XCTAssertTrue(app.buttons["Add to Favorites"].waitForExistence(timeout: 5))
-        app.navigationBars["Task"].buttons.firstMatch.tap()
+        // An unchanged inline edit still supports the system edge swipe.
+        app.buttons["Rename in place"].tap()
+        XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertTrue(app.navigationBars["Field guide"].waitForExistence(timeout: 5))
     }
 
@@ -130,13 +134,9 @@ final class ReferenceAppTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
-        let menu = app.buttons["Workspaces"]
+        let menu = app.buttons["workspace.menu"]
         if menu.exists {
             menu.tap()
-            let drawer = app.navigationBars["Workspaces"]
-            let start = drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.75))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -45, dy: 0)))
-            XCTAssertTrue(app.buttons["Home"].isHittable)
         } else {
             // A sidebar can replace the workspace while the old detail is still visible.
             app.buttons["Task inbox"].tap()
@@ -189,7 +189,9 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(day.label, originalDay)
         app.steppers.buttons["Increment"].tap()
         XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 07:45 · 75 min", timeout: 5))
-        app.buttons["Set end to start"].tap()
+        let clamp = app.buttons["Set end to start"]
+        if !clamp.isHittable { interval.swipeUp() }
+        clamp.tap()
         XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 06:45 · 15 min", timeout: 5))
         app.navigationBars["Schedule"].buttons.firstMatch.tap()
         app.buttons["Schedule"].tap()
@@ -208,21 +210,26 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Projects"].firstMatch.tap()
         app.buttons["Field guide"].tap()
         app.buttons["Check the proof"].tap()
-        let editor = app.staticTexts["editor.heading"]
+        let editor = app.navigationBars["Edit task"]
         let title = app.textFields["Title"]
         app.buttons["Edit task"].tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        let initial = editor.frame.minY
-        app.buttons["Sheet Grabber"].swipeUp()
-        XCTAssertLessThan(editor.frame.minY, initial)
-        XCTAssertFalse(app.buttons["Save"].isEnabled)
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // Test dismissal from medium independently of large-to-medium detent snapping.
+        app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
 
         app.buttons["Edit task"].tap()
+        let initial = editor.frame.minY
+        app.buttons["Sheet Grabber"].swipeUp()
+        XCTAssertLessThan(editor.frame.minY, initial)
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+        app.buttons["Edit task"].tap()
         app.steppers.buttons["Increment"].tap()
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
         app.alerts.buttons["Keep editing"].tap()
         XCTAssertEqual(app.steppers.firstMatch.value as? String, "75")
@@ -251,6 +258,59 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testNewTaskDraftAndShare() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        let newTask = app.buttons["New task"]
+        newTask.tap()
+        let title = app.textFields["Task title"]
+        title.tap()
+        title.typeText("Draft")
+        app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        newTask.tap()
+        XCTAssertEqual(title.value as? String, "Draft")
+        app.buttons["Cancel"].tap()
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertEqual(title.value as? String, "Draft")
+        app.buttons["Cancel"].tap()
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(newTask.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        newTask.tap()
+        XCTAssertFalse(app.buttons["Add"].isEnabled)
+        app.buttons["Cancel"].tap()
+        let proof = app.buttons["Check the proof"]
+        proof.tap()
+        XCTAssertTrue(app.buttons["Share task link"].waitForExistence(timeout: 5))
+        app.buttons["Add to Favorites"].tap()
+        app.tabBars.buttons["Favorites"].tap()
+        proof.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Share task link"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testWorkspaceDrawer() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Workspace drawer"].tap()
+        app.buttons["Show workspaces"].tap()
+        let start = app.staticTexts["Workspaces"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -45, dy: 0)))
+        XCTAssertTrue(app.buttons["Home"].isHittable)
+        app.buttons["Home"].tap()
+        app.buttons["Projects"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
@@ -258,6 +318,10 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
         app.buttons["Field guide"].tap()
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Check the proof"].waitForExistence(timeout: 5))
         app.buttons["Filters"].tap()
         app.switches["Favorites only"].switches.firstMatch.tap()
         app.buttons["Done"].tap()
@@ -336,7 +400,6 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Add to Favorites"].tap()
         app.navigationBars["Task"].buttons.firstMatch.tap()
         app.tabBars.buttons["Favorites"].tap()
-        XCTAssertEqual(app.tabBars.buttons["Favorites"].value as? String, "2 items")
         XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Projects"].tap()
         app.buttons["Edit"].tap()
@@ -353,6 +416,18 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Task deleted"].waitForExistence(timeout: 5))
         app.navigationBars["Task"].buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Undo Delete"].tap()
+        XCTAssertTrue(proof.waitForExistence(timeout: 5))
+        XCTAssertLessThan(review.frame.minY, app.buttons["Update references"].frame.minY)
+        XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
+        app.tabBars.buttons["Favorites"].tap()
+        XCTAssertTrue(app.staticTexts["favorites.count"].wait(for: \.label, toEqual: "2 favorites", timeout: 5))
+        proof.tap()
+        XCTAssertTrue(app.buttons["Remove from Favorites"].waitForExistence(timeout: 5))
+        app.buttons["Remove from Favorites"].tap()
+        XCTAssertTrue(app.buttons["Add to Favorites"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -591,7 +666,7 @@ final class ReferenceAppTests: XCTestCase {
         let projects = app.tabBars.buttons["Projects"]
         let favorites = app.tabBars.buttons["Favorites"]
         let title = app.textFields["Title"]
-        let heading = app.staticTexts["editor.heading"]
+        let heading = app.navigationBars["Edit task"]
         let interval = app.staticTexts["schedule.interval"]
 
         projects.tap()
@@ -626,8 +701,8 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[draft].waitForExistence(timeout: 5))
 
         app.buttons["Add to Favorites"].tap()
-        XCTAssertEqual(favorites.value as? String, "1 item")
         favorites.tap()
+        XCTAssertTrue(app.staticTexts["favorites.count"].wait(for: \.label, toEqual: "1 favorite", timeout: 5))
         app.buttons[draft].tap()
         app.buttons["Schedule"].tap()
         XCTAssertTrue(interval.wait(for: \.label, toEqual: "01:30 → 04:00 · 90 min", timeout: 5))
@@ -648,7 +723,6 @@ final class ReferenceAppTests: XCTestCase {
         let row = app.buttons[renamed]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons[draft].exists)
-        XCTAssertEqual(favorites.value as? String, "1 item")
 
         // The new task is the last row. Filter to keep it visible on compact screens.
         app.buttons["Filters"].tap()
@@ -658,8 +732,6 @@ final class ReferenceAppTests: XCTestCase {
         row.swipeLeft()
         if app.buttons["Delete"].exists { app.buttons["Delete"].tap() }
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-        let badge = favorites.value
-        XCTAssertTrue(badge == nil || badge as? String == "", "Expected no Favorites badge")
         favorites.tap()
         XCTAssertTrue(app.staticTexts["Task deleted"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Edit task"].exists)

@@ -6,6 +6,19 @@ struct GalleryViewModelScreen: View {
 
     @Bindable var model: GalleryViewModel
 
+    private var workspace: Binding<Workspace> {
+        Binding(
+            get: { model.selection },
+            set: { workspace in
+                guard workspace != model.selection else { return }
+                navigation.request { [weak navigation] in
+                    navigation?.path = []
+                    model.selection = workspace
+                }
+            }
+        )
+    }
+
     var body: some View {
         TabView(selection: Binding(
             get: { navigation.tab },
@@ -41,6 +54,13 @@ struct GalleryViewModelScreen: View {
                             Label("Dependent controls", systemImage: "slider.horizontal.3")
                         }
                     }
+                    Section("Navigation") {
+                        NavigationLink {
+                            WorkspaceDrawer(selection: workspace)
+                        } label: {
+                            Label("Workspace drawer", systemImage: "sidebar.left")
+                        }
+                    }
                     Section("Existing view models") {
                         NavigationLink {
                             DigestDemo(gallery: model)
@@ -54,16 +74,7 @@ struct GalleryViewModelScreen: View {
             .tabItem { Label("Explore", systemImage: "safari") }
             .tag(GalleryTab.explore)
 
-            WorkspaceBrowser(selection: Binding(
-                get: { model.selection },
-                set: { workspace in
-                    guard workspace != model.selection else { return }
-                    navigation.request { [weak navigation] in
-                        navigation?.path = []
-                        model.selection = workspace
-                    }
-                }
-            )) {
+            WorkspaceBrowser(selection: workspace) {
                 List {
                     NavigationLink(value: ProjectRoute.tasks) {
                         Label(model.project, systemImage: "folder")
@@ -91,7 +102,6 @@ struct GalleryViewModelScreen: View {
             .id(model.selection)
             .tabItem { Label("Favorites", systemImage: "star") }
             .tag(GalleryTab.favorites)
-            .badge(model.favorites.count)
         }
         .environment(navigation)
         .onChange(of: model.pendingLink, initial: true) {

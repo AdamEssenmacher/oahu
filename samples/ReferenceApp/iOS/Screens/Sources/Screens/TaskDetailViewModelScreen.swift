@@ -9,13 +9,21 @@ struct TaskDetailViewModelScreen: View {
 
     var body: some View {
         if navigation.inlineEditor?.visit == visit {
+            let guarded = model.hasChanges || model.phase == .saving
             InlineTitleEditor(model: model)
                 .navigationTitle("Rename task")
-                .navigationBarBackButtonHidden()
+                .navigationBarBackButtonHidden(guarded)
+                .onDisappear {
+                    if navigation.inlineEditor?.visit == visit && !model.hasChanges && model.phase == .editing {
+                        navigation.discardAndContinue()
+                    }
+                }
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Back", systemImage: "chevron.backward") {
-                            navigation.request { dismiss() }
+                    if guarded {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Back", systemImage: "chevron.backward") {
+                                navigation.request { dismiss() }
+                            }
                         }
                     }
                 }

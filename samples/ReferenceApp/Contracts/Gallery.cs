@@ -34,6 +34,8 @@ public interface IGalleryViewModel
     void AddTask(string title);
     void MoveTask(TaskMove move);
     void ToggleTaskFavorite(string key);
+    IOahuState<bool> CanUndoDelete { get; }
+    void UndoDelete();
     void DeleteTasks(OahuList<string> keys);
 }
 

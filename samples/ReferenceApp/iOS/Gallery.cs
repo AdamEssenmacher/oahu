@@ -28,6 +28,8 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
             _studio.Add("Update references", "references");
             _home.Add("Choose seedlings", "seedlings");
             _home.Add("Prepare the soil", "soil");
+            CanUndoDelete = OahuState.Derive(Selection, _studio.CanUndoDelete, _home.CanUndoDelete,
+                (workspace, studio, home) => workspace == Workspace.Studio ? studio : home);
             Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
             ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
@@ -58,6 +60,8 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
     public void AddTask(string title) => Current.Add(title);
     public void MoveTask(TaskMove move) => Current.Move(move);
     public void ToggleTaskFavorite(string key) => Current.ToggleFavorite(key);
+    public IOahuState<bool> CanUndoDelete { get; }
+    public void UndoDelete() => Current.UndoDelete();
     public void DeleteTasks(OahuList<string> keys) => Current.Delete(keys);
 
     public void Dispose()

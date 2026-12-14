@@ -1,85 +1,59 @@
 import SwiftUI
 
+private extension Workspace {
+    var title: String { self == .studio ? "Studio" : "Home" }
+    var symbol: String { self == .studio ? "paintpalette" : "house" }
+}
+
 struct WorkspaceBrowser<Content: View>: View {
     @Binding var selection: Workspace
     @ViewBuilder let content: () -> Content
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(ProjectNavigation.self) private var navigation
-    @GestureState private var translation: CGFloat = 0
 
     var body: some View {
         @Bindable var navigation = navigation
         if sizeClass == .regular {
             NavigationSplitView {
-                workspaces
+                WorkspaceList(selection: $selection)
+                    .navigationTitle("Workspaces")
             } detail: {
                 NavigationStack(path: $navigation.path) { content() }
             }
             .navigationSplitViewStyle(.balanced)
         } else {
-            GeometryReader { geometry in
-                let width = max(1, min(320, geometry.size.width * 0.82))
-                let offset = min(0, max(-width, (navigation.drawerOpen ? 0 : -width) + translation))
-                ZStack(alignment: .leading) {
-                    NavigationStack(path: $navigation.path) {
-                        content()
-                            .toolbar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button("Workspaces", systemImage: "sidebar.left") { navigation.drawerOpen = true }
+            NavigationStack(path: $navigation.path) {
+                content()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Menu {
+                                Picker("Workspace", selection: $selection) {
+                                    ForEach(Workspace.allCases, id: \.self) { item in
+                                        Label(item.title, systemImage: item.symbol).tag(item)
+                                    }
                                 }
+                            } label: {
+                                Label(selection.title, systemImage: "chevron.down")
+                                    .labelStyle(.titleAndIcon)
                             }
-                            .overlay(alignment: .leading) {
-                                Color.clear.frame(width: 20)
-                                    .contentShape(Rectangle())
-                                    .gesture(drag(width))
-                                    .accessibilityHidden(true)
-                            }
+                            .accessibilityIdentifier("workspace.menu")
+                        }
                     }
-                    .accessibilityHidden(navigation.drawerOpen)
-                    if navigation.drawerOpen || translation > 0 {
-                        Color.black.opacity(0.25 * (1 + offset / width))
-                            .ignoresSafeArea()
-                            .onTapGesture { navigation.drawerOpen = false }
-                            .accessibilityHidden(true)
-                    }
-                    NavigationStack {
-                        workspaces
-                            .toolbar {
-                                Button("Close", systemImage: "xmark") { navigation.drawerOpen = false }
-                            }
-                    }
-                    .frame(width: width)
-                    .offset(x: offset)
-                    .simultaneousGesture(drag(width))
-                    .accessibilityHidden(!navigation.drawerOpen)
-                    .accessibilityAction(.escape) { navigation.drawerOpen = false }
-                }
-                .animation(reduceMotion ? nil : .snappy, value: navigation.drawerOpen)
             }
-            .onDisappear { navigation.drawerOpen = false }
         }
     }
+}
 
-    private func drag(_ width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($translation) { value, state, _ in state = value.translation.width }
-            .onEnded { value in
-                if abs(value.translation.width) > width / 3 {
-                    navigation.drawerOpen = value.translation.width > 0
-                }
-            }
-    }
+private struct WorkspaceList: View {
+    @Binding var selection: Workspace
 
-    private var workspaces: some View {
+    var body: some View {
         List(Workspace.allCases, id: \.self) { item in
             Button {
                 selection = item
-                navigation.drawerOpen = false
             } label: {
                 HStack {
-                    Label(item == .studio ? "Studio" : "Home",
-                          systemImage: item == .studio ? "paintpalette" : "house")
+                    Label(item.title, systemImage: item.symbol)
                     Spacer()
                     if selection == item { Image(systemName: "checkmark").accessibilityHidden(true) }
                 }
@@ -87,6 +61,66 @@ struct WorkspaceBrowser<Content: View>: View {
             }
             .accessibilityAddTraits(selection == item ? .isSelected : [])
         }
-        .navigationTitle("Workspaces")
+    }
+}
+
+// An optional custom presentation. Keep the system Back gesture at the screen edge.
+struct WorkspaceDrawer: View {
+    @Binding var selection: Workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    @State private var open = false
+    @GestureState private var translation: CGFloat = 0
+    @AccessibilityFocusState private var closeFocused: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(340, geometry.size.width * 0.85)
+            let sign: CGFloat = direction == .rightToLeft ? -1 : 1
+            ZStack(alignment: .leading) {
+                Form {
+                    LabeledContent("Active workspace", value: selection.title)
+                    Button("Show workspaces", systemImage: "sidebar.leading") { open = true }
+                    Text("Choosing a workspace also changes Projects and Favorites.")
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityHidden(open)
+                if open {
+                    Color.black.opacity(0.25)
+                        .onTapGesture { open = false }
+                        .accessibilityHidden(true)
+                    VStack {
+                        HStack {
+                            Text("Workspaces").font(.headline).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button("Close", systemImage: "xmark") { open = false }
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityFocused($closeFocused)
+                        }
+                        .padding(.horizontal)
+                        WorkspaceList(selection: Binding(
+                            get: { selection },
+                            set: { workspace in
+                                selection = workspace
+                                open = false
+                            }
+                        ))
+                    }
+                    .frame(width: width)
+                    .background(.background)
+                    .offset(x: reduceMotion ? 0 : sign * min(0, max(-width, translation)))
+                    .simultaneousGesture(DragGesture(minimumDistance: 12)
+                        .updating($translation) { value, state, _ in state = sign * value.translation.width }
+                        .onEnded { if sign * $0.translation.width < -width / 3 { open = false } })
+                    .accessibilityAction(.escape) { open = false }
+                    .onAppear { closeFocused = true }
+                    .transition(reduceMotion ? .identity : .move(edge: .leading))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy, value: open)
+        }
+        .navigationTitle("Workspace drawer")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

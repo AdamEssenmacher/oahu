@@ -1,6 +1,6 @@
 # How do I open a task from a link?
 
-[Run and install the app](../README.md#run-the-example). In **Projects → Field guide**, long-press **Check the proof** and choose **Share task link** to copy its URL. With a single simulator booted, you can also open a seeded task directly from Terminal.
+[Run and install the app](../README.md#run-the-example). Open **Projects → Field guide → Check the proof** and tap the share icon to copy its local URL. The same action is available by long-pressing a task in Projects or Favorites. The URL identifies a task in the local sample and carries no task data. With a single simulator booted, you can also open a seeded task directly from Terminal.
 
 ```sh
 xcrun simctl openurl booted oahu-reference://task/studio-proof
@@ -20,7 +20,7 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 3. Keep editing, send the same link again, then choose **Discard**. Check that **Choose seedlings** opens and Back takes you to **Garden**.
 4. Try the same thing with the **Edit task** sheet. On iPad, try choosing Home in the sidebar while renaming a Studio task.
 
-[The managed edit session](../Contracts/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) replaces the normal Back button during a rename so leaving requires that check. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. Keep editing drops the proposed navigation. It never saves or discards the draft.
+[The managed edit session](../Contracts/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) keeps the native Back button for an unchanged title. While the title is dirty or saving, a guarded Back button routes the request through the edit session. During that guard, use the button instead of the system edge swipe. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. Keep editing drops the proposed navigation. It never saves or discards the draft.
 
 ## Route the key, then resolve the mount
 

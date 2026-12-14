@@ -11,6 +11,11 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
     private readonly KeyedListSource<TaskRow> _rows = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
+    private readonly StateSource<bool> _canUndoDelete = new(false);
+    private readonly Stack<DeletedTask[]> _deletions = new();
+    private sealed record DeletedTask(int Index, string Key, ProjectTask Task);
+
+    public IOahuState<bool> CanUndoDelete => _canUndoDelete;
     public IOahuKeyedList<TaskRow> Tasks => _rows;
 
     public void Add(string title) => Add(title, Guid.NewGuid().ToString("N"));
@@ -62,11 +67,35 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
         if (indices.Length == 0)
             return;
 
-        var removed = indices.Select(i => _rows.Items[i].Key).ToArray();
+        var removed = indices.Select(i =>
+        {
+            var key = _rows.Items[i].Key;
+            return new DeletedTask(i, key, _entries[key].Task);
+        }).ToArray();
         _rows.Apply(indices.Select(i => new Op.Remove(i)).ToArray());
-        foreach (string key in removed)
-            if (_entries.Remove(key, out var entry))
+        foreach (var item in removed)
+            if (_entries.Remove(item.Key, out var entry))
                 entry.Mount.Dispose();
+
+        _deletions.Push(removed);
+        _canUndoDelete.Set(true);
+    }
+
+    public void UndoDelete()
+    {
+        if (!_deletions.TryPop(out var removed))
+            return;
+
+        // Restore in ascending order. Keep domain identity but never reuse a retired mount.
+        var inserts = new List<Op>();
+        foreach (var item in removed.Reverse())
+        {
+            var entry = new Entry(item.Task, mount(item.Task));
+            _entries.Add(item.Key, entry);
+            inserts.Add(new Op.Insert(item.Index, entry.Row(item.Key)));
+        }
+        _rows.Apply(inserts);
+        _canUndoDelete.Set(_deletions.Count > 0);
     }
 
     public void Dispose()
@@ -74,6 +103,7 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
         foreach (var entry in _entries.Values)
             entry.Mount.Dispose();
         _entries.Clear();
+        _deletions.Clear();
     }
 
     private sealed record Entry(ProjectTask Task, OahuMount Mount)

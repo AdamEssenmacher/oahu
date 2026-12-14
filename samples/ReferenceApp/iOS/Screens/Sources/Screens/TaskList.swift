@@ -9,11 +9,14 @@ extension GalleryViewModel {
 
 struct TaskList: View {
     let model: GalleryViewModel
+    private enum Sheet: Int, Identifiable {
+        case filters, newTask
+        var id: Int { rawValue }
+    }
+
     @State private var query = ""
-    @State private var showingFilters = false
+    @State private var sheet: Sheet?
     @State private var favoritesOnly = false
-    @State private var adding = false
-    @State private var title = ""
     @State private var marked: Set<OahuKey> = []
     @State private var mode = EditMode.inactive
 
@@ -47,10 +50,9 @@ struct TaskList: View {
                 }
                 .disabled(marked.isEmpty)
             } else {
-                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showingFilters = true }
+                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { sheet = .filters }
                 Button("New task", systemImage: "plus") {
-                    title = ""
-                    adding = true
+                    sheet = .newTask
                 }
             }
             EditButton()
@@ -58,34 +60,16 @@ struct TaskList: View {
         .environment(\.editMode, $mode)
         .onChange(of: mode) { marked.removeAll() }
         .onChange(of: query) { marked.removeAll() }
-        .sheet(isPresented: $showingFilters) {
-            NavigationStack {
-                Form { Toggle("Favorites only", isOn: $favoritesOnly) }
-                    .navigationTitle("Filters")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { showingFilters = false } }
-            }
-            .presentationDetents([.medium, .large])
+        .safeAreaInset(edge: .bottom) {
+            if !mode.isEditing { UndoDeletion(model: model) }
         }
-        .sheet(isPresented: $adding) {
-            NavigationStack {
-                Form { TextField("Task title", text: $title) }
-                    .navigationTitle("New task")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { adding = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Add") {
-                                model.addTask(title)
-                                adding = false
-                            }
-                            .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
+        .sheet(item: $sheet) { destination in
+            switch destination {
+            case .filters:
+                TaskFilters(favoritesOnly: favoritesOnly) { favoritesOnly = $0 }
+            case .newTask:
+                NewTask(model: model, workspace: model.selection)
             }
-            .presentationDetents([.medium, .large])
         }
     }
 
@@ -94,19 +78,126 @@ struct TaskList: View {
             Label(task.title, systemImage: task.isFavorite ? "star.fill" : "doc.text")
         }
         .tag(task.id)
-        .contextMenu {
-            Button(task.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
-                model.toggleTaskFavorite(task.key)
+        .contextMenu { TaskActions(model: model, task: task) }
+        .swipeActions {
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                model.deleteTasks([task.key])
             }
-            if let url = URL(string: "oahu-reference://task/" + task.key) {
-                ShareLink("Share task link", item: url)
-            }
-            delete(task)
         }
-        .swipeActions { delete(task) }
     }
+}
 
-    private func delete(_ task: TaskRow) -> some View {
+private struct UndoDeletion: View {
+    let model: GalleryViewModel
+
+    var body: some View {
+        if model.canUndoDelete {
+            Button("Undo Delete", systemImage: "arrow.uturn.backward") { model.undoDelete() }
+                .buttonStyle(.bordered)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+        }
+    }
+}
+
+private struct TaskFilters: View {
+    @State var favoritesOnly: Bool
+    let apply: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form { Toggle("Favorites only", isOn: $favoritesOnly) }
+                .navigationTitle("Filters")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            apply(favoritesOnly)
+                            dismiss()
+                        }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct NewTask: View {
+    let model: GalleryViewModel
+    let workspace: Workspace
+    @Environment(ProjectNavigation.self) private var navigation
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+
+    var body: some View {
+        let title = Binding(get: { navigation.newTitles[workspace] ?? "" },
+                            set: { navigation.newTitles[workspace] = $0 })
+        let blank = title.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Task title", text: title)
+                } footer: {
+                    Text("Swipe down to keep a draft in this workspace until you quit the app.")
+                }
+            }
+            .navigationTitle("New task")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if blank { dismiss() } else { confirming = true }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        model.addTask(title.wrappedValue)
+                        navigation.newTitles[workspace] = nil
+                        dismiss()
+                    }
+                    .disabled(blank || model.selection != workspace)
+                }
+            }
+            .alert("Discard new task?", isPresented: $confirming) {
+                Button("Keep editing", role: .cancel) {}
+                Button("Discard", role: .destructive) {
+                    navigation.newTitles[workspace] = nil
+                    dismiss()
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct TaskShare: View {
+    let task: TaskRow
+
+    var body: some View {
+        if let url = URL(string: "oahu-reference://task/" + task.key) {
+            ShareLink(item: url) {
+                Label("Share task link", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityHint("This link opens the task in this local example.")
+        }
+    }
+}
+
+private struct TaskActions: View {
+    let model: GalleryViewModel
+    let task: TaskRow
+
+    var body: some View {
+        Button(task.isFavorite ? "Remove from Favorites" : "Add to Favorites",
+               systemImage: task.isFavorite ? "star.slash" : "star") {
+            model.toggleTaskFavorite(task.key)
+        }
+        TaskShare(task: task)
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteTasks([task.key]) }
     }
 }
@@ -116,8 +207,14 @@ struct FavoritesGrid: View {
 
     var body: some View {
         ScrollView {
+            let favorites = model.favorites
+            if !favorites.isEmpty {
+                Text(favorites.count == 1 ? "1 favorite" : "\(favorites.count) favorites")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("favorites.count")
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))]) {
-                ForEach(model.favorites) { task in
+                ForEach(favorites) { task in
                     NavigationLink(destination: TaskDestination(model: model, key: task.id)) {
                         VStack(alignment: .leading, spacing: 12) {
                             Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityHidden(true)
@@ -128,6 +225,7 @@ struct FavoritesGrid: View {
                         .background(.quaternary, in: .rect(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { TaskActions(model: model, task: task) }
                 }
             }
             .padding()
@@ -138,6 +236,7 @@ struct FavoritesGrid: View {
                     description: Text("Open a project task and add it to Favorites."))
             }
         }
+        .safeAreaInset(edge: .bottom) { UndoDeletion(model: model) }
         .navigationTitle("Favorites")
     }
 }
@@ -151,6 +250,8 @@ struct TaskDestination: View {
         // Resolve against the full board even when the task stops matching a filter.
         if let task = model.tasks[key: key] {
             OahuMountView(id: task.mountId)
+                .id(task.mountId)
+                .toolbar { TaskShare(task: task) }
         } else {
             ContentUnavailableView(linked ? "Task unavailable" : "Task deleted", systemImage: "trash")
                 .navigationTitle("Task")

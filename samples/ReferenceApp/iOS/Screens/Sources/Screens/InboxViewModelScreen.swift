@@ -42,7 +42,7 @@ struct InboxViewModelScreen: View {
                     Button("Hold next reply") { model.refresh(.held) }
                 }
             } header: {
-                Text("Try a response")
+                Text("Example controls")
             } footer: {
                 Text("Hold a reply, refresh again, then release the older reply. The newer task should stay.")
             }

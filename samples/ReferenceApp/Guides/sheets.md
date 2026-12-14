@@ -14,4 +14,4 @@ Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep edit
 
 ## When SwiftUI state is enough
 
-Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) uses a native sheet and local filter state. Dismissing it does not commit or discard a draft, so it needs no managed dismissal decision.
+Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Cancel. The list stays unchanged. Reopen Filters, turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) uses a native sheet and local filter state. The sheet copies the filter value when it opens. Only Done applies that local draft. Cancel and swipe dismissal leave the list unchanged.

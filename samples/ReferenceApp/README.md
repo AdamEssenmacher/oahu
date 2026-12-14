@@ -8,15 +8,15 @@
 
 [How do I validate two secure fields?](Guides/password.md) Derive submit availability from two editables and keep focus and visibility native.
 
-[How do I add a flyout or sidebar?](Guides/workspaces.md) Switch between workspaces on iPhone and iPad.
+[How do I add a flyout or sidebar?](Guides/workspaces.md) Use a menu on iPhone, a sidebar on iPad and a custom drawer in Explore.
 
 [How do I schedule a task?](Guides/schedule.md) Bind optional dates, clock times and elapsed durations across a daylight-saving change.
 
-[How do I guard a draft in a sheet?](Guides/sheets.md) Compare a managed editor with a native filter drawer.
+[How do I guard a draft in a sheet?](Guides/sheets.md) Compare a managed editor with a local filter sheet.
 
 [How do I bind dependent controls?](Guides/controls.md) Refuse a toggle, round slider edits and reset a form from C#.
 
-[How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder and delete a selection.
+[How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder, delete a selection and undo the deletion.
 
 [How do I refresh, cancel and report errors?](Guides/refresh.md) Handle late replies, retry a failed request and observe repeated completion events.
 

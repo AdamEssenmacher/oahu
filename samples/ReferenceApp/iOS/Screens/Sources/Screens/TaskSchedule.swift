@@ -22,7 +22,6 @@ struct TaskSchedule: View {
                 Stepper("Minutes: \(minutes)", value: minutesBinding, in: 15...480, step: 15)
                 Text("\(clock(model.start)) → \(clock(model.end)) · \(minutes) min")
                     .accessibilityIdentifier("schedule.interval")
-                Button("Set end to start") { model.setEnd(model.start) }
             } header: {
                 Text("Appointment")
             } footer: {
@@ -47,6 +46,10 @@ struct TaskSchedule: View {
             }
             .environment(\.calendar, componentsCalendar)
             .environment(\.timeZone, .gmt)
+
+            Section("Example controls") {
+                Button("Set end to start") { model.setEnd(model.start) }
+            }
         }
         .navigationTitle("Schedule")
         .navigationBarTitleDisplayMode(.inline)

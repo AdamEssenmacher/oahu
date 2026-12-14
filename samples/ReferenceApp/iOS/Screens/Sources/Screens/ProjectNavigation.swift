@@ -13,7 +13,7 @@ enum ProjectRoute: Hashable {
 final class ProjectNavigation {
     var tab = GalleryTab.explore
     var path: [ProjectRoute] = []
-    var drawerOpen = false
+    var newTitles: [Workspace: String] = [:]
     // Projects and Favorites can have separate placements of the same model.
     var inlineEditor: (visit: UUID, model: TaskDetailViewModel)?
     var confirming = false
@@ -54,7 +54,6 @@ final class ProjectNavigation {
     func open(_ link: TaskLink, in model: GalleryViewModel) {
         request { [weak self] in
             guard let self else { return }
-            drawerOpen = false
             model.selection = link.workspace
             tab = .projects
             path = [.tasks, .task(OahuKey(link.key), visit: link.request)]

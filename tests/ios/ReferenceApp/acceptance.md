@@ -12,11 +12,11 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
 | [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testUppercaseSearch` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation` |
-| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Workspaces or sidebar | `testWorkspaceSelection` |
+| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testWorkspaceSelection`, `testWorkspaceDrawer` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
-| [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete` |
+| [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
 | [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss` |
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
 | [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
@@ -61,3 +61,13 @@ On both iPhones the automated dismissal check expanded a clean sheet, dismissed 
 On the same iPad simulator at accessibility-large, the editor was expected to preserve a failed draft and expose Retry. A direct check showed a 75-minute draft, the original saved 60 minutes and the reset failure switch. Retry closed the sheet. Schedule showed the expected 03:45 end time. Increasing the duration to 90 minutes moved the end to 04:00. Reopening the editor showed 90 minutes and Cancel returned to the detail.
 
 Manual coverage remains open for paste and selection, marked text, AutoFill, interactive gestures, VoiceOver, scrolling at accessibility sizes, Reduce Motion and rotation.
+
+## Native interaction pass on December 14, 2026
+
+The same three archives above restored into an empty package cache. The isolated Release simulator build and unsigned Native AOT device publish passed. Both iPhones and the iPad ran the same simulator bundle.
+
+- iPhone 15 Pro on iOS 17.5 passed all 20 cases. A clean swipe closed the editor once. A dirty swipe preserved the draft until the user decided. The editor checks the managed phase before presenting because iOS 17 could deliver another presentation update after dismissal.
+- iPhone 18 Pro on iOS 27.2 passed 19 of 20 cases in the full run. The schedule test could not reach the example action below the visible rows. After adding a scroll when needed, that case passed on both iPhone runtimes in isolation. The app binary was unchanged.
+- iPad Pro 11-inch (M5) on iPadOS 27.2 passed both link cases, sidebar selection and the Explore drawer case. Separate simulator checks at accessibility-large exercised drawer selection, Save, Retry, Cancel and rotation. The failed draft retained 75 minutes while the saved task showed 60. After Retry, reopening showed 75. Garden stayed active across portrait, landscape and portrait again.
+
+The automated checks supplement the manual checklist. VoiceOver focus and announcements, Reduce Motion, marked text, paste, AutoFill and broader accessibility-size scrolling still need hands-on review. No physical device was used.

@@ -27,9 +27,15 @@ struct EditorPresenter: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model, editing: $editing) }
 
     func updateUIViewController(_ presenter: UIViewController, context: Context) {
-        guard editing, presenter.presentedViewController == nil else { return }
+        // On iOS 17 a final update can still carry the old binding after interactive dismissal.
+        // Only a live edit session can start a presentation.
+        guard editing, model.phase == .editing, context.coordinator.sheet == nil,
+              presenter.presentedViewController == nil else { return }
         let coordinator = context.coordinator
-        let sheet = UIHostingController(rootView: TaskEditor(model: model, coordinator: coordinator))
+        let editor = UIHostingController(rootView: TaskEditor(model: model, coordinator: coordinator))
+        // Isolate the sheet's navigation bar from the presenting SwiftUI stack's bound path.
+        let sheet = UINavigationController(rootViewController: editor)
+        coordinator.configure(editor.navigationItem)
         sheet.modalPresentationStyle = .pageSheet
         sheet.sheetPresentationController?.detents = [.medium(), .large()]
         sheet.sheetPresentationController?.prefersGrabberVisible = true
@@ -44,8 +50,40 @@ struct EditorPresenter: UIViewControllerRepresentable {
         let model: TaskDetailViewModel
         let editing: Binding<Bool>
         var confirming = false
+        var failNext = false
         var afterClose: (() -> Void)?
         @ObservationIgnored weak var sheet: UIViewController?
+        @ObservationIgnored weak var bar: UINavigationItem?
+
+        func configure(_ item: UINavigationItem) {
+            bar = item
+            item.title = "Edit task"
+            item.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+                self?.requestClose()
+            })
+            updateActions()
+        }
+
+        func updateActions() {
+            guard let bar else { return }
+            bar.leftBarButtonItem?.isEnabled = model.phase != .saving
+            if model.phase == .saving {
+                let progress = UIActivityIndicatorView(style: .medium)
+                progress.accessibilityLabel = "Saving"
+                progress.startAnimating()
+                bar.rightBarButtonItem = UIBarButtonItem(customView: progress)
+            } else {
+                let action = UIAction(title: model.phase == .failed ? "Retry" : "Save") { [weak self] _ in
+                    guard let self, model.canSave else { return }
+                    model.save(failNext)
+                    failNext = false
+                }
+                let save = UIBarButtonItem(primaryAction: action)
+                save.style = .done
+                save.isEnabled = model.canSave
+                bar.rightBarButtonItem = save
+            }
+        }
 
         init(model: TaskDetailViewModel, editing: Binding<Bool>) {
             self.model = model
@@ -57,8 +95,10 @@ struct EditorPresenter: UIViewControllerRepresentable {
         }
 
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            model.discard()
             editing.wrappedValue = false
+            model.discard()
+            failNext = false
+            sheet = nil
         }
 
         func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
@@ -84,10 +124,12 @@ struct EditorPresenter: UIViewControllerRepresentable {
         }
 
         func dismiss() {
+            failNext = false
             editing.wrappedValue = false
             let action = afterClose
             afterClose = nil
             sheet?.dismiss(animated: true, completion: action)
+            sheet = nil
         }
     }
 }
@@ -95,54 +137,42 @@ struct EditorPresenter: UIViewControllerRepresentable {
 private struct TaskEditor: View {
     @Bindable var model: TaskDetailViewModel
     @Bindable var coordinator: EditorPresenter.Coordinator
-    @State private var failNext = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Cancel") { coordinator.requestClose() }
-                    .disabled(model.phase == .saving)
-                Spacer()
-                Text("Edit task").font(.headline).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("editor.heading")
-                Spacer()
-                if model.phase == .saving {
-                    ProgressView("Saving")
-                } else {
-                    Button(model.phase == .failed ? "Retry" : "Save") {
-                        model.save(failNext)
-                        failNext = false
-                    }
-                    .disabled(!model.canSave)
-                    .bold()
+        Form {
+            if model.phase == .failed {
+                Section {
+                    Label("Save failed. Your draft is here.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                    Text("Saved: \(model.title) · \(model.duration.components.seconds / 60) min")
+                        .font(.footnote)
+                        .accessibilityIdentifier("editor.saved")
                 }
             }
-            .buttonStyle(.bordered)
-            .padding()
-            .padding(.top, 16)
-            if model.phase == .failed {
-                Text("Save failed. Your draft is here.")
-                    .foregroundStyle(.red)
-                Text("Saved: \(model.title) · \(model.duration.components.seconds / 60) min")
-                    .font(.footnote)
-                    .accessibilityIdentifier("editor.saved")
-            }
-            Form {
+            Section {
                 OahuSettled($model.draftTitle) { text in
                     TextField("Title", text: text)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                 }
                 Stepper("Minutes: \(model.draftMinutes)", value: $model.draftMinutes, in: 15...480, step: 15)
-                Toggle("Fail next save", isOn: $failNext)
             }
-            .disabled(model.phase == .saving)
+            Section("Example controls") {
+                Toggle("Fail next save", isOn: $coordinator.failNext)
+            }
         }
+        .disabled(model.phase == .saving)
+        .onChange(of: model.canSave) { coordinator.updateActions() }
         .onChange(of: model.phase) {
+            coordinator.updateActions()
             if model.phase == .saved {
                 coordinator.dismiss()
-            } else if model.phase == .failed, coordinator.afterClose != nil {
-                coordinator.confirming = true
+            } else if model.phase == .failed {
+                if coordinator.afterClose != nil {
+                    coordinator.confirming = true
+                } else {
+                    UIAccessibility.post(notification: .announcement, argument: "Save failed. Your draft is here. Retry available.")
+                }
             }
         }
         .alert("Discard changes?", isPresented: $coordinator.confirming) {
