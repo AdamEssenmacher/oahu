@@ -221,6 +221,56 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertEqual(state(), "field=ABCD caret=4 marked=false title=ABCD")
     }
 
+    /// With the main thread stalled after the first key (`-stall`, see `KeyLog` in the app), the keys after it reach
+    /// the field after the wrapper's first release, while SwiftUI has read "A" and not yet given it to the field.
+    /// SwiftUI does not set the binding for them, and its later write of "A" replaced them: the field showed "A". Each
+    /// still reaches the view model, and the field ends showing "ABC". The stall is 80 ms here and 45 ms in the search
+    /// field, unless the test runner's environment gives `STALL` (`TEST_RUNNER_STALL` for xcodebuild). Below about
+    /// 45 ms the keys come before the release and the test passes either way; on iOS 27.2 the title field needed more
+    /// than 45 ms to fail without the fix, the search field failed at 45 and 80 ms. In the search field on iOS 17.5 a
+    /// stall of 60 or 80 ms kept the keys after the first from reaching UIKit at all (see `checkKeysAfterARelease`),
+    /// and one of 45 ms did not, in two runs.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModel() {
+        launch("uppercase", ["-stall", Self.stall(default: 80)])
+        focus()
+        checkKeysAfterARelease(field)
+    }
+
+    /// The same in the search field of `.searchable`.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModelInASearchField() {
+        launch("uppercase", ["-search", "-stall", Self.stall(default: 45)])
+        let search = app.searchFields.firstMatch
+        focus(search)
+        checkKeysAfterARelease(search)
+    }
+
+    private static func stall(default milliseconds: Int) -> String {
+        ProcessInfo.processInfo.environment["STALL"] ?? String(milliseconds)
+    }
+
+    /// Types "abc" as `type` does, waits for "ABC", and checks that the view model's last three edits were the three
+    /// keys, one each (the tap that focuses the field may set "" first). Which case they have depends on the run: keys
+    /// that come before SwiftUI gives the field "A" are proposed as typed, `a|ab|abc`, and a key that comes after it
+    /// is typed into "A", as in `a|Ab|ABc`; nothing is lost either way.
+    ///
+    /// What the retry may hide. In the search field on iOS 17.5 the keys typed while the stall blocks the main thread
+    /// can never reach UIKit, which then has only "a" (a hosted run and three local runs with an 80 ms stall, one
+    /// with 60 ms; none of two without a stall or of two with 45 ms). `type` then types the rest again, under an
+    /// activity named "UIKit received …", which the log keeps. Those keys come long after the first release and are
+    /// set by SwiftUI as any typing is, so such a run checks nothing beyond the other typing tests: the activity tells
+    /// it. A key UIKit received and the binding then lost is never typed again, and still fails the test at the wait
+    /// for "ABC".
+    private func checkKeysAfterARelease(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        type("abc", into: element, file: file, line: line)
+        waitFor(element, toShow: "ABC", file: file, line: line)
+        _ = proposalCount()
+        let proposals = app.staticTexts["proposals"].label
+        let edits = proposals.firstIndex(of: "[").map { proposals[proposals.index(after: $0)...].dropLast() }
+            .map { $0.split(separator: "|", omittingEmptySubsequences: false).map { $0.lowercased() } } ?? []
+        XCTAssertEqual(Array(edits.suffix(3)), ["a", "ab", "abc"], proposals, file: file, line: line)
+        XCTAssertTrue(edits.dropLast(3).allSatisfy(\.isEmpty), proposals, file: file, line: line)
+    }
+
     func testARefusedEditShowsTheSettledTextWhileEditing() {
         launch("refuseDigits")
         focus()
