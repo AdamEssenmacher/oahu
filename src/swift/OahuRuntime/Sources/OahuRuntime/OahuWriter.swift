@@ -103,7 +103,7 @@ public struct OahuWriter: ~Copyable {
     // Only a codec that put another writer in place of this one inside a value can drop it there: a refusal thrown
     // inside a value sets the depth back as it passes each `nested`.
     deinit {
-        precondition(depth == 0, "A writer was dropped inside a record or union value.")
+        if depth != 0 { stopOnDroppedInsideValue("writer") }
     }
 
     /// Writes one whole message with `write` and returns its bytes. Throws the first refusal,

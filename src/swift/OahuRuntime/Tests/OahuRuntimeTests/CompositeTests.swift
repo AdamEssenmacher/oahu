@@ -351,33 +351,37 @@ struct CompositeTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func anItemCodecThatReadsNothingStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             var reader = OahuReader([1, 0])
             _ = try? reader.readList { _ throws(OahuFormatError) in 0 }
         }
+        expectStop(result, "A list item must consume at least one byte.")
     }
 
     @Test func anItemCodecThatWritesNothingStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 try writer.writeList([0]) { _, _ throws(OahuWriteError) in }
             }
         }
+        expectStop(result, "A list item must occupy at least one byte.")
     }
 
     // The last item is checked by the call to nextItem that ends the loop, an earlier one by the call after it.
     @Test func anItemOfTheCodecsOwnLoopThatReadsNothingStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+        let first = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             var reader = OahuReader([1, 0])
             var list = try reader.readListCount()
             while reader.nextItem(&list) {}
         }
-        await #expect(processExitsWith: .failure) {
+        expectStop(first, "A list item must consume at least one byte.")
+        let second = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             var reader = OahuReader([2, 0, 0])
             var list = try reader.readListCount()
             _ = reader.nextItem(&list)
             _ = reader.nextItem(&list)
         }
+        expectStop(second, "A list item must consume at least one byte.")
     }
 
     // A cursor is checked against the reader's innermost open list, not against the reader that made it: one used
@@ -412,35 +416,40 @@ struct CompositeTests {
     }
 
     @Test func anItemOfTheCodecsOwnLoopThatWritesNothingStopsTheProcess() async {
-        await #expect(processExitsWith: .failure) {
+        let first = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 var list = try writer.writeListCount([0])
                 while writer.nextItem(&list) != nil {}
             }
         }
-        await #expect(processExitsWith: .failure) {
+        expectStop(first, "A list item must occupy at least one byte.")
+        let second = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 var list = try writer.writeListCount([0, 1])
                 _ = writer.nextItem(&list)
                 _ = writer.nextItem(&list)
             }
         }
+        expectStop(second, "A list item must occupy at least one byte.")
     }
 
     @Test func theWriterStopsAtAnUndeclaredIndex() async {
-        await #expect(processExitsWith: .failure) {
+        let first = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in writer.writeIndex(-1, count: 3) }
         }
-        await #expect(processExitsWith: .failure) {
+        expectStop(first, "An index must be below the number of values or cases.")
+        let second = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in writer.writeIndex(3, count: 3) }
         }
+        expectStop(second, "An index must be below the number of values or cases.")
     }
 
     @Test func aTypeWithNoValuesStopsTheReader() async {
-        await #expect(processExitsWith: .failure) {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             var reader = OahuReader([0])
             _ = try? reader.readIndex(count: 0)
         }
+        expectStop(result, "An enum or union has at least one value or case.")
     }
     #endif
 }
