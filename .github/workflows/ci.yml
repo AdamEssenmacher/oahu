@@ -434,6 +434,7 @@ jobs:
             src/hosts/ \
             src/swift/ \
             src/build/ \
+            samples/ReferenceApp/ \
             tests/ios/ \
             src/core/ \
             src/analyzers/ \
@@ -583,6 +584,13 @@ jobs:
       - name: Run the Swift package app on an iOS simulator
         if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
+
+      - name: Publish the packaged consumer and test its counter on the simulator
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: |
+          feed="$RUNNER_TEMP/ios-package"
+          version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)
+          bash tests/ios/ReferenceApp/check.sh "$feed" "$version"
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.

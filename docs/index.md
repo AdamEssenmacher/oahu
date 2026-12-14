@@ -4,6 +4,8 @@ Oahu is under construction, and nothing is published yet. Guides and API documen
 
 - [Architecture](architecture.md): the design, the path of one change, the wire format and the fixed interface, the layers in build order, package boundaries and invariants.
 - [Roadmap](roadmap.md): the order in which Oahu is being built, and what is done.
+- [iOS reference app](../samples/ReferenceApp/README.md) shows how to display a SwiftUI screen backed by a C# counter.
+- [Milestone 12A plan](ios-reference-app.md) covers the iOS reference app, its acceptance tests and the how-to guides that ship with each example.
 - [Wire format](wire-format.md): the bytes that carry values between C# and native code.
 - [Contracts](contracts.md): the vocabulary a contract is written in, the values it carries and the rules they follow.
 - [The loop](loop.md): delivery turns, when they run and in what order, faults, and one loop per thread.

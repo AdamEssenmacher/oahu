@@ -1,0 +1,21 @@
+# How do I show my first screen?
+
+[Run the reference app](../README.md#run-the-example). It opens directly to **Counter**. The first value is 41. Tap **Increment** for 42, then **Reset** for 41. Tap Reset again. The value stays at 41 because setting a state to its current value publishes no change.
+
+## Give C# the count
+
+The [contracts library](../Contracts/Contracts.csproj) references `AdamE.Oahu`. In [Counter.cs](../Contracts/Counter.cs), mark `ICounterViewModel` with `[OahuContract]`. Expose a read-only `IOahuState<int>` and two methods. The implementation keeps a private `StateSource<int>`. Only the implementation needs to know the initial value or how an increment works.
+
+## Add the native screen
+
+The [iOS project](../iOS/ReferenceApp.csproj) references that library, `AdamE.Oahu.iOS` and `AdamE.Oahu.Build`. The `OahuSwiftPackage` item points at [Screens](../iOS/Screens/Package.swift). The build generates the managed exporter and the Swift model and provider. It also supplies the runtime frameworks used by the Swift package. Leave the generated sources to the build.
+
+Write [CounterViewModelScreen.swift](../iOS/Screens/Sources/Screens/CounterViewModelScreen.swift) beside the generated directory. SwiftUI reads `model.count` in the view body. The button calls `model.increment()`. C# sets the new state, the generated model receives it and SwiftUI redraws the label. There is no second count to synchronize in Swift. The navigation title, spacing and button style belong to the native view.
+
+## Host the screen
+
+In [Main.cs](../iOS/Main.cs), initialize Oahu on the main thread. When the scene connects, pass a new counter to `OahuScreens.CreateContainer<ICounterViewModel>`. Present the container's view controller as the window root and retain the container until the scene disconnects. Dispose it then to close the screen.
+
+Try changing the initial value in the C# implementation and rebuilding. The first label and the reset value should change together. If the Swift model is missing, check the contracts project reference and the path from `OahuSwiftPackage` to the manifest.
+
+For device publishing, the app enables Native AOT for Release on `ios-arm64`. Keep that property in the iOS project. Passing `-p:PublishAot=true` to the entire build can also target the portable contracts project and cause NETSDK1203.

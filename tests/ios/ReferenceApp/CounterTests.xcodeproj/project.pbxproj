@@ -1,0 +1,75 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    objectVersion = 56;
+    objects = {
+        A10000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = A10000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            mainGroup = A10000000000000000000003;
+            targets = (A10000000000000000000004);
+        };
+        A10000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A10000000000000000000005);
+            defaultConfigurationName = Debug;
+        };
+        A10000000000000000000003 = {
+            isa = PBXGroup;
+            children = (A10000000000000000000006, A10000000000000000000007);
+            sourceTree = "<group>";
+        };
+        A10000000000000000000004 = {
+            isa = PBXNativeTarget;
+            name = CounterTests;
+            productName = CounterTests;
+            productReference = A10000000000000000000007;
+            productType = "com.apple.product-type.bundle.ui-testing";
+            buildConfigurationList = A10000000000000000000008;
+            buildPhases = (A10000000000000000000009);
+            dependencies = ();
+        };
+        A10000000000000000000005 = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 6.0; };
+        };
+        A10000000000000000000006 = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = CounterTests.swift;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000007 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.cfbundle;
+            path = CounterTests.xctest;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A10000000000000000000008 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A1000000000000000000000A);
+            defaultConfigurationName = Debug;
+        };
+        A10000000000000000000009 = {
+            isa = PBXSourcesBuildPhase;
+            files = (A1000000000000000000000B);
+        };
+        A1000000000000000000000A = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.CounterTests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+        };
+        A1000000000000000000000B = {
+            isa = PBXBuildFile;
+            fileRef = A10000000000000000000006;
+        };
+    };
+    rootObject = A10000000000000000000001;
+}
