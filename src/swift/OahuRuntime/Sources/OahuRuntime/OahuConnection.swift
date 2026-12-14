@@ -9,7 +9,8 @@ import Foundation
 /// that one returns, in arrival order.
 ///
 /// A broken rule of the seam is a fault. The connection reports it to the port once, synchronously on the thread
-/// where it detected it, and then stops the process there with `fatalError`, without unwinding.
+/// where it detected it, and then stops the process there with `fatalError`, without unwinding. So does a fault a
+/// codec stops on while the connection runs it, to decode a message or to write a member's argument.
 @MainActor
 public final class OahuConnection: NSObject, OahuSink {
     private let faultLine: FaultLine
@@ -48,7 +49,7 @@ public final class OahuConnection: NSObject, OahuSink {
         faultLine = FaultLine(port: port, stop: stop)
         previewPort = port as? OahuPreviewPort
         super.init()
-        port.connect(self)
+        CodecRun.unmarked { port.connect(self) }
     }
 
     /// The length of the queue's storage, taken slots included, for tests of its compaction.
@@ -71,33 +72,35 @@ public final class OahuConnection: NSObject, OahuSink {
     /// because of one, is finished before `open` returns. A handler installed before a fault is finished by a later
     /// `unsubscribe(_:)` or `close()`.
     func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
-        guard !faultLine.isFaulted else { return handler.finish() }
-        // Closed first: a finishing step that close runs may reopen its own stream, which is still registered.
-        if closed {
-            fault("Stream \(stream) was opened after the screen closed.")
-            return handler.finish()
-        }
-        if let existing = registrations[stream] {
-            fault(existing.isLive
-                ? "Stream \(stream) was opened while it is already open."
-                : "Stream \(stream) was opened while it is still ending.")
-            return handler.finish()
-        }
-        guard let port = faultLine.port else {
-            fault("Stream \(stream) was opened after its port was released.")
-            return handler.finish()
-        }
-        let registration = Registration(stream: stream, handler: handler)
-        registrations[stream] = registration
-        order.append(stream)
-        port.subscribe(stream)
-        guard requiresReplay, !faultLine.isFaulted else { return }
-        if closed {
-            fault("The screen closed during stream \(stream)'s replay.")
-        } else if !registration.isLive {
-            fault("Stream \(stream) ended during its replay.")
-        } else if !registration.received {
-            fault("Stream \(stream) received no current value during subscribe.")
+        CodecRun.unmarked {
+            guard !faultLine.isFaulted else { return handler.finish() }
+            // Closed first: a finishing step that close runs may reopen its own stream, which is still registered.
+            if closed {
+                fault("Stream \(stream) was opened after the screen closed.")
+                return handler.finish()
+            }
+            if let existing = registrations[stream] {
+                fault(existing.isLive
+                    ? "Stream \(stream) was opened while it is already open."
+                    : "Stream \(stream) was opened while it is still ending.")
+                return handler.finish()
+            }
+            guard let port = faultLine.port else {
+                fault("Stream \(stream) was opened after its port was released.")
+                return handler.finish()
+            }
+            let registration = Registration(stream: stream, handler: handler)
+            registrations[stream] = registration
+            order.append(stream)
+            port.subscribe(stream)
+            guard requiresReplay, !faultLine.isFaulted else { return }
+            if closed {
+                fault("The screen closed during stream \(stream)'s replay.")
+            } else if !registration.isLive {
+                fault("Stream \(stream) ended during its replay.")
+            } else if !registration.received {
+                fault("Stream \(stream) received no current value during subscribe.")
+            }
         }
     }
 
@@ -105,49 +108,57 @@ public final class OahuConnection: NSObject, OahuSink {
     /// cannot overwrite an outer call's argument. After close, after a fault or once the port is gone, it does
     /// nothing. A refused write is a fault in the codec: the member does not run.
     public func run(_ member: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void) {
-        guard !isClosed, faultLine.port != nil else { return }
-        let argument: [UInt8]
-        do throws(OahuWriteError) {
-            argument = try OahuWriter.encode(write)
-        } catch {
-            fault("Member \(member) has an argument the wire format refuses: \(error).")
-            return
+        CodecRun.unmarked {
+            guard !isClosed, faultLine.port != nil else { return }
+            let argument: [UInt8]
+            do throws(OahuWriteError) {
+                argument = try CodecRun.marking(self, .encoding(member: member)) { () throws(OahuWriteError) in
+                    try OahuWriter.encode(write)
+                }
+            } catch {
+                fault("Member \(member) has an argument the wire format refuses: \(error).")
+                return
+            }
+            // The codec may have closed the screen or caused a fault.
+            guard !isClosed, let port = faultLine.port else { return }
+            argument.withUnsafeBytes { port.run(member, bytes: $0.baseAddress, length: $0.count) }
         }
-        // The codec may have closed the screen or caused a fault.
-        guard !isClosed, let port = faultLine.port else { return }
-        argument.withUnsafeBytes { port.run(member, bytes: $0.baseAddress, length: $0.count) }
     }
 
     /// Ends the stream's handler at once, then detaches the stream from the port. A message that arrives for the
     /// stream while the port detaches it is ignored. Unsubscribing a stream that is not open does nothing.
     public func unsubscribe(_ stream: Int32) {
-        guard !closed, let registration = registrations[stream], registration.isLive else { return }
-        registration.isLive = false
-        // A faulted connection calls the port no more, but its handlers still end.
-        if !faultLine.isFaulted { faultLine.port?.unsubscribe(stream) }
-        remove(registration)
-        registration.handler.finish()
+        CodecRun.unmarked {
+            guard !closed, let registration = registrations[stream], registration.isLive else { return }
+            registration.isLive = false
+            // A faulted connection calls the port no more, but its handlers still end.
+            if !faultLine.isFaulted { faultLine.port?.unsubscribe(stream) }
+            remove(registration)
+            registration.handler.finish()
+        }
     }
 
     /// Closes the screen. The handlers end at once, then each stream's finishing step runs, then each stream is
     /// unsubscribed in the order it was subscribed. After that the port is called only to report a fault, such as
     /// an open after close. A second call does nothing.
     public func close() {
-        guard !closed else { return }
-        closed = true
-        faultLine.markClosed()
-        // A stream being unsubscribed when close begins is finished by that unsubscribe.
-        let ending = order.compactMap { registrations[$0] }.filter(\.isLive)
-        for registration in ending { registration.isLive = false }
-        for registration in ending { registration.handler.finish() }
-        if !faultLine.isFaulted, let port = faultLine.port {
-            for registration in ending { port.unsubscribe(registration.stream) }
+        CodecRun.unmarked {
+            guard !closed else { return }
+            closed = true
+            faultLine.markClosed()
+            // A stream being unsubscribed when close begins is finished by that unsubscribe.
+            let ending = order.compactMap { registrations[$0] }.filter(\.isLive)
+            for registration in ending { registration.isLive = false }
+            for registration in ending { registration.handler.finish() }
+            if !faultLine.isFaulted, let port = faultLine.port {
+                for registration in ending { port.unsubscribe(registration.stream) }
+            }
+            for registration in ending { remove(registration) }
+            // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
+            clearPending()
+            // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
+            previewPort = nil
         }
-        for registration in ending { remove(registration) }
-        // Messages decoded but not yet applied, of every stream, are dropped with their registrations.
-        clearPending()
-        // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
-        previewPort = nil
     }
 
     /// Receives one message. Called on any other thread than the main thread, it is a fault.
@@ -161,7 +172,7 @@ public final class OahuConnection: NSObject, OahuSink {
         // the buffer breaks the caller's side of the sink's contract and cannot be detected.
         let message = length >= 0 && (bytes != nil || length == 0)
             ? Array(UnsafeRawBufferPointer(start: bytes, count: length)) : nil
-        MainActor.assumeIsolated { deliver(stream, message: message, length: length) }
+        MainActor.assumeIsolated { CodecRun.unmarked { deliver(stream, message: message, length: length) } }
     }
 
     private func deliver(_ stream: Int32, message: [UInt8]?, length: Int) {
@@ -196,7 +207,11 @@ public final class OahuConnection: NSObject, OahuSink {
         var reader = OahuReader(message)
         let apply: StreamApply
         do throws(StreamDecodeFailure) {
-            apply = try registration.handler.decode(&reader)
+            // A codec fault the decode stops on is reported through this connection; see CodecFaults.swift.
+            let purpose = CodecRun.Purpose.decoding(stream: registration.stream)
+            apply = try CodecRun.marking(self, purpose) { () throws(StreamDecodeFailure) in
+                try registration.handler.decode(&reader)
+            }
             try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.ensureEnd() }
         } catch {
             switch error {
@@ -233,15 +248,17 @@ public final class OahuConnection: NSObject, OahuSink {
     /// The held value's apply is a delivery, as a sink call is: called outside one it starts a delivery, and it counts
     /// as one message toward the limit on messages one delivery applies.
     func runAsApply(_ stream: Int32, _ apply: StreamApply) {
-        guard !isClosed, registrations[stream]?.isLive == true else { return }
-        let started = beginDelivery()
-        defer { endDelivery(started) }
-        guard countApply(of: stream) else { return }
-        guard !applying else { return apply() }
-        applying = true
-        apply()
-        applying = false
-        applyPending()
+        CodecRun.unmarked {
+            guard !isClosed, registrations[stream]?.isLive == true else { return }
+            let started = beginDelivery()
+            defer { endDelivery(started) }
+            guard countApply(of: stream) else { return }
+            guard !applying else { return apply() }
+            applying = true
+            apply()
+            applying = false
+            applyPending()
+        }
     }
 
     /// Starts a delivery, unless one is in progress, which this call then joins. The limit on applied messages counts
@@ -328,6 +345,12 @@ public final class OahuConnection: NSObject, OahuSink {
         fault(message)
     }
 
+    /// Raises a fault a codec this connection runs stopped on, as the connection raises its own: latched, reported to
+    /// the port, then stopped, once. The codec traps after it if the stop returns.
+    func raiseCodecFault(_ message: String) {
+        fault(message)
+    }
+
     /// Stops this connection because its preview port refused it, which the port has recorded itself: latched and
     /// stopped once, as for any fault, but not reported, so the port's own screen is not taken to have faulted.
     func stopRefusedByPreviewPort(_ message: String) {
@@ -335,10 +358,12 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     private func fault(_ message: String, reportingToPort: Bool = true) {
-        faultLine.raise(message, reportingToPort: reportingToPort)
-        // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
-        // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
-        clearPending()
+        CodecRun.unmarked {
+            faultLine.raise(message, reportingToPort: reportingToPort)
+            // Only now, latched and reported, does the queue release its values: a deinitializer that runs a member or
+            // otherwise calls back in finds the connection refusing calls, and the port has had the report first.
+            clearPending()
+        }
     }
 }
 
