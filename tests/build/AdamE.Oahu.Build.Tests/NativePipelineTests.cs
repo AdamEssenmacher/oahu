@@ -560,6 +560,34 @@ public sealed class NativePipelineTests : IDisposable
         }
     }
 
+    // A relative symbolic link to a folder named like the drive's own volume, Volume{guid}, beside it is followed to that
+    // folder, as the file system follows it, and not read as the volume: a folder through the link and the folder named
+    // directly are one folder, refused before either is made (raf:ad47c14670).
+    [Fact]
+    public void On_Windows_a_folder_through_a_relative_link_to_a_folder_named_like_a_volume_is_that_folder()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows names a volume by its GUID.");
+        var volume = OnVolume(_directory.FullName)[4..].Split('\\')[0];
+        var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, volume, "Real")).FullName;
+        var alias = Path.Combine(_directory.FullName, "Alias");
+        Linked(alias, $@"{volume}\Real");
+        try
+        {
+            var result = Run(Request(false, SwiftAt(Path.Combine(alias, "Gen")), KotlinAt(Path.Combine(real, "Gen"))));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.Contains("are one folder, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(real));
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
     // The path as its volume's GUID names it, \\?\Volume{guid}\ and the path after the drive's root, as mountvol gives
     // the volume.
     private static string OnVolume(string path)

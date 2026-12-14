@@ -163,6 +163,27 @@ public sealed class WindowsLinkTargetTests
         Assert.Equal(expected, found is { } path ? $"{path.Root} {string.Join('\\', path.Parts)}" : "none");
     }
 
+    // A target that reads Volume{guid}\Real is read in one order: where the file system says the link finally leads,
+    // when that is there and is not the link; else the volume path, when the volume is there; else the target as
+    // relative. Each row: where the link finally leads ("none" when that cannot be had), whether the volume is there,
+    // and the root and parts the link leads to (raf:ad47c14670, raf:28d02f6084, #738).
+    [Theory]
+    [InlineData(@"C:\p", $@"C:\p\{Volume}\Real", true, $@"C:\ p\{Volume}\Real")] // a relative link to a folder named like the volume
+    [InlineData(@"C:\p", $@"C:\p\{Volume}\Real", false, $@"C:\ p\{Volume}\Real")] // the same, with no such volume
+    [InlineData(@"C:\p", @"D:\Real", true, @"D:\ Real")] // a junction to a volume with a drive letter
+    [InlineData(@"C:\p", @"\\server\share\Real", true, @"\\server\share\ Real")]
+    [InlineData(@"C:\p", @"C:\p\Alias", true, $@"\\?\{Volume}\ Real")] // the volume is mounted on the link itself
+    [InlineData(@"C:\p", @"C:\p\Alias", false, $@"C:\ p\{Volume}\Real")]
+    [InlineData(@"C:\p", "none", true, $@"\\?\{Volume}\ Real")] // no drive letter, or not there yet, or leads nowhere
+    [InlineData(@"C:\p", "none", false, $@"C:\ p\{Volume}\Real")] // only the relative reading is left
+    [InlineData(@"\??\C:\p", "none", false, "none")] // a folder whose root the walk does not know
+    public void A_target_named_like_a_volume_is_read_in_one_order(string folder, string final, bool volumeThere, string expected)
+    {
+        var found = OwnedFolder.ReadVolumeTarget(folder, folder + @"\Alias", $@"{Volume}\Real", final == "none" ? null : final, volumeThere);
+
+        Assert.Equal(expected, found is { } path ? $"{path.Root} {string.Join('\\', path.Parts)}" : "none");
+    }
+
     // On Windows, through a real link: a folder given with the \\?\ prefix and reached through a link with a relative
     // target resolves to the string the folder named directly with the prefix does.
     [Fact]

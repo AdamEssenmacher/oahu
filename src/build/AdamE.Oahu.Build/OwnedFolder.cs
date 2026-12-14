@@ -1459,8 +1459,8 @@ internal static class OwnedFolder
     // \\.\Volume{guid}\, a volume named by its GUID. Each part that is a link is replaced by its target, read as below:
     // a target that stays on the link's root keeps that root as the folder has it, prefix included, and a target with a
     // root of its own gives that root, as C:\ or \\server\share\. A target is read from its text, as LinkTarget gives it,
-    // with one exception: a target on a volume named by its GUID is read, by FollowVolumeOnWindows, from the path the
-    // file system names for where the link finally leads, which names each part by its long name. The path given is
+    // with one exception: a target that reads Volume{guid}\a is read in the order ReadVolumeTarget gives, first from the
+    // path the file system names for where the link finally leads, which names each part by its long name. The path given is
     // made full by Path.GetFullPath before the walk, which also gives each part that is there by its long name when the
     // path has no prefix, and trims a trailing dot or space (measured on Windows 11); a part in a path with a prefix, or
     // in a link's stored target, keeps a short 8.3 name as given.
@@ -1528,22 +1528,13 @@ internal static class OwnedFolder
     }
 
     // The root and parts a link whose target LinkTarget gives as Volume{guid}\a leads to, given the link's folder as
-    // resolved and the link, or null where that cannot be told: the link is then kept as given (#738). .NET cuts the
-    // \??\ from the target of a junction, a volume's mount folder or a full symbolic link, so one to \\?\Volume{guid}\a
-    // reads as a relative symbolic link to a folder named Volume{guid} does (measured on Windows 11). With the volume
-    // there and nothing of its name in the link's folder, it leads to the path the file system names for where the link
-    // finally leads, as FinalTarget takes it, and else to the target's parts under the volume, as \\?\Volume{guid}\, as
-    // for a volume with no drive letter or a folder not there yet. With only the folder's entry there, the target is
-    // relative; with both or neither, it is not told.
+    // resolved and the link (#738). The text cannot say what the link is: .NET cuts the \??\ from the target of a
+    // junction, a volume's mount folder or a full symbolic link, so one to \\?\Volume{guid}\a reads as a relative
+    // symbolic link to a folder named Volume{guid} does (measured on Windows 11), and .NET gives no link's kind, its
+    // reparse tag, to tell them apart. ReadVolumeTarget decides, from where the file system says the link finally
+    // leads, when that is there, and from whether the volume is there.
     private static (string Root, ImmutableArray<string> Parts)? FollowVolumeOnWindows(string folder, string link, string target)
     {
-        var name = VolumeName(target)!;
-        var volume = $@"\\?\{name}\";
-        if (Path.Exists(Path.Join(folder, name)))
-            return Directory.Exists(volume) ? null : FollowOnWindows(folder, target);
-        if (!Directory.Exists(volume))
-            return null;
-
         string? final;
         try
         {
@@ -1555,9 +1546,29 @@ internal static class OwnedFolder
         }
 
         // .NET gives a link it cannot open a path made full from the current folder, which is taken only when it is there.
-        if (final is not null && Path.Exists(final) && FinalTarget(link, final) is { } found)
-            return (found.Root, found.Parts);
-        return (volume, [.. target[name.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)]);
+        var there = final is not null && Path.Exists(final) ? final : null;
+        return ReadVolumeTarget(folder, link, target, there, Directory.Exists($@"\\?\{VolumeName(target)}\"));
+    }
+
+    // Where a link whose target reads Volume{guid}\a leads, in this order (#738, raf:ad47c14670):
+    //   1. Where the file system says the link finally leads, given as final when it is there, and taken as FinalTarget
+    //      takes it: it is the answer for a junction, a full link or a relative one alike, a relative link to a folder
+    //      named Volume{guid} included.
+    //   2. Failing that, the volume path, \\?\Volume{guid}\a, when the volume is there: a relative link whose target is
+    //      there would have had an answer in 1, as would a link to a volume with a drive letter, so this is a volume
+    //      with no drive letter, or a volume mounted on the link itself, or a folder not there yet, or a link that leads
+    //      nowhere. Through a link that leads nowhere no output can be made, and the folder's rails refuse it whatever
+    //      is read here.
+    //   3. Failing that, the target read as relative, the only reading left, which FollowOnWindows gives.
+    // A null leaves the link as given, as for any target FollowOnWindows does not follow; here only 3 can give one.
+    internal static (string Root, ImmutableArray<string> Parts)? ReadVolumeTarget(string folder, string link, string target, string? final, bool volumeThere)
+    {
+        if (final is not null && FinalTarget(link, final) is { } found)
+            return found;
+        var name = VolumeName(target)!;
+        return volumeThere
+            ? ($@"\\?\{name}\", [.. target[name.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)])
+            : FollowOnWindows(folder, target);
     }
 
     // The root and parts of the path the file system names for where a link to a volume path finally leads, given the
