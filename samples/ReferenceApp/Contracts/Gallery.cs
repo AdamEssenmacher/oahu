@@ -6,6 +6,7 @@ namespace ReferenceApp;
 public interface IGalleryViewModel
 {
     IOahuState<long> CounterId { get; }
+    IOahuState<long> EditingId { get; }
     IOahuState<long> TaskId { get; }
     IOahuState<string> TaskTitle { get; }
     IOahuState<bool> IsFavorite { get; }

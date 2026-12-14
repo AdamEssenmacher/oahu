@@ -15,6 +15,13 @@ struct GalleryViewModelScreen: View {
                             Label("Counter", systemImage: "plus.forwardslash.minus")
                         }
                     }
+                    Section("Input") {
+                        NavigationLink {
+                            OahuMountView(id: model.editingId)
+                        } label: {
+                            Label("Text editing", systemImage: "text.cursor")
+                        }
+                    }
                 }
                 .navigationTitle("Explore")
             }

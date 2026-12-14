@@ -42,4 +42,48 @@ final class ReferenceAppTests: XCTestCase {
         app.navigationBars["Task"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Field guide"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testTitleSettlementAndSave() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Text editing"].tap()
+        app.buttons["Uppercase"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText("abc")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["editing.saved"].wait(for: \.label, toEqual: "Saved: ABC", timeout: 5))
+        XCTAssertEqual(title.value as? String, "ABC")
+
+        app.buttons["Refuse"].tap()
+        title.tap()
+        for _ in 0..<2 {
+            title.typeText("d")
+            XCTAssertEqual(title.value as? String, "ABC")
+        }
+        app.buttons["Replace from C#"].tap()
+        XCTAssertEqual(title.value as? String, "From C#")
+        XCTAssertEqual(app.staticTexts["editing.saved"].label, "Saved: ABC")
+    }
+
+    @MainActor
+    func testUppercaseSearch() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Text editing"].tap()
+        app.buttons["Uppercase"].tap()
+        app.buttons["Search"].tap()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("map")
+        XCTAssertTrue(app.staticTexts["editing.query"].wait(for: \.label, toEqual: "Query: MAP", timeout: 5))
+        XCTAssertEqual(search.value as? String, "MAP")
+        XCTAssertTrue(app.staticTexts["Pocket map"].exists)
+        XCTAssertFalse(app.staticTexts["Atlas"].exists)
+    }
 }

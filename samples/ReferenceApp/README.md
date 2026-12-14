@@ -4,6 +4,8 @@
 
 [How do I put Oahu screens in tabs?](Guides/tabs.md) Share one task across two navigation stacks while preserving each tab's history.
 
+[How do I settle typed text?](Guides/editing.md) Accept, transform and refuse proposals in title, multiline and search fields.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

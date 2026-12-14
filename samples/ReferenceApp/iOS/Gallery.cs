@@ -6,26 +6,30 @@ namespace ReferenceApp;
 internal sealed class Gallery : IGalleryViewModel, IDisposable
 {
     private readonly ProjectTask _task = new();
-    private readonly OahuMount _counter;
-    private readonly OahuMount _detail;
+    private readonly List<OahuMount> _mounts = [];
 
     public Gallery()
     {
-        _counter = OahuScreens.Mount<ICounterViewModel>(new Counter());
         try
         {
-            _detail = OahuScreens.Mount<ITaskDetailViewModel>(_task);
+            CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
+            TaskId = Register(OahuScreens.Mount<ITaskDetailViewModel>(_task));
+            EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
         }
         catch
         {
-            _counter.Dispose();
+            Dispose();
             throw;
         }
-
-        CounterId = new StateSource<long>(_counter.Id);
-        TaskId = new StateSource<long>(_detail.Id);
     }
 
+    private StateSource<long> Register(OahuMount mount)
+    {
+        _mounts.Add(mount);
+        return new StateSource<long>(mount.Id);
+    }
+
+    public IOahuState<long> EditingId { get; }
     public IOahuState<long> CounterId { get; }
     public IOahuState<long> TaskId { get; }
     public IOahuState<string> TaskTitle => _task.Title;
@@ -33,7 +37,8 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
 
     public void Dispose()
     {
-        _detail.Dispose();
-        _counter.Dispose();
+        foreach (var mount in _mounts)
+            mount.Dispose();
+        _mounts.Clear();
     }
 }
