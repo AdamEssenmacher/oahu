@@ -33,6 +33,9 @@ final class ScriptedPort: NSObject, OahuPort, @unchecked Sendable {
         return true
     }
 
+    // Every call has completed when its run returns, so none is waiting to be cancelled.
+    func cancel(_ call: Int64) {}
+
     func reportFault(_ message: String) {
         MainActor.assumeIsolated { player?.faults.append(message) }
     }

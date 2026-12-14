@@ -387,6 +387,27 @@ struct CodecFaultReportTests {
         #expect(seen.trapped, "\(seen.output)")
     }
 
+    // The port's cancel runs unmarked, in a turn of its own after the task's cancel, so a fault in the port's own
+    // codec there is not the awaited member's: it stops with the rule alone.
+    @Test func aFaultInAPortsCancelIsNotTheAwaitedMembers() async {
+        let rule = "A list item must consume at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await Self.cancelAWaitingCall(insideADecode: false)
+        }
+        Self.expectStoppedWithTheRuleAlone(result, rule)
+    }
+
+    // A cancel lands in a turn of its own, under no mark, unless a nested turn of the main run loop, as a modal one
+    // runs on iOS, lands it inside a marked codec. The cancel clears the mark there too, which this shows by making
+    // that entry inside a decode: a fault in the port's own codec is not the decoder's stream's either.
+    @Test func aFaultInAPortsCancelInsideADecodeIsNotTheDecodersStream() async {
+        let rule = "A list item must consume at least one byte."
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+            await Self.cancelAWaitingCall(insideADecode: true)
+        }
+        Self.expectStoppedWithTheRuleAlone(result, rule)
+    }
+
     // MARK: A reader or writer dropped inside a value
 
     @Test func aReaderADecoderDropsInsideAValueIsReportedThenStopped() async {
@@ -450,6 +471,45 @@ struct CodecFaultReportTests {
         withExtendedLifetime(call) {}
     }
 
+    /// Leaves call 1 waiting, and has the port's cancel run a codec that faults. Cancels the call's task, or, inside
+    /// a decode, makes the entry the cancel's hop makes, as a nested turn of the main run loop would land it there.
+    @MainActor
+    private static func cancelAWaitingCall(insideADecode: Bool) async {
+        let (port, connection) = connect("A")
+        port.completesAtOnce = false
+        port.onCancel = {
+            StderrLine.write("cancelling in port A")
+            var reader = OahuReader([1, 0])
+            _ = try? reader.readList { _ throws(OahuFormatError) in 0 }
+        }
+        let call = Task { await connection.runAwaited(7) { writer throws(OahuWriteError) in writer.writeBool(true) } }
+        // Lets the call reach its wait.
+        for _ in 0..<100 { await Task.yield() }
+        if insideADecode {
+            open(connection, 4) { reader throws(OahuFormatError) in
+                _ = try reader.readInt()
+                connection.cancelIfWaiting(1)
+            }
+            port.send(4, [2])
+        } else {
+            call.cancel()
+            for _ in 0..<100 { await Task.yield() }
+        }
+        StderrLine.write("returned")
+        withExtendedLifetime(call) {}
+    }
+
+    /// Checks that the port's cancel ran, and that its codec's fault stopped with the rule alone: no report, no stop
+    /// of the connection, and neither the stream nor the member named.
+    private static func expectStoppedWithTheRuleAlone(_ result: ExitTest.Result?, _ rule: String) {
+        let seen = Self.seen(result, message: rule)
+        #expect(seen.lines.isEmpty)
+        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.output.contains("cancelling in port A\n"), "\(seen.output)")
+        #expect(!seen.output.contains("Stream 4"))
+        #expect(!seen.output.contains("Member 7"))
+    }
+
     /// A port named `name` whose reports, and a connection whose stop, write a line to standard error and return.
     @MainActor
     private static func connect(_ name: String) -> (LinePort, OahuConnection) {
@@ -505,6 +565,9 @@ final class LinePort: NSObject, OahuPort, @unchecked Sendable {
         onRun()
         return completesAtOnce
     }
+
+    var onCancel: () -> Void = {}
+    func cancel(_ call: Int64) { onCancel() }
 
     func reportFault(_ message: String) {
         StderrLine.write("port \(name) reported: \(message)")

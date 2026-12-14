@@ -41,6 +41,18 @@ struct AwaitedRunTests {
 
     private var runs: [String] { log.all.filter { $0.hasPrefix("run") } }
 
+    private var cancels: [String] { log.all.filter { $0.hasPrefix("cancel") } }
+
+    /// Runs `member` awaited as ``start(_:)`` does, in a task that is cancelled before it calls.
+    @discardableResult
+    private func startCancelled(_ member: Int32) -> Task<Void, Never> {
+        Task { [connection, log] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await connection.runAwaited(member) { writer in writer.writeInt(member) }
+            log.add("returned \(member)")
+        }
+    }
+
     @Test func aCallThePortAnswersTrueForReturnsWithoutACompletion() async {
         start(5)
         await settle()
@@ -280,18 +292,6 @@ struct AwaitedRunTests {
         #expect(log.all == ["connect"])
     }
 
-    @Test func aCancelledTaskGoesOnWaitingUntilItsCallCompletes() async {
-        port.onRunAwaited = { _, _ in false }
-        let task = start(5)
-        await settle()
-        task.cancel()
-        await settle()
-        #expect(returned.isEmpty)
-        port.complete(1)
-        await settle()
-        #expect(returned == ["returned 5"])
-    }
-
     @Test func aFaultWhoseStopReturnsReturnsTheWaitingCalls() async {
         port.onRunAwaited = { _, _ in false }
         start(5)
@@ -332,6 +332,250 @@ struct AwaitedRunTests {
         await settle()
         #expect(returned == ["returned 5"])
         #expect(log.faults == (during == "fault" ? ["fault Stream 77 received a message but is not open."] : []))
+    }
+
+    // MARK: Cancelling the task that awaits
+
+    @Test func cancellingTheTaskAsksThePortOnceInALaterTurnAndTheCallGoesOnWaiting() async {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        task.cancel()
+        // Never inside the cancel, even on the main thread.
+        #expect(cancels.isEmpty)
+        await settle()
+        #expect(cancels == ["cancel 1"])
+        #expect(returned.isEmpty)
+        port.complete(1)
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["run 5 call 1 [10]", "cancel 1", "returned 5"])
+        #expect(log.faults.isEmpty)
+    }
+
+    // The handler runs before the call's operation, and the hop lands after the job that runs it: the member runs, the
+    // port answers, and only then is the call cancelled.
+    @Test func aTaskCancelledBeforeItCallsRunsTheMemberAndThenCancelsItOnce() async {
+        port.onRunAwaited = { _, _ in false }
+        startCancelled(5)
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["run 5 call 1 [10]", "cancel 1"])
+        port.complete(1)
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["run 5 call 1 [10]", "cancel 1", "returned 5"])
+        #expect(log.faults.isEmpty)
+    }
+
+    // Task.immediate runs the call inside the caller's job, so the hop lands after that job too, whatever the caller
+    // does after the call suspends. It needs a Swift 6.2 compiler and macOS or iOS 26, as above.
+    #if compiler(>=6.2)
+    @available(macOS 26.0, iOS 26.0, *)
+    @Test func anImmediateTaskCancelledBeforeItCallsRunsTheMemberAndThenCancelsItOnce() async {
+        port.onRunAwaited = { _, _ in false }
+        Task.immediate { [connection, log] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await connection.runAwaited(5) { writer in writer.writeInt(5) }
+            log.add("returned 5")
+        }
+        log.add("caller goes on")
+        await settle()
+        #expect(Array(log.all.dropFirst()) == ["run 5 call 1 [10]", "caller goes on", "cancel 1"])
+        port.complete(1)
+        await settle()
+        #expect(returned == ["returned 5"])
+    }
+    #endif
+
+    /// A call that did not wait has nothing to cancel, whether its task was cancelled before it called or after it
+    /// returned.
+    @Test(arguments: ["answered true", "closed", "faulted", "refused write", "port gone"])
+    func aCallThatDidNotWaitIsNeverCancelled(_ why: String) async {
+        let log = ConnectionLog()
+        var port: ConnectionPort? = ConnectionPort(log)
+        let connection = connect(port!)
+        switch why {
+        case "closed": connection.close()
+        case "faulted": port!.sendInt(77, 1)
+        case "port gone": port = nil
+        default: break
+        }
+        let write: (inout OahuWriter) throws(OahuWriteError) -> Void = why == "refused write"
+            ? { writer throws(OahuWriteError) in try writer.writeCount(-1) }
+            : { writer in writer.writeInt(5) }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await connection.runAwaited(5, write)
+            log.add("returned 5")
+        }
+        await settle()
+        task.cancel()
+        let after = Task {
+            await connection.runAwaited(5, write)
+            log.add("returned 5")
+        }
+        await settle()
+        after.cancel()
+        await settle()
+        #expect(log.all.filter { $0 == "returned 5" }.count == 2)
+        #expect(!log.all.contains { $0.hasPrefix("cancel") })
+        withExtendedLifetime(port) {}
+    }
+
+    @Test(arguments: ["completed", "closed", "faulted"])
+    func aCancelThatTheCallsEndOvertakesSendsNothing(_ end: String) async {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        task.cancel()
+        switch end {
+        case "completed": port.complete(1)
+        case "closed": connection.close()
+        default: port.sendInt(77, 1)
+        }
+        await settle()
+        #expect(returned == ["returned 5"])
+        #expect(cancels.isEmpty)
+    }
+
+    @Test func aCancelAfterAFaultWhoseStopReturnedSendsNothing() async {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        port.sendInt(77, 1)
+        task.cancel()
+        await settle()
+        #expect(returned == ["returned 5"])
+        #expect(cancels.isEmpty)
+        #expect(log.faults == ["fault Stream 77 received a message but is not open."])
+    }
+
+    @Test func aPortReleasedBeforeTheCancelLandsGetsNothing() async {
+        let log = ConnectionLog()
+        weak var released: ConnectionPort?
+        var port: ConnectionPort? = ConnectionPort(log)
+        port!.onRunAwaited = { _, _ in false }
+        released = port
+        let connection = connect(port!)
+        let task = Task {
+            await connection.runAwaited(5) { _ in }
+            log.add("returned 5")
+        }
+        await settle()
+        task.cancel()
+        port = nil
+        #expect(released == nil)
+        await settle()
+        #expect(log.all == ["connect", "run 5 call 1 []"])
+        connection.close()
+        await settle()
+        #expect(log.all == ["connect", "run 5 call 1 []", "returned 5"])
+    }
+
+    // All in one job, before the hop can land: a call answered at once whose task was cancelled before it called
+    // leaves a hop on its way, which holds the connection weakly, so the connection goes when its last owner lets go.
+    @Test func aCancelOnItsWayDoesNotKeepTheConnectionAlive() async {
+        weak var released: OahuConnection?
+        let releasedBeforeTheHop = await Task { [port] () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                let connection = connect(port)
+                await connection.runAwaited(5) { _ in }
+                released = connection
+                // The port holds its sink, as the host's holds the connection until the screen closes.
+                port.sink = nil
+            }
+            return released == nil
+        }.value
+        #expect(releasedBeforeTheHop)
+        await settle()
+        #expect(cancels.isEmpty)
+    }
+
+    @Test func onlyTheCancelledCallsIdIsSent() async {
+        port.onRunAwaited = { _, _ in false }
+        start(5)
+        await settle()
+        let second = start(6)
+        await settle()
+        second.cancel()
+        await settle()
+        #expect(cancels == ["cancel 2"])
+        port.complete(2)
+        port.complete(1)
+        await settle()
+        #expect(returned == ["returned 6", "returned 5"])
+        #expect(cancels == ["cancel 2"])
+    }
+
+    @Test func aCancelOffTheMainThreadArrivesOnTheMainThreadOnce() async throws {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        try onThread(stackSize: 1 << 19) { task.cancel() }
+        await Task.detached { task.cancel() }.value
+        await settle()
+        #expect(cancels == ["cancel 1"])
+        port.complete(1)
+        await settle()
+        #expect(returned == ["returned 5"])
+        #expect(log.faults.isEmpty)
+    }
+
+    /// The port may deliver messages, or complete the call, inside the cancel; the call returns once.
+    @Test(arguments: ["delivers", "completes", "delivers then completes"])
+    func whatHappensDuringTheCancelReturnsTheCallOnce(_ during: String) async {
+        let latest = Latest()
+        connection.openInts(1, log: log) { latest.value = $0 }
+        port.onRunAwaited = { _, _ in false }
+        port.onCancel = { [port] call in
+            if during.hasPrefix("delivers") { port.sendInt(1, 9) }
+            if during.hasSuffix("completes") { port.complete(call) }
+        }
+        let task = Task { [connection, log] in
+            await connection.runAwaited(5) { _ in }
+            log.add("returned seeing \(latest.value)")
+        }
+        await settle()
+        task.cancel()
+        await settle()
+        #expect(cancels == ["cancel 1"])
+        #expect(latest.value == (during.hasPrefix("delivers") ? 9 : 0))
+        if !during.hasSuffix("completes") {
+            #expect(returned.isEmpty)
+            port.complete(1)
+            await settle()
+        }
+        #expect(returned == [during.hasPrefix("delivers") ? "returned seeing 9" : "returned seeing 0"])
+        #expect(log.faults.isEmpty)
+    }
+
+    @Test func cancellingTwiceOrAfterTheCallReturnedSendsNothingMore() async {
+        port.onRunAwaited = { _, _ in false }
+        let task = start(5)
+        await settle()
+        task.cancel()
+        task.cancel()
+        await settle()
+        port.complete(1)
+        await settle()
+        task.cancel()
+        await settle()
+        #expect(cancels == ["cancel 1"])
+        #expect(returned == ["returned 5"])
+    }
+
+    @Test func aPreviewPortsCallFromACancelledTaskRunsAndIsNeverWaitingToBeCancelled() async {
+        let log = ConnectionLog()
+        let preview = OahuPreviewPort(stop: { log.add("stop \($0)") })
+        preview.on(3) { _ in log.add("handled 3") }
+        let connection = OahuConnection(previewPort: preview)
+        Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await connection.runAwaited(3) { _ in }
+            log.add("returned 3")
+        }
+        await settle()
+        #expect(log.all == ["handled 3", "returned 3"])
+        #expect(preview.reportedFault == nil)
     }
 
     @Test func aPreviewPortCompletesACallWhenItsHandlerReturns() async {

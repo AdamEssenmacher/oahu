@@ -15,6 +15,8 @@ final class AwaitingPort: NSObject, @preconcurrency OahuPort {
     private(set) var runs: [String] = []
     /// The ids of the awaited runs, in order.
     private(set) var calls: [Int64] = []
+    /// The ids of the calls the screen asked to cancel, in order.
+    private(set) var cancels: [Int64] = []
     private(set) weak var sink: OahuSink?
     nonisolated(unsafe) private(set) var faults: [String] = []
 
@@ -41,6 +43,10 @@ final class AwaitingPort: NSObject, @preconcurrency OahuPort {
         calls.append(call)
         preview.run(member, bytes: bytes, length: length)
         return completes
+    }
+
+    func cancel(_ call: Int64) {
+        cancels.append(call)
     }
 
     nonisolated func reportFault(_ message: String) {

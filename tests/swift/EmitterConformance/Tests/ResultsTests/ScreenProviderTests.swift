@@ -39,6 +39,10 @@ private final class ReplayPort: NSObject, OahuPort, @unchecked Swift.Sendable {
         return true
     }
 
+    func cancel(_ call: Swift.Int64) {
+        calls.append("cancel \(call)")
+    }
+
     func reportFault(_ message: Swift.String) {
         faults.append(message)
     }

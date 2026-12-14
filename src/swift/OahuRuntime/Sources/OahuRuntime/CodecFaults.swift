@@ -24,11 +24,12 @@ import Foundation
 // A mark covers exactly the codec the connection hands to the runtime for a stream or a member: the stream handler's
 // decode, and the writer passed to `run` or to `runAwaited`. Everything else the connection calls runs with no mark,
 // because each of its entry points, `open`, `run`, `runAwaited`, `unsubscribe`, `close`, the sink's `receive` and
-// `complete`, the apply of a held value, a fault and the connect in its initializer, clears the mark for its whole
-// body and sets one only around that codec. `runAwaited` does so in two scopes, one for what it does before the port
-// call and one for the port call, and both end before the call can wait, so no mark is held while it waits. So these
-// run unmarked: the port's `connect`, `subscribe`, `unsubscribe`, `run`, awaited `run` and `reportFault`, the
-// connection's stop (`onStop` in a test), each apply and each handler's finishing step. A preview port's own
+// `complete`, the apply of a held value, a fault, the connect in its initializer and the cancel of an awaited call
+// that a cancelled task sends from a later turn, clears the mark for its whole body and sets one only around that
+// codec. `runAwaited` does so in two scopes, one for what it does before the port call and one for the port call, and
+// both end before the call can wait, so no mark is held while it waits. So these run unmarked: the port's `connect`,
+// `subscribe`, `unsubscribe`, `run`, awaited `run`, `cancel` and `reportFault`, the connection's stop (`onStop` in a
+// test), each apply and each handler's finishing step. A preview port's own
 // writers, row keys and member readers run unmarked too, as its code and not the screen's, even when the screen's
 // codec called the port. A codec fault in any of them stops with the rule alone, as a fault inside the port's report
 // does: the fault the report is for was latched before it.
