@@ -53,6 +53,8 @@ class SampleModelTest {
 
         port.setList(3, listOf(Task("a", "First"), Task("b", "Second")), { it.key }, TaskCodec::read, TaskCodec::write)
         assertEquals(listOf("First", "Second"), model.tasks.map { it.title })
+        port.updateList(3, listOf(ListOp.Replace(1, Task("b", "Third"))))
+        assertEquals(listOf("First", "Third"), model.tasks.map { it.title })
 
         model._close()
         assertEquals(0, port.liveSubscriptions)
