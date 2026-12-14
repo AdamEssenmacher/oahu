@@ -153,4 +153,37 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Studio"].tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testScheduleAcrossClockChange() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Schedule"].tap()
+        let interval = app.staticTexts["schedule.interval"]
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "01:30 → 03:30 · 60 min", timeout: 5))
+        // SwiftUI exposes the labeled form row and the actual switch as separate elements.
+        let due = app.switches["Due date"].switches.firstMatch
+        due.tap()
+        let day = app.staticTexts["schedule.day"]
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        let originalDay = day.label
+        app.buttons["London"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 07:30 · 60 min", timeout: 5))
+        XCTAssertEqual(day.label, originalDay)
+        app.steppers.buttons["Increment"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 07:45 · 75 min", timeout: 5))
+        app.buttons["Set end to start"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 06:45 · 15 min", timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+        app.buttons["Schedule"].tap()
+        XCTAssertTrue(interval.wait(for: \.label, toEqual: "01:30 → 01:45 · 15 min", timeout: 5))
+        XCTAssertEqual(day.label, originalDay)
+        due.tap()
+        XCTAssertTrue(day.waitForNonExistence(timeout: 5))
+    }
 }

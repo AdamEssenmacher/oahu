@@ -10,6 +10,8 @@
 
 [How do I add a flyout or sidebar?](Guides/workspaces.md) Switch between workspaces on iPhone and iPad.
 
+[How do I schedule a task?](Guides/schedule.md) Bind optional dates, clock times and elapsed durations across a daylight-saving change.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run
