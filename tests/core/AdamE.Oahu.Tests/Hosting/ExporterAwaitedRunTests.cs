@@ -15,6 +15,7 @@ public sealed class ExporterAwaitedRunTests
 {
     private const int Count = 0;
     private const int Value = 1;
+    private const int Notices = 2;
 
     private const int Increment = 0;
     private const int Load = 1;
@@ -118,6 +119,50 @@ public sealed class ExporterAwaitedRunTests
 
         Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Empty(screen.Log);
+    }
+
+    // The completion goes to the sink, so an awaited run needs one. The fault comes before the member is invoked: the
+    // method does not run, and nothing of the call reaches a sink connected later.
+    [Fact]
+    public void An_awaited_run_before_the_sink_is_connected_is_a_fault_runs_nothing_and_sends_nothing_later()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var viewModel = new ViewModel();
+        var exporter = new AwaitedExporter(viewModel);
+        var pending = viewModel.Pending();
+        var ran = false;
+        viewModel.BeforeLoad = () => ran = true;
+
+        Assert.True(exporter.RunAwaited(Load, 1, NoValue));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("no sink", fault.Message, StringComparison.Ordinal);
+        Assert.False(ran);
+        Assert.Same(pending.Task, Assert.Single(viewModel.Loads));
+        exporter.Connect(new LoggingSink(log));
+        exporter.Subscribe(Count);
+        pending.SetResult();
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["receive 0:1"], log);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_plain_run_before_the_sink_is_connected_still_runs_the_member()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var viewModel = new ViewModel();
+        var exporter = new AwaitedExporter(viewModel);
+
+        exporter.Run(Increment, NoValue);
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(2, viewModel.Count.Current);
+        exporter.Connect(new LoggingSink(log));
+        exporter.Subscribe(Count);
+        Assert.Equal(["receive 0:2"], log);
     }
 
     [Fact]
@@ -261,6 +306,64 @@ public sealed class ExporterAwaitedRunTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal(["complete 2"], screen.Log);
+    }
+
+    // The documented exception: an event source that holds occurrences for its first observer releases them in a pass
+    // of its own. Here the release, pumped inside another native call, is posted again when that call ends, behind
+    // the pass that observes the task's end, so the completion comes before the held occurrence and before what the
+    // method published while the source waited. Each still arrives, once.
+    [Fact]
+    public void Held_events_whose_release_is_posted_again_behind_the_end_of_the_task_arrive_after_the_completion()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.ViewModel.Notices.Publish(1);
+        screen.Exporter.Subscribe(Notices);
+        var pending = screen.ViewModel.Pending();
+        Assert.False(screen.Exporter.RunAwaited(Load, 3, NoValue));
+
+        // The method's last segment publishes while the source waits to release. Then a native call pumps the run
+        // loop, which reaches the release inside the call, and the task ends before the call returns.
+        screen.ViewModel.Notices.Publish(2);
+        screen.ViewModel.Released = () =>
+        {
+            host.Dispatcher.RunPosted();
+            var queued = host.Dispatcher.PostedCount;
+            pending.SetResult();
+            Assert.True(SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromSeconds(10)));
+        };
+        screen.Exporter.Run(Release, NoValue);
+        Assert.Empty(screen.Log);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["complete 3", "receive 2:1", "receive 2:2"], screen.Log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(3, screen.Log.Count);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The documented exception again: the method publishes to a holding source with no observer, its task ends, and
+    // the screen subscribes before the pass that observes the end runs. The release is posted behind that pass, so the
+    // held occurrence arrives after the completion, once.
+    [Fact]
+    public void Held_events_published_by_the_method_before_the_screen_subscribed_arrive_after_the_completion()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var pending = screen.ViewModel.Pending();
+        screen.ViewModel.BeforeLoad = () => screen.ViewModel.Notices.Publish(1);
+        Assert.False(screen.Exporter.RunAwaited(Load, 4, NoValue));
+        CompleteAndWaitForPost(host, pending.SetResult);
+
+        screen.Exporter.Subscribe(Notices);
+        Assert.Empty(screen.Log);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["complete 4", "receive 2:1"], screen.Log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, screen.Log.Count);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -665,6 +768,9 @@ public sealed class ExporterAwaitedRunTests
 
         public EditableSource<int> Value { get; } = new(0);
 
+        // Holds what is published before its first observer, and releases it in a later pass.
+        public EventSource<int> Notices { get; } = new(hold: 4);
+
         public Exception Broken { get; } = new InvalidOperationException("The method broke.");
 
         // The task of each call of Load, in order.
@@ -717,6 +823,7 @@ public sealed class ExporterAwaitedRunTests
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Value => Forward(stream, viewModel.Value, static (writer, value) => writer.WriteInt(value)),
+            Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteInt(value)),
             _ => null,
         };
 
