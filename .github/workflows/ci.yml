@@ -1043,8 +1043,7 @@ jobs:
                           if tool + name not in names:
                               errors.append(f"Missing {tool}{name} in {package.name}")
                       for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
-                                   "buildTransitive/AdamE.Oahu.Build.Swift.targets", "buildTransitive/oahu-swift-build.sh",
-                                   "buildMultiTargeting/AdamE.Oahu.Build.targets"]:
+                                   "buildTransitive/AdamE.Oahu.Build.Swift.targets", "buildTransitive/oahu-swift-build.sh"]:
                           if name not in names:
                               errors.append(f"Missing {name} in {package.name}")
                       if any(name.startswith(("lib/", "ref/")) for name in names):
@@ -1164,6 +1163,21 @@ jobs:
           fi
           cat invalid.log
           grep -E 'oahu-native : error OAHU300:' invalid.log
+          # An app with two target frameworks and one folder for both: each framework's build refuses before it
+          # generates, from the targets NuGet imports in it. The earlier framework's targeting pack comes from nuget.org.
+          mkdir Both
+          sed -e 's#<TargetFramework>net11.0</TargetFramework>#<TargetFrameworks>net11.0;net10.0</TargetFrameworks>#' \
+            -e 's#<ProjectReference Include="../Contracts/Contracts.csproj" />##' App/App.csproj > Both/Both.csproj
+          cp App/Program.cs Both/
+          dotnet restore Both/Both.csproj --source "$packages" --source https://api.nuget.org/v3/index.json --packages "$consumer/packages"
+          if dotnet msbuild Both/Both.csproj -m -clp:NoSummary -p:Configuration=Release > both.log 2>&1; then
+            cat both.log
+            echo "::error::The packed build targets let two target frameworks' builds generate into one folder"
+            exit 1
+          fi
+          cat both.log
+          test "$(grep -cE 'error OAHU225: Both generates swift into Swift/Generated in its builds for net11.0 and net10.0' both.log)" = 2
+          test ! -e Both/Swift/Generated
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
