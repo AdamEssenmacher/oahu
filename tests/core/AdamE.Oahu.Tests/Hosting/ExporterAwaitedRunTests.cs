@@ -9,9 +9,10 @@ namespace AdamE.Oahu.Tests.Hosting;
 
 /// <summary>
 /// A member the screen runs awaited: whether the call says its work was over, and the completion the sink is told of
-/// later, its order against what the method changed, and the close and the loop's end that stop it.
+/// later, its order against what the method changed, and the close and the loop's end that stop it. The cancel of the
+/// call's own token is in the other part of the class.
 /// </summary>
-public sealed class ExporterAwaitedRunTests
+public sealed partial class ExporterAwaitedRunTests
 {
     private const int Count = 0;
     private const int Value = 1;
@@ -25,6 +26,7 @@ public sealed class ExporterAwaitedRunTests
     private const int Nest = 5;
     private const int NullTask = 6;
     private const int Release = 7;
+    private const int Fetch = 8;
 
     private const ulong Hash = 0x4157414954454431UL;
 
@@ -905,6 +907,11 @@ public sealed class ExporterAwaitedRunTests
 
         public Func<CancellationToken, Task>? RefreshTask { get; set; }
 
+        public Func<int, CancellationToken, Task>? FetchTask { get; set; }
+
+        // Runs inside the reader of Fetch's argument: value code.
+        public Action? Reading { get; set; }
+
         public Func<Task>? NestTask { get; set; }
 
         // The task the next call of Load returns, still running.
@@ -928,6 +935,14 @@ public sealed class ExporterAwaitedRunTests
         }
 
         public Task Refresh(CancellationToken cancellation) => RefreshTask!(cancellation);
+
+        public Task Fetch(int value, CancellationToken cancellation) => FetchTask!(value, cancellation);
+
+        public int Read(ref OahuReader reader)
+        {
+            Reading?.Invoke();
+            return reader.ReadInt();
+        }
 
         public void Throw() => throw Broken;
 
@@ -975,6 +990,9 @@ public sealed class ExporterAwaitedRunTests
                     break;
                 case Release:
                     Call(argument, viewModel.Release);
+                    break;
+                case Fetch:
+                    CallTask(argument, viewModel.Read, viewModel.Fetch);
                     break;
                 default:
                     break;

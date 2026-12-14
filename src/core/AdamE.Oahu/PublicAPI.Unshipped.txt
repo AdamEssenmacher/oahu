@@ -19,6 +19,7 @@ AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, Sys
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.Tasks.Task!>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.Cancel(long call) -> void
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
 AdamE.Oahu.Hosting.OahuExporter.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.OahuExporter.ContractName.get -> string!
