@@ -129,4 +129,54 @@ public sealed class MultiTargetingBuildTests
                 run.Output, StringComparison.Ordinal);
         }
     }
+    // As NuGet imports the targets where the package is referenced alone: the other framework's build has no folders to
+    // give, and is not asked for them.
+    [Fact]
+    public void A_framework_whose_build_does_not_import_the_targets_has_no_folders()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, targetsIn: AppBuild.Framework);
+
+        var run = app.Build("-m", "-v:n").Succeeded();
+
+        Assert.Equal(1, Generations(run));
+        Assert.Equal(["CounterViewModel.swift", "CounterViewModelScreenProvider.swift"], app.SwiftFiles);
+    }
+
+    // A Swift package without its Package.swift yet is the iOS build's error alone: another framework's check reads the
+    // folder the package's Swift would go to without it. The earlier framework stands in for the iOS one, as above.
+    [Fact]
+    public void A_Swift_package_without_its_manifest_is_an_error_of_the_iOS_build_alone()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Screens" />
+            <OahuNativeLanguage Include="swift" Name="Screens" Folder="Swift/Generated" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            """);
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'"><TargetPlatformIdentifier>ios</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={AppBuild.Framework}", "-clp:NoSummary").Succeeded();
+        var ios = app.MSBuild("-t:_OahuCheckFrameworkFolders;_OahuAddSwiftLanguage", $"-p:TargetFramework={Earlier}", "-clp:NoSummary");
+
+        Assert.NotEqual(0, ios.ExitCode);
+        Assert.Single(Regex.Matches(ios.Output, "error OAHU216: The OahuSwiftPackage Screens is not a Swift package"));
+    }
+    // A framework whose workload the machine lacks, as an iOS one on Linux: its build cannot run, and its evaluation, which
+    // the check asks for its folders, still gives them. Tizen's workload is one no machine these tests run on has.
+    [Fact]
+    public void A_framework_whose_workload_is_missing_still_gives_its_folders()
+    {
+        using var app = new AppBuild(targetFrameworks: $"{AppBuild.Framework};{AppBuild.Framework}-tizen", appItems: $"""
+            <OahuNativeLanguage Include="swift" Name="Screens" Folder="Swift/Generated" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            <OahuNativeLanguage Include="swift" Name="Screens" Folder="Swift/Generated" Condition="'$(TargetFramework)' == '{AppBuild.Framework}-tizen' and '$(Clash)' == 'true'" />
+            """);
+
+        app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={AppBuild.Framework}").Succeeded();
+        var clash = app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={AppBuild.Framework}", "-p:Clash=true", "-clp:NoSummary");
+
+        Assert.Single(Regex.Matches(clash.Output, $"error OAHU225: App generates swift into Swift/Generated in its builds for {AppBuild.Framework} and {AppBuild.Framework}-tizen,"));
+    }
 }

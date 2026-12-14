@@ -54,7 +54,11 @@ internal sealed class AppBuild : IDisposable
     /// does, in each framework's build and not in the build of the project as a whole, and references the library in
     /// <see cref="Framework"/>'s build alone.
     /// </param>
-    internal AppBuild(string contract = Counter, string? appItems = null, string? targetFrameworks = null)
+    /// <param name="targetsIn">
+    /// The one framework whose build imports the targets, as NuGet imports them where the package is referenced alone;
+    /// unset, each framework's build does.
+    /// </param>
+    internal AppBuild(string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null)
     {
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
         Directory.CreateDirectory(Path.Combine(Root, "App"));
@@ -75,7 +79,12 @@ internal sealed class AppBuild : IDisposable
         var frameworks = targetFrameworks is null
             ? $"<TargetFramework>{Framework}</TargetFramework>"
             : $"<TargetFrameworks>{targetFrameworks}</TargetFrameworks>";
-        var inFramework = targetFrameworks is null ? "" : """ Condition="'$(TargetFramework)' != ''" """;
+        var inFramework = (targetFrameworks, targetsIn) switch
+        {
+            (null, _) => "",
+            (_, null) => """ Condition="'$(TargetFramework)' != ''" """,
+            _ => $""" Condition="'$(TargetFramework)' == '{targetsIn}'" """,
+        };
         var library = targetFrameworks is null ? "" : $""" Condition="'$(TargetFramework)' == '{Framework}'" """;
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
