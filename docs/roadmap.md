@@ -2,6 +2,8 @@
 
 Oahu is built in a planned order, so that each part lands on top of the parts it depends on. The [architecture](architecture.md) describes the design this order builds.
 
+When considering new work, [compare the example with an equivalent native app](architecture.md#evaluating-a-change). Identify the difficulty the seam adds and how the change would reduce it.
+
 ## How work lands
 
 - Work lands in small pull requests. Each adds one discrete, named capability, with its tests and documentation, and `main` builds and passes its tests after every one.

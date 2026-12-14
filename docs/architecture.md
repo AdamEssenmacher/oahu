@@ -43,6 +43,25 @@ The **host** is the Oahu package for one platform, such as `AdamE.Oahu.iOS`. It 
 
 Neither side is bound to the other by hand. Oahu binds one small, fixed interface per platform, once, and the same interface serves every contract.
 
+## Minimize the cost of the seam
+
+Compare a screen backed by an Oahu model with the same screen backed by a native model. Keep the behavior, accessibility requirements and platform conventions the same. **Oahu should do as much of the extra work caused by crossing the seam as it can.** Count what developers have to learn, what can go wrong and which tools they can still use, as well as the code they write.
+
+A screen author should be able to follow the platform's documentation, use its controls and work in its development tools. A C# author should be able to express application behavior without writing code to keep a second copy of the model in sync. The contract describes what the screen can observe and ask for. Oahu handles transport, observation and the coordination between the two runtimes.
+
+For example, a SwiftUI view can write `.task { await model.load() }`. When the view disappears, SwiftUI cancels its task. Oahu connects that cancellation to [the token of the awaited call](contracts.md#cancelling-an-awaited-call). The application decides which work should stop and how to clean up. The screen author needs no table of pending calls or separate disappearance handler to pass cancellation across the seam.
+
+The same test helps decide what to leave with the app. A C# model can tell a screen that an edit has unsaved changes. The native screen decides how to handle a swipe to dismiss and how to ask the user about discarding the edit. A painting app can carry the [color of a brush](contracts.md#colors) through the contract. The native screen chooses how to style the toolbar.
+
+### Evaluating a change
+
+1. Show how an idiomatic native app handles the interaction. Which decisions would the app still have to make?
+2. Show what crossing the seam adds. Look for repeated bookkeeping, a familiar API that behaves differently, a lost tool such as a preview, or a new way to get stale data.
+3. Try the existing public API first. If it already solves the problem, make that path easy to find in a working example.
+4. Compare the same interaction before and after the proposed change. Identify what consumers can now stop doing, what new obligations they take on and how to verify the behavior.
+
+Use reference apps to keep that comparison reproducible. A complicated native interaction can be a useful acceptance test even when it calls for no new Oahu API.
+
 ## The path of one change
 
 ```mermaid
