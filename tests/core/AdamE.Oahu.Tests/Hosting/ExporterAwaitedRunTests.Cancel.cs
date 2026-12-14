@@ -774,9 +774,11 @@ public sealed partial class ExporterAwaitedRunTests
     // cancel after them cancelled the token of a call that was over: this test failed so on every run, mostly within
     // its first hundred calls.
     //
-    // The wait for a call's outcome is long, because the second thread shares the machine with every other test: on a
-    // loaded machine it has gone ten seconds without ending a task. A wait that runs out says whether the task had
-    // ended, which tells that thread being starved from the exporter losing the outcome of a task that ended.
+    // The wait for a call's outcome is long, because the second thread and the thread that posts the outcome share the
+    // machine with every other test: on a loaded machine a ten second wait ran out once, for a reason that was not
+    // found. A wait that runs out says what it saw, whether the task had ended by then. That does not say why: a task
+    // has ended before the continuation that posts its outcome runs, so a thread kept from running looks the same
+    // there as an outcome the exporter lost.
     [Fact]
     public void A_task_that_ends_on_another_thread_as_the_awaited_run_returns_leaves_nothing_to_cancel_once_over()
     {
@@ -822,9 +824,9 @@ public sealed partial class ExporterAwaitedRunTests
                 {
                     if (!SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromMinutes(2)))
                     {
-                        Assert.Fail(last.IsCompleted
-                            ? $"The task of call {call} ended, and the exporter did not post its outcome."
-                            : $"The second thread did not end the task of call {call} in two minutes.");
+                        Assert.Fail(
+                            $"No post was observed within two minutes for call {call}. " +
+                            $"The task had ended when checked: {last.IsCompleted}.");
                     }
 
                     host.Dispatcher.RunPosted();
