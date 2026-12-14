@@ -238,12 +238,14 @@ else
     # Oahu's packages from the package folder only, and nuget.org the rest, into a folder of the copy's own.
     rm -rf "${app:?}/bin" "$app/obj" "$app/.oahu" "$screens/Generated" "$copy/SwiftPackageApp/Contracts/bin" \
         "$copy/SwiftPackageApp/Contracts/obj" "$copy/packages"
+    # The folder's path in a double-quoted XML attribute, with & first so that no entity is escaped twice.
+    source=$(printf '%s' "$packages" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')
     cat > "$copy/NuGet.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
     <packageSources>
         <clear />
-        <add key="oahu" value="$packages" />
+        <add key="oahu" value="$source" />
         <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
     </packageSources>
     <packageSourceMapping>
@@ -257,12 +259,25 @@ else
     </packageSourceMapping>
 </configuration>
 XML
+    listed=$(dotnet nuget list source --configfile "$copy/NuGet.config" --format short)
+    grep -qxF "E $packages" <<< "$listed" || fail "NuGet reads the package folder from the copy's NuGet.config as: $listed"
+    # OahuRepository names a folder that does not exist, so a path into the checkout that the switch fails to remove
+    # resolves to nothing. A missing import fails the build; a missing project reference is only MSBuild's warning
+    # MSB9008, and the build goes on, so any mention of the folder in the log fails the step.
+    nowhere=$copy/no-checkout/
     (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
-        "-p:RestorePackagesPath=$copy/packages" "-p:OahuRepository=$repository/" -v:n) > "$log" 2>&1 ||
+        "-p:RestorePackagesPath=$copy/packages" "-p:OahuRepository=$nowhere" -v:n) > "$log" 2>&1 ||
         fail 'The last build, from the packages, failed.'
+    if grep -qF "$nowhere" "$log"; then
+        grep -m 3 -F "$nowhere" "$log" >&2
+        fail "The build from the packages still refers to the checkout through OahuRepository."
+    fi
     # Every Oahu assembly, target and framework came from the copy's packages folder, and nothing of the checkout's.
+    # NuGet names a version's folder in lower case.
+    folder_version=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
     for id in adame.oahu adame.oahu.build adame.oahu.ios; do
-        [[ -d $copy/packages/$id/$version ]] || fail "The build did not restore $id $version into the copy's packages."
+        [[ -d $copy/packages/$id/$folder_version ]] ||
+            fail "The build did not restore $id $version into the copy's packages."
     done
     if grep -qF "$repository/src/" "$log"; then
         grep -m 3 -F "$repository/src/" "$log" >&2
