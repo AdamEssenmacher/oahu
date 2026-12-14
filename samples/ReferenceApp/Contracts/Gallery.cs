@@ -28,6 +28,14 @@ public interface ITaskDetailViewModel
     IOahuState<bool> IsFavorite { get; }
     void ToggleFavorite();
 
+    IOahuEditable<string> DraftTitle { get; }
+    IOahuEditable<int> DraftMinutes { get; }
+    IOahuState<bool> HasChanges { get; }
+    IOahuState<bool> CanSave { get; }
+    void BeginEdit();
+    void Discard();
+    void Save();
+
     IOahuEditable<CalendarDay?> DueDay { get; }
     IOahuEditable<ClockTime> Reminder { get; }
     IOahuEditable<DateTimeOffset> Start { get; }
@@ -36,11 +44,11 @@ public interface ITaskDetailViewModel
     void SetEnd(DateTimeOffset proposed);
 }
 
-public sealed partial class ProjectTask(string title) : ITaskDetailViewModel
+public sealed partial class ProjectTask : ITaskDetailViewModel
 {
     private readonly StateSource<bool> _favorite = new(false);
 
-    public IOahuState<string> Title { get; } = new StateSource<string>(title);
+    public IOahuState<string> Title => _title;
     public IOahuState<bool> IsFavorite => _favorite;
 
     public void ToggleFavorite() => _favorite.Set(!_favorite.Current);

@@ -12,6 +12,8 @@
 
 [How do I schedule a task?](Guides/schedule.md) Bind optional dates, clock times and elapsed durations across a daylight-saving change.
 
+[How do I guard a draft in a sheet?](Guides/sheets.md) Compare a managed editor with a native filter drawer.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

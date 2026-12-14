@@ -1,0 +1,119 @@
+import OahuSwiftUI
+import SwiftUI
+import UIKit
+
+// Each placement presents its own sheet. Only the mounted task owns the draft.
+struct TaskEditorButton: View {
+    let model: TaskDetailViewModel
+    @State private var editing = false
+
+    var body: some View {
+        Button("Edit task") {
+            model.beginEdit()
+            editing = true
+        }
+        .background(EditorPresenter(model: model, editing: $editing))
+    }
+}
+
+// Own the presentation controller so a rejected interactive dismissal can ask for confirmation.
+private struct EditorPresenter: UIViewControllerRepresentable {
+    let model: TaskDetailViewModel
+    @Binding var editing: Bool
+
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, editing: $editing) }
+
+    func updateUIViewController(_ presenter: UIViewController, context: Context) {
+        guard editing, presenter.presentedViewController == nil else { return }
+        let coordinator = context.coordinator
+        let sheet = UIHostingController(rootView: TaskEditor(model: model, coordinator: coordinator))
+        sheet.modalPresentationStyle = .pageSheet
+        sheet.sheetPresentationController?.detents = [.medium(), .large()]
+        sheet.sheetPresentationController?.prefersGrabberVisible = true
+        sheet.presentationController?.delegate = coordinator
+        coordinator.sheet = sheet
+        presenter.present(sheet, animated: true)
+    }
+
+    @MainActor @Observable
+    final class Coordinator: NSObject, UIAdaptivePresentationControllerDelegate {
+        let model: TaskDetailViewModel
+        let editing: Binding<Bool>
+        var confirming = false
+        @ObservationIgnored weak var sheet: UIViewController?
+
+        init(model: TaskDetailViewModel, editing: Binding<Bool>) {
+            self.model = model
+            self.editing = editing
+        }
+
+        func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+            !model.hasChanges
+        }
+
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            model.discard()
+            editing.wrappedValue = false
+        }
+
+        func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+            requestClose()
+        }
+
+        func requestClose() {
+            guard model.hasChanges else {
+                close()
+                return
+            }
+            confirming = true
+        }
+
+        func close(save: Bool = false) {
+            if save {
+                guard model.canSave else { return }
+                model.save()
+            } else {
+                model.discard()
+            }
+            editing.wrappedValue = false
+            sheet?.dismiss(animated: true)
+        }
+    }
+}
+
+private struct TaskEditor: View {
+    @Bindable var model: TaskDetailViewModel
+    @Bindable var coordinator: EditorPresenter.Coordinator
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Cancel") { coordinator.requestClose() }
+                Spacer()
+                Text("Edit task").font(.headline).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("editor.heading")
+                Spacer()
+                Button("Save") { coordinator.close(save: true) }
+                    .disabled(!model.canSave)
+                    .bold()
+            }
+            .buttonStyle(.bordered)
+            .padding()
+            .padding(.top, 16)
+            Form {
+                OahuSettled($model.draftTitle) { text in
+                    TextField("Title", text: text)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                }
+                Stepper("Minutes: \(model.draftMinutes)", value: $model.draftMinutes, in: 15...480, step: 15)
+            }
+        }
+        .alert("Discard changes?", isPresented: $coordinator.confirming) {
+            Button("Keep editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { coordinator.close() }
+        }
+    }
+}

@@ -4,6 +4,9 @@ import SwiftUI
 struct GalleryViewModelScreen: View {
     @Bindable var model: GalleryViewModel
 
+    @State private var showingFilters = false
+    @State private var favoritesOnly = false
+
     var body: some View {
         TabView {
             NavigationStack {
@@ -35,8 +38,28 @@ struct GalleryViewModelScreen: View {
             WorkspaceBrowser(selection: $model.selection) {
                 List {
                     NavigationLink {
-                        List { taskLink }
-                            .navigationTitle(model.project)
+                        List {
+                            if !favoritesOnly || model.isFavorite {
+                                taskLink
+                            } else {
+                                ContentUnavailableView("No matching tasks", systemImage: "line.3.horizontal.decrease.circle")
+                            }
+                        }
+                        .navigationTitle(model.project)
+                        .toolbar {
+                            Button("Filters", systemImage: "line.3.horizontal.decrease.circle") {
+                                showingFilters = true
+                            }
+                        }
+                        .sheet(isPresented: $showingFilters) {
+                            NavigationStack {
+                                Form { Toggle("Favorites only", isOn: $favoritesOnly) }
+                                    .navigationTitle("Filters")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar { Button("Done") { showingFilters = false } }
+                            }
+                            .presentationDetents([.medium, .large])
+                        }
                     } label: {
                         Label(model.project, systemImage: "folder")
                     }

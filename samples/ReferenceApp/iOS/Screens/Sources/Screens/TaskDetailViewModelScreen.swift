@@ -14,6 +14,7 @@ struct TaskDetailViewModelScreen: View {
                           systemImage: model.isFavorite ? "star.slash" : "star")
                 }
             }
+            TaskEditorButton(model: model)
             NavigationLink("Schedule") {
                 TaskSchedule(model: model)
             }

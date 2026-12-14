@@ -1,0 +1,17 @@
+# How do I guard a draft in a sheet?
+
+Open **Projects → Field guide → Check the proof → Edit task** in the [reference app](../README.md#run-the-example). Drag the grabber up to expand the sheet and back to medium. Save stays disabled. Swipe down again to close the unchanged editor.
+
+Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep editing**. The extra time should still be there. Tap **Cancel → Discard** and reopen. The original duration should be back. Now change the title and duration, then save. Check the new title in the project list and the new duration in Schedule.
+
+## Share the decision
+
+[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before committing. Discard restores the saved values. The gallery already observes the saved title, so it needs no callback to refresh its row.
+
+## Handle both ways out
+
+[TaskEditorButton.swift](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) hosts the SwiftUI form in a sheet it presents through UIKit. This gives the example a delegate callback when a swipe is refused. The delegate checks the generated model before dismissal. A clean swipe completes the session after the sheet closes. A blocked swipe and Cancel both ask the same question. Keep editing leaves the session alone. The detent and presentation are local to the visit.
+
+## When SwiftUI state is enough
+
+Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) uses a native sheet and local filter state. Dismissing it does not commit or discard a draft, so it needs no managed dismissal decision.

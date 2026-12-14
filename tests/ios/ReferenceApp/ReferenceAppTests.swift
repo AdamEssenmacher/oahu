@@ -186,4 +186,73 @@ final class ReferenceAppTests: XCTestCase {
         due.tap()
         XCTAssertTrue(day.waitForNonExistence(timeout: 5))
     }
+
+    @MainActor
+    func testEditorDismissal() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        let editor = app.staticTexts["editor.heading"]
+        let title = app.textFields["Title"]
+        app.buttons["Edit task"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let initial = editor.frame.minY
+        app.buttons["Sheet Grabber"].swipeUp()
+        XCTAssertLessThan(editor.frame.minY, initial)
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+        app.buttons["Edit task"].tap()
+        app.steppers.buttons["Increment"].tap()
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertEqual(app.steppers.firstMatch.value as? String, "75")
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        cancel.tap()
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+        app.buttons["Edit task"].tap()
+        XCTAssertEqual(app.steppers.firstMatch.value as? String, "60")
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        app.steppers.buttons["Increment"].tap()
+        title.tap()
+        title.typeText(" revised")
+        let changed = try XCTUnwrap(title.value as? String)
+        XCTAssertTrue(changed.contains("revised"))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[changed].exists)
+        app.buttons["Schedule"].tap()
+        XCTAssertTrue(app.staticTexts["schedule.interval"].wait(for: \.label, toEqual: "01:30 → 03:45 · 75 min", timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons[changed].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testNativeFilters() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["No matching tasks"].waitForExistence(timeout: 5))
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Check the proof"].waitForExistence(timeout: 5))
+    }
 }
