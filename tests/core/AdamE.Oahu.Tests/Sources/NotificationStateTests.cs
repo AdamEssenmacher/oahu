@@ -1083,5 +1083,7 @@ public sealed class NotificationStateTests
 
         public void Receive(int stream, ReadOnlySpan<byte> message) =>
             Messages.Add((stream, new OahuReader(message).ReadInt()));
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }
