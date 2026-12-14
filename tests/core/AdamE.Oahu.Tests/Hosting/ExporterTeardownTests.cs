@@ -756,6 +756,8 @@ public sealed class ExporterTeardownTests
             Received++;
             OnReceive?.Invoke(stream);
         }
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 
     // Names the path from what was kept to something that should be gone, through instance fields. It only explains a

@@ -19,4 +19,23 @@ public interface IOahuSink
     /// <param name="stream">The stream's number in its contract.</param>
     /// <param name="message">The message: the bytes of one value, or of one keyed-list batch.</param>
     void Receive(int stream, ReadOnlySpan<byte> message);
+
+    /// <summary>Is told that a member the screen ran with <see cref="OahuExporter.RunAwaited"/> has completed.</summary>
+    /// <remarks>
+    /// <para>
+    /// It is called once for a call whose <see cref="Task"/> was still running when
+    /// <see cref="OahuExporter.RunAwaited"/> returned <see langword="false"/>, unless the screen's close begins or the
+    /// loop ends first, and never inside the call that ran the member. It is called in the pass of the UI thread's run
+    /// loop that observes the end of the <see cref="Task"/>, after what the method changed before its
+    /// <see cref="Task"/> ended has reached this sink. It says only that the call has completed: whether the
+    /// <see cref="Task"/> succeeded, failed or was cancelled is the host's to hear, through the loop's
+    /// <see cref="IOahuFailureSink"/>.
+    /// </para>
+    /// <para>
+    /// The native side may call the exporter back during the call, as during <see cref="Receive"/>. An exception it
+    /// throws is a fault.
+    /// </para>
+    /// </remarks>
+    /// <param name="call">The call's id, as the native side gave it to <see cref="OahuExporter.RunAwaited"/>.</param>
+    void Complete(long call);
 }

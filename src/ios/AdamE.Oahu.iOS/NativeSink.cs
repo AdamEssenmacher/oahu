@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu.iOS;
@@ -30,6 +31,16 @@ internal sealed class NativeSink : IOahuSink, IDisposable
         fixed (byte* bytes = message)
             ObjectiveC.SendIntPointerLength(_sink, ReceiveSelector, stream, (IntPtr)bytes, message.Length);
     }
+
+    /// <remarks>
+    /// The port runs every member with <see cref="OahuExporter.Run"/>, never with
+    /// <see cref="OahuExporter.RunAwaited"/>, so the exporter has no completion to send: a call here is a broken seam,
+    /// and what it throws the exporter reports as a fault. The next step of the awaited call replaces this with a
+    /// message to the Swift connection, when the port gains its awaited run.
+    /// </remarks>
+    public void Complete(long call) =>
+        throw new UnreachableException(
+            "The exporter sent the iOS sink a completion, but the iOS port runs no member awaited.");
 
     /// <summary>Releases the sink. A second call does nothing.</summary>
     public void Dispose()

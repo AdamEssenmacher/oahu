@@ -1970,6 +1970,8 @@ public sealed class ExporterMemberTests
             OnReceive?.Invoke(stream);
         }
 
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
+
         public List<int> Ints(int stream) =>
             [.. Messages.Where(message => message.Stream == stream).Select(message => new OahuReader(message.Bytes).ReadInt())];
     }

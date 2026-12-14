@@ -19,24 +19,26 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
 /// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
-/// <see cref="Run"/>, <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
-/// <see cref="ContractName"/> and <see cref="ContractHash"/> never change, and may be read on any thread.
+/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Dispose()"/>, and the values its streams deliver. Which
+/// contract it is for is not something it does: <see cref="ContractName"/> and <see cref="ContractHash"/> never change,
+/// and may be read on any thread.
 /// </para>
 /// <para>
 /// No call the native side makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>,
-/// <see cref="Unsubscribe"/> or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule
-/// the exporter checks itself is reported as an <see cref="OahuFaultException"/> whose message says which rule was
-/// broken. A method that throws, or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its
-/// <see cref="IOahuFailureSink"/>, and the app goes on.
+/// <see cref="Unsubscribe"/>, <see cref="Run"/> or <see cref="RunAwaited"/> is a fault, reported through the loop,
+/// and the call returns. A rule the exporter checks itself is reported as an <see cref="OahuFaultException"/> whose
+/// message says which rule was broken. A method that throws, or whose <see cref="Task"/> fails, is a failure instead:
+/// the loop reports it to its <see cref="IOahuFailureSink"/>, and the app goes on.
 /// </para>
 /// <para>
 /// A method's argument reader and a stream's codec may only read. When <c>AdamE.Oahu.VerifyEditSettlement</c>
 /// is enabled, the same rule applies to the editable's <see cref="IOahuState{T}.Current"/> getter and the value
 /// comparison used to verify settlement.
-/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="CreateScreen{TScreen}"/>,
-/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
-/// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
-/// a message, and from a method once its argument has been read.
+/// While one runs, every way into an exporter of the loop is a fault and does nothing:
+/// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
+/// <see cref="Run"/>, <see cref="RunAwaited"/>, <see cref="Dispose()"/>, and a value a stream delivers. The sink is not
+/// such code, and neither is a method: the native side may call in while it receives a message, and from a method
+/// once its argument has been read.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
@@ -49,9 +51,10 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// After a teardown, what is left of the screen is a husk. A disposed exporter keeps its loop, the source of the
 /// screen's token, which is cancelled, and whatever the class derived from it keeps. It keeps nothing else of the
-/// screen: not the sink, not a stream's source, not a value that was sent. The observer of a subscription that has
-/// ended keeps the loop and nothing else, so a stream that is not Oahu's own may keep the observer it was given, and
-/// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
+/// screen: not the sink, not a stream's source, not a value that was sent, and not a way to the sink for a method still
+/// running that the screen ran with <see cref="RunAwaited"/>. The observer of a subscription that has ended keeps the
+/// loop and nothing else, so a stream that is not Oahu's own may keep the observer it was given, and keeps neither the
+/// exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
 /// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
 /// loop is held if that thread never does. Another thread ends a loop by raising a fault, or by a post the dispatcher
@@ -85,6 +88,14 @@ public abstract class OahuExporter : IDisposable
     // inside those has its own, then puts this one's back.
     private CallState _call;
     private int _member;
+
+    // The same for the call's id when the native side runs the member awaited, null for a plain run, and whether the
+    // method's task was still running when it returned, so that the native side is to be told of its completion.
+    private long? _awaitedCall;
+    private bool _completesLater;
+
+    // What an awaited method still running holds to reach the sink: made at the first one, emptied by the close.
+    private CompletionRoute? _completions;
 
     // The screen's token, given to each method that takes one, and cancelled when the exporter is disposed. Made at
     // the first such call, so a screen that never makes one allocates nothing.
@@ -339,7 +350,19 @@ public abstract class OahuExporter : IDisposable
 
     // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
     // can no longer receive messages once its owner has withdrawn the handle.
-    internal void BeginScreenClose() => _screenCreation = ScreenCreation.Closing;
+    internal void BeginScreenClose()
+    {
+        _screenCreation = ScreenCreation.Closing;
+        CloseCompletions();
+    }
+
+    // No completion reaches the screen once its close has begun, and a method still running keeps nothing of the
+    // screen by its route.
+    private void CloseCompletions()
+    {
+        _completions?.Close();
+        _completions = null;
+    }
 
     private void CheckScreenLifetime()
     {
@@ -504,12 +527,60 @@ public abstract class OahuExporter : IDisposable
     /// <param name="argument">
     /// The method's value or the value an edit proposes, in the wire format, or no bytes for a method that takes none.
     /// </param>
-    public void Run(int member, ReadOnlySpan<byte> argument)
+    public void Run(int member, ReadOnlySpan<byte> argument) => RunMember(member, null, argument);
+
+    /// <summary>
+    /// Runs a member the screen calls, as <see cref="Run"/> does, and says whether the screen is to be told later that
+    /// it has completed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Everything <see cref="Run"/> does, this does the same way: the argument, the faults, the failures, the drain
+    /// before an outermost call returns, and the edits and methods a member's number names. The call's id is the
+    /// native side's: the exporter only hands it back, to <see cref="IOahuSink.Complete"/>.
+    /// </para>
+    /// <para>
+    /// It returns <see langword="true"/> when the member's work was over when the call returned: a method that returns
+    /// nothing, an edit, a method that threw, a <see cref="Task"/> that had already ended when the method returned,
+    /// whatever its outcome, and a call that was a fault. No completion is sent for such a call. An outermost call
+    /// returns after its drain, so the screen has then received what the member changed.
+    /// </para>
+    /// <para>
+    /// It returns <see langword="false"/> when the method's <see cref="Task"/> was still running. Then the sink's
+    /// <see cref="IOahuSink.Complete"/> is called once with <paramref name="call"/>, unless the screen's close begins or
+    /// the loop ends first, in which case it is not called. It is called on the UI thread, in the pass of its run loop
+    /// that observes the end of the <see cref="Task"/>, never inside this call or inside another native call. In that
+    /// pass the outcome is reported first, as for <see cref="Run"/>; then a delivery turn delivers what is queued,
+    /// which holds everything the method changed before its <see cref="Task"/> ended; then the completion is sent. A
+    /// <see cref="Task"/> that fails or is cancelled completes the call too, and its failure is reported as for
+    /// <see cref="Run"/>. If that report, or that delivery, begins the screen's close, no completion is sent.
+    /// </para>
+    /// <para>
+    /// Until the close, a method still running holds a route to this exporter, by which the completion reaches the
+    /// sink. The close empties the route, so after it the method keeps nothing of the screen, as for <see cref="Run"/>.
+    /// </para>
+    /// </remarks>
+    /// <param name="member">The member's number in its contract.</param>
+    /// <param name="call">The call's id, given by the native side, and handed back to it in the completion.</param>
+    /// <param name="argument">
+    /// The method's value or the value an edit proposes, in the wire format, or no bytes for a method that takes none.
+    /// </param>
+    /// <returns>
+    /// <see langword="true"/> when no completion follows: the member's work was over when the call returned.
+    /// <see langword="false"/> when its <see cref="Task"/> was still running, and a completion with
+    /// <paramref name="call"/> follows.
+    /// </returns>
+    public bool RunAwaited(int member, long call, ReadOnlySpan<byte> argument) => RunMember(member, call, argument);
+
+    // Runs a member for Run, with no call id, or for RunAwaited. True when no completion follows.
+    private bool RunMember(int member, long? awaitedCall, ReadOnlySpan<byte> argument)
     {
         if (!TryEnter(out var outermost))
-            return;
+            return true;
 
-        var (outerCall, outerMember) = (_call, _member);
+        var (outerCall, outerMember, outerAwaited, outerLater) = (_call, _member, _awaitedCall, _completesLater);
+        _completesLater = false;
+        bool completesLater;
         try
         {
             // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
@@ -517,7 +588,7 @@ public abstract class OahuExporter : IDisposable
             if (_disposed)
                 throw new OahuFaultException($"Member {Number(member)} was run after the exporter was disposed.");
 
-            (_call, _member) = (CallState.Expected, member);
+            (_call, _member, _awaitedCall) = (CallState.Expected, member, awaitedCall);
             CallMember(member, argument);
             if (_call == CallState.Expected)
             {
@@ -533,9 +604,12 @@ public abstract class OahuExporter : IDisposable
         finally
         {
             // What the call it is inside was at: a method may let the screen call again before it returns.
-            (_call, _member) = (outerCall, outerMember);
+            completesLater = _completesLater;
+            (_call, _member, _awaitedCall, _completesLater) = (outerCall, outerMember, outerAwaited, outerLater);
             _loop.ExitNativeCall(outermost);
         }
+
+        return !completesLater;
     }
 
     /// <summary>Requests teardown through the screen owner, or ends a standalone exporter.</summary>
@@ -631,8 +705,10 @@ public abstract class OahuExporter : IDisposable
 
         // What is left is a husk: the host or the app may keep a disposed exporter, and it keeps nothing of the screen
         // by it. Not the sink, not the edits whose checks still waited, and not the writers, which hold the bytes of
-        // the last messages. The streams are ended below, and each lets go of what it forwarded.
+        // the last messages, and not the route by which a method still running would tell the screen it completed. The
+        // streams are ended below, and each lets go of what it forwarded.
         _sink = null;
+        CloseCompletions();
         _settling = null;
         _writers.Clear();
         var subscriptions = _subscriptions.Values.ToArray();
@@ -1297,6 +1373,11 @@ public abstract class OahuExporter : IDisposable
     // call that started it, which holds whatever the app's async locals held then: UnsafeOnCompleted captures none,
     // where ContinueWith and OnCompleted capture it for as long as the task runs. Nothing here needs one: the report
     // runs on the loop's thread, as the dispatcher runs it.
+    //
+    // A method the native side runs awaited holds the route as well, which the close empties, so that it then reaches
+    // nothing of the screen either. One run as the native close runs, after the close has begun, is given a route that
+    // the end of that close, the exporter's disposal, empties: the report waits for the native call to end, so no
+    // completion is sent for it.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -1308,7 +1389,18 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(new RunningMethod(_loop, task, closing).Ended);
+        Action ended;
+        if (_awaitedCall is not { } call)
+        {
+            ended = new RunningMethod(_loop, task, closing).Ended;
+        }
+        else
+        {
+            _completesLater = true;
+            ended = new AwaitedMethod(_loop, task, closing, _completions ??= new CompletionRoute(this), call).Ended;
+        }
+
+        task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(ended);
     }
 
     // On the loop's thread. A failed task reports the first of its exceptions that is not a fault this loop already
@@ -1508,6 +1600,33 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
+    // Tells the screen that a member it ran awaited has completed. On the loop's thread, as the last phase of the
+    // delivery of the pass that observed the method's task end, so after what that pass delivered. It throws nothing,
+    // as an action given to WhenDelivered must not. The message is one native call, as Send's is: the sink may call
+    // in as it is told, and what that queues waits for the run to end.
+    private void Complete(long call)
+    {
+        // A close that began in the report or the delivery has emptied the route, so this is not reached after it. The
+        // loop can have ended in either, by a dispatcher that refused work, which does not fault it: no completion is
+        // sent then. Nor is one to a screen that never connected.
+        if (!_loop.TakesWork || _sink is not { } sink)
+            return;
+
+        _loop.EnterNativeCall();
+        try
+        {
+            sink.Complete(call);
+        }
+        catch (Exception fault)
+        {
+            _loop.RaiseFault(fault);
+        }
+        finally
+        {
+            _loop.ExitNativeCall(drain: false);
+        }
+    }
+
     // What a method's task holds until it ends: the loop and the screen's token source, and nothing of the screen.
     private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? closing)
     {
@@ -1515,6 +1634,43 @@ public abstract class OahuExporter : IDisposable
         public void Ended() => loop.Post(Report);
 
         private void Report() => ReportOutcome(loop, task, closing);
+    }
+
+    // What the task of a method the native side runs awaited holds until it ends: what a running method holds, the
+    // exporter's route and the call's id. Nothing of the screen once the close has emptied the route.
+    private sealed class AwaitedMethod(
+        OahuLoop loop, Task task, CancellationTokenSource? closing, CompletionRoute route, long call)
+    {
+        // On the thread that ended the task, or a pool thread.
+        public void Ended() => loop.Post(Report);
+
+        // In a run of its own, posted work: the outcome first, as for a plain run, then the completion as the last
+        // phase of this run's delivery, after the turn that follows this work has delivered what is queued. What the
+        // method changed before its task ended is queued by now, or was delivered already. A loop that has ended, or
+        // that the report ends, drops the completion.
+        private void Report()
+        {
+            ReportOutcome(loop, task, closing);
+            loop.WhenDelivered(Complete, Dropped);
+        }
+
+        private void Complete() => route.Complete(call);
+
+        // The route is the exporter's, and the close empties it: nothing is held for the loop to let go of.
+        private static void Dropped()
+        {
+        }
+    }
+
+    // The way from an awaited method still running to the exporter, which the close cuts. One for each exporter, made
+    // at the first such method.
+    private sealed class CompletionRoute(OahuExporter exporter)
+    {
+        private OahuExporter? _exporter = exporter;
+
+        public void Close() => _exporter = null;
+
+        public void Complete(long call) => _exporter?.Complete(call);
     }
 
     private enum ScreenCreation
