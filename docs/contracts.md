@@ -366,7 +366,7 @@ void Retry();
 
 Streams carry values from the view model to the screen. Methods and edits go the other way: the screen calls them. An [edit](#editable-values) proposes a new value for one editable, and the view model settles it before `Edit` returns. A method asks for anything else, and its work may take time. [Events](#state-and-events), like every stream, go from the view model to the screen: the view model publishes an occurrence and the screen receives it. A method is not an event the screen sends, and an event is not a method's reply.
 
-A method returns nothing to the screen. The screen calls it and goes on, and no native code waits on C#. The screen learns the outcome the way it learns everything else: from the streams. So whatever the screen must show about a call, such as a result, progress, an error, or whether a button can be pressed again, is a state, an editable, a keyed list or events that the method changes.
+A method returns nothing to the screen. The screen calls it and goes on, and no native code blocks on C#. A screen can await the end of a call to a `Task` method, as [Awaiting a call](#awaiting-a-call) says, and learns nothing more from it. The screen learns the outcome the way it learns everything else: from the streams. So whatever the screen must show about a call, such as a result, progress, an error, or whether a button can be pressed again, is a state, an editable, a keyed list or events that the method changes.
 
 ### What a method returns
 
@@ -375,7 +375,7 @@ A method returns `void` or `Task`.
 - **`void`**: the method's work is over when it returns. So a view model does not implement a `void` method as `async void`. Such a method's work goes on after the call has returned, and an exception it throws after its first `await` is not a failure Oahu sees: it reaches the UI thread unhandled, where it usually ends the app. A method that awaits is declared `Task`. The analyzer reports an `async void` method that a call through a contract's method runs as `OAHU054`. It is reported on the method's name, by the class, struct or interface that declares it, once however many classes inherit it and however many contracts it implements. Where a class takes the method from a base class that does not implement the contract, it is reported on that class's name, once for each such class. Only a method declared in the project being built is examined: one of a referenced assembly or project is not, and its own project reports it where it implements a contract there.
 - **`Task`**: the method may `await`. Its work goes on after the native call has returned, and ends when the `Task` completes.
 
-The screen calls both the same way, and gets nothing back from either. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. For an `async` method, what it changes before it returns is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
+The screen gets nothing back from either. It calls both the same way, and in generated Swift it can also await a call to a `Task` method, as [Awaiting a call](#awaiting-a-call) says. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. For an `async` method, what it changes before it returns is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
 
 ### What a method takes
 
@@ -445,6 +445,40 @@ A call the screen makes from a message callback is nested. If a delivery turn is
 
 Oahu does not wait for a `Task` method to finish before it runs the next call. The screen can call a method again, or call another, while an earlier call waits at an `await`. A disabled button does not stop a second call: a tap already on its way arrives before the screen redraws. So a method that must not overlap itself checks a state's `Current` in its body, such as one that says a save is running, and returns early.
 
+### Awaiting a call
+
+In generated Swift, a method that returns `Task` has two forms, and a method that returns `void` has one. The two forms have the method's name and parameter. The one without `async` is the form a `void` method has: it starts the call and returns, and what the method changes before its first `await` of something not already complete has reached the model when it returns. The `async` form starts the call the same way and waits for its end. Kotlin has one form for both kinds of method until a later milestone of the [roadmap](roadmap.md).
+
+```swift
+func refresh()
+func refresh() async
+```
+
+An awaited call returns when this call's `Task` has ended, however it ended, and what the method changed is already on the model. It also returns when the screen closes. It returns no value and does not throw. The outcome is in the streams, as for any call. A failure the view model expects is caught by the view model and published as state. An unexpected one is a [failure](#failures) reported to the host, and the await still returns. So code that acts on success reads the state after the await. For a view model that publishes a refused save in a state `Problem`:
+
+```swift
+Button("Save") {
+    Task {
+        await model.save()
+        if model.problem == nil { dismiss() }
+    }
+}
+```
+
+Pull to refresh in SwiftUI shows its indicator until the closure returns, so it awaits the call:
+
+```swift
+List(model.items) { item in
+    Text(item.title)
+}
+.refreshable { await model.refresh() }
+```
+
+- **A line without `await` does not wait.** It calls the form without `async` and returns at once, also inside `.refreshable`, `.task` and `Task {}`: `.refreshable { model.refresh() }` hides the indicator as soon as the call has started. Inside an `async` function, a call without `await` does not compile.
+- **Cancelling does not reach C#.** Cancelling the Swift task, as SwiftUI does when a view with `.task` goes away, does not cancel the method and does not end the wait. The screen's token is still cancelled only when the screen closes.
+- **Overlap is still the view model's to decide.** Awaiting a call does not stop the screen from making the next one, as [Threading and re-entrancy](#threading-and-re-entrancy) says. A call the view model supersedes, such as a search that a newer search replaces, ends when its own `Task` ends. A view model that wants an earlier call to last until the newest has finished awaits that work itself.
+- **The return is part of the contract.** Changing a method between `void` and `Task` changes the contract, and its [signature and hash](contract-model.md#the-canonical-signature), as it changes the Swift model.
+
 ### Method names
 
 - **One name, one method.** Native code calls a method by its name alone, which is why a contract has no overloads.
@@ -474,7 +508,7 @@ public interface IDownloadViewModel
 public sealed record Destination(string Folder, bool Overwrite);
 ```
 
-While the status is `Running`, the screen shows a Cancel button that calls `Cancel()`. The call sends no bytes. The view model stops the download by cancelling a token source of its own, which the download also watches, and sets the status to `Failed`, so the screen shows the reason as soon as the call returns. When the status is `Done`, the screen lets the user pick a folder and calls `SaveTo` with a `Destination`; the view model saves the file and publishes "Saved" on `Messages`, which the screen shows as a banner. When the status is `Failed`, a Retry button calls `Retry`. The view model sets the status to `Waiting` before its first `await`, so the screen shows that at once, and then awaits the download, setting the status to `Running` and finally `Done` or `Failed`. `Retry` catches the `OperationCanceledException` that `Cancel()` causes. That cancellation is expected, and uncaught it would be reported as a failure, because the screen is still open. After the `await`, `Retry` also checks that it was not cancelled before it sets the status, so that it does not overwrite the `Failed` that `Cancel()` set. The screen waits on none of these calls: it learns each outcome from `Status` and `Messages`. If the user closes the screen during a retry, the token is cancelled and the download stops, and the cancellation is not reported as a failure.
+While the status is `Running`, the screen shows a Cancel button that calls `Cancel()`. The call sends no bytes. The view model stops the download by cancelling a token source of its own, which the download also watches, and sets the status to `Failed`, so the screen shows the reason as soon as the call returns. When the status is `Done`, the screen lets the user pick a folder and calls `SaveTo` with a `Destination`; the view model saves the file and publishes "Saved" on `Messages`, which the screen shows as a banner. When the status is `Failed`, a Retry button calls `Retry`. The view model sets the status to `Waiting` before its first `await`, so the screen shows that at once, and then awaits the download, setting the status to `Running` and finally `Done` or `Failed`. `Retry` catches the `OperationCanceledException` that `Cancel()` causes. That cancellation is expected, and uncaught it would be reported as a failure, because the screen is still open. After the `await`, `Retry` also checks that it was not cancelled before it sets the status, so that it does not overwrite the `Failed` that `Cancel()` set. The screen awaits none of these calls: it learns each outcome from `Status` and `Messages`. In Swift it could await `retry()`, which would return once the download had ended, however it ended. If the user closes the screen during a retry, the token is cancelled and the download stops, and the cancellation is not reported as a failure.
 
 ## Value types
 

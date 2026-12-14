@@ -66,4 +66,6 @@ internal sealed class CounterViewModel : ICounterViewModel
     public IOahuState<int> Count { get; } = new StateSource<int>(7);
 
     public void Appeared() => AppDelegate.Exit(AppDelegate.PassLine);
+
+    public Task Refresh() => Task.CompletedTask;
 }
