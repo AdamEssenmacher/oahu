@@ -22,6 +22,7 @@
 
     <ItemGroup>
         <None Include="../../../src/build/AdamE.Oahu.Build/buildTransitive/*" Link="BuildTargets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/build/AdamE.Oahu.Build/buildMultiTargeting/*" Link="BuildMultiTargeting/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

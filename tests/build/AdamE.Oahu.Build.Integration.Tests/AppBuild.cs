@@ -44,7 +44,17 @@ internal sealed class AppBuild : IDisposable
         }
         """;
 
-    internal AppBuild(string contract = Counter, string? appItems = null)
+    /// <summary>The framework the library and the app target: the one that runs these tests.</summary>
+    internal static readonly string Framework = $"net{Environment.Version.Major}.0";
+
+    /// <param name="contract">The library's one source file.</param>
+    /// <param name="appItems">The app's items in place of its one <c>OahuNativeLanguage</c>.</param>
+    /// <param name="targetFrameworks">
+    /// The app's <c>TargetFrameworks</c>, in place of its one <c>TargetFramework</c>: it then imports the targets as NuGet
+    /// does, <c>buildMultiTargeting/</c> in the build of the project as a whole and <c>buildTransitive/</c> in each
+    /// framework's, and references the library in <see cref="Framework"/>'s alone.
+    /// </param>
+    internal AppBuild(string contract = Counter, string? appItems = null, string? targetFrameworks = null)
     {
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
         Directory.CreateDirectory(Path.Combine(Root, "App"));
@@ -52,7 +62,7 @@ internal sealed class AppBuild : IDisposable
             <Project Sdk="Microsoft.NET.Sdk">
               <Import Project="{Escaped(Beside("Props", "AdamE.Oahu.props"))}" />
               <PropertyGroup>
-                <TargetFramework>net{Environment.Version.Major}.0</TargetFramework>
+                <TargetFramework>{Framework}</TargetFramework>
                 <Nullable>enable</Nullable>
               </PropertyGroup>
               <ItemGroup>
@@ -62,19 +72,28 @@ internal sealed class AppBuild : IDisposable
             </Project>
             """);
         WriteContract(contract);
+        var frameworks = targetFrameworks is null
+            ? $"<TargetFramework>{Framework}</TargetFramework>"
+            : $"<TargetFrameworks>{targetFrameworks}</TargetFrameworks>";
+        var inFramework = targetFrameworks is null ? "" : """ Condition="'$(TargetFramework)' != ''" """;
+        var multiTargeting = targetFrameworks is null
+            ? ""
+            : $"""<Import Project="{Escaped(Beside("BuildMultiTargeting", "AdamE.Oahu.Build.targets"))}" Condition="'$(TargetFramework)' == ''" />""";
+        var library = targetFrameworks is null ? "" : $""" Condition="'$(TargetFramework)' == '{Framework}'" """;
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
-              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}" />
+              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}"{inFramework}/>
               <PropertyGroup>
-                <TargetFramework>net{Environment.Version.Major}.0</TargetFramework>
+                {frameworks}
                 <OahuNativeToolPath>{Escaped(Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
                 <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
               </PropertyGroup>
               <ItemGroup>
-                <ProjectReference Include="../Contracts/Contracts.csproj" />
+                <ProjectReference Include="../Contracts/Contracts.csproj"{library}/>
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
-              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}" />
+              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
+              {multiTargeting}
               <Target Name="AfterGeneration" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true' and '@(OahuNativeLanguage)' != ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)after-generation" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
               </Target>
@@ -93,10 +112,10 @@ internal sealed class AppBuild : IDisposable
     internal string Swift => Path.Combine(Root, "App", "Swift", "Generated");
 
     /// <summary>The file the stand-in for a later target writes when it runs: <c>True</c> when the files were there.</summary>
-    internal string AfterGeneration => Path.Combine(Root, "App", "obj", "Debug", $"net{Environment.Version.Major}.0", "after-generation");
+    internal string AfterGeneration => Path.Combine(Root, "App", "obj", "Debug", Framework, "after-generation");
 
     /// <summary>The app's compiled assembly.</summary>
-    internal string Compiled => Path.Combine(Root, "App", "obj", "Debug", $"net{Environment.Version.Major}.0", "App.dll");
+    internal string Compiled => Path.Combine(Root, "App", "obj", "Debug", Framework, "App.dll");
 
     /// <summary>The generated Swift files, by name.</summary>
     internal string[] SwiftFiles => Directory.Exists(Swift)
