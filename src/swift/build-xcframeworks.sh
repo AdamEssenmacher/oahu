@@ -14,7 +14,7 @@ set -euo pipefail
 # AdamE.Oahu.iOS package that ships them: VERSION when it is given, as a pack with another version gives it, or else
 # MSBuild's PackageVersion property, which the package's pack checks the frameworks against and which is Version unless
 # set, so Directory.Build.props stays its one source. A bundle version holds only numbers, so a prerelease suffix and
-# build metadata are left out of it. Each framework's Info.plist is written as XML, so that the package's pack, on any
+# build metadata are left out of it, and it has three, as NuGet's form of the version has. Each framework's Info.plist is written as XML, so that the package's pack, on any
 # system, can read the version and refuse frameworks stamped with another. The frameworks are not signed: the app signs
 # what it embeds.
 #
@@ -56,8 +56,15 @@ if (( $# == 2 )); then
 else
     version=$(dotnet msbuild "$root/src/core/AdamE.Oahu/AdamE.Oahu.csproj" -getProperty:PackageVersion)
 fi
+# The numeric part, in three numbers, as NuGet writes the package's version: 1.2 is 1.2.0, and 1 is 1.0.0. A bundle
+# version holds at most three numbers, so a fourth, which NuGet keeps unless it is 0, is refused, as the pack refuses it.
 bundle_version=${version%%[-+]*}
-[[ $bundle_version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "The package version $version has no numeric version for a bundle."
+number='(0|[1-9][0-9]*)'
+[[ $bundle_version =~ ^$number(\.$number){0,2}$ ]] ||
+    fail "The package version $version has no numeric version for a bundle: one to three numbers, without leading zeros."
+while [[ $bundle_version != *.*.* ]]; do
+    bundle_version+=.0
+done
 
 # name:destination:sdk folder
 destinations=(

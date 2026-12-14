@@ -136,6 +136,11 @@ def check(package_path):
             errors.append(f"The package id is {package_id!r}, not 'AdamE.Oahu.iOS'.")
         # A bundle version holds only numbers, as build-xcframeworks.sh writes it.
         bundle_version = re.sub(r"[-+].*$", "", version)
+        # In three numbers, as the pack compares it: NuGet writes at least three, and the pack refuses a fourth.
+        numbers = bundle_version.split(".")
+        if len(numbers) > 3:
+            errors.append(f"The version {version!r} has four numbers, which a bundle version cannot hold.")
+        bundle_version = ".".join((numbers + ["0", "0"])[:max(3, len(numbers))])
         # NuGet leaves build metadata out of a dependency's version.
         identity_version = re.sub(r"\+.*$", "", version)
 

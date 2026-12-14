@@ -3,12 +3,17 @@ set -uo pipefail
 
 # The XCFrameworks the iOS package's pack accepts and the ones it refuses: PackSwiftRuntime in AdamE.Oahu.iOS.csproj,
 # run alone on stand-in XCFrameworks, so no xcodebuild runs. Each stand-in has the files the target reads, an
-# Info.plist for each framework and a binary and an Info.plist for each slice, stamped 1.2.3. Needs the iOS workload,
-# as any build of the project does.
+# Info.plist for each framework and a binary and an Info.plist for each slice, stamped with one version. Needs the iOS
+# workload, as any build of the project does.
 project="$(cd "$(dirname "$0")/../../.." && pwd)/src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj"
-work=$(mktemp -d "${TMPDIR:-/tmp}"/oahu-pack-rules.XXXXXX)
-work=$(cd "$work" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+# The work folder is the one mktemp made, or the script stops: without -e a failed mktemp would leave it empty, and the
+# trap removes only that folder, by the path mktemp gave. The temporary folder's trailing slash is dropped, so the
+# paths the pack's messages give are the ones written here.
+temporary=${TMPDIR:-/tmp}
+work=$(mktemp -d "${temporary%/}/oahu-pack-rules.XXXXXX") || exit 1
+[[ -n $work && -d $work ]] || exit 1
+readonly work
+trap 'rm -rf -- "$work"' EXIT
 status=0
 
 plist() {
@@ -26,16 +31,16 @@ plist() {
 EOF
 }
 
-# A stand-in folder of both XCFrameworks, stamped 1.2.3.
+# A stand-in folder of both XCFrameworks, stamped with the version given, or 1.2.3.
 frameworks() {
-    local folder=$work/$1 module slice
+    local folder=$work/$1 version=${2:-1.2.3} module slice
     for module in OahuRuntime OahuSwiftUI; do
         mkdir -p "$folder/$module.xcframework"
-        plist "$folder/$module.xcframework/Info.plist" 1.2.3 1.2.3
+        plist "$folder/$module.xcframework/Info.plist" "$version" "$version"
         for slice in ios-arm64 ios-arm64_x86_64-simulator; do
             mkdir -p "$folder/$module.xcframework/$slice/$module.framework"
             echo binary > "$folder/$module.xcframework/$slice/$module.framework/$module"
-            plist "$folder/$module.xcframework/$slice/$module.framework/Info.plist" 1.2.3 1.2.3
+            plist "$folder/$module.xcframework/$slice/$module.framework/Info.plist" "$version" "$version"
         done
     done
     echo "$folder"
@@ -67,6 +72,16 @@ check accepted '' 'whole frameworks at 1.2.3-preview.1+abc' "$whole" -p:PackageV
 check accepted '' 'whole frameworks at Version 1.2.3+abc' "$whole" -p:Version=1.2.3+abc
 
 check refused 'OahuXCFrameworksFolder is not set' 'no folder' ''
+
+# A version of fewer than three numbers is the three NuGet makes of it, in the bundles too; a fourth number has no place
+# in a bundle version, and a leading zero NuGet would drop.
+check accepted '' 'frameworks at 1.2.0 for the package version 1.2' "$(frameworks two 1.2.0)" -p:PackageVersion=1.2
+check accepted '' 'frameworks at 1.0.0 for the package version 1-preview.1' "$(frameworks one 1.0.0)" -p:PackageVersion=1-preview.1
+check refused "this package's version 1.2 needs 1.2.0" 'frameworks at 1.2 for the package version 1.2' \
+    "$(frameworks short 1.2)" -p:PackageVersion=1.2
+check refused 'has no numeric version' 'the package version 1.2.3.4' "$whole" -p:PackageVersion=1.2.3.4
+check refused 'has no numeric version' 'the package version 1.2.3.0' "$whole" -p:PackageVersion=1.2.3.0
+check refused 'has no numeric version' 'the package version 01.2.3' "$whole" -p:PackageVersion=01.2.3
 check refused "have the bundle versions 1.2.3, and this package's version 1.2.4 needs 1.2.4" \
     'frameworks of another package version' "$whole" -p:PackageVersion=1.2.4
 check refused "this package's version 2.0.0 needs 2.0.0" \

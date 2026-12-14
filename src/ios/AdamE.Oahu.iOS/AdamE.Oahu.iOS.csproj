@@ -39,10 +39,19 @@
     <Target Name="PackSwiftRuntime">
         <PropertyGroup>
             <_OahuPackFrameworks Condition="'$(OahuXCFrameworksFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuXCFrameworksFolder)'))</_OahuPackFrameworks>
-            <!-- A bundle version holds only numbers, as build-xcframeworks.sh writes it from the package version. -->
-            <_OahuPackBundleVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(PackageVersion)', '[-+].*$', ''))</_OahuPackBundleVersion>
+            <!-- A bundle version holds three numbers, as build-xcframeworks.sh writes it from the package version and
+                 as NuGet writes the package's: 1.2 is 1.2.0, and 1 is 1.0.0. -->
+            <_OahuPackNumericVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(PackageVersion)', '[-+].*$', ''))</_OahuPackNumericVersion>
+            <_OahuPackBundleVersion>$(_OahuPackNumericVersion)</_OahuPackBundleVersion>
+            <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+$'))">$(_OahuPackNumericVersion).0.0</_OahuPackBundleVersion>
+            <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+[.][0-9]+$'))">$(_OahuPackNumericVersion).0</_OahuPackBundleVersion>
             <_OahuPackBuildCommand>src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(PackageVersion)</_OahuPackBuildCommand>
         </PropertyGroup>
+        <!-- [.], not a backslash, which MSBuild on macOS and Linux would read as a path separator. A fourth number,
+             which NuGet keeps unless it is 0, has no place in a bundle version, and build-xcframeworks.sh refuses it
+             too. -->
+        <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){0,2}$'))"
+               Text="The package version $(PackageVersion) has no numeric version for the XCFrameworks' bundles: one to three numbers, without leading zeros, with an optional prerelease label and build metadata." />
         <Error Condition="'$(OahuXCFrameworksFolder)' == ''"
                Text="OahuXCFrameworksFolder is not set, so the package would ship without the Swift runtime. Build the XCFrameworks with src/swift/build-xcframeworks.sh FOLDER $(PackageVersion), on a Mac, and pack with -p:OahuXCFrameworksFolder=FOLDER." />
         <!-- Each framework's Info.plist, and each slice's binary and Info.plist, named one by one, so a partial copy
