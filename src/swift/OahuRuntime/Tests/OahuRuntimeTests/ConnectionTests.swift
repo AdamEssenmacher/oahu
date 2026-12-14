@@ -21,6 +21,8 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
     var replay: (Int32) -> Void = { _ in }
     var onUnsubscribe: (Int32) -> Void = { _ in }
     var onRun: (Int32, [UInt8], () -> [UInt8]) -> Void = { _, _, _ in }
+    /// Answers an awaited run, inside the call, after it is logged: true when no completion follows.
+    var onRunAwaited: (Int32, Int64) -> Bool = { _, _ in true }
     var onFault: () -> Void = {}
 
     init(_ log: ConnectionLog) { self.log = log }
@@ -47,6 +49,12 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
         onRun(member, argument) { Array(UnsafeRawBufferPointer(start: bytes, count: length)) }
     }
 
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        let argument = Array(UnsafeRawBufferPointer(start: bytes, count: length))
+        log.add("run \(member) call \(call) \(argument)")
+        return onRunAwaited(member, call)
+    }
+
     func reportFault(_ message: String) {
         log.add("fault \(message)\(Thread.isMainThread ? "" : " [secondary thread]")")
         onFault()
@@ -60,6 +68,8 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
     func sendInt(_ stream: Int32, _ value: Int32) {
         send(stream) { writer in writer.writeInt(value) }
     }
+
+    func complete(_ call: Int64) { sink!.complete(call) }
 }
 
 extension OahuConnection {
@@ -833,6 +843,7 @@ final class StderrPort: NSObject, OahuPort, @unchecked Sendable {
     func subscribe(_ stream: Int32) {}
     func unsubscribe(_ stream: Int32) {}
     func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) {}
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool { true }
 
     func reportFault(_ message: String) {
         Self.write("reported on \(Thread.isMainThread ? "the main thread" : "a secondary thread"): \(message)\n")

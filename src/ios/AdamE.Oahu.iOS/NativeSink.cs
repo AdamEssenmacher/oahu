@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu.iOS;
@@ -11,6 +10,7 @@ namespace AdamE.Oahu.iOS;
 internal sealed class NativeSink : IOahuSink, IDisposable
 {
     private static readonly IntPtr ReceiveSelector = ObjectiveC.Selector("receiveStream:bytes:length:");
+    private static readonly IntPtr CompleteSelector = ObjectiveC.Selector("completeCall:");
 
     private IntPtr _sink;
 
@@ -32,15 +32,13 @@ internal sealed class NativeSink : IOahuSink, IDisposable
             ObjectiveC.SendIntPointerLength(_sink, ReceiveSelector, stream, (IntPtr)bytes, message.Length);
     }
 
-    /// <remarks>
-    /// The port runs every member with <see cref="OahuExporter.Run"/>, never with
-    /// <see cref="OahuExporter.RunAwaited"/>, so the exporter has no completion to send: a call here is a broken seam,
-    /// and what it throws the exporter reports as a fault. The next step of the awaited call replaces this with a
-    /// message to the Swift connection, when the port gains its awaited run.
-    /// </remarks>
-    public void Complete(long call) =>
-        throw new UnreachableException(
-            "The exporter sent the iOS sink a completion, but the iOS port runs no member awaited.");
+    /// <remarks>Sends <c>completeCall:</c> with the id Swift gave the call, a 64-bit integer.</remarks>
+    public void Complete(long call)
+    {
+        // As for a message: one to nil would be dropped without a word.
+        ObjectDisposedException.ThrowIf(_sink == IntPtr.Zero, this);
+        ObjectiveC.SendInt64(_sink, CompleteSelector, call);
+    }
 
     /// <summary>Releases the sink. A second call does nothing.</summary>
     public void Dispose()

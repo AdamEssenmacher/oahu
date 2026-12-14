@@ -59,6 +59,12 @@ internal sealed partial class Fixture : IDisposable
 
     internal void RunEmpty(int member) => SendInt(_handle, Selector.GetHandle("runEmpty:"), member);
 
+    internal void RunAwaitedEmpty(int member) => SendInt(_handle, Selector.GetHandle("runAwaitedEmpty:"), member);
+
+    internal void RunRawAwaited(int member, long call, bool nullBytes, nint length) =>
+        SendIntInt64BoolLength(
+            _handle, Selector.GetHandle("runRawAwaited:call:nullBytes:length:"), member, call, nullBytes ? (byte)1 : (byte)0, length);
+
     internal void Unsubscribe(int stream) => SendInt(_handle, Selector.GetHandle("unsubscribe:"), stream);
 
     internal void RunRaw(int member, bool nullBytes, nint length) =>
@@ -128,4 +134,8 @@ internal sealed partial class Fixture : IDisposable
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     private static partial void SendIntBoolLength(IntPtr receiver, IntPtr selector, int value, byte flag, nint length);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static partial void SendIntInt64BoolLength(
+        IntPtr receiver, IntPtr selector, int value, long call, byte flag, nint length);
 }

@@ -34,6 +34,11 @@ private final class ReplayPort: NSObject, OahuPort, @unchecked Swift.Sendable {
         calls.append("run \(member)")
     }
 
+    func run(_ member: Swift.Int32, call: Swift.Int64, bytes: UnsafeRawPointer?, length: Swift.Int) -> Swift.Bool {
+        calls.append("run \(member) call \(call)")
+        return true
+    }
+
     func reportFault(_ message: Swift.String) {
         faults.append(message)
     }

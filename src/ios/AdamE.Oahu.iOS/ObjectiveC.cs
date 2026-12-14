@@ -95,7 +95,9 @@ internal static partial class ObjectiveC
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     internal static partial long SendPointerReturnInt64(IntPtr receiver, IntPtr selector, IntPtr argument);
 
-    /// <summary>A method that takes a 64-bit integer and returns nothing, such as <c>+unregisterMount:</c>.</summary>
+    /// <summary>
+    /// A method that takes a 64-bit integer and returns nothing, such as <c>+unregisterMount:</c> or <c>-completeCall:</c>.
+    /// </summary>
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     internal static partial void SendInt64(IntPtr receiver, IntPtr selector, long value);
 }

@@ -34,6 +34,8 @@ internal static class PortChecks
         passed &= await HostLoopChecks.Check("Swift's weak port is nil once the host disposes the port", VerifyWeakPortAsync);
         passed &= await HostLoopChecks.Check("the port releases the sink when it disposes the exporter", VerifySinkReleaseAsync);
         passed &= await HostLoopChecks.Check("a rejected batch reaches OnFault with the stack that delivered it", VerifyRejectedBatch);
+        passed &= await HostLoopChecks.Check("an awaited run answers through the port, and its completion carries the 64-bit id", VerifyAwaitedRunThroughThePortAsync);
+        passed &= await HostLoopChecks.Check("an awaited run through the connection returns after the change its Task made", VerifyAwaitedRunThroughTheConnectionAsync);
         return passed;
     }
 
@@ -258,6 +260,69 @@ internal static class PortChecks
         screen.ExpectNoFaultOrFailure();
     }
 
+    // The port's runMember:call:bytes:length: answers with a BOOL, and the sink's completeCall: carries the id, both
+    // past 32 bits. A member that adds one has completed when the call returns, so no completion follows; Hold's Task
+    // is still running, so the completion follows once it ends, in a later pass, on the main thread. A null argument
+    // with a length is a fault, the member does not run, and no completion follows.
+    private static async Task VerifyAwaitedRunThroughThePortAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.ConnectRecordingSink();
+        const long Added = 0x1_0000_0001, Held = 0x1_0000_0002, Refused = 0x1_0000_0003;
+        screen.Fixture.RunRawAwaited(1, Added, false, 0);
+        screen.Fixture.RunRawAwaited(ProbeExporter.Hold, Held, false, 0);
+        var log = Fixture.TakeLog();
+        ExpectInOrder(log, $"ran awaited raw 1 call {Added} returned true", $"ran awaited raw {ProbeExporter.Hold} call {Held} returned false");
+        await Task.Delay(100);
+        log.AddRange(Fixture.TakeLog());
+        if (log.Any(static line => line.StartsWith("complete", StringComparison.Ordinal)) || screen.Exporter.Count.Current != 2)
+            throw new InvalidOperationException("A completion came before Hold ended, or a member did not run: " + Join(log));
+
+        screen.Exporter.ReleaseHold();
+        await WaitForLog(log, $"complete {Held}");
+        if (log.Any(static line => line.StartsWith("complete", StringComparison.Ordinal) && line != $"complete {Held}") ||
+            screen.Exporter.Count.Current != 102)
+            throw new InvalidOperationException("The completion was not Hold's alone, on the main thread: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+
+        screen.Fixture.RunRawAwaited(1, Refused, true, 3);
+        log = Fixture.TakeLog();
+        var fault = screen.Faults.Single().Fault;
+        if (!log.Contains($"ran awaited raw 1 call {Refused} returned true") ||
+            !fault.Message.Contains("null argument and a length of 3", StringComparison.Ordinal) ||
+            screen.Exporter.Count.Current != 102)
+            throw new InvalidOperationException("A bad awaited argument was not a fault that returns true: " + Join(log), fault);
+    }
+
+    // Through the Swift connection. The fixture starts each call in a new task, so the member runs after the fixture's
+    // call has returned: that scheduling is all the order of "started awaited 1" shows, not that the call suspends,
+    // since a call the port answers at once returns without suspending. A member that completes at once lets the call
+    // return after its change has been applied, and Hold's call waits until its Task ends, and returns after the change
+    // the Task made before it ended has been applied.
+    private static async Task VerifyAwaitedRunThroughTheConnectionAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.Connect();
+        screen.Fixture.OpenInt(0);
+        Fixture.TakeLog();
+        screen.Fixture.RunAwaitedEmpty(1);
+        var log = new List<string>();
+        await WaitForLog(log, "awaited 1 returned");
+        // The task runs the member in a later turn, after the fixture logged that it started it.
+        ExpectInOrder(log, "started awaited 1", "decode 0 = 2", "apply 0 = 2", "awaited 1 returned");
+
+        screen.Fixture.RunAwaitedEmpty(ProbeExporter.Hold);
+        await Task.Delay(100);
+        log.AddRange(Fixture.TakeLog());
+        if (!log.Contains("started awaited " + ProbeExporter.Hold) || log.Contains($"awaited {ProbeExporter.Hold} returned"))
+            throw new InvalidOperationException("Hold's call returned while its Task was running: " + Join(log));
+
+        screen.Exporter.ReleaseHold();
+        await WaitForLog(log, $"awaited {ProbeExporter.Hold} returned");
+        ExpectInOrder(log, "started awaited " + ProbeExporter.Hold, "decode 0 = 102", "apply 0 = 102", $"awaited {ProbeExporter.Hold} returned");
+        screen.ExpectNoFaultOrFailure();
+    }
+
     private static void ExpectInOrder(List<string> log, params string[] expected)
     {
         var at = -1;
@@ -343,7 +408,8 @@ internal static class PortChecks
     /// <summary>
     /// Streams 0, an int state; 1, a string state; 2, string events; 3, a state of no value, whose messages are empty;
     /// 4, a keyed list of string rows. Members 0, which sets the int; 1, which adds one to it; 2, which throws; 3, which
-    /// has the keyed list send a batch whose second operation breaks a rule.
+    /// has the keyed list send a batch whose second operation breaks a rule; 4, Hold, a Task that waits for
+    /// <see cref="ReleaseHold"/> and then adds 100 to the int before it ends.
     /// </summary>
     private sealed class ProbeExporter() : OahuExporter("PortProbe", 3)
     {
@@ -351,6 +417,9 @@ internal static class PortChecks
         internal const string ThrowsMessage = "The member threw.";
         internal const int Rows = 4;
         internal const int SendInvalidBatch = 3;
+        internal const int Hold = 4;
+
+        private TaskCompletionSource? _held;
 
         private readonly StateSource<bool> _invalidBatch = new(false);
 
@@ -388,7 +457,20 @@ internal static class PortChecks
                 case SendInvalidBatch:
                     Call(argument, () => _invalidBatch.Set(true));
                     break;
+                case Hold:
+                    CallTask(argument, HoldAsync);
+                    break;
             }
+        }
+
+        /// <summary>Lets the running Hold end, on the main thread.</summary>
+        internal void ReleaseHold() => _held?.SetResult();
+
+        private async Task HoldAsync()
+        {
+            _held = new TaskCompletionSource();
+            await _held.Task;
+            Count.Set(Count.Current + 100);
         }
 
         // The replay is one row; the invalid batch inserts a second and then removes at 2, past the end.

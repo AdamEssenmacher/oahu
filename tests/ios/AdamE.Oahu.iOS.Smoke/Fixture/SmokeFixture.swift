@@ -38,12 +38,16 @@ private final class ReleaseWitness: NSObject {
 
 nonisolated(unsafe) private var witnessKey: UInt8 = 0
 
-/// A sink that logs what reaches it, raw: whether the bytes were null, and the length.
+/// A sink that logs what reaches it, raw: whether the bytes were null, and the length; and each completion's id.
 @objc(OAHUSmokeRecordingSink)
 final class RecordingSink: NSObject, OahuSink {
     nonisolated func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) {
         let first = bytes.map { " first \($0.load(as: UInt8.self))" } ?? ""
         fixtureLog.add("raw \(stream) bytes \(bytes == nil ? "null" : "set") length \(length)\(first)")
+    }
+
+    nonisolated func complete(_ call: Int64) {
+        fixtureLog.add("complete \(call)\(Thread.isMainThread ? "" : " off the main thread")")
     }
 }
 
@@ -171,6 +175,16 @@ public final class SmokeFixture: NSObject {
         fixtureLog.add("ran \(member)")
     }
 
+    /// Runs the member awaited through the connection, in a task that logs when the call returns.
+    @objc public func runAwaitedEmpty(_ member: Int32) {
+        guard let connection else { return fixtureLog.add("run without a connection") }
+        Task {
+            await connection.runAwaited(member) { _ in }
+            fixtureLog.add("awaited \(member) returned")
+        }
+        fixtureLog.add("started awaited \(member)")
+    }
+
     @objc public func unsubscribe(_ stream: Int32) { connection?.unsubscribe(stream) }
 
     @objc public func close() { connection?.close() }
@@ -180,6 +194,15 @@ public final class SmokeFixture: NSObject {
     public func runRaw(_ member: Int32, nullBytes: Bool, length: Int) {
         weakPort?.run(member, bytes: nullBytes ? nil : UnsafeRawPointer(Self.oneByte), length: length)
         fixtureLog.add("ran raw \(member)")
+    }
+
+    /// Runs the member awaited on the port directly, with the call's id, and logs what the port answered.
+    @objc(runRawAwaited:call:nullBytes:length:)
+    public func runRawAwaited(_ member: Int32, call: Int64, nullBytes: Bool, length: Int) {
+        guard let port = weakPort else { return fixtureLog.add("run without a port") }
+        let completed = port.run(
+            member, call: call, bytes: nullBytes ? nil : UnsafeRawPointer(Self.oneByte), length: length)
+        fixtureLog.add("ran awaited raw \(member) call \(call) returned \(completed)")
     }
 
     /// Connects a recording sink to the port in place of a connection, and lets the port keep it alone.

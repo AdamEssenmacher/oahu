@@ -88,8 +88,10 @@ internal static partial class ContainerChecks
     // A screen found by name returns its hosting controller, with the model connected through the exporter's port; a
     // member call reaches the view model; and disposing closes the native screen, releases the port and the handle,
     // disposes the exporter, then owned, once each. The host lets go of the provider once the screen is created.
-    // Hold is still running at the close: the exporter's dispose, after the port released the sink, cancels it, and its
-    // cancellation sets a last greeting, which must reach no sink, nor fault.
+    // Hold, run awaited, is still running at the close: the exporter's dispose, after the port released the sink,
+    // cancels it, and its cancellation sets a last greeting, which must reach no sink, nor fault. No completion is sent
+    // once the close has begun, so what returns the awaited call is the Swift connection's close, which the handle's
+    // close runs before the host releases the port.
     private static async Task VerifyContainerAsync(List<(Exception Failure, bool OnMain)> failures)
     {
         Screens.Reset();
@@ -126,8 +128,15 @@ internal static partial class ContainerChecks
             if (Screens.Greeting() != "Changed")
                 throw new InvalidOperationException("A later greeting did not reach the model.");
 
-            Screens.Hold();
+            // The awaited call runs Hold from a task, in a later turn.
+            Screens.HoldAwaited();
+            deadline = DateTime.UtcNow + Timeout;
+            while (log.Count < 2 && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
             ExpectLog(log, "subscribe|hold", "before the close");
+            await Task.Delay(100);
+            if (Screens.HoldReturnCount() != 0)
+                throw new InvalidOperationException("The awaited Hold returned while its Task was running.");
 
             using (new NSAutoreleasePool())
                 container.Dispose();
@@ -145,6 +154,8 @@ internal static partial class ContainerChecks
             await Task.Delay(100);
             if (Screens.Greeting() != "Changed" || failures.Count != failuresBefore)
                 throw new InvalidOperationException("Something reached the closed screen, or failed: " + Screens.Greeting());
+            if (Screens.HoldReturnCount() != 1)
+                throw new InvalidOperationException("The close did not return the awaited Hold once: " + Screens.HoldReturnCount());
 
             container.Dispose();
             ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after a second dispose");
@@ -357,6 +368,10 @@ internal static partial class ContainerChecks
         internal static string? Greeting() => NSString.FromHandle(Send(ScreensClass, Selector.GetHandle("greeting")));
 
         internal static void Hold() => Send(ScreensClass, Selector.GetHandle("hold"));
+
+        internal static void HoldAwaited() => Send(ScreensClass, Selector.GetHandle("holdAwaited"));
+
+        internal static nint HoldReturnCount() => SendReturnInt(ScreensClass, Selector.GetHandle("holdReturnCount"));
 
         internal static nint CloseCount() => SendReturnInt(ScreensClass, Selector.GetHandle("closeCount"));
 

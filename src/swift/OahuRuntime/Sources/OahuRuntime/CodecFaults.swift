@@ -22,14 +22,16 @@ import Foundation
 // reports a codec misuse in a decode, `Stream 4 failed during delivery: A list item must consume at least one byte.`
 //
 // A mark covers exactly the codec the connection hands to the runtime for a stream or a member: the stream handler's
-// decode, and the writer passed to `run`. Everything else the connection calls runs with no mark, because each of its
-// entry points, `open`, `run`, `unsubscribe`, `close`, the sink's `receive`, the apply of a held value, a fault and
-// the connect in its initializer, clears the mark for its whole body and sets one only around that codec. So these
-// run unmarked: the port's `connect`, `subscribe`, `unsubscribe`, `run` and `reportFault`, the connection's stop
-// (`onStop` in a test), each apply and each handler's finishing step. A preview port's own writers, row keys and
-// member readers run unmarked too, as its code and not the screen's, even when the screen's codec called the port.
-// A codec fault in any of them stops with the rule alone, as a fault inside the port's report does: the fault the
-// report is for was latched before it.
+// decode, and the writer passed to `run` or to `runAwaited`. Everything else the connection calls runs with no mark,
+// because each of its entry points, `open`, `run`, `runAwaited`, `unsubscribe`, `close`, the sink's `receive` and
+// `complete`, the apply of a held value, a fault and the connect in its initializer, clears the mark for its whole
+// body and sets one only around that codec. `runAwaited` does so in two scopes, one for what it does before the port
+// call and one for the port call, and both end before the call can wait, so no mark is held while it waits. So these
+// run unmarked: the port's `connect`, `subscribe`, `unsubscribe`, `run`, awaited `run` and `reportFault`, the
+// connection's stop (`onStop` in a test), each apply and each handler's finishing step. A preview port's own
+// writers, row keys and member readers run unmarked too, as its code and not the screen's, even when the screen's
+// codec called the port. A codec fault in any of them stops with the rule alone, as a fault inside the port's report
+// does: the fault the report is for was latched before it.
 //
 // The mark is a static of the main actor. A connection is isolated to the main actor and runs every codec it marks
 // there, so only the main thread ever sets it, and a codec running on any other thread is never under one: there the

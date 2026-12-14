@@ -8,6 +8,7 @@ private final class TestPort: NSObject, OahuPort {
     var sink: OahuSink?
     var unsubscribed: [Int32] = []
     var runs: [(member: Int32, argument: [UInt8])] = []
+    var awaitedCalls: [Int64] = []
     var faults: [String] = []
 
     func connect(_ sink: OahuSink) { self.sink = sink }
@@ -26,6 +27,13 @@ private final class TestPort: NSObject, OahuPort {
         runs.append((member, Array(UnsafeRawBufferPointer(start: bytes, count: length))))
     }
 
+    /// Records the call as `run` does, and answers that it completes later unless its id is even.
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        run(member, bytes: bytes, length: length)
+        awaitedCalls.append(call)
+        return call % 2 == 0
+    }
+
     func reportFault(_ message: String) { faults.append(message) }
 }
 
@@ -42,6 +50,10 @@ private final class TestSink: NSObject, OahuSink {
         received.append((stream, text, number))
         onReceive?()
     }
+
+    var completed: [Int64] = []
+
+    func complete(_ call: Int64) { completed.append(call) }
 }
 
 /// Records the raw arguments of each message.
@@ -49,6 +61,7 @@ private final class EmptySink: NSObject, OahuSink {
     let onReceive: (Int32, UnsafeRawPointer?, Int) -> Void
     init(_ onReceive: @escaping (Int32, UnsafeRawPointer?, Int) -> Void) { self.onReceive = onReceive }
     func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) { onReceive(stream, bytes, length) }
+    func complete(_ call: Int64) {}
 }
 
 struct PortTests {
@@ -100,6 +113,23 @@ struct PortTests {
         #expect(received?.isNull == true)
     }
 
+    /// Calls through the protocols, so the 64-bit id and the `BOOL` result go through Objective-C dispatch.
+    @Test func anAwaitedRunCarriesItsIdAndAnswersWhetherACompletionFollows() {
+        let port = TestPort()
+        let sink = TestSink()
+        let objcPort: OahuPort = port
+        let objcSink: OahuSink = sink
+        let id: Int64 = 0x1_0000_0003
+        let argument: [UInt8] = [4]
+        let completed = argument.withUnsafeBytes { objcPort.run(9, call: id, bytes: $0.baseAddress, length: $0.count) }
+        #expect(!completed)
+        #expect(objcPort.run(9, call: id + 1, bytes: nil, length: 0))
+        #expect(port.awaitedCalls == [id, id + 1])
+        #expect(port.runs.map(\.argument) == [[4], []])
+        objcSink.complete(id)
+        #expect(sink.completed == [id])
+    }
+
     /// Calls through the protocol, so the bridged `reportFault:` goes through Objective-C dispatch.
     @Test func aTestPortRecordsAFaultAndReturns() {
         let port = TestPort()
@@ -136,6 +166,7 @@ struct PortObjectiveCNameTests {
             "subscribeStream:": "v20@0:8i16",
             "unsubscribeStream:": "v20@0:8i16",
             "runMember:bytes:length:": "v36@0:8i16^v20q28",
+            "runMember:call:bytes:length:": "B44@0:8i16q20^v28q36",
             "reportFault:": "v24@0:8@16",
         ]
         #expect(Self.encodings(of: proto, Array(expected.keys)) == expected)
@@ -145,7 +176,10 @@ struct PortObjectiveCNameTests {
         _ = (any OahuSink).self
         let proto = try #require(objc_getProtocol("OAHUSink"))
         #expect(protocol_conformsToProtocol(proto, NSObjectProtocol.self))
-        let expected = ["receiveStream:bytes:length:": "v36@0:8i16^v20q28"]
+        let expected = [
+            "receiveStream:bytes:length:": "v36@0:8i16^v20q28",
+            "completeCall:": "v24@0:8q16",
+        ]
         #expect(Self.encodings(of: proto, Array(expected.keys)) == expected)
     }
 
