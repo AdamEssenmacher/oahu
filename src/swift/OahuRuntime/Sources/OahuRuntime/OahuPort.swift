@@ -39,7 +39,9 @@ public protocol OahuPort: NSObjectProtocol {
     /// edit, a method that threw, a `Task` that had already ended, and a call that was a fault. No completion follows
     /// then. It returns false when the method's `Task` is still running: the sink's ``OahuSink/complete(_:)`` is then
     /// called once with `call`, in a later pass of the UI thread's run loop, after what the method changed has been
-    /// delivered, unless the screen's close begins or the managed loop ends first. The bytes follow the rules of
+    /// delivered, unless the screen's close begins or the managed loop ends first. The one exception is a C# event
+    /// source that holds occurrences for its first observer: what it holds, and what it publishes while it waits to
+    /// release them, arrive after its release, which can come after the completion. The bytes follow the rules of
     /// ``run(_:bytes:length:)``.
     @objc(runMember:call:bytes:length:)
     func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool
@@ -74,7 +76,9 @@ public protocol OahuSink: NSObjectProtocol {
 
     /// Is told that a call the port ran with ``OahuPort/run(_:call:bytes:length:)``, and for which it returned false,
     /// has completed. It comes once for such a call, outside any other call to the port or the sink, after the
-    /// messages that carry what the method changed. It carries no value and no outcome.
+    /// messages that carry what the method changed. The one exception is a C# event source that holds occurrences for
+    /// its first observer: what it holds, and what it publishes while it waits to release them, arrive after its
+    /// release, which can come after the completion. It carries no value and no outcome.
     @objc(completeCall:)
     func complete(_ call: Int64)
 }
