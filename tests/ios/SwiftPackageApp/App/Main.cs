@@ -63,9 +63,19 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 /// <summary>The view model behind the screen.</summary>
 internal sealed class CounterViewModel : ICounterViewModel
 {
-    public IOahuState<int> Count { get; } = new StateSource<int>(7);
+    private readonly StateSource<int> _count = new(7);
+
+    public IOahuState<int> Count => _count;
 
     public void Appeared() => AppDelegate.Exit(AppDelegate.PassLine);
 
     public Task Refresh() => Task.CompletedTask;
+
+    // Stops when the view that awaits it goes away: the token is cancelled then, and the cancellation the delay ends
+    // with is not reported as a failure.
+    public async Task Load(CancellationToken cancellation)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellation);
+        _count.Set(8);
+    }
 }
