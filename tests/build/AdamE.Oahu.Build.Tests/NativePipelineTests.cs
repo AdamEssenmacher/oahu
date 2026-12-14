@@ -433,27 +433,92 @@ public sealed class NativePipelineTests : IDisposable
         }
     }
 
-    // A junction whose target names its folder by the volume's GUID, as mklink /J makes it, leads where the file system
-    // says, and a folder through it is the folder named by its drive letter, with or without the \\?\ prefix (#738).
+    // Each root the walk knows, against each kind of link: Alias, beside Real, is a relative or a full symbolic link, a
+    // junction, or a junction whose target names Real by its volume's GUID, as mklink /J makes it. A folder through Alias
+    // and the folder in Real, each named under the root, are one folder, and no folder is touched (#738, #741, #797).
+    // Under a root named by the volume's GUID only a relative link is here: a full target names its folder by its
+    // drive, which the comparison does not equate with the volume's GUID.
+    public static TheoryData<string, string> RootsAndLinks()
+    {
+        var rows = new TheoryData<string, string>();
+        foreach (var root in new[] { "drive", @"\\?\", @"\\.\" })
+        {
+            foreach (var link in new[] { "relative", "full", "junction", "volume junction" })
+                rows.Add(root, link);
+        }
+
+        rows.Add("volume", "relative");
+        return rows;
+    }
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void On_Windows_a_folder_through_a_junction_to_a_volume_path_is_the_folder_named_by_its_drive(bool prefixed)
+    [MemberData(nameof(RootsAndLinks))]
+    public void On_Windows_a_folder_through_each_kind_of_link_under_each_root_is_the_folder_it_leads_to(string root, string link)
     {
         if (!OperatingSystem.IsWindows())
-            Assert.Skip("Only Windows names a volume by its GUID.");
+            Assert.Skip("Only Windows has these roots and junctions.");
         var real = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Real")).FullName;
-        var junction = Path.Combine(_directory.FullName, "Junction");
-        Junction(junction, OnVolume(real));
+        var alias = Path.Combine(_directory.FullName, "Alias");
+        switch (link)
+        {
+            case "relative":
+                Linked(alias, "Real");
+                break;
+            case "full":
+                Linked(alias, real);
+                break;
+            case "junction":
+                Junction(alias, real);
+                break;
+            default:
+                Junction(alias, OnVolume(real));
+                break;
+        }
+
         try
         {
-            var direct = Path.Combine(prefixed ? @"\\?\" + real : real, "Gen");
+            var named = root switch
+            {
+                "drive" => _directory.FullName,
+                "volume" => OnVolume(_directory.FullName),
+                _ => root + _directory.FullName,
+            };
 
-            var result = Run(Request(false, SwiftAt(Path.Combine(junction, "Gen")), KotlinAt(direct)));
+            var result = Run(Request(false, SwiftAt(Path.Combine(named, "Real", "Gen")), KotlinAt(Path.Combine(named, "Alias", "Gen"))));
 
             Assert.Equal(2, result.ExitCode);
             var diagnostic = Assert.Single(result.Diagnostics);
             Assert.Equal(NativeRules.FolderRefused, diagnostic.Id);
+            Assert.Contains("are one folder, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(real));
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
+    // A junction to a volume path that names a folder by its short 8.3 name and the folder named directly by that short
+    // name are one folder: Path.GetFullPath gives the folder named directly by its long names, and the file system names
+    // where the junction leads by its long names too (raf:a521922386).
+    [Fact]
+    public void On_Windows_a_folder_through_a_junction_to_a_volume_path_with_a_short_name_is_the_folder_named_so()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows has short names.");
+        var folder = Directory.CreateDirectory(Path.Combine(_directory.FullName, "A long folder name")).FullName;
+        var real = Directory.CreateDirectory(Path.Combine(folder, "Real")).FullName;
+        var shortened = Command("cmd", $"/c for %I in (\"{real}\") do @echo %~sI").Trim();
+        if (string.Equals(shortened, real, StringComparison.OrdinalIgnoreCase))
+            Assert.Skip("This volume makes no short names.");
+        var junction = Path.Combine(_directory.FullName, "Junction");
+        Junction(junction, OnVolume(shortened));
+        try
+        {
+            var result = Run(Request(false, SwiftAt(Path.Combine(junction, "Gen")), KotlinAt(Path.Combine(shortened, "Gen"))));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics);
             Assert.Contains("are one folder, and each language owns its folder whole", diagnostic.Message, StringComparison.Ordinal);
             Assert.Empty(Directory.GetFileSystemEntries(real));
         }

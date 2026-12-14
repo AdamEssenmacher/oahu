@@ -9,6 +9,8 @@ namespace AdamE.Oahu.Build.Tests;
 /// </summary>
 public sealed class WindowsLinkTargetTests
 {
+    private const string Volume = "Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d}";
+
     // The link's folder, the target as LinkTarget gives it, and the root and parts it is followed from, or "none" for one
     // that is kept as given.
     [Theory]
@@ -35,6 +37,8 @@ public sealed class WindowsLinkTargetTests
     [InlineData(@"C:\p", @"\??\D:\a", "none")]
     [InlineData(@"C:\p", @"\\.\D:\a", "none")]
     [InlineData(@"C:\p", @"\\?\Volume{0}\a", "none")]
+    [InlineData(@"C:\p", $@"\\?\{Volume}\a", "none")]
+    [InlineData(@"\\.\C:\p", "Real", @"\\.\C:\ p\Real")]
     [InlineData(@"C:\p", @"\\server", "none")]
     [InlineData(@"C:\p", @"Volume{0}\a", @"C:\ p\Volume{0}\a")]
     public void A_target_is_followed_from_the_root_its_shape_gives(string folder, string target, string expected)
@@ -44,13 +48,17 @@ public sealed class WindowsLinkTargetTests
         Assert.Equal(expected, follow is { } found ? $"{found.Root} {string.Join('\\', found.Parts)}" : "none");
     }
 
-    // Two paths to one folder resolve to one string: from a folder under each form of root, a target that stays on that
-    // root gives the root as the folder has it, a \\?\ prefix included, and a target with its own root gives that root,
-    // as the folder named directly would have them (reviews raf:f39e3e868e, raf:23d047e3c9).
+    // Two paths to one folder resolve to one string: from a folder under each root the walk knows, a target that stays on
+    // that root gives the root as the folder has it, a \\?\ or \\.\ prefix included, and a target with its own root gives
+    // that root, as the folder named directly would have them (reviews raf:f39e3e868e, raf:23d047e3c9; #797).
     public static TheoryData<string, string, string> Roots()
     {
         var rows = new TheoryData<string, string, string>();
-        foreach (var root in new[] { @"C:\", @"\\server\share\", @"\\?\C:\", @"\\?\UNC\server\share\" })
+        foreach (var root in new[]
+                 {
+                     @"C:\", @"\\server\share\", @"\\?\C:\", @"\\.\C:\", @"\\?\UNC\server\share\", @"\\.\UNC\server\share\",
+                     $@"\\?\{Volume}\", $@"\\.\{Volume}\",
+                 })
         {
             rows.Add(root + "p", @"..\Out", root + "Out");
             rows.Add(root + "p", @"\Out", root + "Out");
@@ -89,7 +97,11 @@ public sealed class WindowsLinkTargetTests
     [InlineData(@"\\server", "Other")]
     [InlineData(@"\\?\Volume{0}\a", "Other")]
     [InlineData(@"\??\C:\a", "Other")]
-    [InlineData(@"\\.\C:\a", "Other")]
+    [InlineData(@"\\.\C:\a", "DriveAbsolute")]
+    [InlineData(@"\\.\UNC\server\share\a", "Unc")]
+    [InlineData($@"\\?\{Volume}\a", "Volume")]
+    [InlineData($@"\\.\{Volume}\", "Volume")]
+    [InlineData($@"\\?\{Volume}", "Other")]
     [InlineData("//?/C:/a", "Other")]
     [InlineData(@"\\?", "Other")]
     public void Each_path_has_one_shape(string path, string kind) =>
@@ -130,6 +142,26 @@ public sealed class WindowsLinkTargetTests
     [InlineData(@"C:\a", null)]
     public void A_target_names_a_volume_only_by_its_guid_first(string target, string? name) =>
         Assert.Equal(name, OwnedFolder.VolumeName(target));
+
+    // The path the file system names for where a link to a volume path finally leads is followed whole, on a drive or a
+    // share, and not when it is the link itself, as for a volume mounted on a folder with no drive letter, which would
+    // read the same link again (raf:28d02f6084).
+    [Theory]
+    [InlineData(@"C:\p\J", @"C:\Users\runneradmin\Real", @"C:\ Users\runneradmin\Real")]
+    [InlineData(@"C:\p\J", @"\\?\D:\Real", @"D:\ Real")]
+    [InlineData(@"C:\p\J", @"D:\", @"D:\ ")]
+    [InlineData(@"C:\p\J", @"\\server\share\Real", @"\\server\share\ Real")]
+    [InlineData(@"C:\mnt", @"C:\mnt", "none")]
+    [InlineData(@"C:\mnt", @"\\?\c:\MNT\", "none")]
+    [InlineData(@"\\?\C:\mnt", @"C:\mnt", "none")]
+    [InlineData(@"C:\p\J", $@"\\?\{Volume}\Real", "none")]
+    [InlineData(@"C:\p\J", @"Real", "none")]
+    public void The_final_path_of_a_link_to_a_volume_path_is_followed_unless_it_is_the_link(string link, string final, string expected)
+    {
+        var found = OwnedFolder.FinalTarget(link, final);
+
+        Assert.Equal(expected, found is { } path ? $"{path.Root} {string.Join('\\', path.Parts)}" : "none");
+    }
 
     // On Windows, through a real link: a folder given with the \\?\ prefix and reached through a link with a relative
     // target resolves to the string the folder named directly with the prefix does.
