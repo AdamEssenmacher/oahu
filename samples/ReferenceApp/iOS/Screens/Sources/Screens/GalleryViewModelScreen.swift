@@ -2,12 +2,19 @@ import OahuSwiftUI
 import SwiftUI
 
 struct GalleryViewModelScreen: View {
-    private enum ProjectRoute: Hashable { case tasks, inbox(Int64) }
+    @State private var navigation = ProjectNavigation()
 
     @Bindable var model: GalleryViewModel
 
     var body: some View {
-        TabView {
+        TabView(selection: Binding(
+            get: { navigation.tab },
+            set: { tab in
+                if navigation.tab != tab {
+                    navigation.request { [weak navigation] in navigation?.tab = tab }
+                }
+            }
+        )) {
             NavigationStack {
                 List {
                     Section("First steps") {
@@ -45,8 +52,18 @@ struct GalleryViewModelScreen: View {
                 .navigationTitle("Explore")
             }
             .tabItem { Label("Explore", systemImage: "safari") }
+            .tag(GalleryTab.explore)
 
-            WorkspaceBrowser(selection: $model.selection) {
+            WorkspaceBrowser(selection: Binding(
+                get: { model.selection },
+                set: { workspace in
+                    guard workspace != model.selection else { return }
+                    navigation.request { [weak navigation] in
+                        navigation?.path = []
+                        model.selection = workspace
+                    }
+                }
+            )) {
                 List {
                     NavigationLink(value: ProjectRoute.tasks) {
                         Label(model.project, systemImage: "folder")
@@ -59,18 +76,26 @@ struct GalleryViewModelScreen: View {
                     switch route {
                     case .tasks: TaskList(model: model)
                     case .inbox(let id): OahuMountView(id: id)
+                    case .task(let key, let visit):
+                        TaskDestination(model: model, key: key, linked: visit != 0)
                     }
                 }
                 .navigationTitle("Projects")
             }
             .tabItem { Label("Projects", systemImage: "folder") }
+            .tag(GalleryTab.projects)
 
             NavigationStack {
                 FavoritesGrid(model: model)
             }
             .id(model.selection)
             .tabItem { Label("Favorites", systemImage: "star") }
+            .tag(GalleryTab.favorites)
             .badge(model.favorites.count)
+        }
+        .environment(navigation)
+        .onChange(of: model.pendingLink, initial: true) {
+            if let link = model.pendingLink { navigation.open(link, in: model) }
         }
     }
 }

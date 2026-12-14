@@ -22,6 +22,8 @@
 
 [How do I reuse an existing view model?](Guides/adapters.md) Bind .NET properties, command availability and a replaceable observable collection to a settings form.
 
+[How do I open a task from a link?](Guides/links.md) Open a workspace by key, guard a dirty edit and handle a missing task.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

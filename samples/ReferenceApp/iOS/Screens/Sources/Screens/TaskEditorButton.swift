@@ -17,9 +17,10 @@ struct TaskEditorButton: View {
 }
 
 // Own the presentation controller so a rejected interactive dismissal can ask for confirmation.
-private struct EditorPresenter: UIViewControllerRepresentable {
+struct EditorPresenter: UIViewControllerRepresentable {
     let model: TaskDetailViewModel
     @Binding var editing: Bool
+    @Environment(ProjectNavigation.self) private var navigation
 
     func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
 
@@ -33,6 +34,7 @@ private struct EditorPresenter: UIViewControllerRepresentable {
         sheet.sheetPresentationController?.detents = [.medium(), .large()]
         sheet.sheetPresentationController?.prefersGrabberVisible = true
         sheet.presentationController?.delegate = coordinator
+        navigation.sheet = coordinator
         coordinator.sheet = sheet
         presenter.present(sheet, animated: true)
     }
@@ -42,6 +44,7 @@ private struct EditorPresenter: UIViewControllerRepresentable {
         let model: TaskDetailViewModel
         let editing: Binding<Bool>
         var confirming = false
+        var afterClose: (() -> Void)?
         @ObservationIgnored weak var sheet: UIViewController?
 
         init(model: TaskDetailViewModel, editing: Binding<Bool>) {
@@ -62,7 +65,8 @@ private struct EditorPresenter: UIViewControllerRepresentable {
             requestClose()
         }
 
-        func requestClose() {
+        func requestClose(then action: (() -> Void)? = nil) {
+            afterClose = action
             guard model.hasChanges else {
                 close()
                 return
@@ -78,7 +82,9 @@ private struct EditorPresenter: UIViewControllerRepresentable {
                 model.discard()
             }
             editing.wrappedValue = false
-            sheet?.dismiss(animated: true)
+            let action = afterClose
+            afterClose = nil
+            sheet?.dismiss(animated: true, completion: action)
         }
     }
 }
@@ -112,7 +118,7 @@ private struct TaskEditor: View {
             }
         }
         .alert("Discard changes?", isPresented: $coordinator.confirming) {
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep editing", role: .cancel) { coordinator.afterClose = nil }
             Button("Discard", role: .destructive) { coordinator.close() }
         }
     }

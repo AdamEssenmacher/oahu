@@ -90,13 +90,16 @@ struct TaskList: View {
     }
 
     private func row(_ task: TaskRow) -> some View {
-        NavigationLink(destination: TaskDestination(model: model, key: task.id)) {
+        NavigationLink(value: ProjectRoute.task(task.id, visit: 0)) {
             Label(task.title, systemImage: task.isFavorite ? "star.fill" : "doc.text")
         }
         .tag(task.id)
         .contextMenu {
             Button(task.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                 model.toggleTaskFavorite(task.key)
+            }
+            if let url = URL(string: "oahu-reference://task/" + task.key) {
+                ShareLink("Share task link", item: url)
             }
             delete(task)
         }
@@ -139,16 +142,17 @@ struct FavoritesGrid: View {
     }
 }
 
-private struct TaskDestination: View {
+struct TaskDestination: View {
     let model: GalleryViewModel
     let key: OahuKey
+    var linked = false
 
     var body: some View {
         // Resolve against the full board even when the task stops matching a filter.
         if let task = model.tasks[key: key] {
             OahuMountView(id: task.mountId)
         } else {
-            ContentUnavailableView("Task deleted", systemImage: "trash")
+            ContentUnavailableView(linked ? "Task unavailable" : "Task deleted", systemImage: "trash")
                 .navigationTitle("Task")
         }
     }

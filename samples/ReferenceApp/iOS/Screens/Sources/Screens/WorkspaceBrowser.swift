@@ -5,32 +5,28 @@ struct WorkspaceBrowser<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var path = NavigationPath()
-    @State private var open = false
+    @Environment(ProjectNavigation.self) private var navigation
     @GestureState private var translation: CGFloat = 0
 
     var body: some View {
-        browser.onChange(of: selection) { path = NavigationPath() }
-    }
-
-    @ViewBuilder private var browser: some View {
+        @Bindable var navigation = navigation
         if sizeClass == .regular {
             NavigationSplitView {
                 workspaces
             } detail: {
-                NavigationStack(path: $path) { content() }
+                NavigationStack(path: $navigation.path) { content() }
             }
             .navigationSplitViewStyle(.balanced)
         } else {
             GeometryReader { geometry in
                 let width = max(1, min(320, geometry.size.width * 0.82))
-                let offset = min(0, max(-width, (open ? 0 : -width) + translation))
+                let offset = min(0, max(-width, (navigation.drawerOpen ? 0 : -width) + translation))
                 ZStack(alignment: .leading) {
-                    NavigationStack(path: $path) {
+                    NavigationStack(path: $navigation.path) {
                         content()
                             .toolbar {
                                 ToolbarItem(placement: .topBarLeading) {
-                                    Button("Workspaces", systemImage: "sidebar.left") { open = true }
+                                    Button("Workspaces", systemImage: "sidebar.left") { navigation.drawerOpen = true }
                                 }
                             }
                             .overlay(alignment: .leading) {
@@ -40,28 +36,28 @@ struct WorkspaceBrowser<Content: View>: View {
                                     .accessibilityHidden(true)
                             }
                     }
-                    .accessibilityHidden(open)
-                    if open || translation > 0 {
+                    .accessibilityHidden(navigation.drawerOpen)
+                    if navigation.drawerOpen || translation > 0 {
                         Color.black.opacity(0.25 * (1 + offset / width))
                             .ignoresSafeArea()
-                            .onTapGesture { open = false }
+                            .onTapGesture { navigation.drawerOpen = false }
                             .accessibilityHidden(true)
                     }
                     NavigationStack {
                         workspaces
                             .toolbar {
-                                Button("Close", systemImage: "xmark") { open = false }
+                                Button("Close", systemImage: "xmark") { navigation.drawerOpen = false }
                             }
                     }
                     .frame(width: width)
                     .offset(x: offset)
                     .simultaneousGesture(drag(width))
-                    .accessibilityHidden(!open)
-                    .accessibilityAction(.escape) { open = false }
+                    .accessibilityHidden(!navigation.drawerOpen)
+                    .accessibilityAction(.escape) { navigation.drawerOpen = false }
                 }
-                .animation(reduceMotion ? nil : .snappy, value: open)
+                .animation(reduceMotion ? nil : .snappy, value: navigation.drawerOpen)
             }
-            .onDisappear { open = false }
+            .onDisappear { navigation.drawerOpen = false }
         }
     }
 
@@ -70,7 +66,7 @@ struct WorkspaceBrowser<Content: View>: View {
             .updating($translation) { value, state, _ in state = value.translation.width }
             .onEnded { value in
                 if abs(value.translation.width) > width / 3 {
-                    open = value.translation.width > 0
+                    navigation.drawerOpen = value.translation.width > 0
                 }
             }
     }
@@ -79,7 +75,7 @@ struct WorkspaceBrowser<Content: View>: View {
         List(Workspace.allCases, id: \.self) { item in
             Button {
                 selection = item
-                open = false
+                navigation.drawerOpen = false
             } label: {
                 HStack {
                     Label(item == .studio ? "Studio" : "Home",

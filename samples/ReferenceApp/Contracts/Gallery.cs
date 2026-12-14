@@ -8,9 +8,14 @@ public enum Workspace
     Home
 }
 
+public sealed record TaskLink(Workspace Workspace, string Key, long Request);
+
 [OahuContract]
 public interface IGalleryViewModel
 {
+    IOahuState<TaskLink?> PendingLink { get; }
+    void ConsumeLink(long request);
+
     IOahuState<long> DigestId { get; }
     IOahuState<string> PreviousDevices { get; }
     void ApplyPreset();

@@ -1,0 +1,58 @@
+import OahuRuntime
+import SwiftUI
+
+enum GalleryTab { case explore, projects, favorites }
+enum ProjectRoute: Hashable {
+    case tasks
+    case inbox(Int64)
+    case task(OahuKey, visit: Int64)
+}
+
+// A navigation request is applied only after the current editor lets it proceed.
+@MainActor @Observable
+final class ProjectNavigation {
+    var tab = GalleryTab.explore
+    var path: [ProjectRoute] = []
+    var drawerOpen = false
+    // Projects and Favorites can have separate placements of the same model.
+    var inlineEditor: (visit: UUID, model: TaskDetailViewModel)?
+    var confirming = false
+    @ObservationIgnored private var pending: (() -> Void)?
+    @ObservationIgnored weak var sheet: EditorPresenter.Coordinator?
+
+    func request(_ action: @escaping () -> Void) {
+        if let sheet, sheet.editing.wrappedValue {
+            sheet.requestClose(then: action)
+        } else if inlineEditor?.model.hasChanges == true {
+            pending = action
+            confirming = true
+        } else {
+            inlineEditor?.model.discard()
+            inlineEditor = nil
+            action()
+        }
+    }
+
+    func keepEditing() {
+        pending = nil
+    }
+
+    func discardAndContinue() {
+        let action = pending
+        pending = nil
+        inlineEditor?.model.discard()
+        inlineEditor = nil
+        action?()
+    }
+
+    func open(_ link: TaskLink, in model: GalleryViewModel) {
+        request { [weak self] in
+            guard let self else { return }
+            drawerOpen = false
+            model.selection = link.workspace
+            tab = .projects
+            path = [.tasks, .task(OahuKey(link.key), visit: link.request)]
+        }
+        model.consumeLink(link.request)
+    }
+}

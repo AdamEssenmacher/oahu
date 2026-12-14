@@ -10,16 +10,17 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
 {
     private readonly KeyedListSource<TaskRow> _rows = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
-    private int _next;
 
     public IOahuKeyedList<TaskRow> Tasks => _rows;
 
-    public void Add(string title)
+    public void Add(string title) => Add(title, Guid.NewGuid().ToString("N"));
+
+    public void Add(string title, string id)
     {
         if (string.IsNullOrWhiteSpace(title))
             return;
 
-        var key = $"{workspace}-{++_next}";
+        var key = $"{workspace}-{id}";
         var task = new ProjectTask(title.Trim(), () => Refresh(key));
         var entry = new Entry(task, mount(task));
         _entries.Add(key, entry);

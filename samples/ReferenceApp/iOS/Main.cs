@@ -24,6 +24,7 @@ public sealed class AppDelegate : UIApplicationDelegate
 public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 {
     private OahuContainer? _container;
+    private Gallery? _gallery;
 
     [Export("window")]
     public UIWindow? Window { get; set; }
@@ -31,10 +32,20 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     [Export("scene:willConnectToSession:options:")]
     public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        var gallery = new Gallery();
+        var gallery = _gallery = new Gallery();
+        if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
+            OpenUrls(scene, contexts);
         _container = OahuScreens.CreateContainer<IGalleryViewModel>(gallery, gallery);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
         Window.MakeKeyAndVisible();
+    }
+
+    [Export("scene:openURLContexts:")]
+    public void OpenUrls(UIScene scene, NSSet<UIOpenUrlContext> contexts)
+    {
+        foreach (var context in contexts)
+            if (_gallery?.OpenLink(context.Url.AbsoluteString) == true)
+                break;
     }
 
     [Export("sceneDidDisconnect:")]
@@ -42,6 +53,7 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     {
         _container?.Dispose();
         _container = null;
+        _gallery = null;
         Window = null;
     }
 }

@@ -496,4 +496,87 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Saved weekly digest"].waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
     }
+
+    @MainActor
+    func testTaskLinksAndBack() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
+        let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
+        app.terminate()
+        app.open(proof)
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        app.buttons["Add to Favorites"].tap()
+        app.buttons["Rename in place"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText(" revised")
+        app.navigationBars["Rename task"].buttons["Back"].tap()
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
+
+        if app.buttons["Hide Sidebar"].exists {
+            app.buttons["Home"].tap()
+            app.alerts.buttons["Keep editing"].tap()
+            XCTAssertTrue(app.buttons["Studio"].isSelected)
+            XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
+        }
+
+        app.open(garden)
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
+        app.open(garden)
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(app.staticTexts["Choose seedlings"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
+        app.open(proof)
+        XCTAssertTrue(app.buttons["Remove from Favorites"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Check the proof"].exists)
+        app.open(proof)
+        XCTAssertTrue(app.buttons["Remove from Favorites"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Field guide"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTaskLinkDuringSheetAndAfterDeletion() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
+        let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
+        app.launch()
+        defer { app.terminate() }
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        app.buttons["Edit task"].tap()
+        app.steppers.buttons["Increment"].tap()
+        app.open(garden)
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertEqual(app.steppers.firstMatch.value as? String, "75")
+        app.open(garden)
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(app.staticTexts["Choose seedlings"].waitForExistence(timeout: 5))
+
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        let row = app.buttons["Check the proof"]
+        row.swipeLeft()
+        if app.buttons["Delete"].exists { app.buttons["Delete"].tap() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        app.buttons["New task"].tap()
+        let title = app.textFields["Task title"]
+        title.tap()
+        title.typeText("Check the proof")
+        app.buttons["Add"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Task unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Edit task"].exists)
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        row.tap()
+        XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
+    }
 }

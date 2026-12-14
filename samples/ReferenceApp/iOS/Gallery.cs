@@ -23,11 +23,11 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
                 choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
             DigestId = Register(OahuScreens.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
-            _studio.Add("Check the proof");
-            _studio.Add("Review illustrations");
-            _studio.Add("Update references");
-            _home.Add("Choose seedlings");
-            _home.Add("Prepare the soil");
+            _studio.Add("Check the proof", "proof");
+            _studio.Add("Review illustrations", "illustrations");
+            _studio.Add("Update references", "references");
+            _home.Add("Choose seedlings", "seedlings");
+            _home.Add("Prepare the soil", "soil");
             Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
             ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
