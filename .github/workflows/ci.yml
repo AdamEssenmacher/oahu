@@ -424,22 +424,10 @@ jobs:
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
-      # The iOS host's smoke app checks the main thread's loop, the port and the sink, and containers, against a Swift
-      # fixture and screen providers that its build compiles with the Swift runtime and SwiftUI library's sources. Its
-      # steps run whenever Xcode was selected, also after a failed probe step, so that neither hides the other.
-      - name: Build the iOS host smoke app for the simulator
-        id: smoke-app
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
-
-      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
-
       # The Swift runtime and SwiftUI library as the iOS package will ship them: an XCFramework of each, for devices
       # and the simulator, which the script checks, including that the SwiftUI framework loads the runtime framework
-      # and holds no copy of it. Main keeps them as an artifact. After the apps' builds, so that a failure here hides
-      # neither app, and before the simulator starts; a failure still fails the job.
+      # and holds no copy of it. Main keeps them as an artifact. After the probe's builds, so that a failure here hides
+      # neither of them, and before the smoke app, which runs against them, and the simulator.
       - name: Build the Swift runtime and SwiftUI library as XCFrameworks
         id: xcframeworks
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
@@ -453,6 +441,17 @@ jobs:
           path: ${{ runner.temp }}/xcframeworks
           if-no-files-found: error
           retention-days: 7
+
+      # The iOS host's smoke app checks the main thread's loop, the port and the sink, containers and mounts, against a
+      # Swift fixture and screen providers built against the XCFrameworks above, through the runtime's OahuTesting SPI.
+      - name: Build the iOS host smoke app for the simulator
+        id: smoke-app
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
+
+      - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
 
       # The iOS package, packed with the XCFrameworks above, which its pack refuses if a slice's file is missing or they
       # are stamped with another version, and checked: the host, both frameworks with their device and simulator
