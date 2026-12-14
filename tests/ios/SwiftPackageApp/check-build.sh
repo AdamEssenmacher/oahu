@@ -197,7 +197,8 @@ line=$(wc -l < "$screen" | tr -d ' ')
 if build; then
     fail 'The build with a Swift error succeeded.'
 fi
-grep -m 1 -E "^ *$screen\($line,[0-9]+\): error : " "$log" ||
+# The file's path is text, not a pattern: the copy's folder may hold what a pattern reads, as $.
+grep -F "$screen($line," "$log" | grep -E '^ *[^ ].*\([0-9]+,[0-9]+\): error : ' ||
     fail 'The Swift error is not an error at its file and line.'
 grep -m 1 -E 'error OAHU223: xcodebuild could not build the Swift package' "$log" ||
     fail 'The build gave no error that names the log.'

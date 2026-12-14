@@ -155,7 +155,18 @@
             <_OahuNativeResponseFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'oahu-native.rsp'))</_OahuNativeResponseFile>
             <_OahuDotnetHost>$(DOTNET_HOST_PATH)</_OahuDotnetHost>
             <_OahuDotnetHost Condition="'$(_OahuDotnetHost)' == ''">dotnet</_OahuDotnetHost>
+            <!-- What runs, as an error shows it. -->
             <_OahuNativeCommand>"$(_OahuDotnetHost)" exec "$(OahuNativeToolPath)" "@$(_OahuNativeResponseFile)"</_OahuNativeCommand>
+            <!--
+                How it runs: every value the shell would see is an environment variable of the Exec task, and the command
+                names the variables, so no character of a path, as $, a backtick or \ for /bin/sh, or % and & for cmd,
+                is read as the shell's syntax. Exec runs the command with /bin/sh on macOS and Linux and with cmd on
+                Windows, each with its own way to name a variable, inside double quotes in both. The values are escaped
+                for MSBuild, whose list of variables a ; would otherwise split.
+            -->
+            <_OahuNativeEnvironment>OAHU_DOTNET=$([MSBuild]::Escape('$(_OahuDotnetHost)'));OAHU_GENERATOR=$([MSBuild]::Escape('$(OahuNativeToolPath)'));OAHU_RESPONSE_FILE=$([MSBuild]::Escape('$(_OahuNativeResponseFile)'))</_OahuNativeEnvironment>
+            <_OahuNativeExec>"$OAHU_DOTNET" exec "$OAHU_GENERATOR" "@$OAHU_RESPONSE_FILE"</_OahuNativeExec>
+            <_OahuNativeExec Condition="$([MSBuild]::IsOSPlatform('Windows'))">"%OAHU_DOTNET%" exec "%OAHU_GENERATOR%" "@%OAHU_RESPONSE_FILE%"</_OahuNativeExec>
         </PropertyGroup>
         <ItemGroup>
             <_OahuNativeLanguage Include="@(OahuNativeLanguage)">
@@ -187,7 +198,8 @@
             BeforeTargets="CoreCompile"
             Condition="'$(DesignTimeBuild)' != 'true' and '$(_OahuNativeGeneratedOutside)' != 'true'">
         <Exec Condition="'@(OahuNativeLanguage)' != ''"
-              Command="$(_OahuNativeCommand)"
+              Command="$(_OahuNativeExec)"
+              EnvironmentVariables="$(_OahuNativeEnvironment)"
               WorkingDirectory="$(MSBuildProjectDirectory)"
               StandardOutputImportance="normal"
               IgnoreExitCode="true"
@@ -217,7 +229,8 @@
         <Message Condition="'@(OahuNativeLanguage)' == ''" Importance="high"
                  Text="$(MSBuildProjectName) generates no native language, so there is nothing to check." />
         <Exec Condition="'@(OahuNativeLanguage)' != ''"
-              Command="$(_OahuNativeCommand) --check"
+              Command="$(_OahuNativeExec) --check"
+              EnvironmentVariables="$(_OahuNativeEnvironment)"
               WorkingDirectory="$(MSBuildProjectDirectory)"
               StandardOutputImportance="high"
               IgnoreExitCode="true"
