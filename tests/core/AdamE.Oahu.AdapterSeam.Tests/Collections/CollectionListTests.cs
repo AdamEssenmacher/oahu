@@ -1681,5 +1681,7 @@ public sealed class CollectionListTests
         public int Messages { get; private set; }
 
         public void Receive(int stream, ReadOnlySpan<byte> message) => Messages++;
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }

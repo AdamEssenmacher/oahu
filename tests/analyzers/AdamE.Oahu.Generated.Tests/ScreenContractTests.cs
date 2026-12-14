@@ -8,7 +8,7 @@ namespace AdamE.Oahu.Generated.Tests;
 public sealed class ScreenContractTests
 {
     // From the states-of-a-record-and-a-row conformance vector, independent of the generated exporter.
-    private const ulong ProviderHash = 0xb27d497f8f652532;
+    private const ulong ProviderHash = 0x09bcb5d6aa8ee52f;
 
     private const string RefusedMessage =
         "A screen provider's contract check refused this exporter, so it cannot be used for a screen. Create a new " +
@@ -25,7 +25,7 @@ public sealed class ScreenContractTests
 
         var error = Assert.Throws<InvalidOperationException>(() => refused.CreateScreen(stale));
 
-        Assert.Equal("Contract ItemViewModel has exporter hash b27d497f8f652532 and screen provider hash 327d497f8f652532. " +
+        Assert.Equal("Contract ItemViewModel has exporter hash 09bcb5d6aa8ee52f and screen provider hash 89bcb5d6aa8ee52f. " +
             "Create a new exporter to try another provider.", error.Message);
         Assert.Equal(1, stale.HashReads);
         Assert.Equal(0, stale.Creations);
@@ -249,8 +249,8 @@ public sealed class ScreenContractTests
         Assert.Equal("ItemViewModel", first.ContractName);
         Assert.Equal(ProviderHash, first.ContractHash);
         Assert.Equal("EmptyViewModel", empty.ContractName);
-        // First eight SHA-256 bytes of the canonical signature "oahu 1 contract EmptyViewModel".
-        Assert.Equal(0x66b3d72cc37dbb0aUL, empty.ContractHash);
+        // First eight SHA-256 bytes of the canonical signature "oahu 2 contract EmptyViewModel".
+        Assert.Equal(0x670673afafb17ad3UL, empty.ContractHash);
         Assert.NotSame(first, second);
         first.Dispose();
 

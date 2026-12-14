@@ -78,8 +78,8 @@ internal enum MemberKind
 }
 
 /// <summary>
-/// A member the screen calls: a method, with its value parameter if it takes one, or an editable's edit, with its
-/// stream. Whether a method returns a <c>Task</c> matters to the C# generator only.
+/// A member the screen calls: a method, with its value parameter if it takes one and whether it returns a <c>Task</c>,
+/// or an editable's edit, with its stream. An edit never returns a <c>Task</c>.
 /// </summary>
 internal sealed record MemberModel(
     int Number,
@@ -87,7 +87,7 @@ internal sealed record MemberModel(
     string Name,
     ParameterModel? Value,
     int? EditedStream,
-    [property: CSharpOnly] bool ReturnsTask);
+    bool ReturnsTask);
 
 /// <summary>A method's value parameter.</summary>
 internal sealed record ParameterModel(string Name, ValueTypeModel Type);

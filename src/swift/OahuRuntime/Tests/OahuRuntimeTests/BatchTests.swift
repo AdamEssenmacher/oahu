@@ -19,6 +19,18 @@ private func readRow(_ reader: inout OahuReader) throws(OahuFormatError) -> Row 
     }
 }
 
+/// Batch operations whose `count` says one number and whose iteration gives another, each a `.clear`, and whose
+/// `isEmpty` may say a third thing.
+private struct MiscountedOperations: Collection {
+    let count: Int
+    let endIndex: Int
+    var claimsEmpty: Bool?
+    var startIndex: Int { 0 }
+    var isEmpty: Bool { claimsEmpty ?? (endIndex == 0) }
+    subscript(position: Int) -> ListOp<Row> { .clear }
+    func index(after index: Int) -> Int { index + 1 }
+}
+
 struct BatchTests {
     @Test func replayAndChangesUseTheSameTypedRowCodec() throws {
         let operations: [ListOp<Row>] = [
@@ -112,6 +124,51 @@ struct BatchTests {
                 try? writer.writeBatch([operation], key: \.key, writeRow)
             }
         }
+    }
+
+    // raf:d12192f992, raf:12aa5a049f: the count is written first, so operations that disagree with it are refused as
+    // a list's items are, `.listCountMismatch`, rather than leaving a message whose batch the reader refuses; none
+    // iterated against a count above zero is such a disagreement, whatever `isEmpty` says.
+    @Test(arguments: [(2, 1), (1, 2), (2, 0)])
+    func operationsWhoseIterationDisagreesWithTheirCountAreRefused(_ count: Int, _ iterated: Int) throws {
+        let operations = MiscountedOperations(count: count, endIndex: iterated)
+        #expect(throws: OahuWriteError.listCountMismatch) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch(operations, key: \.key, writeRow)
+            }
+        }
+        // writeBatch throws the refusal where it is called, before the rest of the codec runs.
+        var after = false
+        _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeBatch(operations, key: \.key, writeRow)
+            after = true
+        }
+        #expect(!after)
+        guard iterated > 0 else { return }
+        let agreeing = MiscountedOperations(count: iterated, endIndex: iterated)
+        #expect(try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeBatch(agreeing, key: \.key, writeRow)
+        } == [UInt8(iterated)] + Array(repeating: 4, count: iterated))
+    }
+
+    // raf:12aa5a049f, issue 794: a count of zero is an empty batch, refused before any byte, whatever `isEmpty` and
+    // iteration say: `[0]`, which the reader refuses, is never encoded.
+    @Test(arguments: [(0, 0, false), (0, 1, nil), (0, 1, true)] as [(Int, Int, Bool?)])
+    func aCountOfZeroIsAnEmptyBatch(_ count: Int, _ iterated: Int, _ claimsEmpty: Bool?) {
+        let operations = MiscountedOperations(count: count, endIndex: iterated, claimsEmpty: claimsEmpty)
+        #expect(throws: OahuWriteError.emptyBatch) {
+            try OahuWriter.encode { writer throws(OahuWriteError) in
+                try writer.writeBatch(operations, key: \.key, writeRow)
+            }
+        }
+    }
+
+    // A count above zero with `isEmpty` true is not an empty batch: the operations are written.
+    @Test func isEmptyIsNotConsulted() throws {
+        let operations = MiscountedOperations(count: 1, endIndex: 1, claimsEmpty: true)
+        #expect(try OahuWriter.encode { writer throws(OahuWriteError) in
+            try writer.writeBatch(operations, key: \.key, writeRow)
+        } == [1, 4])
     }
 
     @Test func refusesAnEmptyBatch() {

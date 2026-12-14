@@ -14,7 +14,7 @@ public sealed class KotlinModelTests
 
         Assert.Contains("\npublic class Board(port: OahuPort) {\n    private val _connection: OahuConnection = OahuConnection(port)\n", text, StringComparison.Ordinal);
         Assert.Contains("\n    public fun _close() {\n        _connection.close()\n    }\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n// oahu 1 contract Board\n// stream 0 state Title: string\n@file:OptIn(OahuGeneratedApi::class)\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n// oahu 2 contract Board\n// stream 0 state Title: string\n@file:OptIn(OahuGeneratedApi::class)\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class KotlinModelTests
         var spelled = KotlinEmitterTests.HardKeywords.Contains(keyword) ? $"`{keyword}`" : keyword;
         var state = keyword == "class" ? "Other" : name;
         var emitted = Run(
-            $"oahu 1 contract Words\nstream 0 state {state}: int\nmember 0 method {name}x({keyword}: int)");
+            $"oahu 2 contract Words\nstream 0 state {state}: int\nmember 0 method {name}x({keyword}: int)");
 
         Assert.Empty(emitted.Diagnostics);
         var text = Model(emitted, "Words");
@@ -124,7 +124,7 @@ public sealed class KotlinModelTests
     public void A_method_named_as_a_stream_s_JVM_accessor_is_a_clash_of_names(string stream, string method, string? jvm, string? origin)
     {
         var edit = stream.StartsWith("editable", StringComparison.Ordinal) ? "member 0 edit " + stream.Split(' ')[1].TrimEnd(':') + ": stream 0\nmember 1" : "member 0";
-        var emitted = Run($"oahu 1 contract Screen\nstream 0 {stream}\n{edit} method {method}");
+        var emitted = Run($"oahu 2 contract Screen\nstream 0 {stream}\n{edit} method {method}");
 
         if (jvm is null)
         {
@@ -155,7 +155,7 @@ public sealed class KotlinModelTests
     public void A_member_named_as_a_method_of_every_JVM_object_is_reserved(string member, string jvm, string origin)
     {
         var line = member.StartsWith("state", StringComparison.Ordinal) ? $"stream 0 {member}" : $"member 0 {member}";
-        var emitted = Run($"oahu 1 contract Screen\n{line}");
+        var emitted = Run($"oahu 2 contract Screen\n{line}");
 
         Assert.Empty(emitted.Files);
         var reserved = Assert.Single(emitted.Diagnostics);
@@ -167,7 +167,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_named_as_a_type_in_other_letter_case_is_a_clash_and_not_generated()
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IClockViewModel", "oahu 1 contract Clock\nstream 0 state Now: CLOCK\ntype CLOCK = record {Hour: int}"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IClockViewModel", "oahu 2 contract Clock\nstream 0 state Now: CLOCK\ntype CLOCK = record {Hour: int}"));
 
         Assert.Equal(["com/example/app/CLOCK.kt"], emitted.Files.Select(file => file.Path.Relative));
         var clash = Assert.Single(emitted.Diagnostics);
@@ -180,7 +180,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_whose_type_is_not_generated_is_not_generated()
     {
-        var emitted = Run("oahu 1 contract Steps\nstream 0 state Mode: Mode\ntype Mode = enum {name}");
+        var emitted = Run("oahu 2 contract Steps\nstream 0 state Mode: Mode\ntype Mode = enum {name}");
 
         Assert.Empty(emitted.Files);
         Assert.Equal(EmitRules.ReservedName, Assert.Single(emitted.Diagnostics).Id);
@@ -252,7 +252,7 @@ public sealed class KotlinModelTests
     public void A_preview_updates_a_keyed_list_by_a_batch_of_operations_on_its_stream()
     {
         var board = Model(Run(Vector("keyed-lists-and-unions")), "BoardViewModel");
-        var second = Model(Run("oahu 1 contract Screen\nstream 0 state Title: string\nstream 1 list Rows: Row\ntype Row = keyed record {Key: string}"), "Screen");
+        var second = Model(Run("oahu 2 contract Screen\nstream 0 state Title: string\nstream 1 list Rows: Row\ntype Row = keyed record {Key: string}"), "Screen");
 
         Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp\n", board, StringComparison.Ordinal);
         Assert.Contains(
@@ -275,7 +275,7 @@ public sealed class KotlinModelTests
     public void A_type_named_ListOp_is_the_contract_s_and_the_runtime_s_is_imported_under_an_alias()
     {
         var text = Model(
-            Run("oahu 1 contract Screen\nstream 0 state Last: ListOp\nstream 1 list Rows: Row\ntype ListOp = record {Size: int}\ntype Row = keyed record {Key: string}"),
+            Run("oahu 2 contract Screen\nstream 0 state Last: ListOp\nstream 1 list Rows: Row\ntype ListOp = record {Size: int}\ntype Row = keyed record {Key: string}"),
             "Screen");
 
         Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp as RuntimeListOp\n", text, StringComparison.Ordinal);
@@ -287,7 +287,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_duration_s_helpers_are_in_the_companion_object()
     {
-        var text = Model(Run("oahu 1 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
+        var text = Model(Run("oahu 2 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
 
         var companion = text[text.IndexOf("\n    public companion object {\n", StringComparison.Ordinal)..text.IndexOf("\n    public class Preview ", StringComparison.Ordinal)];
         Assert.Contains("\n        private fun _readDuration(_reader: OahuReader): Duration {\n", companion, StringComparison.Ordinal);
@@ -301,7 +301,7 @@ public sealed class KotlinModelTests
     public void A_type_named_as_a_nested_class_of_the_model_is_imported_under_an_alias()
     {
         var text = Model(
-            Run("oahu 1 contract Screen\nstream 0 state Shown: Preview\nstream 1 state Kind: Companion\ntype Preview = record {Size: int}\ntype Companion = enum {One}"),
+            Run("oahu 2 contract Screen\nstream 0 state Shown: Preview\nstream 1 state Kind: Companion\ntype Preview = record {Size: int}\ntype Companion = enum {One}"),
             "Screen");
 
         Assert.Contains("\nimport com.example.app.Companion as AppCompanion\n", text, StringComparison.Ordinal);
@@ -317,7 +317,7 @@ public sealed class KotlinModelTests
     public void A_preview_s_function_is_its_prefix_and_the_contract_s_name(string stream, string expected)
     {
         var row = stream.Contains("Row", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
-        var (model, problem) = ContractSignature.Parse($"oahu 1 contract Screen\nstream 0 {stream}\nmember 0 method Go(){row}");
+        var (model, problem) = ContractSignature.Parse($"oahu 2 contract Screen\nstream 0 {stream}\nmember 0 method Go(){row}");
 
         Assert.Null(problem);
 
@@ -329,7 +329,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void Two_names_that_are_one_name_of_the_preview_are_a_clash_of_names()
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 1 contract Screen\nstream 0 state uRLString: string\nstream 1 state URLString: string"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 2 contract Screen\nstream 0 state uRLString: string\nstream 1 state URLString: string"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -347,7 +347,7 @@ public sealed class KotlinModelTests
     [InlineData("member 0 method Save(a: int)\nmember 1 method save(a: int)", "save", "Save")]
     public void Two_members_of_one_Kotlin_name_are_one_clash(string lines, string second, string first)
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 1 contract Screen\n{lines}"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 2 contract Screen\n{lines}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -363,8 +363,8 @@ public sealed class KotlinModelTests
     public void A_model_whose_type_lost_a_clash_is_not_generated()
     {
         var emitted = KotlinEmitterTests.Unchecked(
-            ("App.IOneViewModel", "oahu 1 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
-            ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
+            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
+            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
         Assert.Equal(EmitRules.NameClash, Assert.Single(emitted.Diagnostics).Id);
@@ -374,7 +374,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_of_events_and_methods_alone_imports_only_what_it_uses()
     {
-        var text = Model(Run("oahu 1 contract Feed\nstream 0 events Said: string\nmember 0 method Say(text: string)\nmember 1 method Stop()"), "Feed");
+        var text = Model(Run("oahu 2 contract Feed\nstream 0 events Said: string\nmember 0 method Say(text: string)\nmember 1 method Stop()"), "Feed");
 
         Assert.Empty(KotlinConformanceSourcesTests.UnusedImports(text));
         Assert.DoesNotContain("import com.adamessenmacher.oahu.runtime.OahuReader", text, StringComparison.Ordinal);
@@ -390,7 +390,7 @@ public sealed class KotlinModelTests
     private static Emitted Run(string signature) =>
         EmitContext.Run(
             new KotlinEmitter(),
-            EmitContextTests.Set(("App.I" + signature.Split('\n')[0]["oahu 1 contract ".Length..].Replace("ViewModel", "", StringComparison.Ordinal) + "ViewModel", signature)),
+            EmitContextTests.Set(("App.I" + signature.Split('\n')[0]["oahu 2 contract ".Length..].Replace("ViewModel", "", StringComparison.Ordinal) + "ViewModel", signature)),
             KotlinEmitterTests.App,
             TestContext.Current.CancellationToken);
 

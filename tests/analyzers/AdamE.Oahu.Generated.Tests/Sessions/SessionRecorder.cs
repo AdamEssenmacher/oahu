@@ -223,6 +223,8 @@ internal sealed class SessionRecorder : IOahuSink, IDisposable
         }
     }
 
+    public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
+
     public void Dispose()
     {
         foreach (var stream in _lists.Keys.ToList())

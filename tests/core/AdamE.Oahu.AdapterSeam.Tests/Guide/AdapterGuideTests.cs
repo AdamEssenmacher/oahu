@@ -223,5 +223,7 @@ public sealed partial class AdapterGuideTests
         public int Received { get; private set; }
 
         public void Receive(int stream, ReadOnlySpan<byte> message) => Received++;
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }
