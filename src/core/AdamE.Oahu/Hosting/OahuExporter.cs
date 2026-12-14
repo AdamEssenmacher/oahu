@@ -577,8 +577,10 @@ public abstract class OahuExporter : IDisposable
     /// </param>
     /// <returns>
     /// <see langword="true"/> when no completion follows: the member's work was over when the call returned.
-    /// <see langword="false"/> when its <see cref="Task"/> was still running, and a completion with
-    /// <paramref name="call"/> follows.
+    /// <see langword="false"/> when its <see cref="Task"/> was still running. A completion with
+    /// <paramref name="call"/> then follows, unless the screen's close begins or the loop ends first, in which case
+    /// none does. That includes a close made during the call itself, as when the method disposes a standalone
+    /// exporter. So the native side lets a call it still waits for return when its screen closes.
     /// </returns>
     public bool RunAwaited(int member, long call, ReadOnlySpan<byte> argument) => RunMember(member, call, argument);
 
