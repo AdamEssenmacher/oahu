@@ -6,7 +6,7 @@ Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep edit
 
 ## Share the decision
 
-[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before committing. Discard restores the saved values. The gallery already observes the saved title, so it needs no callback to refresh its row.
+[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before committing. Discard restores the saved values. Save calls back into [TaskBoard](../Contracts/TaskBoard.cs), which replaces the row if its title changed. A draft never appears in search results.
 
 ## Handle both ways out
 
@@ -14,4 +14,4 @@ Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep edit
 
 ## When SwiftUI state is enough
 
-Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) uses a native sheet and local filter state. Dismissing it does not commit or discard a draft, so it needs no managed dismissal decision.
+Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) uses a native sheet and local filter state. Dismissing it does not commit or discard a draft, so it needs no managed dismissal decision.

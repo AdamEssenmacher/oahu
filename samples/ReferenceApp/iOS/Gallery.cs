@@ -7,20 +7,23 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
 {
     private readonly List<OahuMount> _mounts = [];
 
+    private readonly TaskBoard _studio = new("studio", MountTask);
+    private readonly TaskBoard _home = new("home", MountTask);
+    private TaskBoard Current => Selection.Current == Workspace.Studio ? _studio : _home;
+
+    private static OahuMount MountTask(ITaskDetailViewModel task) => OahuScreens.Mount<ITaskDetailViewModel>(task);
+
     public Gallery()
     {
         try
         {
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
-            var studio = new ProjectTask("Check the proof");
-            var home = new ProjectTask("Choose seedlings");
-            var proof = Register(OahuScreens.Mount<ITaskDetailViewModel>(studio));
-            var seedlings = Register(OahuScreens.Mount<ITaskDetailViewModel>(home));
-
+            _studio.Add("Check the proof");
+            _studio.Add("Review illustrations");
+            _studio.Add("Update references");
+            _home.Add("Choose seedlings");
+            _home.Add("Prepare the soil");
             Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
-            TaskId = Selected(proof, seedlings);
-            TaskTitle = Selected(studio.Title, home.Title);
-            IsFavorite = Selected(studio.IsFavorite, home.IsFavorite);
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
             ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
             PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
@@ -32,10 +35,6 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
         }
     }
 
-    private IOahuState<T> Selected<T>(IOahuState<T> studio, IOahuState<T> home) =>
-        OahuState.Derive(Selection, studio, home, (choice, first, second) =>
-            choice == Workspace.Studio ? first : second);
-
     private StateSource<long> Register(OahuMount mount)
     {
         _mounts.Add(mount);
@@ -46,14 +45,19 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
     public IOahuState<long> ControlsId { get; }
     public IOahuState<long> PasswordFormId { get; }
     public IOahuState<long> CounterId { get; }
-    public IOahuState<long> TaskId { get; }
     public IOahuEditable<Workspace> Selection { get; } = new EditableSource<Workspace>(Workspace.Studio);
     public IOahuState<string> Project { get; }
-    public IOahuState<string> TaskTitle { get; }
-    public IOahuState<bool> IsFavorite { get; }
+    public IOahuKeyedList<TaskRow> StudioTasks => _studio.Tasks;
+    public IOahuKeyedList<TaskRow> HomeTasks => _home.Tasks;
+    public void AddTask(string title) => Current.Add(title);
+    public void MoveTask(TaskMove move) => Current.Move(move);
+    public void ToggleTaskFavorite(string key) => Current.ToggleFavorite(key);
+    public void DeleteTasks(OahuList<string> keys) => Current.Delete(keys);
 
     public void Dispose()
     {
+        _studio.Dispose();
+        _home.Dispose();
         foreach (var mount in _mounts)
             mount.Dispose();
         _mounts.Clear();

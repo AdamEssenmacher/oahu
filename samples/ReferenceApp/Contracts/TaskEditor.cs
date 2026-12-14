@@ -9,8 +9,11 @@ public sealed partial class ProjectTask
     private readonly EditableSource<int> _draftMinutes = new(60, (_, proposed) => Math.Clamp(proposed, 15, 480));
     private readonly StateSource<bool> _editing = new(false);
 
-    public ProjectTask(string title)
+    private readonly Action _changed;
+
+    public ProjectTask(string title, Action changed)
     {
+        _changed = changed;
         _title = new(title);
         var differs = OahuState.Derive(_title, _duration, _draftTitle, _draftMinutes,
             (saved, duration, draft, minutes) => saved != draft || duration.TotalMinutes != minutes);
@@ -47,6 +50,7 @@ public sealed partial class ProjectTask
         _editing.Set(false);
         _title.Set(_draftTitle.Current);
         _duration.Edit(TimeSpan.FromMinutes(_draftMinutes.Current));
+        _changed();
     }
 
     private void CopySavedValues()

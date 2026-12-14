@@ -17,9 +17,12 @@ public interface IGalleryViewModel
     IOahuState<long> PasswordFormId { get; }
     IOahuEditable<Workspace> Selection { get; }
     IOahuState<string> Project { get; }
-    IOahuState<long> TaskId { get; }
-    IOahuState<string> TaskTitle { get; }
-    IOahuState<bool> IsFavorite { get; }
+    IOahuKeyedList<TaskRow> StudioTasks { get; }
+    IOahuKeyedList<TaskRow> HomeTasks { get; }
+    void AddTask(string title);
+    void MoveTask(TaskMove move);
+    void ToggleTaskFavorite(string key);
+    void DeleteTasks(OahuList<string> keys);
 }
 
 [OahuContract]
@@ -52,5 +55,9 @@ public sealed partial class ProjectTask : ITaskDetailViewModel
     public IOahuState<string> Title => _title;
     public IOahuState<bool> IsFavorite => _favorite;
 
-    public void ToggleFavorite() => _favorite.Set(!_favorite.Current);
+    public void ToggleFavorite()
+    {
+        _favorite.Set(!_favorite.Current);
+        _changed();
+    }
 }

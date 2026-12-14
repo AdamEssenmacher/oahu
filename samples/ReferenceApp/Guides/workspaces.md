@@ -8,7 +8,7 @@ On a wide iPad the same choices live in a sidebar. Hide and show it, rotate the 
 
 ## Decide what crosses the seam
 
-[The gallery contract](../Contracts/Gallery.cs) exposes a workspace enum as an editable. [Gallery.cs](../iOS/Gallery.cs) derives the active project, task registration, title and favorite from that choice and each task's own state. Both tasks remain mounted for the scene. A new selection changes which one is visible.
+[The gallery contract](../Contracts/Gallery.cs) exposes a workspace enum as an editable. [Gallery.cs](../iOS/Gallery.cs) derives the active project and routes commands to the chosen board. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) reads that workspace’s keyed list. Both boards retain their rows and mounts across switches.
 
 [WorkspaceBrowser.swift](../iOS/Screens/Sources/Screens/WorkspaceBrowser.swift) uses a single binding in both layouts. SwiftUI owns the size class, panel position and gesture progress. Only choosing a row writes to the binding. A regular layout uses a navigation split view. A compact layout overlays the list, keeping a toolbar button and an accessibility escape action available alongside the gesture.
 

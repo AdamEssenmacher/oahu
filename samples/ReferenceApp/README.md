@@ -16,6 +16,8 @@
 
 [How do I bind dependent controls?](Guides/controls.md) Refuse a toggle, round slider edits and reset a form from C#.
 
+[How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder and delete a selection.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

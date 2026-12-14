@@ -292,4 +292,81 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.buttons["Lower maximum to 30%"].isEnabled)
         XCTAssertEqual(slider.value as? String, "50 percent")
     }
+
+    @MainActor
+    func testMoveOpenTaskAndDeleteSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Add to Favorites"].tap()
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        app.tabBars.buttons["Favorites"].tap()
+        app.buttons["Check the proof"].tap()
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Edit"].tap()
+
+        let proof = app.buttons["Check the proof"]
+        let review = app.buttons["Review illustrations"]
+        // Older iOS versions label every handle "Reorder". Newer ones append the task title.
+        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+        XCTAssertEqual(handles.count, 3)
+        let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
+        app.buttons["Done"].tap()
+
+        review.tap()
+        app.buttons["Add to Favorites"].tap()
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        app.tabBars.buttons["Favorites"].tap()
+        XCTAssertEqual(app.tabBars.buttons["Favorites"].value as? String, "2 items")
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Edit"].tap()
+        // Tap the native selection circles alongside the disabled navigation links.
+        for row in [proof, review] {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(app.buttons["Delete selected"].isEnabled)
+        app.buttons["Delete selected"].tap()
+        XCTAssertTrue(proof.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(review.exists)
+        XCTAssertTrue(app.buttons["Update references"].exists)
+        app.tabBars.buttons["Favorites"].tap()
+        XCTAssertTrue(app.staticTexts["Task deleted"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testSearchAndSwipeDelete() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["New task"].tap()
+        let title = app.textFields["Task title"]
+        title.tap()
+        title.typeText("Print copies")
+        app.buttons["Add"].tap()
+        let added = app.buttons["Print copies"]
+        XCTAssertTrue(added.waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("copies")
+        XCTAssertTrue(app.buttons["Check the proof"].waitForNonExistence(timeout: 5))
+        added.swipeLeft()
+        if app.buttons["Delete"].exists { app.buttons["Delete"].tap() }
+        XCTAssertTrue(app.staticTexts["No matching tasks"].waitForExistence(timeout: 5))
+        search.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Check the proof"].waitForExistence(timeout: 5))
+        XCTAssertFalse(added.exists)
+    }
 }
