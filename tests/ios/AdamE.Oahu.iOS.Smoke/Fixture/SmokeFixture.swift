@@ -1,12 +1,13 @@
 import Foundation
 import ObjectiveC
-@testable import OahuRuntime
+@_spi(OahuTesting) import OahuRuntime
 import OahuSwiftUI
 import SwiftUI
 
 // A test-only fixture for the iOS host's smoke app. It is a framework of its own over the Swift runtime and Oahu's
-// SwiftUI library, as an app's Swift is, and the runtime is built for testing, so the fixture can open streams through
-// the connection's internal `open`, which no public opener wraps yet. The smoke finds its classes by their
+// SwiftUI library as the AdamE.Oahu.iOS package ships them, as an app's Swift is, and imports the runtime's
+// `OahuTesting` SPI, so it can open streams with each step logged apart and log a fault's stop rather than end the
+// process. The smoke finds its classes by their
 // Objective-C names and reads back what happened from its log.
 
 /// What the fixture saw, in order. Any thread.
@@ -90,7 +91,7 @@ public final class SmokeFixture: NSObject {
     /// Connects an `OahuConnection` to the port. A fault it detects is logged, not fatal.
     @objc public func connect() {
         guard let port = weakPort else { return fixtureLog.add("connect without a port") }
-        let created = OahuConnection(port: port, stop: { message in fixtureLog.add("stopped: \(message)") })
+        let created = OahuConnection(port: port, onStop: { message in fixtureLog.add("stopped: \(message)") })
         objc_setAssociatedObject(created, &witnessKey, ReleaseWitness("connection"), .OBJC_ASSOCIATION_RETAIN)
         connection = created
     }
@@ -217,17 +218,18 @@ public final class SmokeFixture: NSObject {
         apply: @escaping @MainActor (Value) -> Void
     ) {
         guard let connection else { return fixtureLog.add("open without a connection") }
-        let handler = StreamHandler(
-            decode: { (reader: inout OahuReader) throws(StreamDecodeFailure) -> StreamApply in
-                let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try decode(&reader) }
+        connection.open(
+            stream, requiresReplay: requiresReplay,
+            decode: { (reader: inout OahuReader) throws(OahuFormatError) -> Value in
+                let value = try decode(&reader)
                 fixtureLog.add("decode \(stream) = \(value)")
-                return {
-                    fixtureLog.add("apply \(stream) = \(value)")
-                    apply(value)
-                }
+                return value
+            },
+            apply: { value in
+                fixtureLog.add("apply \(stream) = \(value)")
+                apply(value)
             },
             finish: { fixtureLog.add("finish \(stream)") })
-        connection.open(stream: stream, requiresReplay: requiresReplay, handler: handler)
         fixtureLog.add("opened \(stream)")
     }
 }
