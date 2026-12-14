@@ -123,7 +123,7 @@ final class Hostile: Observation.Observable {
 
     /// The method `Return`, awaited. It returns when this call's work has ended, whatever its outcome, or when
     /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
-    /// Cancelling the Swift task neither cancels the method nor ends the wait.
+    /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
     func `return`(_ `self`: _OahuOuter_Preview?) async {
         await _connection.runAwaited(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
             try Self._writeMember2(&_writer, `self`)
@@ -138,7 +138,7 @@ final class Hostile: Observation.Observable {
 
     /// The method `Close`, awaited. It returns when this call's work has ended, whatever its outcome, or when
     /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
-    /// Cancelling the Swift task neither cancels the method nor ends the wait.
+    /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
     func close() async {
         await _connection.runAwaited(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
     }

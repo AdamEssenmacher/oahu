@@ -177,7 +177,7 @@ public sealed class SwiftModelTests
 
                 /// The method `Load`, awaited. It returns when this call's work has ended, whatever its outcome, or when
                 /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
-                /// Cancelling the Swift task neither cancels the method nor ends the wait.
+                /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
                 func load(_ query: Swift.String) async {
                     await _connection.runAwaited(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
                         try Self._writeMember2(&_writer, query)
@@ -390,7 +390,7 @@ public sealed class SwiftModelTests
 
             /// The method `Retry`, awaited. It returns when this call's work has ended, whatever its outcome, or when
             /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
-            /// Cancelling the Swift task neither cancels the method nor ends the wait.
+            /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
             func retry() async {
                 await _connection.runAwaited(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
             }

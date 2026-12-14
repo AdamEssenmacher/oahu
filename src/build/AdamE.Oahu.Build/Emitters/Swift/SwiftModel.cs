@@ -257,7 +257,7 @@ internal sealed class SwiftModel(ContractModel model)
         W.Line();
         W.Line($"/// The method `{method.Name}`, awaited. It returns when this call's work has ended, whatever its outcome, or when");
         W.Line("/// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.");
-        W.Line("/// Cancelling the Swift task neither cancels the method nor ends the wait.");
+        W.Line("/// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.");
         W.Block($"func {Member(method.Name)}({parameter}) async", () => Call(method, "await _connection.runAwaited"));
     }
 
