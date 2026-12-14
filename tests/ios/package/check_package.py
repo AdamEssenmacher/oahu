@@ -3,7 +3,8 @@ simulator slice each, stamped with the package's version, the Swift sources of b
 the props that give AdamE.Oahu.Build's targets the frameworks' folder.
 
 It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
-package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that.
+package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that. A TMPDIR
+whose path holds %x or %s crashes `dotnet msbuild` itself (.NET 11 SDK), before it reads the props.
 
 Usage: python3 check_package.py PATH/TO/AdamE.Oahu.iOS.<version>.nupkg
 """
@@ -17,7 +18,6 @@ import sys
 import tempfile
 import zipfile
 from xml.etree import ElementTree
-from xml.sax.saxutils import escape
 
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
@@ -28,6 +28,8 @@ SLICES = {
 }
 # What NuGet itself writes into every package.
 NUGET_FILES = ("[Content_Types].xml", "_rels/", "package/")
+# The repository's SDK pin, which MSBuild, run outside the repository, would not find; absent from an exported copy.
+GLOBAL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "global.json")
 TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md")
 
 
@@ -97,30 +99,30 @@ def check_sources(names):
     return errors
 
 
-def msbuild_attribute(path):
-    """The path as a double-quoted attribute of a project file: escaped for MSBuild, % first, and then for XML."""
-    for character in "%$@;'*?":
-        path = path.replace(character, f"%{ord(character):02X}")
-    return escape(path, {'"': "&quot;"})
-
-
 def evaluate_props(package_path):
     """The folder the props give an app's build, as MSBuild evaluates it from the extracted package."""
     dotnet = shutil.which("dotnet")
     if dotnet is None:
         print("Skipped evaluating the props: dotnet is not on the path.")
         return []
+    # MSBuild runs in another folder, where a relative entry of PATH would name nothing.
+    dotnet = os.path.abspath(dotnet)
     with tempfile.TemporaryDirectory() as work:
         extracted = os.path.join(work, "package")
         with zipfile.ZipFile(package_path) as package:
             package.extractall(extracted)
-        project = os.path.join(work, "app.proj")
-        with open(project, "w") as file:
-            file.write(f'<Project><Import Project="{msbuild_attribute(os.path.join(extracted, PROPS))}" /></Project>')
-        result = subprocess.run([dotnet, "msbuild", project, "-getProperty:OahuSwiftRuntimeFolder"],
-                                capture_output=True, text=True, check=False)
+        # The project and the package sit in one folder, which MSBuild runs in, so neither the command line nor the
+        # Import names the temporary folder, whose path may hold characters that either would need quoted or escaped.
+        # The project has no SDK, so it imports nothing but the props: no Directory.Build.props from above the folder.
+        with open(os.path.join(work, "app.proj"), "w") as file:
+            file.write(f'<Project><Import Project="package/{PROPS}" /></Project>')
+        if os.path.isfile(GLOBAL_JSON):
+            shutil.copy(GLOBAL_JSON, work)
+        result = subprocess.run([dotnet, "msbuild", "app.proj", "-getProperty:OahuSwiftRuntimeFolder"],
+                                cwd=work, capture_output=True, text=True, check=False)
         if result.returncode != 0:
-            return [f"MSBuild could not evaluate {PROPS}: {result.stdout}{result.stderr}"]
+            return [f"MSBuild could not evaluate {PROPS}, and exited with {result.returncode}: "
+                    f"{result.stdout}{result.stderr}"]
         folder = result.stdout.strip()
         expected = os.path.join(os.path.realpath(extracted), "xcframeworks") + os.sep
         if os.path.realpath(folder) + os.sep != expected or not folder.endswith(("/", "\\")):
