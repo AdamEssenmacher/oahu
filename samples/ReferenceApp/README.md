@@ -8,6 +8,8 @@
 
 [How do I validate two secure fields?](Guides/password.md) Derive submit availability from two editables and keep focus and visibility native.
 
+[How do I add a flyout or sidebar?](Guides/workspaces.md) Switch between workspaces on iPhone and iPad.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

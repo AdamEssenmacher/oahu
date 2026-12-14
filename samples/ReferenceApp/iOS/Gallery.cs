@@ -5,7 +5,6 @@ namespace ReferenceApp;
 // The scene owns the registrations. A visit can end while another tab still displays the same task.
 internal sealed class Gallery : IGalleryViewModel, IDisposable
 {
-    private readonly ProjectTask _task = new();
     private readonly List<OahuMount> _mounts = [];
 
     public Gallery()
@@ -13,7 +12,15 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
         try
         {
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
-            TaskId = Register(OahuScreens.Mount<ITaskDetailViewModel>(_task));
+            var studio = new ProjectTask("Check the proof");
+            var home = new ProjectTask("Choose seedlings");
+            var proof = Register(OahuScreens.Mount<ITaskDetailViewModel>(studio));
+            var seedlings = Register(OahuScreens.Mount<ITaskDetailViewModel>(home));
+
+            Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
+            TaskId = Selected(proof, seedlings);
+            TaskTitle = Selected(studio.Title, home.Title);
+            IsFavorite = Selected(studio.IsFavorite, home.IsFavorite);
             EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
             PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
         }
@@ -23,6 +30,10 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
             throw;
         }
     }
+
+    private IOahuState<T> Selected<T>(IOahuState<T> studio, IOahuState<T> home) =>
+        OahuState.Derive(Selection, studio, home, (choice, first, second) =>
+            choice == Workspace.Studio ? first : second);
 
     private StateSource<long> Register(OahuMount mount)
     {
@@ -34,8 +45,10 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
     public IOahuState<long> PasswordFormId { get; }
     public IOahuState<long> CounterId { get; }
     public IOahuState<long> TaskId { get; }
-    public IOahuState<string> TaskTitle => _task.Title;
-    public IOahuState<bool> IsFavorite => _task.IsFavorite;
+    public IOahuEditable<Workspace> Selection { get; } = new EditableSource<Workspace>(Workspace.Studio);
+    public IOahuState<string> Project { get; }
+    public IOahuState<string> TaskTitle { get; }
+    public IOahuState<bool> IsFavorite { get; }
 
     public void Dispose()
     {

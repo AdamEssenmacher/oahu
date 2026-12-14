@@ -120,4 +120,37 @@ final class ReferenceAppTests: XCTestCase {
         reset.tap()
         XCTAssertFalse(reset.isEnabled)
     }
+
+    @MainActor
+    func testWorkspaceSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        let menu = app.buttons["Workspaces"]
+        if menu.exists {
+            menu.tap()
+            let drawer = app.navigationBars["Workspaces"]
+            let start = drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.75))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -45, dy: 0)))
+            XCTAssertTrue(app.buttons["Home"].isHittable)
+        }
+        app.buttons["Home"].tap()
+        XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
+        if !menu.exists {
+            app.buttons["Hide Sidebar"].tap()
+            XCTAssertTrue(app.buttons["Show Sidebar"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Garden"].isHittable)
+            app.buttons["Show Sidebar"].tap()
+            XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Home"].isSelected)
+        }
+        app.buttons["Garden"].tap()
+        XCTAssertTrue(app.buttons["Choose seedlings"].waitForExistence(timeout: 5))
+        app.navigationBars["Garden"].buttons.firstMatch.tap()
+        if menu.exists { menu.tap() }
+        app.buttons["Studio"].tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+    }
 }

@@ -2,7 +2,7 @@ import OahuSwiftUI
 import SwiftUI
 
 struct GalleryViewModelScreen: View {
-    let model: GalleryViewModel
+    @Bindable var model: GalleryViewModel
 
     var body: some View {
         TabView {
@@ -32,13 +32,13 @@ struct GalleryViewModelScreen: View {
             }
             .tabItem { Label("Explore", systemImage: "safari") }
 
-            NavigationStack {
+            WorkspaceBrowser(selection: $model.selection) {
                 List {
                     NavigationLink {
                         List { taskLink }
-                            .navigationTitle("Field guide")
+                            .navigationTitle(model.project)
                     } label: {
-                        Label("Field guide", systemImage: "book.closed")
+                        Label(model.project, systemImage: "folder")
                     }
                 }
                 .navigationTitle("Projects")
@@ -57,6 +57,7 @@ struct GalleryViewModelScreen: View {
                 }
                 .navigationTitle("Favorites")
             }
+            .id(model.selection)
             .tabItem { Label("Favorites", systemImage: "star") }
             .badge(model.isFavorite ? 1 : 0)
         }

@@ -8,7 +8,7 @@
 
 ## Share the task
 
-[ProjectTask](../Contracts/Gallery.cs) owns a single favorite flag. [TaskDetailViewModelScreen.swift](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) calls the generated `toggleFavorite()` method. The gallery exposes the same source, so the button, star, list membership and tab badge all follow the same C# change. This example seeds one task, so the badge can only be zero or one.
+[ProjectTask](../Contracts/Gallery.cs) owns a single favorite flag. [TaskDetailViewModelScreen.swift](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) calls the generated `toggleFavorite()` method. The gallery derives the active workspace’s favorite from the two task sources, so the button, star, list membership and tab badge all follow the same C# change. This example seeds one task per workspace, so the badge can only be zero or one.
 
 ## Keep the registration as long as its owner
 

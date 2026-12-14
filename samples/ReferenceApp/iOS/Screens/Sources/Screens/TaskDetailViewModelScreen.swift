@@ -5,7 +5,7 @@ struct TaskDetailViewModelScreen: View {
 
     var body: some View {
         List {
-            Section("Field guide") {
+            Section("Task details") {
                 Text(model.title).font(.title2.bold())
                 Button {
                     model.toggleFavorite()
