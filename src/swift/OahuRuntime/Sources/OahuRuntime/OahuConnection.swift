@@ -133,8 +133,13 @@ public final class OahuConnection: NSObject, OahuSink {
     /// while it waits, and when a fault's stop returns, as in a test. It says nothing about the outcome: a method that
     /// failed has completed too, and its failure is the host's to hear.
     ///
-    /// The code after the `await` runs in a later turn of the main actor, never inside the call that ran the member or
-    /// the one that completed it. By then more may have been delivered, and the screen may have closed.
+    /// Where the code after the `await` runs depends on whether the call waited. When it did not, because the port
+    /// answered that the work was already over or the call did nothing, it returns without suspending, after the port
+    /// call has returned, and the code after the `await` can run in the same turn of the main actor. So a call
+    /// started inside a delivery, as with `Task.immediate`, that the port answers at once returns before that delivery
+    /// has finished, and what the member changed arrives when the delivery ends, as for ``run(_:_:)``. When the call
+    /// waited, the code after the `await` runs in a later turn, never inside the call that completed it or the close
+    /// that ended it. By then more may have been delivered, and the screen may have closed.
     ///
     /// Cancelling the task that awaits does nothing: the call goes on waiting until it completes or the screen closes,
     /// and the member's work in C# is not cancelled. A waiting call keeps the connection alive until then.
@@ -193,7 +198,8 @@ public final class OahuConnection: NSObject, OahuSink {
         clearPending()
         // Whoever else holds a preview port keeps it, and the fault path still reaches it then.
         previewPort = nil
-        // Calls still waiting return. Their code runs in a later turn, so this close has finished by then.
+        // Calls still waiting return. One that suspended runs its code in a later turn; one whose port call this close
+        // is inside goes on when that port call returns. Either way this close has finished by then.
         faultLine.resumeWaiters()
     }
 

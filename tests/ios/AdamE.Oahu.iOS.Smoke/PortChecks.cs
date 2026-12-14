@@ -294,8 +294,11 @@ internal static class PortChecks
             throw new InvalidOperationException("A bad awaited argument was not a fault that returns true: " + Join(log), fault);
     }
 
-    // Through the Swift connection: a member that completes at once lets the call return in a later turn, and Hold's
-    // call waits until its Task ends, and returns after the change the Task made before it ended has been applied.
+    // Through the Swift connection. The fixture starts each call in a new task, so the member runs after the fixture's
+    // call has returned: that scheduling is all the order of "started awaited 1" shows, not that the call suspends,
+    // since a call the port answers at once returns without suspending. A member that completes at once lets the call
+    // return after its change has been applied, and Hold's call waits until its Task ends, and returns after the change
+    // the Task made before it ended has been applied.
     private static async Task VerifyAwaitedRunThroughTheConnectionAsync()
     {
         using var screen = new Screen();
