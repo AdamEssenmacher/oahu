@@ -3,7 +3,7 @@ using AdamE.Oahu;
 namespace ReferenceApp;
 
 // The scene owns the registrations. A visit can end while another tab still displays the same task.
-internal sealed class Gallery : IGalleryViewModel, IDisposable
+internal sealed partial class Gallery : IGalleryViewModel, IDisposable
 {
     private readonly List<OahuMount> _mounts = [];
 
@@ -21,6 +21,7 @@ internal sealed class Gallery : IGalleryViewModel, IDisposable
             var homeInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_home.Add)));
             InboxId = OahuState.Derive(Selection, choice =>
                 choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
+            DigestId = Register(OahuScreens.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
             CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
             _studio.Add("Check the proof");
             _studio.Add("Review illustrations");

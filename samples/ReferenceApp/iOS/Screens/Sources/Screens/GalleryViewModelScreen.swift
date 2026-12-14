@@ -34,6 +34,13 @@ struct GalleryViewModelScreen: View {
                             Label("Dependent controls", systemImage: "slider.horizontal.3")
                         }
                     }
+                    Section("Existing view models") {
+                        NavigationLink {
+                            DigestDemo(gallery: model)
+                        } label: {
+                            Label("Digest settings", systemImage: "envelope")
+                        }
+                    }
                 }
                 .navigationTitle("Explore")
             }

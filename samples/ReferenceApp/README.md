@@ -20,6 +20,8 @@
 
 [How do I refresh, cancel and report errors?](Guides/refresh.md) Handle late replies, retry a failed request and observe repeated completion events.
 
+[How do I reuse an existing view model?](Guides/adapters.md) Bind .NET properties, command availability and a replaceable observable collection to a settings form.
+
 ## Run the example
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run

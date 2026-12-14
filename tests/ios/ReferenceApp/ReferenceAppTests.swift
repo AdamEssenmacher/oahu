@@ -454,4 +454,46 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(first.exists)
         XCTAssertEqual(count.label, "Completed refreshes: 0")
     }
+
+    @MainActor
+    func testExistingSettingsModel() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Digest settings"].tap()
+        let daily = app.switches["Daily digest"].switches.firstMatch
+        let save = app.buttons["Save frequency"]
+        XCTAssertTrue(app.staticTexts["Saved weekly digest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        daily.tap()
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Saved daily digest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+
+        app.buttons["Apply preset"].tap()
+        XCTAssertEqual(daily.value as? String, "0")
+        XCTAssertTrue(save.isEnabled)
+        XCTAssertTrue(app.staticTexts["Work phone"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Desktop"].exists)
+        XCTAssertFalse(app.staticTexts["Tablet"].exists)
+        XCTAssertFalse(app.staticTexts["Personal phone"].exists)
+
+        app.buttons["Update previous devices"].tap()
+        let previous = app.staticTexts["digest.previous"]
+        XCTAssertTrue(previous.wait(for: \.label, toEqual: "Previous: Old phone, Tablet, Old watch", timeout: 5))
+        XCTAssertTrue(app.staticTexts["Work phone"].exists)
+        XCTAssertFalse(app.staticTexts["Old phone"].exists)
+        XCTAssertFalse(app.staticTexts["Old watch"].exists)
+
+        app.buttons["Update current devices"].tap()
+        XCTAssertTrue(app.staticTexts["New watch"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["New phone"].exists)
+        XCTAssertFalse(app.staticTexts["Work phone"].exists)
+        XCTAssertEqual(previous.label, "Previous: Old phone, Tablet, Old watch")
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Saved weekly digest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+    }
 }

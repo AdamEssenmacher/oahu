@@ -11,6 +11,12 @@ public enum Workspace
 [OahuContract]
 public interface IGalleryViewModel
 {
+    IOahuState<long> DigestId { get; }
+    IOahuState<string> PreviousDevices { get; }
+    void ApplyPreset();
+    void UpdatePreviousDevices();
+    void UpdateCurrentDevices();
+
     IOahuState<long> InboxId { get; }
     IOahuState<long> CounterId { get; }
     IOahuState<long> EditingId { get; }
