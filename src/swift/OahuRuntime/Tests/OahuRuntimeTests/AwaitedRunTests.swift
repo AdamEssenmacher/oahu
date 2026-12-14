@@ -560,7 +560,9 @@ struct AwaitedRunTests {
         port.complete(2)
         port.complete(1)
         await settle()
-        #expect(returned == ["returned 6", "returned 5"])
+        // Each call is a task of its own, and the order in which the main actor runs two tasks that are ready is not
+        // the connection's to promise.
+        #expect(returned.sorted() == ["returned 5", "returned 6"])
         #expect(cancels == ["cancel 2"])
     }
 
