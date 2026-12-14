@@ -561,6 +561,11 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="Run"/>. If that report, or that delivery, begins the screen's close, no completion is sent.
     /// </para>
     /// <para>
+    /// The one exception is an event source that holds occurrences for its first observer: what it holds, and what it
+    /// publishes while it waits to release them, arrive after its release, which can come after the completion, as
+    /// <see cref="EventSource{T}(int)"/> says.
+    /// </para>
+    /// <para>
     /// Until the close, a method still running holds a route to this exporter, by which the completion reaches the
     /// sink. The close empties the route, so after it the method keeps nothing of the screen, as for <see cref="Run"/>.
     /// </para>

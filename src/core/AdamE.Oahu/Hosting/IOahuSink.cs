@@ -27,9 +27,11 @@ public interface IOahuSink
     /// <see cref="OahuExporter.RunAwaited"/> returned <see langword="false"/>, unless the screen's close begins or the
     /// loop ends first, and never inside the call that ran the member. It is called in the pass of the UI thread's run
     /// loop that observes the end of the <see cref="Task"/>, after what the method changed before its
-    /// <see cref="Task"/> ended has reached this sink. It says only that the call has completed: whether the
-    /// <see cref="Task"/> succeeded, failed or was cancelled is the host's to hear, through the loop's
-    /// <see cref="IOahuFailureSink"/>.
+    /// <see cref="Task"/> ended has reached this sink. The one exception is an event source that holds occurrences for
+    /// its first observer: what it holds, and what it publishes while it waits to release them, arrive after its
+    /// release, which can come after the completion, as <see cref="EventSource{T}(int)"/> says. It says only that the
+    /// call has completed: whether the <see cref="Task"/> succeeded, failed or was cancelled is the host's to hear,
+    /// through the loop's <see cref="IOahuFailureSink"/>.
     /// </para>
     /// <para>
     /// A call is completed through the sink the exporter had when the member ran: running a member awaited before

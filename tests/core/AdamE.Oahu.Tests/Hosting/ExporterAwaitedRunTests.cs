@@ -15,6 +15,7 @@ public sealed class ExporterAwaitedRunTests
 {
     private const int Count = 0;
     private const int Value = 1;
+    private const int Notices = 2;
 
     private const int Increment = 0;
     private const int Load = 1;
@@ -305,6 +306,64 @@ public sealed class ExporterAwaitedRunTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal(["complete 2"], screen.Log);
+    }
+
+    // The documented exception: an event source that holds occurrences for its first observer releases them in a pass
+    // of its own. Here the release, pumped inside another native call, is posted again when that call ends, behind
+    // the pass that observes the task's end, so the completion comes before the held occurrence and before what the
+    // method published while the source waited. Each still arrives, once.
+    [Fact]
+    public void Held_events_whose_release_is_posted_again_behind_the_end_of_the_task_arrive_after_the_completion()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.ViewModel.Notices.Publish(1);
+        screen.Exporter.Subscribe(Notices);
+        var pending = screen.ViewModel.Pending();
+        Assert.False(screen.Exporter.RunAwaited(Load, 3, NoValue));
+
+        // The method's last segment publishes while the source waits to release. Then a native call pumps the run
+        // loop, which reaches the release inside the call, and the task ends before the call returns.
+        screen.ViewModel.Notices.Publish(2);
+        screen.ViewModel.Released = () =>
+        {
+            host.Dispatcher.RunPosted();
+            var queued = host.Dispatcher.PostedCount;
+            pending.SetResult();
+            Assert.True(SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromSeconds(10)));
+        };
+        screen.Exporter.Run(Release, NoValue);
+        Assert.Empty(screen.Log);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["complete 3", "receive 2:1", "receive 2:2"], screen.Log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(3, screen.Log.Count);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // The documented exception again: the method publishes to a holding source with no observer, its task ends, and
+    // the screen subscribes before the pass that observes the end runs. The release is posted behind that pass, so the
+    // held occurrence arrives after the completion, once.
+    [Fact]
+    public void Held_events_published_by_the_method_before_the_screen_subscribed_arrive_after_the_completion()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var pending = screen.ViewModel.Pending();
+        screen.ViewModel.BeforeLoad = () => screen.ViewModel.Notices.Publish(1);
+        Assert.False(screen.Exporter.RunAwaited(Load, 4, NoValue));
+        CompleteAndWaitForPost(host, pending.SetResult);
+
+        screen.Exporter.Subscribe(Notices);
+        Assert.Empty(screen.Log);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["complete 4", "receive 2:1"], screen.Log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, screen.Log.Count);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -709,6 +768,9 @@ public sealed class ExporterAwaitedRunTests
 
         public EditableSource<int> Value { get; } = new(0);
 
+        // Holds what is published before its first observer, and releases it in a later pass.
+        public EventSource<int> Notices { get; } = new(hold: 4);
+
         public Exception Broken { get; } = new InvalidOperationException("The method broke.");
 
         // The task of each call of Load, in order.
@@ -761,6 +823,7 @@ public sealed class ExporterAwaitedRunTests
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Value => Forward(stream, viewModel.Value, static (writer, value) => writer.WriteInt(value)),
+            Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteInt(value)),
             _ => null,
         };
 
