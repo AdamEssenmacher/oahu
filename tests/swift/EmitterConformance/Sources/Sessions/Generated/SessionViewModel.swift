@@ -92,7 +92,7 @@ final class SessionViewModel: Observation.Observable {
 
     /// The method `Load`, awaited. It returns when this call's work has ended, whatever its outcome, or when
     /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
-    /// Cancelling the Swift task neither cancels the method nor ends the wait.
+    /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
     func load(_ query: Query) async {
         await _connection.runAwaited(3) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
             try Self._writeMember3(&_writer, query)
