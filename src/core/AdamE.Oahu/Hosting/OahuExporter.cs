@@ -1572,8 +1572,9 @@ public abstract class OahuExporter : IDisposable
         if (_awaitedCall is not null)
             _completesLater = true;
 
-        // A task that ends after the read above, before the continuation is attached, runs it at once, on this thread:
-        // it posts the report as for a task that ends later, and the report takes the call out of the table.
+        // A task that ends after the read above, before the continuation is attached, still runs the continuation, on
+        // whichever thread the runtime picks: it posts the report as for a task that ends later, and the report takes
+        // the call out of the table.
         Action ended;
         if (_awaitedCall is not { } awaited || _disposed)
         {
