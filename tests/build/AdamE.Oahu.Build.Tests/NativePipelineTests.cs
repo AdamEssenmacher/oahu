@@ -729,6 +729,33 @@ public sealed class NativePipelineTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(real));
     }
 
+    // On Windows, an input assembly reached through a file link to its volume path, \\?\Volume{guid}\…, which the walk
+    // asks the file system to follow, is followed to its file while another handle holds it with no reading shared: the
+    // file is reached, though not read (#805). The file is in the output folder, which is refused for holding it; the
+    // assembly is reported as one that cannot be read too, as the run reads each input whatever the folders' rails say.
+    [Fact]
+    public void On_Windows_an_input_through_a_file_link_to_a_file_held_with_no_reading_shared_is_followed()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("Only Windows names a volume by its GUID.");
+        var output = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Out")).FullName;
+        var held = Path.Combine(output, Path.GetFileName(Assembly));
+        File.Copy(Assembly, held);
+        var input = Path.Combine(_directory.FullName, "Input.dll");
+        LinkedFile(input, OnVolume(held));
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var result = Run(new PipelineRequest(ImmutableArray.Create(input), ImmutableArray.Create(SwiftAt(output)), false));
+
+            Assert.Equal(2, result.ExitCode);
+            var diagnostic = Assert.Single(result.Diagnostics, each => each.Id == NativeRules.FolderRefused);
+            Assert.Equal($"The output folder {output} holds the input assembly {input}. Give the output a folder of its own.", diagnostic.Message);
+            Assert.Single(result.Diagnostics, each => each.Id == NativeRules.UnreadableAssembly && each.Assembly == input);
+            Assert.Equal(2, result.Diagnostics.Length);
+            Assert.Equal([Path.GetFileName(held)], Directory.GetFileSystemEntries(output).Select(Path.GetFileName));
+        }
+    }
+
     // A folder through two links that lead to each other is past the most links a walk follows, and leads to no folder:
     // it is refused once, for that, and the other language's folder is not touched.
     [Fact]

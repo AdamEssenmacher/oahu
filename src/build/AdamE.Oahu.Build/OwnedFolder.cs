@@ -1635,7 +1635,7 @@ internal static class OwnedFolder
     // the current folder, a path Windows itself never reaches through the link (measured on Windows 11: a link to
     // \\?\UNC\localhost\C$\p\a\..\b, which Windows does not follow, gives \\localhost\C$\p\b; a junction to a volume
     // path not there yet gives a path under the current folder). The file system reaches something through the link
-    // when it lists a folder through it, or opens a file through it.
+    // when it lists a folder through it, or reaches a file through it, as OpensAsFile asks, read or not (#805).
     private static string? FinalPath(string link)
     {
         if (!LeadsToFolder(link) && !OpensAsFile(link))
@@ -1650,20 +1650,60 @@ internal static class OwnedFolder
         }
     }
 
-    // Whether a file is opened through the link. Opening a folder, through a link that leads to it or to nothing, is
-    // refused for want of access, so that is no file (measured on Windows 11).
+    // Whether the file system reaches a file through the link, asked without needing to read it (#805). A link made as a
+    // folder's is opened as a file only with a flag .NET does not give, so the open is refused for want of access whether
+    // it leads to a folder, a file or nothing (measured on Windows 11): where it leads is LeadsToFolder's to tell alone.
+    // A link made as a file's is opened for reading, and what the open says is read as FileReached reads it.
     private static bool OpensAsFile(string link)
     {
         try
         {
-            using var handle = File.OpenHandle(link, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return true;
+            if (File.GetAttributes(link).HasFlag(FileAttributes.Directory))
+                return false;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             return false;
         }
+
+        try
+        {
+            using var handle = File.OpenHandle(link, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return FileReached(null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return FileReached(exception);
+        }
     }
+
+    // Whether opening a file through a link made as a file's reached one, given how the open failed, null for an open
+    // that did not fail; measured on Windows 11 through a file link, but for the lock violation and a circle:
+    //   failure                                    what is through the link         reached
+    //   none                                       a file, opened                   yes
+    //   IOException, HResult 0x80070020 or         a file another handle holds      yes
+    //   0x80070021, a sharing or lock violation    with no reading shared
+    //   UnauthorizedAccessException or             a file that denies reading, or   yes
+    //   SecurityException                          a folder, as LeadsToFolder
+    //                                              takes one it cannot list
+    //   FileNotFoundException or                   nothing, or no folder for it     no
+    //   DirectoryNotFoundException
+    //   any other IOException                      nothing Windows reaches: a       no
+    //                                              path it does not take
+    //                                              (0x800700A1, 0x8007007B), or
+    //                                              links in a circle
+    internal static bool FileReached(Exception? failure) => failure switch
+    {
+        null => true,
+        FileNotFoundException or DirectoryNotFoundException => false,
+        IOException io => io.HResult is SharingViolation or LockViolation,
+        UnauthorizedAccessException or System.Security.SecurityException => true,
+        _ => false,
+    };
+
+    // The HResults of ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION, as .NET gives them on an IOException.
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
 
     // Where a link whose target reads Volume{guid}\a leads (#738). The text cannot say what the link is: .NET cuts the \??\
     // from the target of a junction, a volume's mount folder or a full symbolic link, so one to \\?\Volume{guid}\a reads

@@ -276,4 +276,34 @@ public sealed class WindowsLinkTargetTests
             directory.Delete(recursive: true);
         }
     }
+
+    // How an open through a link made as a file's failed says whether a file is there, with no need to read it: one
+    // held with no reading shared, or that denies reading, is reached; one not there, or a path Windows does not take,
+    // is not (#805).
+    [Theory]
+    [InlineData("none", 0, true)]
+    [InlineData("IOException", unchecked((int)0x80070020), true)]
+    [InlineData("IOException", unchecked((int)0x80070021), true)]
+    [InlineData("UnauthorizedAccessException", unchecked((int)0x80070005), true)]
+    [InlineData("SecurityException", 0, true)]
+    [InlineData("FileNotFoundException", unchecked((int)0x80070002), false)]
+    [InlineData("DirectoryNotFoundException", unchecked((int)0x80070003), false)]
+    [InlineData("IOException", unchecked((int)0x800700A1), false)]
+    [InlineData("IOException", unchecked((int)0x8007007B), false)]
+    [InlineData("IOException", unchecked((int)0x80070780), false)]
+    public void An_open_through_a_file_link_reached_a_file_unless_nothing_was_there(string failure, int result, bool reached)
+    {
+        Exception? exception = failure switch
+        {
+            "none" => null,
+            "IOException" => new IOException("The open failed.", result),
+            "UnauthorizedAccessException" => new UnauthorizedAccessException("The open failed."),
+            "SecurityException" => new System.Security.SecurityException("The open failed."),
+            "FileNotFoundException" => new FileNotFoundException("The open failed."),
+            "DirectoryNotFoundException" => new DirectoryNotFoundException("The open failed."),
+            _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, "A failure the test does not make."),
+        };
+
+        Assert.Equal(reached, OwnedFolder.FileReached(exception));
+    }
 }
