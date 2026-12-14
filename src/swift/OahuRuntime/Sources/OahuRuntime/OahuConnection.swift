@@ -9,7 +9,8 @@ import Foundation
 /// that one returns, in arrival order.
 ///
 /// A broken rule of the seam is a fault. The connection reports it to the port once, synchronously on the thread
-/// where it detected it, and then stops the process there with `fatalError`, without unwinding.
+/// where it detected it, and then stops the process there with `fatalError`, without unwinding. So does a fault a
+/// codec stops on while the connection runs it, to decode a message or to write a member's argument.
 @MainActor
 public final class OahuConnection: NSObject, OahuSink {
     private let faultLine: FaultLine
@@ -108,7 +109,9 @@ public final class OahuConnection: NSObject, OahuSink {
         guard !isClosed, faultLine.port != nil else { return }
         let argument: [UInt8]
         do throws(OahuWriteError) {
-            argument = try OahuWriter.encode(write)
+            argument = try CodecRun.marking(self, .encoding(member: member)) { () throws(OahuWriteError) in
+                try OahuWriter.encode(write)
+            }
         } catch {
             fault("Member \(member) has an argument the wire format refuses: \(error).")
             return
@@ -196,7 +199,11 @@ public final class OahuConnection: NSObject, OahuSink {
         var reader = OahuReader(message)
         let apply: StreamApply
         do throws(StreamDecodeFailure) {
-            apply = try registration.handler.decode(&reader)
+            // A codec fault the decode stops on is reported through this connection; see CodecFaults.swift.
+            let purpose = CodecRun.Purpose.decoding(stream: registration.stream)
+            apply = try CodecRun.marking(self, purpose) { () throws(StreamDecodeFailure) in
+                try registration.handler.decode(&reader)
+            }
             try StreamDecodeFailure.reading { () throws(OahuFormatError) in try reader.ensureEnd() }
         } catch {
             switch error {
@@ -325,6 +332,12 @@ public final class OahuConnection: NSObject, OahuSink {
     /// Raises a fault its preview port found, as the connection raises its own: latched, reported to the port, then
     /// stopped, once.
     func raisePreviewFault(_ message: String) {
+        fault(message)
+    }
+
+    /// Raises a fault a codec this connection runs stopped on, as the connection raises its own: latched, reported to
+    /// the port, then stopped, once. The codec traps after it if the stop returns.
+    func raiseCodecFault(_ message: String) {
         fault(message)
     }
 
