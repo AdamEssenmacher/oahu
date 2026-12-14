@@ -82,6 +82,14 @@ internal sealed partial class Fixture : IDisposable
 
     internal void CallKeptPort() => SendVoid(_handle, Selector.GetHandle("callKeptPort"));
 
+    internal void ConnectLoggingCancels() => SendVoid(_handle, Selector.GetHandle("connectLoggingCancels"));
+
+    internal void RunAwaitedKept(int member) => SendInt(_handle, Selector.GetHandle("runAwaitedKept:"), member);
+
+    internal void CancelKeptCall() => SendVoid(_handle, Selector.GetHandle("cancelKeptCall"));
+
+    internal void CancelRaw(long call) => SendInt64(_handle, Selector.GetHandle("cancelRaw:"), call);
+
     internal void ConnectStoppingProcess() => SendVoid(_handle, Selector.GetHandle("connectStoppingProcess"));
 
     internal void OpenRows(int stream) => SendInt(_handle, Selector.GetHandle("openRows:"), stream);
@@ -125,6 +133,9 @@ internal sealed partial class Fixture : IDisposable
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     private static partial void SendInt(IntPtr receiver, IntPtr selector, int value);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static partial void SendInt64(IntPtr receiver, IntPtr selector, long value);
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     private static partial void SendInt2(IntPtr receiver, IntPtr selector, int first, int second);

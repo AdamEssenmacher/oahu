@@ -170,6 +170,25 @@ internal sealed class IosExporterPort : NSObject
         }
     }
 
+    /// <remarks>
+    /// Asks the exporter to cancel a call run with <see cref="RunAwaited"/>, with <see cref="OahuExporter.Cancel"/>:
+    /// the token of the call's own, which a method that takes one was given, is cancelled within this call, and the
+    /// sink's <c>completeCall:</c> still follows once the method's <see cref="Task"/> ends. An id that names no call
+    /// that can be cancelled is ignored.
+    /// </remarks>
+    [Export("cancelCall:")]
+    public void Cancel(long call)
+    {
+        try
+        {
+            Exporter.Cancel(call);
+        }
+        catch (Exception failure)
+        {
+            Fail(failure);
+        }
+    }
+
     // Checks a member's argument as the port's contract states it, and reports a broken rule as a fault.
     private static unsafe bool TryArgument(
         OahuExporter exporter, int member, IntPtr bytes, nint length, out ReadOnlySpan<byte> argument)

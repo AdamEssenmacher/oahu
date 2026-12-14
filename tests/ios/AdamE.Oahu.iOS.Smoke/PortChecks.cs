@@ -36,6 +36,7 @@ internal static class PortChecks
         passed &= await HostLoopChecks.Check("a rejected batch reaches OnFault with the stack that delivered it", VerifyRejectedBatch);
         passed &= await HostLoopChecks.Check("an awaited run answers through the port, and its completion carries the 64-bit id", VerifyAwaitedRunThroughThePortAsync);
         passed &= await HostLoopChecks.Check("an awaited run through the connection returns after the change its Task made", VerifyAwaitedRunThroughTheConnectionAsync);
+        passed &= await HostLoopChecks.Check("cancelling the awaiting task cancels the C# token, and the call returns once the method ends", VerifyAwaitedCancelAsync);
         return passed;
     }
 
@@ -323,6 +324,48 @@ internal static class PortChecks
         screen.ExpectNoFaultOrFailure();
     }
 
+    // The fixture runs WaitForCancel through a port that logs each cancel the connection sends, keeps the call's task
+    // and cancels it. The cancel reaches the port in a later turn, not inside the task's cancel, and the exporter's
+    // Cancel cancels the method's own token. The call goes on waiting until the method ends, after a change it makes as
+    // it stops, with the cancellation it ends with, which is expected and is not a failure. Then neither a cancel of the
+    // task, which has returned, nor a cancelCall: straight to the port with that call's id or one never given, does
+    // anything.
+    private static async Task VerifyAwaitedCancelAsync()
+    {
+        using var screen = new Screen();
+        screen.Fixture.ConnectLoggingCancels();
+        screen.Fixture.OpenInt(0);
+        Fixture.TakeLog();
+        screen.Fixture.RunAwaitedKept(ProbeExporter.WaitForCancel);
+        await Task.Delay(100);
+        var log = Fixture.TakeLog();
+        if (!log.Contains("started awaited " + ProbeExporter.WaitForCancel) || !screen.Exporter.Waiting ||
+            log.Any(static line => line.StartsWith("cancel", StringComparison.Ordinal) || line.StartsWith("awaited", StringComparison.Ordinal)))
+            throw new InvalidOperationException("WaitForCancel did not start, or returned or was cancelled at once: " + Join(log));
+
+        screen.Fixture.CancelKeptCall();
+        log.AddRange(Fixture.TakeLog());
+        if (log.Contains("cancel sent 1") || screen.Exporter.TokenCancelled)
+            throw new InvalidOperationException("The cancel reached the port inside the task's cancel: " + Join(log));
+        await WaitForLog(log, $"awaited {ProbeExporter.WaitForCancel} returned");
+        ExpectInOrder(
+            log, "cancelled the awaited task", "cancel sent 1", "decode 0 = 1001", "apply 0 = 1001",
+            $"awaited {ProbeExporter.WaitForCancel} returned");
+        if (!screen.Exporter.TokenCancelled || screen.Exporter.Waiting || log.Count(static line => line.StartsWith("cancel sent", StringComparison.Ordinal)) != 1)
+            throw new InvalidOperationException("The C# token was not cancelled once, or the method had not ended: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+
+        screen.Fixture.CancelKeptCall();
+        screen.Fixture.CancelRaw(1);
+        screen.Fixture.CancelRaw(0x1_0000_0009);
+        await Task.Delay(100);
+        log = Fixture.TakeLog();
+        ExpectInOrder(log, "cancelled the awaited task", "cancelled raw 1", "cancelled raw " + 0x1_0000_0009);
+        if (log.Any(static line => line.StartsWith("cancel sent", StringComparison.Ordinal)) || screen.Exporter.Count.Current != 1001)
+            throw new InvalidOperationException("A cancel after the call returned did something: " + Join(log));
+        screen.ExpectNoFaultOrFailure();
+    }
+
     private static void ExpectInOrder(List<string> log, params string[] expected)
     {
         var at = -1;
@@ -409,7 +452,8 @@ internal static class PortChecks
     /// Streams 0, an int state; 1, a string state; 2, string events; 3, a state of no value, whose messages are empty;
     /// 4, a keyed list of string rows. Members 0, which sets the int; 1, which adds one to it; 2, which throws; 3, which
     /// has the keyed list send a batch whose second operation breaks a rule; 4, Hold, a Task that waits for
-    /// <see cref="ReleaseHold"/> and then adds 100 to the int before it ends.
+    /// <see cref="ReleaseHold"/> and then adds 100 to the int before it ends; 5, WaitForCancel, a Task that takes a
+    /// token, waits until it is cancelled, then adds 1000 to the int and ends with the cancellation.
     /// </summary>
     private sealed class ProbeExporter() : OahuExporter("PortProbe", 3)
     {
@@ -418,12 +462,19 @@ internal static class PortChecks
         internal const int Rows = 4;
         internal const int SendInvalidBatch = 3;
         internal const int Hold = 4;
+        internal const int WaitForCancel = 5;
 
         private TaskCompletionSource? _held;
 
         private readonly StateSource<bool> _invalidBatch = new(false);
 
         internal StateSource<int> Count { get; } = new(1);
+
+        /// <summary>Whether WaitForCancel is running.</summary>
+        internal bool Waiting { get; private set; }
+
+        /// <summary>Whether WaitForCancel saw its token cancelled.</summary>
+        internal bool TokenCancelled { get; private set; }
 
         internal StateSource<string> Name { get; } = new("first");
 
@@ -460,6 +511,9 @@ internal static class PortChecks
                 case Hold:
                     CallTask(argument, HoldAsync);
                     break;
+                case WaitForCancel:
+                    CallTask(argument, WaitForCancelAsync);
+                    break;
             }
         }
 
@@ -471,6 +525,25 @@ internal static class PortChecks
             _held = new TaskCompletionSource();
             await _held.Task;
             Count.Set(Count.Current + 100);
+        }
+
+        private async Task WaitForCancelAsync(CancellationToken token)
+        {
+            Waiting = true;
+            try
+            {
+                await Task.Delay(System.Threading.Timeout.Infinite, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                TokenCancelled = true;
+                Count.Set(Count.Current + 1000);
+                throw;
+            }
+            finally
+            {
+                Waiting = false;
+            }
         }
 
         // The replay is one row; the invalid batch inserts a second and then removes at 2, past the end.

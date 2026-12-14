@@ -51,6 +51,30 @@ final class RecordingSink: NSObject, OahuSink {
     }
 }
 
+/// Stands between the connection and the port, forwarding every call, and logs each cancel the connection sends.
+/// It holds the port weakly, as the connection does, and the fixture keeps it.
+private final class CancelLoggingPort: NSObject, OahuPort {
+    private weak var port: OahuPort?
+
+    init(_ port: OahuPort) { self.port = port }
+
+    func connect(_ sink: OahuSink) { port?.connect(sink) }
+    func subscribe(_ stream: Int32) { port?.subscribe(stream) }
+    func unsubscribe(_ stream: Int32) { port?.unsubscribe(stream) }
+    func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { port?.run(member, bytes: bytes, length: length) }
+
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        port?.run(member, call: call, bytes: bytes, length: length) ?? true
+    }
+
+    func cancel(_ call: Int64) {
+        fixtureLog.add("cancel sent \(call)\(Thread.isMainThread ? "" : " off the main thread")")
+        port?.cancel(call)
+    }
+
+    func reportFault(_ message: String) { port?.reportFault(message) }
+}
+
 /// A keyed list's row: its key alone.
 struct FixtureRow: OahuKeyedRow {
     let key: String
@@ -64,6 +88,10 @@ public final class SmokeFixture: NSObject {
     // Set only to break the port's ownership rule on purpose.
     private var keptPort: OahuPort?
     private var connection: OahuConnection?
+    // The port between the connection and the host's port, when the connection logs its cancels.
+    private var cancelLoggingPort: OahuPort?
+    // The task of the awaited call the fixture keeps, to cancel it.
+    private var keptCall: Task<Void, Never>?
     // The rows of the keyed list the fixture opened, as the model would hold them.
     private var rows: OahuKeyedList<FixtureRow>?
     private static let oneByte: UnsafeMutableRawPointer = {
@@ -98,6 +126,14 @@ public final class SmokeFixture: NSObject {
         let created = OahuConnection(port: port, onStop: { message in fixtureLog.add("stopped: \(message)") })
         objc_setAssociatedObject(created, &witnessKey, ReleaseWitness("connection"), .OBJC_ASSOCIATION_RETAIN)
         connection = created
+    }
+
+    /// Connects an `OahuConnection` as ``connect()`` does, through a port that logs each cancel it sends.
+    @objc public func connectLoggingCancels() {
+        guard let port = weakPort else { return fixtureLog.add("connect without a port") }
+        let between = CancelLoggingPort(port)
+        cancelLoggingPort = between
+        connection = OahuConnection(port: between, onStop: { message in fixtureLog.add("stopped: \(message)") })
     }
 
     /// Connects an `OahuConnection` to the port with the runtime's own stop, which ends the process with `fatalError`.
@@ -183,6 +219,29 @@ public final class SmokeFixture: NSObject {
             fixtureLog.add("awaited \(member) returned")
         }
         fixtureLog.add("started awaited \(member)")
+    }
+
+    /// Runs the member awaited through the connection, as ``runAwaitedEmpty(_:)`` does, and keeps its task.
+    @objc public func runAwaitedKept(_ member: Int32) {
+        guard let connection else { return fixtureLog.add("run without a connection") }
+        keptCall = Task {
+            await connection.runAwaited(member) { _ in }
+            fixtureLog.add("awaited \(member) returned")
+        }
+        fixtureLog.add("started awaited \(member)")
+    }
+
+    /// Cancels the kept task of an awaited call.
+    @objc public func cancelKeptCall() {
+        keptCall?.cancel()
+        fixtureLog.add("cancelled the awaited task")
+    }
+
+    /// Asks the port directly to cancel the call with the id.
+    @objc public func cancelRaw(_ call: Int64) {
+        guard let port = weakPort else { return fixtureLog.add("cancel without a port") }
+        port.cancel(call)
+        fixtureLog.add("cancelled raw \(call)")
     }
 
     @objc public func unsubscribe(_ stream: Int32) { connection?.unsubscribe(stream) }
