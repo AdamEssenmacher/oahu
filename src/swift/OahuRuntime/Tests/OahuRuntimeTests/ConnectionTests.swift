@@ -23,6 +23,8 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
     var onRun: (Int32, [UInt8], () -> [UInt8]) -> Void = { _, _, _ in }
     /// Answers an awaited run, inside the call, after it is logged: true when no completion follows.
     var onRunAwaited: (Int32, Int64) -> Bool = { _, _ in true }
+    /// Runs inside a cancel, after it is logged.
+    var onCancel: (Int64) -> Void = { _ in }
     var onFault: () -> Void = {}
 
     init(_ log: ConnectionLog) { self.log = log }
@@ -53,6 +55,11 @@ final class ConnectionPort: NSObject, OahuPort, @unchecked Sendable {
         let argument = Array(UnsafeRawBufferPointer(start: bytes, count: length))
         log.add("run \(member) call \(call) \(argument)")
         return onRunAwaited(member, call)
+    }
+
+    func cancel(_ call: Int64) {
+        log.add("cancel \(call)\(Thread.isMainThread ? "" : " [secondary thread]")")
+        onCancel(call)
     }
 
     func reportFault(_ message: String) {
@@ -844,6 +851,7 @@ final class StderrPort: NSObject, OahuPort, @unchecked Sendable {
     func unsubscribe(_ stream: Int32) {}
     func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) {}
     func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool { true }
+    func cancel(_ call: Int64) {}
 
     func reportFault(_ message: String) {
         Self.write("reported on \(Thread.isMainThread ? "the main thread" : "a secondary thread"): \(message)\n")

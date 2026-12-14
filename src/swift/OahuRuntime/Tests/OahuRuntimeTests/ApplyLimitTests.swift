@@ -20,6 +20,7 @@ struct ApplyLimitTests {
             onRun(member)
             return true
         }
+        func cancel(_ call: Int64) {}
         func reportFault(_ message: String) { faults.append(message) }
 
         func sendInt(_ stream: Int32, _ value: Int32) {

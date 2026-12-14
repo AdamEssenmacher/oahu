@@ -3,12 +3,12 @@ import Foundation
 /// One screen's managed exporter, after the host has checked the contract hash.
 ///
 /// C# implements it and native code calls it. The connection calls ``connect(_:)``, ``subscribe(_:)``,
-/// ``unsubscribe(_:)``, ``run(_:bytes:length:)`` and ``run(_:call:bytes:length:)`` on the UI thread, and a call may
-/// deliver messages to the sink before it returns. The host owns the port until the screen closes.
+/// ``unsubscribe(_:)``, ``run(_:bytes:length:)``, ``run(_:call:bytes:length:)`` and ``cancel(_:)`` on the UI thread,
+/// and a call may deliver messages to the sink before it returns. The host owns the port until the screen closes.
 ///
 /// The Objective-C names are fixed, because the .NET host binds them: protocol `OAHUPort`, selectors `connectSink:`,
-/// `subscribeStream:`, `unsubscribeStream:`, `runMember:bytes:length:`, `runMember:call:bytes:length:` and
-/// `reportFault:`.
+/// `subscribeStream:`, `unsubscribeStream:`, `runMember:bytes:length:`, `runMember:call:bytes:length:`,
+/// `cancelCall:` and `reportFault:`.
 @objc(OAHUPort)
 public protocol OahuPort: NSObjectProtocol {
     /// Attaches the screen's single sink, before any stream is subscribed.
@@ -45,6 +45,18 @@ public protocol OahuPort: NSObjectProtocol {
     /// ``run(_:bytes:length:)``.
     @objc(runMember:call:bytes:length:)
     func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool
+
+    /// Asks the exporter to cancel a call it ran with ``run(_:call:bytes:length:)``, and for which it returned false,
+    /// whose completion has not come.
+    ///
+    /// Cancelling asks, and ends nothing: a C# method that takes a cancellation token sees the token of its call
+    /// cancelled, within this call, and decides when its `Task` ends. The sink's ``OahuSink/complete(_:)`` still
+    /// follows then, once, as for any such call. A method that takes no token is not affected. The port ignores an id
+    /// that is not waiting, since a cancel can cross the completion on its way: one it never ran, one it answered true
+    /// for, one whose call has completed, and one cancelled already. The connection calls it at most once for a call,
+    /// only while the call waits, and never after the screen closes or a fault.
+    @objc(cancelCall:)
+    func cancel(_ call: Int64)
 
     /// Reports a fault the connection detected, synchronously, on the thread where it detected it.
     ///

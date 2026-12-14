@@ -49,7 +49,8 @@ import Foundation
 /// call that displaced it returns, after its delivery, so a deinitializer that calls the port finds it consistent.
 ///
 /// A member the screen runs awaited is run the same way, and has completed when its handler returns, so the screen's
-/// call returns then. The port never completes a call later.
+/// call returns then. The port never completes a call later, so it never leaves a call waiting, and a cancel does
+/// nothing.
 ///
 /// Use it on the main actor. A port belongs to one screen.
 @MainActor
@@ -307,6 +308,10 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         run(member, bytes: bytes, length: length)
         return true
     }
+
+    /// Does nothing: every call run awaited on a preview port has completed when its run returns, so none is waiting
+    /// to be cancelled, and the connection sends no cancel here.
+    public func cancel(_ call: Int64) {}
 
     nonisolated public func reportFault(_ message: String) {
         fault.report(message)

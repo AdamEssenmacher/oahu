@@ -9,6 +9,7 @@ private final class TestPort: NSObject, OahuPort {
     var unsubscribed: [Int32] = []
     var runs: [(member: Int32, argument: [UInt8])] = []
     var awaitedCalls: [Int64] = []
+    var cancelled: [Int64] = []
     var faults: [String] = []
 
     func connect(_ sink: OahuSink) { self.sink = sink }
@@ -33,6 +34,8 @@ private final class TestPort: NSObject, OahuPort {
         awaitedCalls.append(call)
         return call % 2 == 0
     }
+
+    func cancel(_ call: Int64) { cancelled.append(call) }
 
     func reportFault(_ message: String) { faults.append(message) }
 }
@@ -130,6 +133,14 @@ struct PortTests {
         #expect(sink.completed == [id])
     }
 
+    /// Calls through the protocol, so the 64-bit id of `cancelCall:` goes through Objective-C dispatch.
+    @Test func aCancelCarriesItsId() {
+        let port = TestPort()
+        let objcPort: OahuPort = port
+        objcPort.cancel(0x1_0000_0003)
+        #expect(port.cancelled == [0x1_0000_0003])
+    }
+
     /// Calls through the protocol, so the bridged `reportFault:` goes through Objective-C dispatch.
     @Test func aTestPortRecordsAFaultAndReturns() {
         let port = TestPort()
@@ -167,6 +178,7 @@ struct PortObjectiveCNameTests {
             "unsubscribeStream:": "v20@0:8i16",
             "runMember:bytes:length:": "v36@0:8i16^v20q28",
             "runMember:call:bytes:length:": "B44@0:8i16q20^v28q36",
+            "cancelCall:": "v24@0:8q16",
             "reportFault:": "v24@0:8@16",
         ]
         #expect(Self.encodings(of: proto, Array(expected.keys)) == expected)

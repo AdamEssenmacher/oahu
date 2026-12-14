@@ -84,5 +84,6 @@ private final class RecordingPort: NSObject, OahuPort {
     func unsubscribe(_ stream: Int32) {}
     func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) {}
     func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool { true }
+    func cancel(_ call: Int64) {}
     func reportFault(_ message: String) {}
 }

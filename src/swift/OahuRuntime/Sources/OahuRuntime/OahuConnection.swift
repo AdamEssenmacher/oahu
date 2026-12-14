@@ -13,7 +13,8 @@ import Foundation
 /// codec stops on while the connection runs it, to decode a message or to write a member's argument.
 ///
 /// A call run with ``runAwaited(_:_:)`` waits until the port says its work has completed, the screen closes, or a
-/// fault's stop returns, whichever comes first, and nothing else ends the wait.
+/// fault's stop returns, whichever comes first, and nothing else ends the wait. Cancelling the task that awaits asks
+/// the port to cancel the call, and does not end the wait.
 @MainActor
 public final class OahuConnection: NSObject, OahuSink {
     private let faultLine: FaultLine
@@ -151,8 +152,13 @@ public final class OahuConnection: NSObject, OahuSink {
     /// waited, the code after the `await` runs in a later turn, never inside the call that completed it or the close
     /// that ended it. By then more may have been delivered, and the screen may have closed.
     ///
-    /// Cancelling the task that awaits does nothing: the call goes on waiting until it completes or the screen closes,
-    /// and the member's work in C# is not cancelled. A waiting call keeps the connection alive until then.
+    /// Cancelling the task that awaits asks the port to cancel the call, with ``OahuPort/cancel(_:)``, once, in a
+    /// later turn of the main actor, never inside the cancel. The call goes on waiting until it completes or the
+    /// screen closes, as above: a C# method that takes a cancellation token sees its token cancelled and decides when
+    /// its `Task` ends, and a method that takes none is not affected. No cancel is sent for a call that has completed
+    /// or returned by that turn, on a closed screen, after a fault, or once the port is gone. A task already cancelled
+    /// when it calls still runs the member, and the cancel follows if the call waits. A waiting call keeps the
+    /// connection alive until it returns; a cancel on its way keeps neither the connection nor the port.
     public func runAwaited(_ member: Int32, _ write: (inout OahuWriter) throws(OahuWriteError) -> Void) async {
         // Both scopes run synchronously, before the call can suspend, so each puts back the mark it found before the
         // `await` can return: no mark is held across it.
@@ -173,19 +179,45 @@ public final class OahuConnection: NSObject, OahuSink {
             return (argument, lastCall)
         }
         guard let (argument, call) = started else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            CodecRun.unmarked {
-                // The port is taken only here, so the waiting call does not keep it alive, as the connection does
-                // not. Registered before the port is called, so a close, a fault or a completion during the call finds
-                // it. A waiter is resumed only by whoever takes it out of the table, so it is resumed once.
-                guard let port = faultLine.port, faultLine.wait(call, continuation) else {
-                    return continuation.resume()
+        // The handler runs once, on the thread that cancels the task, or here, before the operation, for a task
+        // already cancelled. It only hops to the main actor, always, even from the main thread: a cancel sent at once
+        // could reach C# inside a SwiftUI update, a decode, an apply, or the port's own run of this call. The main
+        // actor runs the hop after the job that runs this, unless a nested turn of the main run loop runs it sooner,
+        // so a task already cancelled has its member run first, and the hop finds the call waiting if the port
+        // answered false. The hop holds the connection weakly and takes the port only when it runs, so a cancel on its
+        // way keeps neither alive.
+        await withTaskCancellationHandler(
+            operation: {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    CodecRun.unmarked {
+                        // The port is taken only here, so the waiting call does not keep it alive, as the connection
+                        // does not. Registered before the port is called, so a close, a fault or a completion during
+                        // the call finds it. A waiter is resumed only by whoever takes it out of the table, so it is
+                        // resumed once.
+                        guard let port = faultLine.port, faultLine.wait(call, continuation) else {
+                            return continuation.resume()
+                        }
+                        let completed = argument.withUnsafeBytes {
+                            port.run(member, call: call, bytes: $0.baseAddress, length: $0.count)
+                        }
+                        if completed { faultLine.takeWaiter(call)?.resume() }
+                    }
                 }
-                let completed = argument.withUnsafeBytes {
-                    port.run(member, call: call, bytes: $0.baseAddress, length: $0.count)
-                }
-                if completed { faultLine.takeWaiter(call)?.resume() }
-            }
+            },
+            onCancel: { @Sendable [weak self] in
+                Task { @MainActor [weak self] in self?.cancelIfWaiting(call) }
+            },
+            isolation: #isolation)
+    }
+
+    /// Asks the port to cancel `call`, if it is still waiting: not after it has completed or returned, on a closed
+    /// screen, after a fault, or once the port is gone. The waiter stays in the table, and the call goes on waiting.
+    /// The hop of a cancelled task's call makes this entry in a turn of its own; a nested turn of the main run loop, as
+    /// a modal one runs, can make it inside other work, which is why it clears the codec mark as every entry does.
+    func cancelIfWaiting(_ call: Int64) {
+        CodecRun.unmarked {
+            guard !isClosed, let port = faultLine.port, faultLine.isWaiting(call) else { return }
+            port.cancel(call)
         }
     }
 
@@ -585,6 +617,11 @@ private final class FaultLine: @unchecked Sendable {
     /// Takes the waiter for `call` out of the table, for its caller to resume, or returns nil if there is none.
     func takeWaiter(_ call: Int64) -> CheckedContinuation<Void, Never>? {
         lock.withLock { waiters.removeValue(forKey: call) }
+    }
+
+    /// Whether `call` has a waiter in the table, which stays there.
+    func isWaiting(_ call: Int64) -> Bool {
+        lock.withLock { waiters[call] != nil }
     }
 
     /// Takes every waiter out of the table and resumes them, in the order their calls were made.
