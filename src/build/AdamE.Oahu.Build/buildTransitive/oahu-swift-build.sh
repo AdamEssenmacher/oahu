@@ -52,6 +52,9 @@ fi
 if [[ -n $version ]]; then
     plutil -replace CFBundleVersion -string "$version" "$framework/Info.plist" || fail "Could not set the framework's version." 4
 fi
+# As XML, whose bytes follow from its contents alone: the SDK merges the apps of a build for several runtime
+# identifiers, and refuses a file that differs between them, as two binary property lists of the same contents can.
+plutil -convert xml1 "$framework/Info.plist" || fail "Could not write the framework's Info.plist as XML." 4
 
 staged=$work/staged/$module.xcframework
 rm -rf "$work/staged" || fail "Could not remove the earlier staging folder, $work/staged." 5

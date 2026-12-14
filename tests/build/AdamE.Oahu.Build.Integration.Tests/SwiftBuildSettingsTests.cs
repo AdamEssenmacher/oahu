@@ -3,9 +3,9 @@ using Xunit;
 namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
-/// The settings the Swift build checks before it builds anything, read without building, so on any system: a build for
-/// several runtime identifiers, the runtime's folder, the iOS version, the runtime identifier, and a host that is not
-/// macOS, which builds no Swift. As in <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
+/// The settings the Swift build checks before it builds anything, read without building, so on any system: the
+/// runtime's folder, the iOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in
+/// <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
 /// </summary>
 public sealed class SwiftBuildSettingsTests : IDisposable
 {
@@ -45,15 +45,44 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         return System.Text.Json.JsonDocument.ParseValue(ref reader);
     }
 
+    // As an iOS class library: neither RuntimeIdentifier nor RuntimeIdentifiers. Without the summary, which repeats
+    // each error, the error is one line.
     [Fact]
-    public void A_build_for_several_runtime_identifiers_is_an_error_that_names_the_way_around_it()
+    public void A_project_with_no_runtime_identifier_at_all_is_one_error_that_says_where_to_declare_the_package()
     {
-        var run = Settings("-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64");
+        var run = Settings("-p:RuntimeIdentifier=", "-clp:NoSummary");
 
         Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
         Assert.Contains(
-            "error OAHU218: The app is built for several runtime identifiers at once, iossimulator-arm64;iossimulator-x64, and Oahu builds its Swift package for one. Build for one, as with dotnet build -r iossimulator-arm64",
+            "error OAHU218: App is not built for one runtime identifier, so Oahu cannot build its Swift package Screens. Declare the package in the app's project, or build with one",
             run.Output, StringComparison.Ordinal);
+    }
+
+    // As the review ran it: the Swift target alone, which checks the identifier before it generates.
+    [Fact]
+    public void The_Swift_target_run_alone_with_no_runtime_identifier_is_the_error_before_anything_is_generated()
+    {
+        var run = _app.MSBuild(
+            "-t:OahuBuildSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:SupportedOSPlatformVersion=17.0",
+            $"-p:OahuSwiftRuntimeFolder={Runtime}", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
+        Assert.False(Directory.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources")));
+    }
+
+    // A library with RuntimeIdentifiers: the SDK builds it once, for none of them.
+    [Fact]
+    public void A_library_with_several_runtime_identifiers_is_one_error()
+    {
+        var run = Settings(
+            "-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64", "-p:_CanOutputAppBundle=false",
+            "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
+        Assert.Contains("error OAHU218: App is not built for one runtime identifier, so Oahu cannot build its Swift package Screens.", run.Output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -168,5 +197,20 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains(inputs, input => input.EndsWith("AdamE.Oahu.Build.Swift.targets", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith("oahu-swift-build.sh", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
+    }
+
+    // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any
+    // system: no destination, no archive, no native reference. The SDK marks an app or extension with its own
+    // _CanOutputAppBundle, which this app without the iOS SDK is given.
+    [Fact]
+    public void The_outer_build_of_an_app_for_several_runtime_identifiers_builds_no_Swift_and_gives_no_error()
+    {
+        var run = Settings(
+            "-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64", "-p:_CanOutputAppBundle=true",
+            "-getProperty:_OahuSwiftDestination").Succeeded();
+
+        using var json = Json(run.Output);
+        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBuildHere").GetString());
+        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftDestination").GetString());
     }
 }

@@ -21,6 +21,8 @@
         <ApplicationDisplayVersion>1.2</ApplicationDisplayVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <!-- UniversalSimulator builds for both of the simulator's architectures at once, as check-build.sh does. -->
+        <RuntimeIdentifiers Condition="'$(UniversalSimulator)' == 'true'">iossimulator-arm64;iossimulator-x64</RuntimeIdentifiers>
         <OahuNativeToolPath>$(OahuRepository)src/build/AdamE.Oahu.Build/bin/$(Configuration)/net11.0/AdamE.Oahu.Build.dll</OahuNativeToolPath>
     </PropertyGroup>
 

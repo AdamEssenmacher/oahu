@@ -90,10 +90,11 @@ internal static class NativeRules
     internal const string NotCurrent = "OAHU217";
 
     /// <summary>
-    /// The Swift build's own: the iOS app is built for several runtime identifiers at once, and the Swift package is
-    /// built for one.
+    /// The Swift build's own: the project declares a Swift package and is not built for one runtime identifier, nor
+    /// is it an app's outer build that the SDK builds once for each of several: it has none, or is a library with
+    /// several, which the SDK never builds one by one. So there is none to build the package for.
     /// </summary>
-    internal const string SeveralRuntimeIdentifiers = "OAHU218";
+    internal const string NoRuntimeIdentifier = "OAHU218";
 
     /// <summary>The Swift build's own: the build is not on macOS, so it builds no Swift. A warning.</summary>
     internal const string NotOnMacOS = "OAHU219";
