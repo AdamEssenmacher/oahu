@@ -188,6 +188,8 @@ exports_of() {
     printf '%s\n' "$listing"
 }
 
+# The public declarations of the OahuTesting SPI's file, each of which the private interfaces must mark.
+spi_declarations=$(grep -cE '^[[:space:]]*public[[:space:]]' "$root/src/swift/OahuRuntime/Sources/OahuRuntime/OahuTestingSPI.swift" || true)
 checked=0
 for entry in "${expected[@]}"; do
     IFS=: read -r suffix sdk archs <<< "$entry"
@@ -216,6 +218,18 @@ for entry in "${expected[@]}"; do
             interface="$output/$module.xcframework/$library/$module.framework/Modules/$module.swiftmodule/$arch-apple-ios$suffix.swiftinterface"
             [[ -s $interface ]] || fail "$library/$module.framework has no interface for $arch."
         done
+        # The OahuTesting SPI, which the iOS host's smoke fixture imports, is in the private interface and never in the
+        # public one. A declaration of OahuTestingSPI.swift that lost its @_spi(OahuTesting) would ship as public API
+        # under its own name, which the public interface need not mention the SPI by, so the private interface must
+        # mark as many declarations with it as that file declares public.
+        interface="$runtime/OahuRuntime.framework/Modules/OahuRuntime.swiftmodule/$arch-apple-ios$suffix"
+        if grep -q OahuTesting "$interface.swiftinterface"; then
+            fail "$library ($arch): the public interface of OahuRuntime names the OahuTesting SPI."
+        fi
+        marked=$(grep -c '@_spi(OahuTesting)' "$interface.private.swiftinterface" || true)
+        if (( marked == 0 || marked != spi_declarations )); then
+            fail "$library ($arch): the private interface of OahuRuntime marks $marked declarations with @_spi(OahuTesting), and OahuTestingSPI.swift declares $spi_declarations public: each must be in the SPI."
+        fi
         # The libraries it loads, from this architecture's load commands: otool -L would also list its own install name.
         loads=$(otool -arch "$arch" -l "$binary") || fail "$library ($arch): otool could not read OahuSwiftUI."
         loads=$(awk '$1 == "cmd" { load = ($2 == "LC_LOAD_DYLIB") } load && $1 == "name" { print $2 }' <<< "$loads")
