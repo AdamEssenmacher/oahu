@@ -115,7 +115,9 @@ let package = Package(
         <MakeDir Directories="$(_OahuSwiftWrapper)" />
         <WriteLinesToFile File="$(_OahuSwiftPackageFolder).oahu/.gitignore" Lines="%2A" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <WriteLinesToFile File="$(_OahuSwiftWrapper)Package.swift" Lines="$(_OahuSwiftWrapperManifest.Trim())" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <Exec Command="for module in OahuRuntime OahuSwiftUI; do target=&quot;$(_OahuSwiftRuntime)$module.xcframework&quot;; link=&quot;$module.xcframework&quot;; [ &quot;`readlink &quot;$link&quot;`&quot; = &quot;$target&quot; ] || ln -sfn &quot;$target&quot; &quot;$link&quot; || exit 1; done"
+        <!-- The runtime's folder is an environment variable, which the shell does not parse, as AdamE.Oahu.Build.targets says. -->
+        <Exec Command="for module in OahuRuntime OahuSwiftUI; do target=&quot;$OAHU_SWIFT_RUNTIME$module.xcframework&quot;; link=&quot;$module.xcframework&quot;; [ &quot;`readlink &quot;$link&quot;`&quot; = &quot;$target&quot; ] || ln -sfn &quot;$target&quot; &quot;$link&quot; || exit 1; done"
+              EnvironmentVariables="OAHU_SWIFT_RUNTIME=$([MSBuild]::Escape('$(_OahuSwiftRuntime)'))"
               WorkingDirectory="$(_OahuSwiftWrapper)" EchoOff="true" />
     </Target>
 
@@ -176,7 +178,9 @@ let package = Package(
             Condition="'$(_OahuSwiftBuildHere)' == 'true'"
             Inputs="@(_OahuSwiftInput);$(_OahuSwiftWork)settings.txt"
             Outputs="$(_OahuSwiftFramework)/Info.plist">
-        <Exec Command="/bin/bash &quot;$(MSBuildThisFileDirectory)oahu-swift-build.sh&quot; &quot;$(_OahuSwiftPackageFolder)&quot; &quot;$(OahuSwiftModule)&quot; &quot;$(_OahuSwiftDestination)&quot; &quot;$(_OahuSwiftArchitecture)&quot; &quot;$(_OahuSwiftConfiguration)&quot; &quot;$(SupportedOSPlatformVersion)&quot; &quot;$(_OahuSwiftWork)&quot; &quot;$(_OahuSwiftBundleId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot;"
+        <!-- Each argument is an environment variable, which the shell does not parse, as AdamE.Oahu.Build.targets says. -->
+        <Exec Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_PACKAGE&quot; &quot;$OAHU_MODULE&quot; &quot;$OAHU_DESTINATION&quot; &quot;$OAHU_ARCH&quot; &quot;$OAHU_CONFIGURATION&quot; &quot;$OAHU_IOS&quot; &quot;$OAHU_WORK&quot; &quot;$OAHU_BUNDLE_ID&quot; &quot;$OAHU_SHORT_VERSION&quot; &quot;$OAHU_VERSION&quot;"
+              EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-build.sh'));OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'));OAHU_MODULE=$([MSBuild]::Escape('$(OahuSwiftModule)'));OAHU_DESTINATION=$([MSBuild]::Escape('$(_OahuSwiftDestination)'));OAHU_ARCH=$([MSBuild]::Escape('$(_OahuSwiftArchitecture)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(_OahuSwiftConfiguration)'));OAHU_IOS=$([MSBuild]::Escape('$(SupportedOSPlatformVersion)'));OAHU_WORK=$([MSBuild]::Escape('$(_OahuSwiftWork)'));OAHU_BUNDLE_ID=$([MSBuild]::Escape('$(_OahuSwiftBundleId)'));OAHU_SHORT_VERSION=$([MSBuild]::Escape('$(ApplicationDisplayVersion)'));OAHU_VERSION=$([MSBuild]::Escape('$(ApplicationVersion)'))"
               StandardOutputImportance="high"
               IgnoreExitCode="true">
             <Output TaskParameter="ExitCode" PropertyName="_OahuSwiftExitCode" />

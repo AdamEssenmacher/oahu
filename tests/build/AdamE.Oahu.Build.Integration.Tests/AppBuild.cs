@@ -27,7 +27,7 @@ internal sealed record BuildRun(int ExitCode, string Output)
 /// </remarks>
 internal sealed class AppBuild : IDisposable
 {
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-native-build R&D'é-");
+    private readonly DirectoryInfo _directory;
 
     /// <summary>A contract, with the native name <c>CounterViewModel</c>.</summary>
     internal const string Counter = """
@@ -58,8 +58,12 @@ internal sealed class AppBuild : IDisposable
     /// The one framework whose build imports the targets, as NuGet imports them where the package is referenced alone;
     /// unset, each framework's build does.
     /// </param>
-    internal AppBuild(string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null)
+    /// <param name="folder">The start of the name of the folder that holds the projects.</param>
+    internal AppBuild(
+        string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null,
+        string folder = "oahu-native-build R&D'é-")
     {
+        _directory = Directory.CreateTempSubdirectory(folder);
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
         Directory.CreateDirectory(Path.Combine(Root, "App"));
         File.WriteAllText(Path.Combine(Root, "Contracts", "Contracts.csproj"), $"""
@@ -112,6 +116,9 @@ internal sealed class AppBuild : IDisposable
     /// temporary folder is reached through one on macOS.
     /// </summary>
     internal string Root => field ??= Real(_directory.FullName);
+
+    /// <summary>Environment variables of each run of <c>dotnet</c>, over the test's own.</summary>
+    internal Dictionary<string, string> Variables { get; } = [];
 
     /// <summary>The folder the app generates Swift into.</summary>
     internal string Swift => Path.Combine(Root, "App", "Swift", "Generated");
@@ -193,6 +200,8 @@ internal sealed class AppBuild : IDisposable
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         start.Environment["DOTNET_NOLOGO"] = "1";
+        foreach (var (name, value) in Variables)
+            start.Environment[name] = value;
 
         using var run = Process.Start(start)!;
         var output = run.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
