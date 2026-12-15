@@ -932,6 +932,149 @@ public sealed class CollectionStateRowTests
         test.Finish();
     }
 
+    [Fact]
+    public void The_row_function_is_called_once_as_an_items_row_is_first_read_and_once_as_it_is_followed_and_the_second_state_is_kept()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Fresh("a");
+        var b = new Fresh("b");
+        var entries = new ObservableCollection<Fresh>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Make());
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        // Once by the read as the list connects, once as it starts to follow the item.
+        Assert.Equal((2, 2), (a.Made.Count, b.Made.Count));
+
+        test.Run(() =>
+        {
+            a.Made[0].Set(new Row("a", "first"));
+            Assert.Equal([new Row("a", ""), new Row("b", "")], list.Items);
+            a.Made[1].Set(new Row("a", "kept"));
+            Assert.Equal([new Row("a", "kept"), new Row("b", "")], list.Items);
+        });
+        Assert.Equal([[new Op.Replace(0, new Row("a", "kept"))]], observer.Values.Skip(1));
+
+        // Once as the item enters the collection, once as it starts to follow it; the others are not called again.
+        var c = new Fresh("c");
+        test.Run(() => entries.Add(c));
+        Assert.Equal((2, 2, 2), (a.Made.Count, b.Made.Count, c.Made.Count));
+
+        test.Run(() =>
+        {
+            c.Made[0].Set(new Row("c", "first"));
+            Assert.Equal(new Row("c", ""), list.Items[2]);
+            c.Made[1].Set(new Row("c", "kept"));
+        });
+        Assert.Equal(new Row("c", "kept"), list.Items[2]);
+        Assert.Equal((2, 2, 2), (a.Made.Count, b.Made.Count, c.Made.Count));
+        VerifyMatches(list, entries, entry => entry.Made[1].Current, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_null_item_is_mapped_but_not_followed()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var none = new Notified("none");
+        var entries = new ObservableCollection<Notified>([a, null!]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry is null ? none.Row : entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+
+        Assert.Equal([new Row("a", ""), new Row("none", "")], list.Items);
+        Assert.Equal((1, 0, 0), (a.Watched, none.Listens, none.Watched));
+
+        test.Run(() => none.Change("N2"));
+        Assert.Single(observer.Values);
+        Assert.Equal(0, none.Listens);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Unobserved_a_state_function_that_reads_the_list_is_refused_to_the_reader()
+    {
+        KeyedListSource<Row>? list = null;
+        var a = new Entry("a", read: () => list!.Items.Count);
+        var entries = new ObservableCollection<Entry>([a]);
+        list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+
+        Assert.Throws<InvalidOperationException>(() => list.Items);
+        Assert.Throws<InvalidOperationException>(() => list.IndexOf("a"));
+    }
+
+    [Fact]
+    public void A_row_function_that_returns_null_as_an_item_enters_throws_to_the_raiser_and_the_next_change_maps_again()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var entries = new ObservableCollection<Notified>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Key == "null" ? null! : entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => entries.Add(new("null")));
+            Assert.Equal([new Row("a", "")], list.Items);
+        });
+
+        // The next change maps the collection again and follows its items.
+        test.Run(() => entries.RemoveAt(1));
+        Assert.Equal(1, a.Watched);
+        test.Run(() => a.Change("A2"));
+        Assert.Equal([new Row("a", "A2")], list.Items);
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_set_off_the_loops_thread_of_a_source_a_row_derives_from_is_a_fault_and_the_rows_stay_as_they_were()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var entries = new ObservableCollection<Entry>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+
+        var thrown = OtherThread.Catch(() => a.Text.Set("A2"));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Equal([new Row("a", "")], list.Items);
+        Assert.Single(observer.Values);
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Fact]
+    public void An_item_held_at_two_places_is_watched_once_and_its_duplicate_key_is_a_fault()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var b = new Notified("b");
+        var entries = new ObservableCollection<Notified>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        var thrown = Record.Exception(() => entries.Add(a));
+
+        var fault = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("left a row that is not valid", fault.Message, StringComparison.Ordinal);
+        Assert.Equal([new Row("a", ""), new Row("b", "")], list.Items);
+        Assert.Equal((1, 1), (a.Listens, a.Watched));
+
+        // Removing the second place maps the collection again; the item is still watched once.
+        entries.RemoveAt(2);
+        VerifyMatches(list, entries, NotifiedRow);
+        Assert.Equal((1, 1), (a.Listens, a.Watched));
+
+        // The fault ended the loop, so a change of the state no longer reaches the rows, as a source follows its loop.
+        a.Change("A2");
+        Assert.Equal([new Row("a", ""), new Row("b", "")], list.Items);
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
     private static Row EntryRow(Entry entry) => new(entry.Key.Current, entry.Text.Current + entry.Suffix());
 
     private static Row NotifiedRow(Notified entry) => new(entry.Key, entry.Text);
@@ -1079,6 +1222,19 @@ public sealed class CollectionStateRowTests
         public StateSource<string> Text { get; } = new("");
 
         public IOahuState<Row> Row { get; }
+    }
+
+    // An item whose row function gives a new state at each call, and keeps each state it made.
+    public sealed class Fresh(string key)
+    {
+        public List<StateSource<Row>> Made { get; } = [];
+
+        public IOahuState<Row> Make()
+        {
+            var state = new StateSource<Row>(new Row(key, ""));
+            Made.Add(state);
+            return state;
+        }
     }
 
     // An item whose row's function sets its own input at each read, up to a large count: a state that marks itself.
