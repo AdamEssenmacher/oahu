@@ -7,6 +7,8 @@ import android.view.inputmethod.InputConnection
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,7 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** Stands in for a generated model's editable: the setter proposes and settles before it returns, as on Android. */
-private class Model(initial: String, private val rule: (current: String, proposed: String) -> String = { _, p -> p }) {
+private class Model(initial: String, var rule: (current: String, proposed: String) -> String = { _, p -> p }) {
     private var settled by mutableStateOf(initial)
     val proposals = mutableListOf<String>()
 
@@ -49,6 +51,8 @@ private val upper = { _: String, p: String -> p.uppercase() }
 private val trim = { _: String, p: String -> p.trim() }
 private val noDigits = { c: String, p: String -> if (p.any(Char::isDigit)) c else p }
 private val atMostFive = { _: String, p: String -> p.take(5) }
+private val notEmpty = { c: String, p: String -> p.ifEmpty { c } }
+private val refuseAll = { c: String, _: String -> c }
 
 /**
  * A bound field driven as an input method drives it, through the [InputConnection] the field's view creates. Each
@@ -355,14 +359,67 @@ class OahuTextFieldStateTest {
         }
     }
 
-    /**
-     * Undo, from a hardware keyboard's shortcut or from [TextFieldState.undoState], restores the field's text without
-     * running the input transformation, so it proposes nothing: the field steps back through the texts it showed, the
-     * model's own changes among them, and shows a text the model did not settle on until the next edit proposes it.
-     */
+    @Test
+    fun aClearTheModelAcceptsIsProposedOnce() {
+        val model = Model("abc")
+        show(model)
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("", TextRange(0))
+        assertEquals("", model.text)
+        assertEquals(listOf(""), model.proposals)
+    }
+
+    @Test
+    fun aClearTheModelRefusesReturnsTheFieldToTheModelsValue() {
+        val model = Model("abc", notEmpty)
+        show(model)
+        ui.runOnIdle { field.state.clearText() }
+        // The caret rule maps the end of "" to the start of "abc".
+        assertShows("abc", TextRange(0))
+        assertEquals("abc", model.text)
+        assertEquals(listOf(""), model.proposals)
+    }
+
+    @Test
+    fun aClearWhileComposingIsProposedAndTheNextKeyStartsClean() {
+        val model = Model("")
+        show(model)
+        ui.runOnIdle { input.setComposingText("wor", 1) }
+        ui.runOnIdle { field.state.clearText() }
+        ui.runOnIdle { assertEquals("", model.text) }
+        type("x")
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("wor", "", "x"), model.proposals)
+    }
+
+    @Test
+    fun anEditTheAppMakesIsProposedAndShowsWhatTheModelSettledOn() {
+        val model = Model("AB", upper)
+        show(model)
+        select(1)
+        ui.runOnIdle { field.state.edit { replace(1, 1, "x") } }
+        assertShows("AXB", TextRange(2))
+        assertEquals("AXB", model.text)
+        assertEquals(listOf("AxB"), model.proposals)
+    }
+
     @OptIn(ExperimentalFoundationApi::class)
     @Test
-    fun undoAfterARewriteShowsTheTextBeforeItAndProposesNothingUntilTheNextEdit() {
+    fun undoAfterTypingProposesTheEarlierTextOnce() {
+        val model = Model("x")
+        show(model)
+        type("a")
+        select(0)
+        type("b")
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("xa", TextRange(0))
+        assertEquals("xa", model.text)
+        assertEquals(listOf("xa", "bxa", "xa"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterTheModelsOwnChangeProposesTheTextBeforeIt() {
         val model = Model("", upper)
         show(model)
         type("a", "b")
@@ -370,12 +427,125 @@ class OahuTextFieldStateTest {
         assertShows("XAB", TextRange(3))
         ui.runOnIdle { field.state.undoState.undo() }
         assertShows("AB", TextRange(2))
+        assertEquals("AB", model.text)
+        assertEquals(listOf("a", "Ab", "AB"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoToATextTheModelNowRefusesReturnsTheFieldToTheModelsValue() {
+        val model = Model("")
+        show(model)
+        type("a", "b")
+        ui.runOnIdle { model.rule = refuseAll }
         ui.runOnIdle { field.state.undoState.undo() }
-        assertShows("A", TextRange(1))
-        assertEquals("XAB", model.text)
-        assertEquals(listOf("a", "Ab"), model.proposals)
-        type("c")
-        assertShows("AC", TextRange(2))
-        assertEquals("AC", model.text)
+        // Compose undoes both keys as one; the caret rule maps the end of "" to the start of "ab".
+        assertShows("ab", TextRange(0))
+        assertEquals("ab", model.text)
+        assertEquals(listOf("a", "ab", ""), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun redoIsProposedToo() {
+        val model = Model("")
+        show(model)
+        type("a", "b")
+        ui.runOnIdle { field.state.undoState.undo() }
+        ui.runOnIdle { field.state.undoState.redo() }
+        assertShows("ab", TextRange(2))
+        assertEquals("ab", model.text)
+        assertEquals(listOf("a", "ab", "", "ab"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aFieldGivenAnotherModelAfterUndoShowsItsValueAndProposesNothingToIt() {
+        val first = Model("")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        type("a", "b")
+        ui.runOnIdle { field.state.undoState.undo() }
+        ui.runOnIdle { model = second }
+        assertShows("second", TextRange(0))
+        assertEquals(listOf("a", "ab", ""), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    /**
+     * A clear and a switch in the same turn: the clear is read before the composition that takes the new property, so
+     * it goes to the model the field was bound to, and the new model's value is shown with nothing proposed to it.
+     */
+    @Test
+    fun aFieldGivenAnotherModelAsItIsClearedProposesNothingToTheNewOne() {
+        val first = Model("same")
+        val second = Model("same")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        ui.runOnIdle {
+            model = second
+            field.state.clearText()
+        }
+        assertShows("same", TextRange(0))
+        assertEquals(listOf(""), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    /**
+     * A text written in the composition that gives the field another property, before the field takes it: the effect
+     * has not seen the text yet when the new property arrives, and must not propose it to the new model, although the
+     * new model's value is the text the field and the old model agreed on.
+     */
+    @Test
+    fun aTextWrittenAsTheFieldTakesAnotherModelIsNotProposedToIt() {
+        val first = Model("same")
+        val second = Model("same")
+        var model by mutableStateOf(first)
+        var clear = false
+        ui.setContent {
+            val current = model
+            SideEffect {
+                if (clear) {
+                    clear = false
+                    field.state.clearText()
+                }
+            }
+            field = rememberOahuTextFieldState(current::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        ui.runOnIdle {
+            clear = true
+            model = second
+        }
+        assertShows("same", TextRange(0))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    @Test
+    fun aFieldGivenAnotherModelWithTheSameValueProposesALaterClearToIt() {
+        val first = Model("same")
+        val second = Model("same")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        ui.runOnIdle { model = second }
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("", TextRange(0))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(listOf(""), second.proposals)
     }
 }

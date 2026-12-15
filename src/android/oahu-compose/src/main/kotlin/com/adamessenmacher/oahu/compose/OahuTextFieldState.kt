@@ -21,23 +21,32 @@ import kotlin.reflect.KMutableProperty0
  * field, such as `OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation)`. The field
  * shows the value the model settled on. Each edit the user makes is proposed to the model as it is made, during a
  * composition too, and when the model settles on another text, because it changed the proposal or refused it, the
- * field shows that text in the same edit, with the caret where it was relative to the text around it. A change the
- * model makes on its own is shown at once, focused or not.
+ * field shows that text in the same edit, with the caret where it was relative to the text around it. A text written to
+ * [state] past the input transformation, by undo or by the app's own code, is proposed right after it is written, and
+ * the field then shows what the model settled on. A change the model makes on its own is shown at once, focused or not.
  *
  * Get one from [rememberOahuTextFieldState]. The state is remembered, not saved: when a screen is created again, the
  * model is the source of the text.
  */
 @Stable
-public class OahuTextFieldState internal constructor(value: () -> String, propose: (String) -> Unit) {
+public class OahuTextFieldState internal constructor(value: () -> String, propose: (String) -> Unit, source: Any?) {
     internal var value: () -> String by mutableStateOf(value)
-    internal var propose: (String) -> Unit by mutableStateOf(propose)
+    private var propose: (String) -> Unit = propose
+    private var source: Any? = source
 
     /**
-     * The text field's own state: its text, which is the model's value, its selection and its undo history. Undo runs
-     * no input transformation, so it restores an earlier text without proposing it, and the next edit proposes the
-     * text then shown.
+     * The text the field and the model last agreed on, or null after the field was given another model and before it
+     * shows that model's value. A field's text other than this, while the model's value is this, was written past the
+     * input transformation. Read and written on the UI thread only.
      */
-    public val state: TextFieldState = TextFieldState(Snapshot.withoutReadObservation(value))
+    private var agreed: String? = Snapshot.withoutReadObservation(value)
+
+    /**
+     * The text field's own state: its text, which is the model's value, its selection and its undo history. A text
+     * written here by undo or redo, or by the app, such as `state.clearText()` for a clear button, is proposed right
+     * after it is written, and the field then shows what the model settled on.
+     */
+    public val state: TextFieldState = TextFieldState(agreed.orEmpty())
 
     /**
      * Proposes each change the user makes to the text, then shows the model's value in its place if it differs. A call
@@ -50,13 +59,47 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         if (originalText.contentEquals(typed)) return
         propose(typed)
         val settled = value()
+        // The field now shows the model's value, so the effect agrees on it and proposes nothing more.
         if (settled != typed) replaceWith(typed, settled)
     }
 
-    /** Shows the model's value [settled] if the field shows another text. */
-    internal fun show(settled: String) {
-        val shown = state.text.toString()
+    /**
+     * Takes the latest functions. Another [source], or for functions without one another value, means another model:
+     * the field agrees with it only if it already shows its value, so it shows that model's value and proposes nothing
+     * of the old one's to it.
+     */
+    internal fun update(value: () -> String, propose: (String) -> Unit, source: Any?) {
+        Snapshot.withoutReadObservation {
+            val another = if (source != null || this.source != null) source != this.source else value() != this.value()
+            if (another) agreed = value().takeIf { it == state.text.toString() }
+        }
+        this.value = value
+        this.propose = propose
+        this.source = source
+    }
+
+    /**
+     * Brings the field's text [shown] and the model's value [settled] together: equal, they are agreed; a model's value
+     * other than the agreed text wins, as the model changed or is another one; otherwise the field's text was written
+     * past the input transformation, so it is proposed and the field shows what the model settled on.
+     */
+    internal fun reconcile(shown: String, settled: String) {
+        if (shown == settled) {
+            agreed = shown
+            return
+        }
+        if (settled != agreed) {
+            show(shown, settled)
+            return
+        }
+        propose(shown)
+        show(shown, value())
+    }
+
+    /** Shows the model's value [settled] in place of [shown], and agrees on it. */
+    private fun show(shown: String, settled: String) {
         if (shown != settled) state.edit { replaceWith(shown, settled) }
+        agreed = settled
     }
 
     /** Replaces this buffer's text [x] with [y], and maps the selection by [TextDifference.map]. */
@@ -69,25 +112,31 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
 
 /**
  * Remembers an [OahuTextFieldState] that shows [value], read again whenever the snapshot state it reads changes, and
- * gives each edit the user makes to [propose]. [propose] settles the edit before it returns, as a generated model's
- * setter does on Android: [value] then returns what the model settled on. The latest [value] and [propose] are used,
- * so a field passed another model's property shows that model's value.
+ * gives each edit to [propose]. [propose] settles the edit before it returns, as a generated model's setter does on
+ * Android: [value] then returns what the model settled on. The latest [value] and [propose] are used; when the new
+ * [value] returns another text than the one it replaces, the field takes it for another model and shows its value.
  */
 @Composable
-public fun rememberOahuTextFieldState(value: () -> String, propose: (String) -> Unit): OahuTextFieldState {
-    val field = remember { OahuTextFieldState(value, propose) }
-    SideEffect {
-        field.value = value
-        field.propose = propose
-    }
-    LaunchedEffect(field) { snapshotFlow { field.value() }.collect(field::show) }
-    return field
-}
+public fun rememberOahuTextFieldState(value: () -> String, propose: (String) -> Unit): OahuTextFieldState =
+    rememberOahuTextFieldState(value, propose, source = null)
 
 /**
  * Remembers an [OahuTextFieldState] bound to [property], an editable of a generated model such as `model::name`: the
- * field shows the property's value and each edit the user makes sets it.
+ * field shows the property's value and each edit sets it. Another property, or the same one of another model, is
+ * another model: the field shows its value.
  */
 @Composable
 public fun rememberOahuTextFieldState(property: KMutableProperty0<String>): OahuTextFieldState =
-    rememberOahuTextFieldState(property::get, property::set)
+    rememberOahuTextFieldState(property::get, property::set, source = property)
+
+@Composable
+private fun rememberOahuTextFieldState(value: () -> String, propose: (String) -> Unit, source: Any?): OahuTextFieldState {
+    val field = remember { OahuTextFieldState(value, propose, source) }
+    SideEffect { field.update(value, propose, source) }
+    LaunchedEffect(field) {
+        snapshotFlow { field.state.text.toString() to field.value() }.collect { (shown, settled) ->
+            field.reconcile(shown, settled)
+        }
+    }
+    return field
+}
