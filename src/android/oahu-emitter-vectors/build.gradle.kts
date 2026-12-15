@@ -37,6 +37,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)
+    // Sets Dispatchers.Main, where an awaited call resumes, to a test's dispatcher.
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 tasks.processTestResources {

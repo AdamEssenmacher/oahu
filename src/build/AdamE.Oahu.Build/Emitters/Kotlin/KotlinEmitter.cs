@@ -23,7 +23,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
 /// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
 /// every enum. A model's name is in the package, beside the types; its members, the properties of its streams and the
-/// functions of its methods, in a scope of the model; their JVM getters, setters and methods in another, which reserves
+/// functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model; their JVM getters, setters and methods in another, which reserves
 /// what every JVM object has; and each method's parameter in a scope of its method. The app's screen of a model,
 /// <c>NScreen</c>, is in the package too, and the provider's class in the fixed package, which ignores letter case as
 /// a package does. A name is written with
@@ -93,6 +93,10 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   need override. It compiles a state Title beside a method GetTitle, getTitle() of another result, and a state
         //   Class beside Object's getClass(), but a Java caller, and the next change of a type, would meet them, so the
         //   scope compares names alone and reserves every method of Object. Each method's parameter in a scope of its own.
+        //   A Task method's suspend form, awaitX, as KotlinModel.AwaitedName builds it, is a function of the model and a
+        //   JVM method, declared in both scopes after the contract's own names, so that a stream or a method of its name
+        //   is told on the Task method: Kotlin would compile a property beside it and an overload of other parameters,
+        //   awaitSave(times: Int) beside awaitSave(), but the scopes compare names alone, as for every method.
         //   The model's own members, _connection and _close, its helpers and nested classes, and the locals of what it
         //   generates start with an underscore, which no contract's name does; a property's backing field is the
         //   compiler's x$delegate. What the model calls on the runtime and Compose it calls in its nested classes, where
@@ -139,9 +143,9 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   uses is not generated; its screen is a type's or a model's name; or its class files' names, or its
         //   provider's, are too long, OAHU400, which no name within the 200-character source filename stem reaches
         //   today. Its provider's name cannot clash, as OAHU401 keeps the providers' package from the run's.
-        // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
-        //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
-        //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
+        // - A model's methods take at most one value, and nothing it generates has a default, so no method of it takes
+        //   more than four JVM parameter slots, the receiver, a long or a double, and a suspend form's continuation, and
+        //   the 255-slot limit cannot be reached there; its holders' widest, _Editable's constructor, takes six.
         var packageScope = $"package {package}";
         context.Names.Open(packageScope, [], ignoreCase: true);
 
@@ -375,6 +379,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 declared &= context.Names.Declare(jvm, KotlinNames.Setter(name), origin);
         }
 
+        var awaited = new List<MemberModel>();
         foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
         {
             var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
@@ -385,6 +390,8 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
+            if (method.ReturnsTask)
+                awaited.Add(method);
             declared &= context.Names.Declare(jvm, name, origin);
             if (method.Value is { } value)
             {
@@ -392,6 +399,23 @@ internal sealed class KotlinEmitter : INativeEmitter
                 context.Names.Open(parameters, [], ignoreCase: false);
                 declared &= context.Names.Declare(parameters, KotlinNames.Member(value.Name), new ModelRef(contract, Members: ImmutableArray.Create(method.Name, value.Name)));
             }
+        }
+
+        // The suspend form of each Task method, awaitX, a function of the model and a JVM method of its own, declared after
+        // every name of the contract, so that a stream or a method of its name keeps it and the Task method is the one
+        // told, as the generated form. Only a method whose own name is declared declares it, for one diagnostic.
+        foreach (var method in awaited)
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
+            var name = KotlinModel.AwaitedName(method.Name);
+            var described = $"the suspend form of method {method.Name}";
+            if (!context.Names.Declare(members, name, origin, described))
+            {
+                declared = false;
+                continue;
+            }
+
+            declared &= context.Names.Declare(jvm, name, origin, described);
         }
 
         // The preview's functions, each its own JVM method, as the preview has no property. Two of the contract's names that

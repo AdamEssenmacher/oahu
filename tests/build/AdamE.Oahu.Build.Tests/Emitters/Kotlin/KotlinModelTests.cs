@@ -115,6 +115,109 @@ public sealed class KotlinModelTests
         Assert.Equal(setter, KotlinNames.Setter(property));
     }
 
+    // A Task method has two functions of its parameter: the one a void method has, unchanged, and a suspend awaitX, which
+    // runs the member awaited; a void method has no awaitX.
+    [Fact]
+    public void A_Task_method_has_a_suspend_form_that_runs_its_member_awaited()
+    {
+        var text = Model(Run("oahu 2 contract Feed\nstream 0 state Busy: bool\nmember 0 method Refresh() task\nmember 1 method Search(text: string) task\nmember 2 method Stop()"), "Feed");
+
+        Assert.Contains(
+            "\n    /** Calls Refresh on the view model without waiting for asynchronous work to finish. */\n    public fun refresh() {\n        _connection.call(0)\n    }\n\n" +
+            "    /**\n" +
+            "     * Calls Refresh on the view model and waits until this call's work has ended, whatever its outcome, or until the\n" +
+            "     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI\n" +
+            "     * thread.\n" +
+            "     *\n" +
+            "     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the\n" +
+            "     * work has ended, the call throws the coroutine's CancellationException.\n" +
+            "     */\n" +
+            "    public suspend fun awaitRefresh() {\n        _connection.callAwaited(0)\n    }\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("\n    public fun search(text: String) {\n        _connection.call(1) { _writer -> _writer.writeString(text) }\n    }\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n    public suspend fun awaitSearch(text: String) {\n        _connection.callAwaited(1) { _writer -> _writer.writeString(text) }\n    }\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n    public fun stop() {\n        _connection.call(2)\n    }\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("awaitStop", text, StringComparison.Ordinal);
+        Assert.Equal(2, text.Split("suspend fun").Length - 1);
+        // The preview's one handler answers both forms, and awaiting returns once it has run.
+        Assert.Contains("/** Answers each call of Refresh with handler. awaitRefresh returns once the handler has run. */", text, StringComparison.Ordinal);
+        Assert.Contains("/** Answers each call of Stop with handler. */", text, StringComparison.Ordinal);
+        Assert.Empty(KotlinConformanceSourcesTests.UnusedImports(text));
+    }
+
+    // The suspend form is await and the contract's name with its first letter in upper case, as a preview's on is.
+    [Theory]
+    [InlineData("Save", "awaitSave")]
+    [InlineData("save", "awaitSave")]
+    [InlineData("URLLoad", "awaitURLLoad")]
+    [InlineData("x", "awaitX")]
+    [InlineData("Fun", "awaitFun")]
+    public void A_suspend_form_s_name_is_await_and_the_capitalized_name(string method, string expected)
+    {
+        Assert.Equal(expected, KotlinModel.AwaitedName(method));
+        var text = Model(Run($"oahu 2 contract Feed\nmember 0 method {method}() task"), "Feed");
+        Assert.Contains($"\n    public suspend fun {expected}() {{\n", text, StringComparison.Ordinal);
+    }
+
+    // A stream or a method of the model named as a Task method's suspend form is a clash, told on the Task method, whose
+    // form is declared after every name of the contract, and the model is not generated. Kotlin would compile some of
+    // these: a property beside a function of its name, and an overload of other parameters, awaitSave(times: Int)
+    // beside a suspend awaitSave(); C# and Swift have no awaitSave, so the contracts' rules see two names. Kotlin refuses
+    // a function beside a suspend function of the same parameters. Letter case: AWAITSave is awaitSave in lower camel
+    // case, and AwaitURLLoad awaitURLLoad, so each clashes; Await_Save and AwaitSAVE are other names, which compile.
+    [Theory]
+    [InlineData("Save()", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AwaitSave() task", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AwaitSave(times: int)", "awaitSave", "AwaitSave")]
+    [InlineData("Save(times: int)", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AWAITSave()", "awaitSave", "AWAITSave")]
+    [InlineData("save()", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("URLLoad()", "member 1 method AwaitURLLoad()", "awaitURLLoad", "AwaitURLLoad")]
+    [InlineData("Save()", "stream 0 state AwaitSave: int", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 events AwaitSave: unit", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 list AwaitSave: Row", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 editable AwaitSave: string\nmember 1 edit AwaitSave: stream 0", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method Await_Save()", null, null)]
+    [InlineData("Save()", "member 1 method AwaitSAVE()", null, null)]
+    [InlineData("Save()", "stream 0 state AwaitSaved: int", null, null)]
+    public void A_name_of_a_Task_method_s_suspend_form_is_a_clash_on_the_Task_method(string task, string other, string? clash, string? origin)
+    {
+        var lines = other.Split('\n');
+        var stream = lines[0].StartsWith("stream", StringComparison.Ordinal) ? lines[0] + "\n" : "";
+        var members = string.Join("", lines.Where(line => line.StartsWith("member", StringComparison.Ordinal)).Select(line => "\n" + line));
+        var row = other.Contains(" list ", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 2 contract Screen\n{stream}member 0 method {task} task{members}{row}"));
+
+        if (clash is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Contains(emitted.Files, file => file.Path.Stem == "Screen");
+            return;
+        }
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        var diagnostic = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, diagnostic.Id);
+        var name = task.Split('(')[0];
+        Assert.Equal(
+            $"[kotlin] contract App.IScreenViewModel, {name}: the name {clash} of the suspend form of method {name} is, in model com.example.app.Screen, " +
+            $"the name {clash} too, generated for contract App.IScreenViewModel, {origin}",
+            diagnostic.Message);
+    }
+
+    // A Task method whose own name clashes declares no suspend form, so that one clash is one diagnostic.
+    [Fact]
+    public void A_Task_method_whose_name_clashes_declares_no_suspend_form()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 2 contract Screen\nmember 0 method Save() task\nmember 1 method save() task"));
+
+        Assert.Empty(emitted.Files);
+        Assert.Equal(
+            "[kotlin] contract App.IScreenViewModel, save: the generated name save is, in model com.example.app.Screen, the name save too, generated for contract App.IScreenViewModel, Save",
+            Assert.Single(emitted.Diagnostics).Message);
+    }
+
     // A state's getter is getTitle() on the JVM, as is a method GetTitle: the class file cannot have both.
     [Theory]
     [InlineData("state Title: string", "GetTitle()", "getTitle", "Title")]
