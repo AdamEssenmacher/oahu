@@ -19,13 +19,19 @@ internal static class MountChecks
     internal static async Task<bool> RunAsync(List<(Exception Failure, bool OnMain)> failures)
     {
         var passed = await HostLoopChecks.Check("Mount refuses a null argument or a worker and leaves owned", VerifyArgumentsLeaveOwnedAsync);
+        passed &= await HostLoopChecks.Check("Mount with a factory refuses a null factory or a worker and runs nothing", VerifyFactoryArgumentsRunNothingAsync);
         passed &= await HostLoopChecks.Check("a mount's ID draws its screen in the window, and disposing unregisters it and closes in order", VerifyMountAsync);
+        passed &= await HostLoopChecks.Check("a parent built with a scope closes its children and resources last, newest first", VerifyScopeClosesLast);
         long lastId = 0;
         passed &= await HostLoopChecks.Check("two mounts get distinct IDs that draw their own screens", async () => lastId = await VerifyDistinctMountsAsync());
         passed &= await HostLoopChecks.Check("a mount that fails registers nothing and disposes owned", () => VerifyFailuresLeaveNothingRegistered(lastId));
+        passed &= await HostLoopChecks.Check("a factory that throws or returns null closes its scope before the exception leaves", VerifyFailingFactoryClosesScope);
+        passed &= await HostLoopChecks.Check("a mount that fails after its factory ran closes the scope", VerifyFailedMountClosesScope);
         passed &= await HostLoopChecks.Check("what owned throws after a failed mount reaches OnFailure", () => VerifyThrowingOwnedIsReported(failures));
+        passed &= await HostLoopChecks.Check("what a scope resource throws after a factory failed reaches OnFailure", () => VerifyThrowingScopeResourceIsReported(failures));
         passed &= await HostLoopChecks.Check("an app without the registry gets an exception, and the created screen closes", () => VerifyMissingRegistryClosesScreenAsync(failures));
         passed &= await HostLoopChecks.Check("a child mount disposed inside a native call is unregistered at once and closes later", VerifyChildDisposedInsideNativeCallAsync);
+        passed &= await HostLoopChecks.Check("a factory that fails inside a native call leaves its child closing until a later pass", VerifyFailingFactoryInsideNativeCallAsync);
         return passed;
     }
 
@@ -38,7 +44,7 @@ internal static class MountChecks
         var owned = new Owned(log);
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>(null!, owned), "a null view model");
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, null!), "a null owned");
-        Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>(null!), "a null view model without owned");
+        Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, owned)));
         if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
             throw new InvalidOperationException("A mount from a worker did not throw the main-thread exception.", offThread);
@@ -47,6 +53,23 @@ internal static class MountChecks
             throw new InvalidOperationException("A mount from a worker without owned did not throw.", offThreadWithout);
         if (log.Count != 0)
             throw new InvalidOperationException("A refused mount took something: " + string.Join('|', log));
+    }
+
+    // A null factory or the wrong thread throws before anything is created: the factory does not run.
+    private static async Task VerifyFactoryArgumentsRunNothingAsync()
+    {
+        var ran = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            ran = true;
+            return new GreetingModel([], "Hello");
+        };
+        Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
+        var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(factory)));
+        if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
+            throw new InvalidOperationException("A mount with a factory from a worker did not throw the main-thread exception.", offThread);
+        if (ran)
+            throw new InvalidOperationException("A refused mount ran its factory.");
     }
 
     // A mount is registered under a positive ID that OahuMountView(id:) draws, with the model connected; a later value
@@ -113,6 +136,40 @@ internal static class MountChecks
         {
             Screens.Unplace();
             mount.Dispose();
+            Screens.Reset();
+        }
+    }
+
+    // A parent that a factory builds with a scope, and that is not IDisposable, adds two child mounts and a plain
+    // resource. Disposing the parent's mount closes its own screen first, then the scope, newest first.
+    private static void VerifyScopeClosesLast()
+    {
+        Screens.Reset();
+        var log = new List<string>();
+        OahuMount? first = null;
+        OahuMount? second = null;
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            first = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "First"), new Owned(log, name: "first")));
+            second = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Second"), new Owned(log, name: "second")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new GreetingModel(log, "Parent");
+        });
+        try
+        {
+            if (first?.State != OahuMountState.Open || second?.State != OahuMountState.Open)
+                throw new InvalidOperationException("The children are not open while their parent is.");
+            ExpectLog(log, "subscribe", "while the parent is open");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|plain|second|first", "after the parent closed");
+            if (first.State != OahuMountState.Closed || second.State != OahuMountState.Closed || Screens.CloseCount() != 3)
+                throw new InvalidOperationException($"The parent's close did not close its children: {first.State}, {second.State}, {Screens.CloseCount()}.");
+        }
+        finally
+        {
+            parent.Dispose();
+            first?.Dispose();
+            second?.Dispose();
             Screens.Reset();
         }
     }
@@ -216,6 +273,72 @@ internal static class MountChecks
         ExpectLog(log, "owned", "after owned threw for a mount");
     }
 
+    // A factory that throws after adding a child mount and a plain resource, or that returns null, closes its scope
+    // before the exception leaves: the child is closed and each resource disposed once.
+    private static void VerifyFailingFactoryClosesScope()
+    {
+        Screens.Reset();
+        var log = new List<string>();
+        var thrown = new InvalidOperationException("The factory failed on purpose.");
+        OahuMount? child = null;
+        var failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            throw thrown;
+        }));
+        if (!ReferenceEquals(failure, thrown))
+            throw new InvalidOperationException("The factory's exception did not leave the mount.", failure);
+        if (child?.State != OahuMountState.Closed || Screens.CloseCount() != 1)
+            throw new InvalidOperationException($"The child of a factory that threw did not close: {child?.State}, {Screens.CloseCount()}.");
+        ExpectLog(log, "plain|child", "after the factory threw");
+
+        var nullLog = new List<string>();
+        var none = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            scope.Add(new Owned(nullLog, name: "plain"));
+            return null!;
+        }));
+        if (none is not InvalidOperationException || none.Message != "The factory returned no view model.")
+            throw new InvalidOperationException("A factory that returned null did not throw the host's exception.", none);
+        ExpectLog(nullLog, "plain", "after the factory returned null");
+        Screens.Reset();
+    }
+
+    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed.
+    private static void VerifyFailedMountClosesScope()
+    {
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.Mount<ISmokeMissing>(scope =>
+        {
+            scope.Add(new Owned(log, name: "plain"));
+            return new Counter(log);
+        }));
+        if (failure is not InvalidOperationException || !failure.Message.Contains("OAHUSmokeMissingScreenProvider", StringComparison.Ordinal))
+            throw new InvalidOperationException("A mount with a factory and a missing provider did not throw the lookup's exception.", failure);
+        ExpectLog(log, "plain", "after a mount with a factory and a missing provider");
+    }
+
+    // What a scope resource throws as the scope closes after its factory failed goes to OnFailure; the caller gets the
+    // factory's exception.
+    private static void VerifyThrowingScopeResourceIsReported(List<(Exception Failure, bool OnMain)> failures)
+    {
+        var failuresBefore = failures.Count;
+        var thrown = new InvalidOperationException("The scope resource threw.");
+        var factoryFailure = new InvalidOperationException("The factory failed on purpose.");
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            scope.Add(new Owned(log, thrown, "plain"));
+            throw factoryFailure;
+        }));
+        if (!ReferenceEquals(failure, factoryFailure))
+            throw new InvalidOperationException("A throwing scope resource replaced the factory's exception.", failure);
+        if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
+            throw new InvalidOperationException("What a scope resource threw after a failed factory did not reach OnFailure once.");
+        ExpectLog(log, "plain", "after a scope resource threw");
+    }
+
     // In an app without OAHUMounts, the one failure after the screen exists, the core closes the created screen in
     // teardown order before the exception leaves: the screen closes once, the port and the handle are released, and
     // owned is disposed last. The host keeps no provider, and once the registry is back a mount works.
@@ -306,6 +429,48 @@ internal static class MountChecks
         {
             parent.Dispose();
             child.Dispose();
+            Screens.Reset();
+        }
+    }
+
+    // Inside a native call, here a parent screen's member call, a factory that throws after adding a child mount leaves
+    // the child Closing, as a child disposed there is. The child's close runs on a later pass, once.
+    private static async Task VerifyFailingFactoryInsideNativeCallAsync()
+    {
+        Screens.Reset();
+        var parentModel = new GreetingModel([], "Parent");
+        // The parent's model is the last greeting model created, so Hold reaches the parent's view model.
+        var parent = OahuScreens.Mount<ISmokeGreeting>(parentModel);
+        var childLog = new List<string>();
+        OahuMount? child = null;
+        try
+        {
+            var thrown = new InvalidOperationException("The factory failed on purpose.");
+            Exception? failure = null;
+            string? during = null;
+            parentModel.OnHold = () =>
+            {
+                failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+                {
+                    child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel(childLog, "Child"), new Owned(childLog)));
+                    throw thrown;
+                }));
+                during = $"{child?.State};{string.Join('|', childLog)}";
+            };
+            Screens.Hold();
+            parentModel.OnHold = null;
+            if (!ReferenceEquals(failure, thrown))
+                throw new InvalidOperationException("Inside a native call, the factory's exception did not leave the mount.", failure);
+            if (during != "Closing;subscribe")
+                throw new InvalidOperationException("Inside a native call, a failed factory's child was not left closing: " + during);
+
+            await WaitForAsync(() => child?.State == OahuMountState.Closed, "the failed factory's child to close");
+            ExpectLog(childLog, "subscribe|unsubscribe|owned", "after the failed factory's child closed");
+        }
+        finally
+        {
+            parent.Dispose();
+            child?.Dispose();
             Screens.Reset();
         }
     }
