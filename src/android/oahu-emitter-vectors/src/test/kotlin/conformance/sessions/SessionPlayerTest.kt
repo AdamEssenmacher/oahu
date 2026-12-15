@@ -41,7 +41,12 @@ class SessionPlayerTest(private val name: String) {
         // The generated code carries no hash. Each generated file's header holds its lines of the signature it was
         // generated from: the model's file the contract's, streams' and members' lines in order, and each type's file
         // that type's line. The signature does not say the types' order, so their lines are compared as a set.
-        val headers = File(property("oahu.sessions.generated")).listFiles { file -> file.name.endsWith(".kt") }!!.associate { file ->
+        val generated = File(property("oahu.sessions.generated"))
+        val files = checkNotNull(generated.listFiles { file -> file.name.endsWith(".kt") }) {
+            "The folder $generated of the sessions contract's generated Kotlin is missing. Write it by running " +
+                "KotlinConformanceSourcesTests in tests/build/AdamE.Oahu.Build.Tests with OAHU_WRITE_KOTLIN_VECTORS=1."
+        }
+        val headers = files.associate { file ->
             file.name to file.readLines().drop(1).takeWhile { it.startsWith("// ") }.map { it.removePrefix("// ") }
         }
         val (types, model) = session.signature.partition { it.startsWith("type ") }
@@ -69,7 +74,8 @@ class SessionPlayerTest(private val name: String) {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun files(): List<String> {
-            val names = folder.listFiles { file -> file.isFile && file.name.endsWith(".json") }.orEmpty().map { it.name }.sorted()
+            val files = checkNotNull(folder.listFiles { file -> file.isFile && file.name.endsWith(".json") }) { "The sessions folder $folder is missing." }
+            val names = files.map { it.name }.sorted()
             check(names.isNotEmpty()) { "The folder $folder holds no session files." }
             return names
         }
