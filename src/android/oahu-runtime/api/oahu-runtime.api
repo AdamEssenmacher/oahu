@@ -191,12 +191,14 @@ public final class com/adamessenmacher/oahu/runtime/OahuReaderKt {
 
 public final class com/adamessenmacher/oahu/runtime/OahuWriter {
 	public final fun composite (Lkotlin/jvm/functions/Function0;)V
+	public final fun endCounted (Ljava/util/Iterator;)V
 	public final fun getDepth ()I
 	public final fun getFailure ()Ljava/lang/Throwable;
 	public final fun getOpenComposites ()I
 	public final fun getOutput ()Ljava/io/ByteArrayOutputStream;
 	public final fun getReadingAccessor ()Z
 	public final fun nested (Lkotlin/jvm/functions/Function0;)V
+	public final fun nextCounted (Ljava/util/Iterator;)Ljava/lang/Object;
 	public final fun readAccessor (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public final fun setDepth (I)V
 	public final fun setFailure (Ljava/lang/Throwable;)V
