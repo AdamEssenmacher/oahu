@@ -129,8 +129,9 @@ public sealed class KotlinModelTests
             "     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI\n" +
             "     * thread.\n" +
             "     *\n" +
-            "     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the\n" +
-            "     * work has ended, the call throws the coroutine's CancellationException.\n" +
+            "     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method\n" +
+            "     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or\n" +
+            "     * the screen has closed.\n" +
             "     */\n" +
             "    public suspend fun awaitRefresh() {\n        _connection.callAwaited(0)\n    }\n",
             text,

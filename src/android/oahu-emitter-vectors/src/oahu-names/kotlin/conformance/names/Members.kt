@@ -143,8 +143,9 @@ public class Members(port: AbiOahuPort) {
      * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
      * thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitReturn() {
         _connection.callAwaited(0)
@@ -160,8 +161,9 @@ public class Members(port: AbiOahuPort) {
      * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
      * thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitCall(`when`: KProperty) {
         _connection.callAwaited(3) { _writer -> KPropertyCodec.write(_writer, `when`) }
@@ -182,8 +184,9 @@ public class Members(port: AbiOahuPort) {
      * until the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On
      * the UI thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitSubscribeEvents(value: CollectionsList<TimeDuration?>) {
         _connection.callAwaited(6) { _writer -> _writer.writeList(value) { _, _item1 -> _writer.writeNullable(_item1) { _, _item2 -> _writeDuration(_writer, _item2) } } }
@@ -219,8 +222,9 @@ public class Members(port: AbiOahuPort) {
      * the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the
      * UI thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitCallAwaited(value: Flow) {
         _connection.callAwaited(11) { _writer -> FlowCodec.write(_writer, value) }

@@ -18,18 +18,18 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// same output folder, <c>com/adamessenmacher/oahu/screens/DownloadScreenProvider.kt</c>.
 /// </para>
 /// <para>
-/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope Kotlin
-/// declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a union's
-/// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
-/// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
-/// every enum. A model's name is in the package, beside the types; its members, the properties of its streams and the
-/// functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model; their JVM getters, setters and methods in another, which reserves
-/// what every JVM object has; and each method's parameter in a scope of its method. The app's screen of a model,
-/// <c>NScreen</c>, is in the package too, and the provider's class in the fixed package, which ignores letter case as
-/// a package does. A name is written with
-/// <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with
-/// one signature line, is one declaration and one file. A file is generated only for a type whose names were all
-/// declared, and a model only when its names were and every type its contract uses was generated.
+/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope
+/// Kotlin declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a
+/// union's cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class
+/// files compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin
+/// gives every enum. A model's name is in the package, beside the types; its members, the properties of its streams and
+/// the functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model;
+/// their JVM getters, setters and methods in another, which reserves what every JVM object has; and each method's
+/// parameter in a scope of its method. The app's screen of a model, <c>NScreen</c>, is in the package too, and the
+/// provider's class in the fixed package, which ignores letter case as a package does. A name is written with <see
+/// cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with one
+/// signature line, is one declaration and one file. A file is generated only for a type whose names were all declared,
+/// and a model only when its names were and every type its contract uses was generated.
 /// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
