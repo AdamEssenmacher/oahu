@@ -25,8 +25,8 @@ public sealed class OahuHostOptions
     /// <remarks>
     /// <para>
     /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
-    /// whose <see cref="Task"/> failed or was cancelled, or a callback on a screen's token that threw as the screen
-    /// closed. The exception is the one <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes; a screen's
+    /// whose <see cref="Task"/> failed or was cancelled, or a callback on a method's token that threw as the token was
+    /// cancelled. The exception is the one <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes; a screen's
     /// cleanup failures arrive together in one <see cref="AggregateException"/>.
     /// </para>
     /// <para>

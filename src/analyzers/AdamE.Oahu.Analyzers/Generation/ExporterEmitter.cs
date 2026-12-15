@@ -267,7 +267,7 @@ internal static class ExporterEmitter
             }
             else
             {
-                // The method group picks the overload: with or without a value, with or without the screen's token.
+                // The method group picks the overload: with or without a value, with or without a token.
                 var call = member.ReturnsTask ? "CallTask" : "Call";
                 code.Line($"case {Number(member.Number)}: // {member.Name}");
                 if (member.Value is { } value)

@@ -226,7 +226,7 @@ public sealed partial class ContractModelTests
 
         var problem = ContractSignature.Parse(Sample.Remove(index, from.Length).Insert(index, to)).Problem!;
 
-        var otherVersion = what is "another version";
+        var otherVersion = what is "another version" or "the version before this one";
         Assert.Equal(otherVersion, problem.IsOtherVersion);
         Assert.Equal(otherVersion, message.StartsWith(ContractSignature.OtherVersion, StringComparison.Ordinal));
         Assert.True(otherVersion || line != 1 || message.StartsWith("At column ", StringComparison.Ordinal), $"{what}: {message}");
@@ -235,17 +235,18 @@ public sealed partial class ContractModelTests
     // First lines that hold the reason's words, or stop after the version, or name a version past any number: only a
     // version that is not this one is refused for it, before the rest of the line is read.
     [Theory]
-    [InlineData("oahu 1 contract")]
-    [InlineData("oahu 1 contract The signature is of version 2")]
-    [InlineData("The signature is of version 2, and this reads version 1.")]
-    [InlineData("oahu 2")]
+    [InlineData("oahu 2 contract")]
+    [InlineData("oahu 2 contract The signature is of version 3")]
+    [InlineData("The signature is of version 3, and this reads version 2.")]
+    [InlineData("oahu 1")]
+    [InlineData("oahu 3")]
     [InlineData("oahu 99999999999999999999 contract Screen")]
     public void A_first_line_is_refused_for_its_version_only_when_it_names_another(string signature)
     {
         var problem = ContractSignature.Parse(signature).Problem!;
 
         Assert.Equal(1, problem.Line);
-        Assert.Equal(signature.StartsWith("oahu 2", StringComparison.Ordinal) || signature.StartsWith("oahu 9", StringComparison.Ordinal), problem.IsOtherVersion);
+        Assert.Equal(!signature.StartsWith("oahu 2", StringComparison.Ordinal) && signature.StartsWith("oahu ", StringComparison.Ordinal), problem.IsOtherVersion);
     }
 
     // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
@@ -257,7 +258,7 @@ public sealed partial class ContractModelTests
         { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?", "IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows" },
         { ContractRules.MemberNames, "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person", "IOahuState<Person> Person { get; }", "IOahuState<Person> R_OWS { get; }" },
         { ContractRules.MemberNames, "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()", "void Save();", "void TITLE();" },
-        { ContractRules.MemberNames, "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)", "void Find(Query query);", "void SAVE(Query query);" },
+        { ContractRules.MemberNames, "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)", "Task Find(Query query);", "Task SAVE(Query query);" },
         { ContractRules.NoValueOutsideEvents, "unit as an editable's value", "Title: string", "Title: unit", "IOahuEditable<string> Title", "IOahuEditable<OahuUnit> Title" },
         { ContractRules.NoValueOutsideEvents, "unit as a field", "{Text: string}", "{Text: unit}", "public sealed record Query(string Text);", "public sealed record Query(OahuUnit Text);" },
         { ContractRules.NoValueOutsideEvents, "a nullable unit", "{Text: string}", "{Text: unit?}", "public sealed record Query(string Text);", "public sealed record Query(OahuUnit? Text);" },
@@ -309,9 +310,9 @@ public sealed partial class ContractModelTests
         { ContractRules.Rows, "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string? Key, OahuList<string?>? Tags) : IOahuKeyed;" },
         { ContractRules.Rows, "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public abstract record Row : IOahuKeyed\n{\n    public sealed record A(string Key) : Row;\n    public sealed record B(int Tags) : Row;\n}" },
         { ContractRules.Rows, "a row with a field named Id", "Tags: list<string?>?", "I_D: string", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string Key, string I_D) : IOahuKeyed;" },
-        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Pet> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
-        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Mood> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
-        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<string> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Pet> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Mood> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<string> Rows { get; }\n    Task Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
         { ContractRules.Rows, "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(int Key, OahuList<string?>? Tags) : IOahuKeyed;" },
         { ContractRules.Rows, "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string K_EY, OahuList<string?>? Tags) : IOahuKeyed;" },
         { ContractRules.Rows, "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public abstract record Row(string Key) : IOahuKeyed\n{\n    public sealed record A(string Key) : Row(Key);\n    public sealed record B(string Key, int id) : Row(Key);\n}" },
@@ -342,6 +343,7 @@ public sealed partial class ContractModelTests
     // row of LeftToTheBuilder changes it in one place, as the row changes the text, so each pair is one edit from a
     // contract with no problem.
     private const string SampleSource = """
+        using System.Threading.Tasks;
         using AdamE.Oahu;
 
         namespace Twin;
@@ -353,7 +355,7 @@ public sealed partial class ContractModelTests
             void Save();
             IOahuEditable<string> Title { get; }
             IOahuKeyedList<Row> Rows { get; }
-            void Find(Query query);
+            Task Find(Query query);
             IOahuEditable<string?> Note { get; }
         }
 
@@ -621,7 +623,7 @@ public sealed partial class ContractModelTests
     public void A_chain_of_types_too_long_for_the_stack_is_read_from_a_signature(string chain, string link, string line)
     {
         const int Length = 1_500;
-        var signature = new StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+        var signature = new StringBuilder("oahu 2 contract Deep\nstream 0 state Top: T0\n");
         for (var i = 0; i < Length; i++)
             signature.AppendFormat(CultureInfo.InvariantCulture, line, i, i + 1).Append('\n');
         signature.Append(CultureInfo.InvariantCulture, $"type T{Length} = record {{End: int}}");

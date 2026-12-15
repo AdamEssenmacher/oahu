@@ -1706,5 +1706,7 @@ public sealed class FaultCallOutTests
     private sealed class CallbackSink(Action onReceive) : IOahuSink
     {
         public void Receive(int stream, ReadOnlySpan<byte> message) => onReceive();
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }

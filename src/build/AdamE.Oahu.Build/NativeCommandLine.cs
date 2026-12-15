@@ -5,15 +5,17 @@ namespace AdamE.Oahu.Build;
 
 /// <summary>
 /// The tool's command line, read into a <see cref="PipelineRequest"/>:
-/// <c>--assembly &lt;path&gt;... [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt;] [--check] [@file.rsp]</c>.
+/// <c>--assembly &lt;path&gt;... [--reference &lt;path&gt;...] [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt;] [--check] [@file.rsp]</c>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Options.</b> An option's value follows it as the next argument, or after <c>=</c> in the same argument, as in
-/// <c>--swift-out=Generated</c>. <c>--assembly</c> may be given any number of times; every other option at most once.
+/// <c>--swift-out=Generated</c>. <c>--assembly</c> and <c>--reference</c> may be given any number of times; every other
+/// option at most once. A reference is read as an input assembly is, but may register no contract: a build gives every
+/// assembly a project references, and is warned of none that registers nothing.
 /// <c>--check</c> takes no value. A value may not be empty, nor start with <c>--</c>, which is taken as a value left
 /// out. A language is asked for by its folder and its name together: <c>--swift-out</c> with <c>--swift-module</c>,
-/// <c>--kotlin-out</c> with <c>--kotlin-package</c>. At least one assembly and one language are required. Each mistake
+/// <c>--kotlin-out</c> with <c>--kotlin-package</c>. At least one assembly or reference, and one language, are required. Each mistake
 /// is <see cref="NativeRules.OptionInvalid"/>, and every one is reported, in the order of the arguments and then of the
 /// rules above.
 /// </para>
@@ -44,7 +46,7 @@ internal static class NativeCommandLine
 {
     /// <summary>The command line's form, as a message gives it.</summary>
     internal const string Usage =
-        "AdamE.Oahu.Build --assembly <path>... [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c>] [--check] [@file.rsp]";
+        "AdamE.Oahu.Build --assembly <path>... [--reference <path>...] [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c>] [--check] [@file.rsp]";
 
     // Each language's folder option and name option, and the emitter option its name is.
     private static readonly (string Language, string Out, string Name, string Option)[] Languages =
@@ -57,6 +59,7 @@ internal static class NativeCommandLine
     internal const int MostDepth = 32;
 
     private const string Assembly = "--assembly";
+    private const string Reference = "--reference";
     private const string Check = "--check";
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -76,8 +79,9 @@ internal static class NativeCommandLine
         var single = new SortedDictionary<string, string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var assemblies = new List<string>();
+        var references = new List<string>();
         var check = false;
-        var known = Languages.SelectMany(language => new[] { language.Out, language.Name }).Append(Assembly).Append(Check).Order(StringComparer.Ordinal).ToList();
+        var known = Languages.SelectMany(language => new[] { language.Out, language.Name }).Append(Assembly).Append(Reference).Append(Check).Order(StringComparer.Ordinal).ToList();
         for (var at = 0; at < expanded.Count; at++)
         {
             var argument = expanded[at];
@@ -119,7 +123,7 @@ internal static class NativeCommandLine
                 continue;
             }
 
-            if (name == Assembly || name.EndsWith("-out", StringComparison.Ordinal))
+            if (name is Assembly or Reference || name.EndsWith("-out", StringComparison.Ordinal))
             {
                 if (Absolute(value, currentFolder) is not { } path)
                 {
@@ -132,12 +136,14 @@ internal static class NativeCommandLine
 
             if (name == Assembly)
                 assemblies.Add(value);
+            else if (name == Reference)
+                references.Add(value);
             else if (!single.TryAdd(name, value))
                 errors.Add(Error($"the option {name} is given twice."));
         }
 
-        if (assemblies.Count == 0)
-            errors.Add(Error($"no {Assembly} is given: a run reads at least one assembly. Usage: {Usage}"));
+        if (assemblies.Count == 0 && references.Count == 0)
+            errors.Add(Error($"no {Assembly} or {Reference} is given: a run reads at least one assembly. Usage: {Usage}"));
 
         var languages = ImmutableArray.CreateBuilder<LanguageRequest>();
         foreach (var (language, outOption, nameOption, option) in Languages)
@@ -161,7 +167,7 @@ internal static class NativeCommandLine
 
         return errors.Count > 0
             ? (null, errors.ToImmutable())
-            : (new PipelineRequest(assemblies.ToImmutableArray(), languages.ToImmutable(), check), []);
+            : (new PipelineRequest(assemblies.ToImmutableArray(), languages.ToImmutable(), check, references.ToImmutableArray()), []);
     }
 
     // The arguments with each response file read in its place, depth first.
@@ -183,7 +189,9 @@ internal static class NativeCommandLine
                 continue;
             }
 
-            var resolved = OwnedFolder.Resolve(path);
+            // The path is only told from those being read, as text: a link the walk cannot follow leaves it as given, and
+            // the depth limit stops a circle through such a link.
+            var resolved = OwnedFolder.Resolve(path).Path;
             if (reading.Any(each => string.Equals(each.Resolved, resolved, StringComparison.Ordinal)))
             {
                 errors.Add(Error($"the response file {path} names itself, through {string.Join(", then ", reading.Select(each => each.Path))}."));

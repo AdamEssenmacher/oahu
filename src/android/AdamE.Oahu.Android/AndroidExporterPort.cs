@@ -208,5 +208,11 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
                 }
             }
         }
+
+        // The port runs every member with Run, never with RunAwaited, so the exporter has no completion to send: a call
+        // here is a broken seam, and what it throws the exporter reports as a fault.
+        public void Complete(long call) =>
+            throw new UnreachableException(
+                "The exporter sent the Android sink a completion, but the Android port runs no member awaited.");
     }
 }

@@ -29,7 +29,7 @@ public sealed class KotlinConformanceSourcesTests
     /// own functions, <c>Companion</c> and the enum's name.
     /// </summary>
     internal static readonly string Names = """
-        oahu 1 contract Names
+        oahu 2 contract Names
         stream 0 state Text: String
         stream 1 state Outcome: Results
         stream 2 state Boxes: Box
@@ -64,7 +64,7 @@ public sealed class KotlinConformanceSourcesTests
     /// <c>int</c>, whose <c>copy$default</c> takes 255 parameter slots, the most a method may have.
     /// </summary>
     internal static readonly string Limits =
-        "oahu 1 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
+        "oahu 2 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
         $"type Widest = record {{{Widest}}}\n" +
         $"type Wide = union {{Widest {{{Widest}}}, Narrow {{}}}}";
 
@@ -79,7 +79,7 @@ public sealed class KotlinConformanceSourcesTests
     /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
     /// </summary>
     internal static readonly string Members = """
-        oahu 1 contract Members
+        oahu 2 contract Members
         stream 0 state Fun: Flow
         stream 1 editable Is: string
         stream 2 editable IsOpen: bool
@@ -121,9 +121,9 @@ public sealed class KotlinConformanceSourcesTests
     /// Two models named as the nested classes of a model, whose own names those classes hide inside them: the preview
     /// factory of each still builds and returns the model.
     /// </summary>
-    internal static readonly string Preview = "oahu 1 contract Preview\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}";
+    internal static readonly string Preview = "oahu 2 contract Preview\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}";
 
-    internal static readonly string Companion = "oahu 1 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
+    internal static readonly string Companion = "oahu 2 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested" };
 
@@ -198,10 +198,11 @@ public sealed class KotlinConformanceSourcesTests
     /// </summary>
     internal static ContractSet Set() => EmitContextTests.Set(("Conformance.IWireValues", Signature()));
 
-    private static string Signature()
+    /// <summary>The signature of <see cref="Set"/>'s one contract, which the Swift emitter's conformance sources use too.</summary>
+    internal static string Signature()
     {
         var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
-        var text = new StringBuilder("oahu 1 contract WireValues");
+        var text = new StringBuilder("oahu 2 contract WireValues");
         var stream = 0;
         foreach (var name in types.Keys)
             text.Append('\n').Append($"stream {Count(stream++)} state Of{name}: {name}");
@@ -261,6 +262,6 @@ public sealed class KotlinConformanceSourcesTests
 
     private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string Root { get; } =
+    internal static string Root { get; } =
         typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
 }

@@ -133,39 +133,91 @@ internal sealed class IosExporterPort : NSObject
     /// Android port reports a null argument buffer, and the member does not run.
     /// </remarks>
     [Export("runMember:bytes:length:")]
-    public unsafe void Run(int member, IntPtr bytes, nint length)
+    public void Run(int member, IntPtr bytes, nint length)
     {
         try
         {
             var exporter = Exporter;
-            var name = member.ToString(CultureInfo.InvariantCulture);
-            if (length < 0)
-            {
-                exporter.ReportFault(
-                    $"Member {name} was run with a negative argument length, {length.ToString(CultureInfo.InvariantCulture)}.");
-                return;
-            }
-
-            if (length > int.MaxValue)
-            {
-                exporter.ReportFault(
-                    $"Member {name} was run with an argument of {length.ToString(CultureInfo.InvariantCulture)} bytes, more than a member argument can hold.");
-                return;
-            }
-
-            if (bytes == IntPtr.Zero && length != 0)
-            {
-                exporter.ReportFault(
-                    $"Member {name} was run with a null argument and a length of {length.ToString(CultureInfo.InvariantCulture)}.");
-                return;
-            }
-
-            exporter.Run(member, new ReadOnlySpan<byte>((void*)bytes, (int)length));
+            if (TryArgument(exporter, member, bytes, length, out var argument))
+                exporter.Run(member, argument);
         }
         catch (Exception failure)
         {
             Fail(failure);
         }
+    }
+
+    /// <remarks>
+    /// Runs the member as <see cref="Run"/> does, with <see cref="OahuExporter.RunAwaited"/>, and returns its answer as
+    /// an Objective-C <c>BOOL</c>: <see langword="true"/> when no completion follows, <see langword="false"/> when the
+    /// sink's <c>completeCall:</c> follows with <paramref name="call"/>. A length the port's contract forbids is a fault,
+    /// as for <see cref="Run"/>, and the member does not run; the port then returns <see langword="true"/>, as the core
+    /// does for a call that was a fault, since no completion follows it.
+    /// </remarks>
+    [Export("runMember:call:bytes:length:")]
+    public bool RunAwaited(int member, long call, IntPtr bytes, nint length)
+    {
+        try
+        {
+            var exporter = Exporter;
+            return !TryArgument(exporter, member, bytes, length, out var argument) ||
+                exporter.RunAwaited(member, call, argument);
+        }
+        catch (Exception failure)
+        {
+            Fail(failure);
+            return true;
+        }
+    }
+
+    /// <remarks>
+    /// Asks the exporter to cancel a call run with <see cref="RunAwaited"/>, with <see cref="OahuExporter.Cancel"/>:
+    /// the token of the call's own, which a method that takes one was given, is cancelled within this call, and the
+    /// sink's <c>completeCall:</c> still follows once the method's <see cref="Task"/> ends. An id that names no call
+    /// that can be cancelled is ignored.
+    /// </remarks>
+    [Export("cancelCall:")]
+    public void Cancel(long call)
+    {
+        try
+        {
+            Exporter.Cancel(call);
+        }
+        catch (Exception failure)
+        {
+            Fail(failure);
+        }
+    }
+
+    // Checks a member's argument as the port's contract states it, and reports a broken rule as a fault.
+    private static unsafe bool TryArgument(
+        OahuExporter exporter, int member, IntPtr bytes, nint length, out ReadOnlySpan<byte> argument)
+    {
+        argument = default;
+        var name = member.ToString(CultureInfo.InvariantCulture);
+        if (length < 0)
+        {
+            exporter.ReportFault(
+                $"Member {name} was run with a negative argument length, {length.ToString(CultureInfo.InvariantCulture)}.");
+            return false;
+        }
+
+        if (length > int.MaxValue)
+        {
+            exporter.ReportFault(
+                $"Member {name} was run with an argument of {length.ToString(CultureInfo.InvariantCulture)} bytes, more than a member argument can hold.");
+            return false;
+        }
+
+        if (bytes == IntPtr.Zero && length != 0)
+        {
+            exporter.ReportFault(
+                $"Member {name} was run with a null argument and a length of {length.ToString(CultureInfo.InvariantCulture)}.");
+            return false;
+        }
+
+        argument = new ReadOnlySpan<byte>((void*)bytes, (int)length);
+        return true;
     }
 
     [Export("reportFault:")]

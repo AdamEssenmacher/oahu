@@ -90,4 +90,14 @@ internal static partial class ObjectiveC
     /// <summary>A method that takes one object and returns one, such as <c>-createScreenWithPort:</c>.</summary>
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     internal static partial IntPtr SendPointer(IntPtr receiver, IntPtr selector, IntPtr argument);
+
+    /// <summary>A method that takes one object and returns a 64-bit integer, such as <c>+registerScreen:</c>.</summary>
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    internal static partial long SendPointerReturnInt64(IntPtr receiver, IntPtr selector, IntPtr argument);
+
+    /// <summary>
+    /// A method that takes a 64-bit integer and returns nothing, such as <c>+unregisterMount:</c> or <c>-completeCall:</c>.
+    /// </summary>
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    internal static partial void SendInt64(IntPtr receiver, IntPtr selector, long value);
 }
