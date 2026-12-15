@@ -235,7 +235,39 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// <exception cref="InvalidOperationException">
     /// A source made with <see cref="FromConnection"/> was read by its own read function as this read called it.
     /// </exception>
-    public IReadOnlyList<T> Items => IsUnconnected ? ReadRows() : _items;
+    public IReadOnlyList<T> Items
+    {
+        get
+        {
+            if (IsUnconnected)
+                return ReadRows();
+
+            Settle();
+            return _items;
+        }
+    }
+
+    // Has the connection bring in the changes it has heard of and not yet applied, if it defers any, before the rows
+    // are read, replayed or delivered. Only on the loop's thread: a read on another thread gives the rows as they are,
+    // which can be stale. The hook is asked for first, so a source whose connection defers nothing never asks the
+    // dispatcher which thread this is.
+    private void Settle()
+    {
+        if (_connection is { Settle: { } settle } && Volatile.Read(ref _loop) is { IsOnThread: true })
+            settle();
+    }
+
+    // For a connection that hears of a change it applies later, inside the change, where it runs no user code: claims
+    // this source's place in the loop's queue, as a batch applied then would, and returns the source to queue, or null
+    // if it has no observer or is queued already. The delivery brings the change in before it delivers.
+    internal IOahuLoopEntry? ClaimDelivery()
+    {
+        if (_queued || _live == 0)
+            return null;
+
+        _queued = true;
+        return this;
+    }
 
     // A source made with FromConnection that is not connected, and so is not told of changes: its rows are read
     // afresh. While it connects or disconnects, its own rows stand.
@@ -285,6 +317,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
         if (IsUnconnected)
             return IndexIn(ReadRows(), key);
+
+        Settle();
 
         // One read of each field: a batch replaces both.
         var items = _items;
@@ -575,6 +609,19 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         if (_connect is not null && _live == 0)
             Connect();
 
+        // What the connection deferred is in the replay. What that throws goes to the subscriber, with nothing
+        // subscribed, and a connection made for this subscribe is let go.
+        try
+        {
+            Settle();
+        }
+        catch
+        {
+            if (_live == 0)
+                Disconnect();
+            throw;
+        }
+
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The
         // operations pending for the others are in the rows it receives now.
         var subscription = new Subscription(this, observer, _pendingEnd);
@@ -671,6 +718,18 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// <summary>Delivers to each observer the operations applied since it last received a batch.</summary>
     void IOahuLoopEntry.Run()
     {
+        // What the connection deferred is brought in first, while the source is still queued, so that it rides in this
+        // delivery and queues no second one. What that throws is a fault, as any entry that throws is.
+        try
+        {
+            Settle();
+        }
+        catch
+        {
+            _queued = false;
+            throw;
+        }
+
         _queued = false;
         var loop = _loop!;
 
@@ -916,6 +975,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
             if (!_dead)
                 _source.ReconcileRead(read);
         }
+
+        // For an adapter of Oahu's own that hears of a change inside it and applies it later: brings in what it has
+        // heard, as the source asks before its rows are read, replayed or delivered. Null for one that applies each
+        // change at once.
+        internal Action? Settle { get; set; }
 
         internal void Die() => _dead = true;
 
