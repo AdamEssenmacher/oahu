@@ -1,6 +1,7 @@
 package com.adamessenmacher.oahu.smoke
 
 import com.adamessenmacher.oahu.abi.OahuPort
+import com.adamessenmacher.oahu.abi.OahuSink
 import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
@@ -48,7 +49,13 @@ public object BridgeProbe {
     @JvmStatic
     public fun verifyReadOnlyMessages(port: OahuPort) {
         val received = mutableListOf<Pair<Boolean, Int>>()
-        port.connect { _, message -> received += message!!.isReadOnly to message.remaining() }
+        port.connect(object : OahuSink {
+            override fun receive(stream: Int, message: ByteBuffer?) {
+                received += message!!.isReadOnly to message.remaining()
+            }
+
+            override fun complete(call: Long) = error("No call was run awaited.")
+        })
         port.subscribe(0)
         port.unsubscribe(0)
         check(received.size == 1 && received[0].first && received[0].second > 0) { "Writable or missing replay: $received" }

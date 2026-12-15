@@ -95,6 +95,9 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.lifecycle.runtime)
     implementation(libs.savedstate.compose)
+    // The runtime resumes a call it runs awaited with Dispatchers.Main, which this brings on Android. The runtime itself
+    // stays a JVM library with no Android dependency.
+    implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.activity)
