@@ -11,7 +11,9 @@ set -Eeuo pipefail
 # 5. a generation error: the build fails with the generator's error, runs no Gradle and leaves the module's AAR;
 # 6. a Kotlin error: the build fails with the error at its file, line and column, and with the error naming the log;
 # 7. a Release build: Gradle builds the release variant, and the APK holds the screen's class;
-# 8. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
+# 8. a module that compiles no Kotlin, as com.android.library alone on the Android Gradle plugin 8: the build fails
+#    with the init script's error, which names the plugin to apply;
+# 9. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
 # The app it last builds is the copy as it is checked in, Debug, which an emulator can run.
 #
 # Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and
@@ -221,7 +223,25 @@ build Release || fail 'The Release build failed.'
 grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
 holds Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
 
-step '8. Clean, then a build' clean
+step '8. A module that compiles no Kotlin' no-kotlin
+# The Android Gradle plugin 9 without its built-in Kotlin, and the module's script without its kotlin block, which
+# only a Kotlin plugin gives it.
+printf '\nandroid.builtInKotlin=false\n' >> "$app/gradle.properties"
+python3 - "$app/Screens/build.gradle.kts" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+text, count = re.subn(r"\nkotlin \{.*?\n\}\n", "\n", text, flags=re.S)
+assert count == 1
+open(sys.argv[1], "w", encoding="utf-8").write(text)
+PY
+if build Debug; then
+    fail 'The build of a module that compiles no Kotlin succeeded.'
+fi
+grep -m 1 -F 'error : The module :Screens compiles no Kotlin, so its AAR would hold none of the generated models.' "$log" ||
+    fail "The build gave no error that the module compiles no Kotlin."
+sync_sources
+
+step '9. Clean, then a build' clean
 log=$copy/logs/clean-only.log
 (cd "$copy" && dotnet clean "$app" -c Debug -r android-x64 "-p:OahuPackageVersion=$version" \
     "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n) > "$log" 2>&1 || fail 'Clean failed.'

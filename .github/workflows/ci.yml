@@ -291,7 +291,7 @@ jobs:
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
       # APK holds the module's screen and the generated model, a build that runs no Gradle, a changed screen, a renamed
       # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
-      # and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
+      # a module that compiles no Kotlin, and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
       - name: Check the build of an app's Gradle module
         id: gradle-module-app
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
