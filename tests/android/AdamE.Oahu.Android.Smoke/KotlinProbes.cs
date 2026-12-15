@@ -73,6 +73,13 @@ internal static unsafe class KotlinProbes
         /// <summary>Opens a Kotlin connection on the port, with int stream 0.</summary>
         internal static void Open(IOahuPort port) => Call(Probe, "open", port);
 
+        /// <summary>Opens the connection through a Kotlin port that forwards to the port and logs each cancel.</summary>
+        internal static void OpenLoggingCancels(IOahuPort port) => Call(Probe, "openLoggingCancels", port);
+
+        /// <summary>Cancels the coroutine of the last call started.</summary>
+        internal static void CancelKept() =>
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, Probe.GetStaticMethod("cancelKept", "()V"));
+
         /// <summary>Runs a member awaited through the connection, in a coroutine on the main dispatcher.</summary>
         internal static void Start(int member)
         {

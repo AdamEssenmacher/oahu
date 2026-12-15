@@ -238,6 +238,7 @@ public sealed class ProbeActivity : Activity
         public void ReportFault(string message) { }
         public void Run(int member, Java.Nio.ByteBuffer argument) { }
         public bool RunAwaited(int member, long call, Java.Nio.ByteBuffer argument) => true;
+        public void Cancel(long call) { }
         public void Subscribe(int stream) { }
         public void Unsubscribe(int stream) { }
     }

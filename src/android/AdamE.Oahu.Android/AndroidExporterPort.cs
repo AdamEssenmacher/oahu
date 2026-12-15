@@ -106,6 +106,24 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         return completed;
     }
 
+    /// <remarks>
+    /// Asks the exporter to cancel a call run with <see cref="RunAwaited(int, long, ByteBuffer)"/>, with
+    /// <see cref="OahuExporter.Cancel"/>: the token of the call's own, which a method that takes one was given, is
+    /// cancelled within this call, and the sink's <c>complete</c> still follows once the method's <see cref="Task"/>
+    /// ends. An id that names no call that can be cancelled is ignored.
+    /// </remarks>
+    public void Cancel(long call)
+    {
+        try
+        {
+            Exporter.Cancel(call);
+        }
+        catch (Exception failure)
+        {
+            Fail(failure);
+        }
+    }
+
     private static class ArgumentBuffer
     {
         internal static readonly JniType Type = new("java/nio/ByteBuffer");

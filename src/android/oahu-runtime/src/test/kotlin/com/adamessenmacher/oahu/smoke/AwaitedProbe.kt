@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
@@ -20,6 +21,9 @@ import kotlinx.coroutines.launch
 public object AwaitedProbe {
     private val log = mutableListOf<String>()
     private var connection: OahuConnection? = null
+    // The connection holds its port weakly, so a port this probe makes is held here until the next open.
+    private var logging: OahuPort? = null
+    private var kept: Job? = null
     // The calls run on the main thread, where the connection resumes them.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -55,6 +59,26 @@ public object AwaitedProbe {
         }
     }
 
+    /** As [open], through a Kotlin port that forwards to [port] and logs each cancel it is sent. */
+    @JvmStatic
+    public fun openLoggingCancels(port: OahuPort) {
+        val forwarding = object : OahuPort by port {
+            override fun cancel(call: Long) {
+                log += "cancel sent $call"
+                port.cancel(call)
+            }
+        }
+        logging = forwarding
+        open(forwarding)
+    }
+
+    /** Cancels the coroutine of the last call [start] made. */
+    @JvmStatic
+    public fun cancelKept() {
+        checkNotNull(kept).cancel()
+        log += "cancelled the awaited coroutine"
+    }
+
     /**
      * Runs [member] awaited through the connection, in a coroutine on the main dispatcher that starts at once, so the
      * call reaches the port within this call, and logs when the call returns.
@@ -62,7 +86,7 @@ public object AwaitedProbe {
     @JvmStatic
     public fun start(member: Int) {
         val screen = checkNotNull(connection)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        kept = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             log += "started awaited $member"
             try {
                 screen.callAwaited(member)
