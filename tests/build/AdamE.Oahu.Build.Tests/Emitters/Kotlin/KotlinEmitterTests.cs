@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using AdamE.Oahu.Build.Emitters.Kotlin;
@@ -737,6 +738,20 @@ public sealed class KotlinEmitterTests
         Assert.Equal([EmitRules.NameClash], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
+    // A record that refers to a union a rule refused is still planned, and names the union and its codec, though their
+    // file is not: the name scan takes them as the package's, and the run is the union's OAHU400 alone.
+    [Fact]
+    public void A_record_that_refers_to_a_refused_union_is_held_to_the_name_scan_without_the_union_s_names()
+    {
+        var @case = "C" + new string('C', 242);
+        var emitted = Run($"oahu 2 contract Steps\nstream 0 state Value: T\ntype T = record {{Value: Choice}}\ntype Choice = union {{{@case} {{}}, Done {{}}}}");
+
+        Assert.Equal([KotlinRules.ClassFileNameTooLong], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Contains(emitted.Files, file => file.Path.Stem == "T");
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Choice");
+        Assert.Equal(["Choice", "ChoiceCodec"], RefusedNames(emitted).Order(StringComparer.Ordinal));
+    }
+
     // A type whose source file's name is too long is the core's OAHU232 alone, though its class files are longer still.
     [Fact]
     public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
@@ -1040,21 +1055,34 @@ public sealed class KotlinEmitterTests
     // Every file of every run the tests make writes no name alone that it neither declares nor imports and its package
     // does not generate, as the checked-in files do not: so every text a test expects is held to it too. A run that
     // fails writes nothing, but its planned files are held to it as well, unless a path rule refused one: then the
-    // files it plans may name a type whose own file that rule refused.
+    // files it plans may name a type whose own file that rule refused. A type that any other rule refused, which its
+    // diagnostic names, has no file either, so its name and its codec's count as its package's: a planned file may
+    // still name them, and every other name of every planned file is still held to the scan.
     private static readonly HashSet<string> PathRules = [EmitRules.StemTooLong, EmitRules.PathCollision, EmitRules.UnusablePath];
 
     private static Emitted Resolved(Emitted emitted)
     {
         if (emitted.Diagnostics.Any(diagnostic => PathRules.Contains(diagnostic.Id)))
             return emitted;
+        var refused = RefusedNames(emitted);
         foreach (var folder in emitted.Files.GroupBy(file => Path.GetDirectoryName(file.Path.Relative)))
         {
-            var package = KotlinConformanceSourcesTests.PackageNames(folder.Select(file => file.Path.Relative));
+            var package = new HashSet<string>(KotlinConformanceSourcesTests.PackageNames(folder.Select(file => file.Path.Relative)), StringComparer.Ordinal);
+            package.UnionWith(refused);
             Assert.All(folder, file => Assert.Empty(KotlinConformanceSourcesTests.UnresolvedNames(file.Text, package).Select(name => $"{file.Path.Relative}: {name}")));
         }
 
         return emitted;
     }
+
+    // The names of each type a diagnostic is about, as its message starts "[kotlin] contract App.I…, type T", and of
+    // the type's codec: whichever rule it is, the type it names is not generated.
+    internal static IReadOnlySet<string> RefusedNames(Emitted emitted) =>
+        emitted.Diagnostics
+            .Select(diagnostic => Regex.Match(diagnostic.Message, @"^\[kotlin\] contract [^,:]+, type (\w+)[,:]"))
+            .Where(match => match.Success)
+            .SelectMany(match => new[] { match.Groups[1].Value, match.Groups[1].Value + "Codec" })
+            .ToHashSet(StringComparer.Ordinal);
 
     private static string Contract(string signature) => signature.Split('\n')[0]["oahu 2 contract ".Length..];
 
