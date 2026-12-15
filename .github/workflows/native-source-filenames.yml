@@ -142,7 +142,11 @@ jobs:
           .\src\android\gradlew.bat -p src/android --no-daemon --console=plain :oahu-emitter-longest:build "-PoahuLongestNames=$(Join-Path $checkout $generated)"
           $classes = @(Get-ChildItem -LiteralPath src/android/oahu-emitter-longest/build/classes/kotlin/main -Recurse -Filter *.class -File)
           $longest = @($classes | Where-Object { $_.Name.Length -eq 255 })
-          if ($longest.Count -ne 2 -or ($longest | Where-Object { $_.FullName.Length -lt 260 })) {
-            throw "Expected two class files of 255-character names beyond the legacy Windows path limit, found $($longest.Count)."
+          if ($longest.Count -ne 2) {
+            throw "Expected two class files of 255-character names, found $($longest.Count)."
+          }
+          $short = @($longest | Where-Object { $_.FullName.Length -lt 260 })
+          if ($short.Count -gt 0) {
+            throw "Expected each 255-character class file beyond the legacy Windows path limit, but these are shorter than 260 characters:`n$(($short | ForEach-Object { "$($_.FullName) ($($_.FullName.Length))" }) -join "`n")"
           }
           Write-Host "Compiled, loaded and used $($classes.Count) class files; the longest path has $(($classes | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum) characters."
