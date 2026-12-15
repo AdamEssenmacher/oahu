@@ -145,6 +145,14 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
 
+    /// <summary>
+    /// The contract of the examples in docs/contracts.md's Awaiting a call and Cancelling an awaited call, whose
+    /// Kotlin the Compose module's tests compile against its generated model.
+    /// </summary>
+    internal static readonly string Editor =
+        "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
+        "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
+
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens" };
 
     // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
@@ -184,7 +192,7 @@ public sealed class KotlinConformanceSourcesTests
         "oahu" => (Set(), "conformance.values"),
         "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
         "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
-        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
+        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context), ("Conformance.IEditor", Editor)), "conformance.screens"),
     };
 
     // The class files each conformance module's build writes for its generated folders, as KotlinClassFiles predicts
