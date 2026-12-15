@@ -1,0 +1,148 @@
+using System.IO.Compression;
+
+namespace AdamE.Oahu.Build.Integration.Tests;
+
+/// <summary>
+/// A Gradle build that stands in for the app's: a settings script, and a wrapper for each system that runs no Gradle.
+/// Each run of the wrapper adds what it was given to <see cref="Runs"/>: its arguments, the folder it ran in, and the
+/// environment variables the targets set. Then it hands back the AAR and POM as the init script's task does, into the
+/// work folder's <c>staged</c> folder. A <c>stub-mode</c> file changes what it does: <c>fail</c> prints
+/// <c>stub-output.txt</c> and exits with 1, and <c>nothing</c> exits with 0 and hands back nothing. Those files, the
+/// record and what it hands back are in a folder of the stub's own, outside the root and the app's project folder: no
+/// input of the build, and no file whose AAR the Android SDK would add to the app.
+/// </summary>
+internal sealed class GradleStub
+{
+    // The sh wrapper, run as /bin/sh gradlew. printf and the variables' plain expansion print each value as it is.
+    private const string Shell = """
+        #!/bin/sh
+        here=$(cd "$(dirname "$0")/DATA" && pwd)
+        {
+            echo 'run'
+            for argument in "$@"; do printf 'arg: %s\n' "$argument"; done
+            printf 'cwd: %s\n' "$(pwd)"
+            for name in OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME; do
+                eval "value=\${$name-}"
+                printf 'env: %s=%s\n' "$name" "$value"
+            done
+        } >> "$here/gradle-runs.txt"
+        mode=$(cat "$here/stub-mode" 2>/dev/null)
+        if [ "$mode" = fail ]; then
+            cat "$here/stub-output.txt" 2>/dev/null
+            exit 1
+        fi
+        [ "$mode" = nothing ] && exit 0
+        mkdir -p "$OAHU_GRADLE_WORK/staged" && cp "$here/stub.aar" "$OAHU_GRADLE_WORK/staged/module.aar" && cp "$here/stub.pom" "$OAHU_GRADLE_WORK/staged/module.pom"
+        """;
+
+    // The cmd wrapper. Delayed expansion prints a value with & or ' as it is, and set prints each variable so.
+    private const string Batch = """
+        @echo off
+        setlocal EnableDelayedExpansion
+        set "here=%~dp0DATA\"
+        >>"%here%gradle-runs.txt" echo run
+        :arguments
+        if "%~1"=="" goto done
+        set "argument=%~1"
+        >>"%here%gradle-runs.txt" echo arg: !argument!
+        shift
+        goto arguments
+        :done
+        >>"%here%gradle-runs.txt" echo cwd: !cd!
+        for %%n in (OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME) do >>"%here%gradle-runs.txt" echo env: %%n=!%%n!
+        set "mode="
+        if exist "%here%stub-mode" set /p mode=<"%here%stub-mode"
+        if "!mode!"=="fail" (
+            if exist "%here%stub-output.txt" type "%here%stub-output.txt"
+            exit /b 1
+        )
+        if "!mode!"=="nothing" exit /b 0
+        mkdir "!OAHU_GRADLE_WORK!staged" 2>nul
+        copy /y "%here%stub.aar" "!OAHU_GRADLE_WORK!staged\module.aar" >nul || exit /b 2
+        copy /y "%here%stub.pom" "!OAHU_GRADLE_WORK!staged\module.pom" >nul || exit /b 2
+        exit /b 0
+        """;
+
+    /// <summary>A POM of no dependencies, as the stub hands back.</summary>
+    internal const string Pom = """
+        <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+        <groupId>oahu.gradle.module</groupId><artifactId>Screens</artifactId><version>0</version><packaging>aar</packaging></project>
+        """;
+
+    /// <summary>Writes the build at <paramref name="root"/>, which needs to exist, with the stub's files in <paramref name="data"/>.</summary>
+    internal GradleStub(string root, string data)
+    {
+        Data = data;
+        Directory.CreateDirectory(Data);
+        var relative = Path.GetRelativePath(root, data);
+        File.WriteAllText(Path.Combine(root, "settings.gradle.kts"), "include(\":Screens\")\n");
+        File.WriteAllText(Path.Combine(root, "gradlew"), Shell.Replace("DATA", relative.Replace('\\', '/'), StringComparison.Ordinal).ReplaceLineEndings("\n") + "\n");
+        File.WriteAllText(Path.Combine(root, "gradlew.bat"), Batch.Replace("DATA", relative.Replace('/', '\\'), StringComparison.Ordinal).ReplaceLineEndings("\r\n") + "\r\n");
+        File.WriteAllText(Path.Combine(Data, "stub.pom"), Pom);
+        WriteAar(Path.Combine(Data, "stub.aar"), "com.example.screens");
+    }
+
+    // The stub's own files.
+    private string Data { get; }
+
+    /// <summary>Each run of the wrapper, the lines it recorded, in order.</summary>
+    internal IReadOnlyList<string[]> Runs
+    {
+        get
+        {
+            var path = Path.Combine(Data, "gradle-runs.txt");
+            if (!File.Exists(path))
+                return [];
+            var runs = new List<List<string>>();
+            foreach (var line in File.ReadAllLines(path))
+            {
+                if (line == "run")
+                    runs.Add([]);
+                else
+                    runs[^1].Add(line);
+            }
+
+            return [.. runs.Select(run => run.ToArray())];
+        }
+    }
+
+    /// <summary>The value of one variable or the folder in the last run, as the wrapper saw it.</summary>
+    internal string Last(string name) =>
+        Runs[^1].Single(line => line.StartsWith($"{name}: ", StringComparison.Ordinal) || line.StartsWith($"env: {name}=", StringComparison.Ordinal))
+            .Split(name == "cwd" ? ": " : "=", 2)[1];
+
+    /// <summary>The arguments of the last run, in order.</summary>
+    internal string[] LastArguments => [.. Runs[^1].Where(line => line.StartsWith("arg: ", StringComparison.Ordinal)).Select(line => line[5..])];
+
+    /// <summary>Makes the next runs fail and print <paramref name="output"/>, hand back nothing, or succeed.</summary>
+    internal void Mode(string? mode, string output = "")
+    {
+        var path = Path.Combine(Data, "stub-mode");
+        if (mode is null)
+        {
+            File.Delete(path);
+            return;
+        }
+
+        File.WriteAllText(path, mode);
+        File.WriteAllText(Path.Combine(Data, "stub-output.txt"), output);
+    }
+
+    /// <summary>An AAR the Android SDK packages: a manifest and an empty classes jar.</summary>
+    internal static void WriteAar(string path, string package)
+    {
+        using var classes = new MemoryStream();
+        using (var jar = new ZipArchive(classes, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var writer = new StreamWriter(jar.CreateEntry("META-INF/MANIFEST.MF").Open());
+            writer.Write("Manifest-Version: 1.0\n");
+        }
+
+        using var aar = ZipFile.Open(path, ZipArchiveMode.Create);
+        using (var writer = new StreamWriter(aar.CreateEntry("AndroidManifest.xml").Open()))
+            writer.Write($"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" />""");
+        using var entry = aar.CreateEntry("classes.jar").Open();
+        classes.Position = 0;
+        classes.CopyTo(entry);
+    }
+}

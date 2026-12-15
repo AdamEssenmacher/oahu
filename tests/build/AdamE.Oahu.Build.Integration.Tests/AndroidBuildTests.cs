@@ -5,9 +5,10 @@ using Xunit;
 namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
-/// A real Android app with a Gradle module, built with the Android workload: it generates Kotlin into the module before
-/// the Android SDK reads the app's Android libraries, once for an app built for several runtime identifiers, and not
-/// in a design-time build. Each build is slow, so there are few; a machine without the workload skips them.
+/// A real Android app with a Gradle module, built with the Android workload: it generates Kotlin into the module and
+/// builds the module before the Android SDK reads the app's Android libraries, once for an app built for several
+/// runtime identifiers, and not in a design-time build. The module's Gradle build is <see cref="GradleStub"/>, at the
+/// project's folder. Each build is slow, so there are few; a machine without the workload skips them.
 /// </summary>
 public sealed class AndroidBuildTests : IDisposable
 {
@@ -37,11 +38,17 @@ public sealed class AndroidBuildTests : IDisposable
                 <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
                 <ApplicationId>com.example.app</ApplicationId>
                 <RuntimeIdentifiers Condition="'$(Two)' == 'true'">android-arm64;android-x64</RuntimeIdentifiers>
+                <OahuAndroidMavenRepository>$(MSBuildProjectDirectory)/../maven</OahuAndroidMavenRepository>
+                <OahuAndroidVersion>1.0.0</OahuAndroidVersion>
                 """,
             appItems: """<OahuGradleModule Include="Screens" Package="com.example.screens" />""");
         Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "Screens", "build.gradle.kts"), "plugins { }\n");
+        Directory.CreateDirectory(Path.Combine(_app.Root, "maven"));
+        _gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub"));
     }
+
+    private readonly GradleStub _gradle;
 
     public void Dispose() => _app.Dispose();
 
@@ -70,7 +77,9 @@ public sealed class AndroidBuildTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Generated, "com", "example", "screens", "CounterViewModel.kt")));
         Assert.True(File.Exists(Path.Combine(Generated, ".oahu-generated")));
         Assert.True(At(run, "AndroidPrepareForBuild") < At(run, "OahuGenerateNative"));
-        Assert.True(At(run, "OahuGenerateNative") < At(run, "_CategorizeAndroidLibraries"));
+        Assert.True(At(run, "OahuGenerateNative") < At(run, "OahuBuildGradleModule"));
+        Assert.True(At(run, "OahuBuildGradleModule") < At(run, "_CategorizeAndroidLibraries"));
+        Assert.Single(_gradle.Runs);
         Assert.True(At(run, "_CategorizeAndroidLibraries") < At(run, "ResolveReferences"));
         Assert.True(At(run, "ResolveReferences") < At(run, "CoreCompile"));
     }
@@ -83,6 +92,7 @@ public sealed class AndroidBuildTests : IDisposable
         var run = _app.Build("-p:Two=true", "-v:n").Succeeded();
 
         Assert.Equal(1, Generations(run));
+        Assert.Single(_gradle.Runs);
         Assert.True(File.Exists(Path.Combine(Generated, "com", "example", "screens", "CounterViewModel.kt")));
     }
 
@@ -97,6 +107,7 @@ public sealed class AndroidBuildTests : IDisposable
             "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true", "-v:d").Succeeded();
 
         Assert.False(Directory.Exists(Generated));
+        Assert.Empty(_gradle.Runs);
 
         // The check, from a checkout whose library a design-time build did not build: it builds the library and reads
         // its contracts, and finds their files missing.
