@@ -33,9 +33,11 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// </description></item>
 /// <item><description>
 /// A record or union's codec counts one level of nesting with the runtime's <c>nested</c>, a union's once with its
-/// case; an enum is its index. Lists and nullable values are read and written through the runtime's inline
-/// <c>readList</c>, <c>readNullable</c>, <c>writeList</c> and <c>writeNullable</c>, so a value is decoded on the call
-/// stack, a record or union a frame each.
+/// case; an enum is its index. Each list or nullable type of the fields is read and written by a private
+/// <c>readValueN</c> and <c>writeValueN</c> of the codec, as <see cref="Codec"/> says, and in a union of more than one
+/// case each case with fields by a private <c>readCaseN</c> and <c>writeCaseN</c>, so that the codec's <c>read</c> and
+/// <c>write</c> grow with the cases alone. A value is decoded on the call stack, a record or union a frame each and
+/// each of those functions a frame of its own.
 /// </description></item>
 /// </list>
 /// Every name the file refers to and does not declare is spelled as <see cref="KotlinImports"/> says.
@@ -260,7 +262,8 @@ internal static class KotlinValueTypes
         body.Append(indent).Append(')').Append(tail);
     }
 
-    // The construction of a value from its fields, read in order, as the last line or lines of a lambda.
+    // The construction of a value from its fields, read in order, as the last line or lines of a lambda or of a
+    // function's expression body.
     private static void Construct(StringBuilder body, Codec codec, string indent, string constructor, EquatableArray<FieldModel> fields)
     {
         body.Append(indent);

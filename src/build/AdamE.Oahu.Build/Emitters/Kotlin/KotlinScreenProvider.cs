@@ -71,7 +71,7 @@ internal static class KotlinScreenProvider
             .Append(" * ```\n")
             .Append(" */\n")
             .Append("public class ").Append(self).Append(" : ").Append(imports.External(OahuScreenProvider)).Append(" {\n")
-            .Append(Indent).Append("// 0x").Append(ContractSignatureText(hash)).Append(", the contract's hash.\n")
+            .Append(Indent).Append("// 0x").Append(HashHex(hash)).Append(", the contract's hash.\n")
             .Append(Indent).Append("override val contractHash: ").Append(imports.External(KotlinSymbol.Long)).Append(" get() = ")
             .Append(HashLiteral(hash, imports.External(KotlinSymbol.Long)))
             .Append("\n\n")
@@ -116,5 +116,5 @@ internal static class KotlinScreenProvider
         ? longName + ".MIN_VALUE"
         : unchecked((long)hash).ToString(CultureInfo.InvariantCulture) + "L";
 
-    private static string ContractSignatureText(ulong hash) => hash.ToString("x16", CultureInfo.InvariantCulture);
+    private static string HashHex(ulong hash) => hash.ToString("x16", CultureInfo.InvariantCulture);
 }

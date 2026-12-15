@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using AdamE.Oahu.Build.Emitters.Kotlin;
@@ -53,6 +53,7 @@ public sealed class KotlinEmitterTests
     [InlineData("kotlin.app")]
     [InlineData("java")]
     [InlineData("java.app")]
+    [InlineData("java.aux")]
     public void A_package_of_the_Kotlin_library_or_the_JVM_is_refused(string package)
     {
         var refused = Assert.Single(Run(EmitContextTests.Clock, package).Diagnostics);
@@ -71,6 +72,7 @@ public sealed class KotlinEmitterTests
     [InlineData("androidx.compose.runtime", false)]
     [InlineData("kotlinx", false)]
     [InlineData("kotlinx.coroutines.flow", false)]
+    [InlineData("android.aux", false)]
     [InlineData("androidxyz", true)]
     [InlineData("androidapp.screens", true)]
     [InlineData("kotlinx_app", true)]
@@ -108,6 +110,7 @@ public sealed class KotlinEmitterTests
     [InlineData("com.adamessenmacher.oahu.app", false)]
     [InlineData("Com.AdamEssenmacher.Oahu", false)]
     [InlineData("COM.ADAMESSENMACHER.OAHU.SCREENS", false)]
+    [InlineData("com.adamessenmacher.oahu.aux", false)]
     [InlineData("com.adamessenmacher.oahux", true)]
     [InlineData("com.adamessenmacher.oahu_app", true)]
     [InlineData("com.adamessenmacher", true)]
@@ -120,7 +123,10 @@ public sealed class KotlinEmitterTests
         if (accepted)
         {
             Assert.Empty(emitted.Diagnostics);
-            Assert.Equal(4, emitted.Files.Length);
+            var (providers, files) = Split(emitted);
+            var folders = package.Replace('.', '/');
+            Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], files.Select(file => file.Path.Relative));
+            Assert.Equal(["com/adamessenmacher/oahu/screens/ClockScreenProvider.kt"], providers.Select(file => file.Path.Relative));
             return;
         }
 
@@ -719,6 +725,18 @@ public sealed class KotlinEmitterTests
             refused.Message);
     }
 
+    // A union whose cases clash is that clash alone, though its cases' class files are too long too.
+    [Fact]
+    public void A_union_whose_cases_clash_is_not_also_a_class_file_name_too_long()
+    {
+        var union = "U" + new string('n', 199);
+        var tail = new string('c', 60);
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{Ca{tail} {{}}, CA{tail} {{}}}}"));
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == union);
+        Assert.Equal([EmitRules.NameClash], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     // A type whose source file's name is too long is the core's OAHU232 alone, though its class files are longer still.
     [Fact]
     public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
@@ -902,7 +920,7 @@ public sealed class KotlinEmitterTests
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
         Assert.Equal(
-            $"[kotlin] contract App.I{name}: the Kotlin class {name}, the model of the C# contract interface of that name, compiles to " +
+            $"[kotlin] contract App.I{name}: the Kotlin class {name}, the model of the C# contract interface App.I{name}, compiles to " +
             $"the class file {name}.class, whose name before its first dot is {name.ToUpperInvariant()}, a name Windows reserves for a " +
             "device: a build on Windows may not be able to write it, as one on Windows Server 2022 could not write AUX.class; so " +
             "that a contract builds the same everywhere, the Kotlin emitter refuses each such name on every system, in any letter " +
@@ -930,7 +948,8 @@ public sealed class KotlinEmitterTests
     }
 
     // A package with a segment of a device's name is a folder of that name: the option is refused, once, before any
-    // file is planned; a segment that only begins with one is not.
+    // file is planned; a segment that only begins with one is not. A package that another rule refuses is told as that
+    // rule, as A_package_that_is_or_is_inside_Oahu_s_is_refused and the library tests hold for a segment aux.
     [Theory]
     [InlineData("com.aux.app", "AUX")]
     [InlineData("com.example.LPT1", "LPT1")]
@@ -1020,11 +1039,13 @@ public sealed class KotlinEmitterTests
 
     // Every file of every run the tests make writes no name alone that it neither declares nor imports and its package
     // does not generate, as the checked-in files do not: so every text a test expects is held to it too. A run that
-    // fails writes nothing, and the files it plans may name a type whose own file a path rule refused, so only a run
-    // with no error is held to it.
+    // fails writes nothing, but its planned files are held to it as well, unless a path rule refused one: then the
+    // files it plans may name a type whose own file that rule refused.
+    private static readonly HashSet<string> PathRules = [EmitRules.StemTooLong, EmitRules.PathCollision, EmitRules.UnusablePath];
+
     private static Emitted Resolved(Emitted emitted)
     {
-        if (emitted.HasErrors)
+        if (emitted.Diagnostics.Any(diagnostic => PathRules.Contains(diagnostic.Id)))
             return emitted;
         foreach (var folder in emitted.Files.GroupBy(file => Path.GetDirectoryName(file.Path.Relative)))
         {
