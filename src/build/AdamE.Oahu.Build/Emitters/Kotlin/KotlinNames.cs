@@ -46,16 +46,23 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 //   cannot clash; it is kept so that every class the emitter declares is declared. A provider's imports are aliased
 //   past the run's providers: A_contract_named_as_another_s_provider_is_imported_under_an_alias.
 //
-// Not a scope, and how each is kept: the run's package, refused as OAHU205 when it is no Kotlin package or is kotlin,
-// java, android, androidx or kotlinx or inside one, and as OAHU401 when it is com.adamessenmacher.oahu or inside it in any letter case
-// (A_package_that_is_or_is_inside_Oahu_s_is_refused, A_package_of_the_Kotlin_library_or_the_JVM_is_refused,
-// A_package_of_a_library_the_generated_files_import_is_refused, A_package_that_is_not_a_Kotlin_package_name_is_refused); the model's own members, nested classes and locals, which start
-// with an underscore or are Preview and Companion, whose package types of those names are aliased; a provider's
-// imports, aliased past the run's providers (A_contract_named_as_another_s_provider_is_imported_under_an_alias); a
-// source file's path, the core's OAHU232 to OAHU234; a type named for a Windows device, whose file the core suffixes
-// and whose class file is not checked yet (OAHU402 is kept for it); and a class file's length, OAHU400, kept for it.
-// The JVM conformance module compiles and runs every name these scopes accept in the hostile positions of its
-// oahu-names and oahu-nested folders, and the Compose module a provider whose model is named as Android's Context.
+// Not a scope, and how each is kept:
+// - The run's package: refused as OAHU205 when it is no Kotlin package, is kotlin, java, android, androidx or kotlinx
+//   or inside one, or has a segment that is a name Windows reserves for a device; and as OAHU401 when it is
+//   com.adamessenmacher.oahu or inside it in any letter case (A_package_that_is_or_is_inside_Oahu_s_is_refused,
+//   A_package_of_the_Kotlin_library_or_the_JVM_is_refused, A_package_of_a_library_the_generated_files_import_is_refused,
+//   A_package_that_is_not_a_Kotlin_package_name_is_refused, A_package_with_a_device_s_name_is_refused).
+// - The model's own members, nested classes and locals, which start with an underscore or are Preview and Companion,
+//   whose package types of those names are aliased.
+// - A provider's imports, aliased past the run's providers (A_contract_named_as_another_s_provider_is_imported_under_an_alias).
+// - A source file's path: the core's OAHU232 to OAHU234.
+// - A type or a model whose source file or class file is, before its first dot, a name Windows reserves for a device:
+//   refused as OAHU402, and none of its files written (A_type_named_for_a_device_is_refused,
+//   A_model_named_for_a_device_is_refused, Each_declaration_named_for_a_device_is_refused).
+// - A class file's name over 255 characters: OAHU400 (A_case_whose_class_file_name_is_too_long_is_reported), whose
+//   prediction each conformance module's ClassFilesTest compares with the class files its build wrote.
+// The JVM conformance module compiles and runs every name these scopes accept in the hostile positions of its oahu-names
+// and oahu-nested folders, and the Compose module a provider whose model is named as Android's Context.
 
 /// <summary>
 /// How the Kotlin emitter spells a name: a member, a parameter or a field in lower camel case, as every emitter spells
@@ -142,7 +149,9 @@ internal static class KotlinNames
     /// <see cref="KotlinRules.PackageInsideOahu"/>. Oahu's packages hold its runtime's, its Compose library's and the
     /// screen providers' classes, whose names generated types would share, and in other letter case they are one folder
     /// on a disk that ignores case. A sibling such as <c>com.adamessenmacher.oahux</c>, and a package around Oahu's,
-    /// such as <c>com.adamessenmacher</c>, are other packages.
+    /// such as <c>com.adamessenmacher</c>, are other packages. Last, no segment may be a name Windows reserves for a
+    /// device, as <see cref="NativeRules.OptionInvalid"/>, so that a package one of the rules above refuses is told as
+    /// that rule.
     /// </summary>
     /// <param name="package">The package, as a run gives it.</param>
     internal static (string Id, string Message)? PackageProblem(string package)
@@ -176,6 +185,17 @@ internal static class KotlinNames
                 $"the package {OahuPackage} and the packages inside it, in any letter case, are Oahu's own, of its runtime, its " +
                 "Compose library and the screen providers it generates: choose a package of the app's own, such as its " +
                 "application ID, com.example.app");
+        }
+
+        // Each segment is a folder of the generated sources and of the class files a build writes; a device's name would
+        // be refused on each file planned in it, as the core's OAHU234, so it is told once, as the option's problem. It
+        // is checked last, so that a package another rule refuses, such as one inside Oahu's, is told as that rule.
+        if (segments.Select(KotlinClassFiles.DeviceName).FirstOrDefault(device => device is not null) is { } device)
+        {
+            return (NativeRules.OptionInvalid,
+                $"the package has a name {device}, in some letter case, which is a folder of the generated files and of the " +
+                "class files a build writes, and Windows reserves it for a device: choose a package of other names, such as " +
+                "the app's application ID, com.example.app");
         }
 
         return null;

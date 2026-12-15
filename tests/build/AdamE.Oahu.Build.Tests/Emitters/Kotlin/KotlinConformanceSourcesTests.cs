@@ -128,6 +128,19 @@ public sealed class KotlinConformanceSourcesTests
     internal static readonly string Companion = "oahu 2 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
     /// <summary>
+    /// The contract of the recorded sessions in <c>tests/conformance/sessions</c>, as each session file gives its
+    /// signature; every file must give the same one. The module's session player plays each file through its model.
+    /// </summary>
+    internal static string Sessions()
+    {
+        var signatures = Directory.GetFiles(Path.Combine(Root, "tests", "conformance", "sessions"), "*.json")
+            .Select(path => string.Join("\n", JsonNode.Parse(File.ReadAllText(path))!["signature"]!.AsArray().Select(line => (string)line!)))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return Assert.Single(signatures);
+    }
+
+    /// <summary>
     /// A model named as the runtime's class every model holds, whose file imports that class under an alias; with a
     /// state named as its preview function's parameter, value, and a method named, and taking a value named, as its
     /// preview handler's parameter, handler.
@@ -142,7 +155,7 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens" };
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
 
     // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
     // Android and Compose, so the JVM module's folders hold what the emitter writes in the run's package alone.
@@ -154,13 +167,7 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = root switch
-        {
-            "oahu" => (Set(), "conformance.values"),
-            "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
-            _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
-        };
+        var (set, package) = SetOf(root);
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
@@ -182,13 +189,66 @@ public sealed class KotlinConformanceSourcesTests
             $"then review the change. {string.Join("; ", result.Changes.Select(change => $"{change.Kind} {change.Path}").Concat(result.Diagnostics.Select(diagnostic => diagnostic.ToString())))}");
     }
 
+    private static (ContractSet Set, string Package) SetOf(string root) => root switch
+    {
+        "oahu" => (Set(), "conformance.values"),
+        "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
+        "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
+        "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
+        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
+    };
+
+    // The class files each conformance module's build writes for its generated folders, as KotlinClassFiles predicts
+    // them, one per line; the module's ClassFilesTest lists what its build wrote and compares, so the prediction
+    // cannot drift. The Compose module's folder holds screen providers, which only it compiles.
+    [Theory]
+    [InlineData("oahu-emitter-vectors")]
+    [InlineData("oahu-compose")]
+    public void A_conformance_module_s_class_files_are_what_the_emitter_predicts(string module)
+    {
+        var lines = new SortedSet<string>(StringComparer.Ordinal);
+        var roots = module == "oahu-compose" ? new[] { "oahu-screens" } : ["oahu", "oahu-names", "oahu-nested", "oahu-sessions"];
+        foreach (var root in roots)
+        {
+            var (set, package) = SetOf(root);
+            var folder = package.Replace('.', '/');
+            foreach (var type in set.Contracts.SelectMany(contract => contract.Stamp.Model.Types).DistinctBy(type => type.Name))
+                lines.UnionWith(KotlinClassFiles.Of(type).Select(each => $"{folder}/{each.Name}"));
+            foreach (var contract in set.Contracts)
+            {
+                lines.UnionWith(KotlinClassFiles.Of(contract.Stamp.Model).Select(name => $"{folder}/{name}"));
+                if (module == "oahu-compose")
+                    lines.UnionWith(KotlinClassFiles.OfProvider(contract.Stamp.Model).Select(name => $"{KotlinScreenProvider.Package.Replace('.', '/')}/{name}"));
+            }
+        }
+
+        var text = string.Concat(lines.Select(line => line + "\n"));
+        var path = Path.Combine(Root, "src", "android", module, "src", "test", "resources", "class-files.txt");
+        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
+        {
+            File.WriteAllText(path, text);
+            return;
+        }
+
+        Assert.True(
+            File.Exists(path) && File.ReadAllText(path) == text,
+            $"The file {path} is not the class files the emitter predicts. Run the tests with {WriteVariable}=1 to write it, then review the change.");
+    }
+
     // Every checked-in generated file uses every name it imports: an import the file does not write elsewhere is one a
-    // generated file asked for before it knew it would write it.
+    // generated file asked for before it knew it would write it. A run that writes the folders skips it: it may read a
+    // folder before another theory writes it again.
     [Theory]
     [MemberData(nameof(Folders))]
     public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
     {
-        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
+        Assert.SkipWhen(
+            Environment.GetEnvironmentVariable(WriteVariable) == "1",
+            $"{WriteVariable}=1 writes the folders, so this run does not check their imports. Run the tests again without it.");
+
+        var folder = FolderOf(root).Folder;
+        Assert.True(Directory.Exists(folder), $"The folder {folder} is missing. Run the tests with {WriteVariable}=1 to write it.");
+        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
 
         Assert.NotEmpty(files);
         Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
@@ -202,6 +262,10 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void Every_name_a_checked_in_file_writes_alone_is_declared_imported_or_generated(string root)
     {
+        Assert.SkipWhen(
+            Environment.GetEnvironmentVariable(WriteVariable) == "1",
+            $"{WriteVariable}=1 writes the folders, so this run does not check their names. Run the tests again without it.");
+
         var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
 
         Assert.NotEmpty(files);

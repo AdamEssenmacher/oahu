@@ -20,7 +20,7 @@ internal object StepsCodec {
     fun read(reader: OahuReader): Steps = reader.nested {
         when (reader.readIndex(2)) {
             0 -> Steps.Stop
-            else -> Steps.Step(StepsCodec.read(reader))
+            else -> readCase1(reader)
         }
     }
 
@@ -28,11 +28,16 @@ internal object StepsCodec {
         writer.nested {
             when (value) {
                 is Steps.Stop -> writer.writeIndex(0, 2)
-                is Steps.Step -> {
-                    writer.writeIndex(1, 2)
-                    StepsCodec.write(writer, value.next)
-                }
+                is Steps.Step -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase1(reader: OahuReader): Steps.Step =
+        Steps.Step(StepsCodec.read(reader))
+
+    private fun writeCase1(writer: OahuWriter, value: Steps.Step) {
+        writer.writeIndex(1, 2)
+        StepsCodec.write(writer, value.next)
     }
 }

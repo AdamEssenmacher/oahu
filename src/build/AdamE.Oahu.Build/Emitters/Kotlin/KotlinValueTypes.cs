@@ -33,9 +33,11 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// </description></item>
 /// <item><description>
 /// A record or union's codec counts one level of nesting with the runtime's <c>nested</c>, a union's once with its
-/// case; an enum is its index. Lists and nullable values are read and written through the runtime's inline
-/// <c>readList</c>, <c>readNullable</c>, <c>writeList</c> and <c>writeNullable</c>, so a value is decoded on the call
-/// stack, a record or union a frame each.
+/// case; an enum is its index. Each list or nullable type of the fields is read and written by a private
+/// <c>readValueN</c> and <c>writeValueN</c> of the codec, as <see cref="Codec"/> says, and in a union of more than one
+/// case each case with fields by a private <c>readCaseN</c> and <c>writeCaseN</c>, so that the codec's <c>read</c> and
+/// <c>write</c> grow with the cases alone. A value is decoded on the call stack, a record or union a frame each and
+/// each of those functions a frame of its own.
 /// </description></item>
 /// </list>
 /// Every name the file refers to and does not declare is spelled as <see cref="KotlinImports"/> says.
@@ -107,7 +109,7 @@ internal static class KotlinValueTypes
         {
             body.Append(Indent + Indent).Append("writer.nested {\n");
             foreach (var field in type.Fields)
-                body.Append(Indent + Indent + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)), 1)).Append('\n');
+                body.Append(Indent + Indent + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)))).Append('\n');
             body.Append(Indent + Indent).Append("}\n");
         }
 
@@ -152,7 +154,10 @@ internal static class KotlinValueTypes
                 var @case = type.Cases[index];
                 var label = index == type.Cases.Length - 1 ? "else" : Number(index);
                 body.Append(Indent + Indent + Indent).Append(label).Append(" -> ");
-                ConstructInline(body, codec, Indent + Indent + Indent, self + "." + KotlinNames.Escaped(@case.Name), @case.Fields);
+                if (@case.Fields.IsEmpty)
+                    body.Append(self).Append('.').Append(KotlinNames.Escaped(@case.Name)).Append('\n');
+                else
+                    body.Append(CaseFunction("read", index)).Append("(reader)\n");
             }
 
             body.Append(Indent + Indent).Append("}\n");
@@ -166,23 +171,51 @@ internal static class KotlinValueTypes
         for (var index = 0; index < type.Cases.Length; index++)
         {
             var @case = type.Cases[index];
-            var writeIndex = $"writer.writeIndex({Number(index)}, {count})";
             body.Append(arm).Append("is ").Append(self).Append('.').Append(KotlinNames.Escaped(@case.Name)).Append(" -> ");
             if (@case.Fields.IsEmpty)
             {
-                body.Append(writeIndex).Append('\n');
-                continue;
+                body.Append(WriteIndex(index, count)).Append('\n');
             }
-
-            body.Append("{\n").Append(arm + Indent).Append(writeIndex).Append('\n');
-            foreach (var field in @case.Fields)
-                body.Append(arm + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)), 1)).Append('\n');
-            body.Append(arm).Append("}\n");
+            else if (type.Cases.Length > 1)
+            {
+                body.Append(CaseFunction("write", index)).Append("(writer, value)\n");
+            }
+            else
+            {
+                // One case, whose fields the data class's parameter limit bounds, is written where it is matched.
+                body.Append("{\n").Append(arm + Indent).Append(WriteIndex(index, count)).Append('\n');
+                foreach (var field in @case.Fields)
+                    body.Append(arm + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)))).Append('\n');
+                body.Append(arm).Append("}\n");
+            }
         }
 
         body.Append(Indent + Indent + Indent).Append("}\n");
         body.Append(Indent + Indent).Append("}\n");
         body.Append(Indent).Append("}\n");
+
+        // Each case of fields is read and written by functions of its own, so the size of read and write grows with
+        // the cases alone, not with their fields as well, and the JVM's limit on a method's code is far off.
+        if (type.Cases.Length > 1)
+        {
+            for (var index = 0; index < type.Cases.Length; index++)
+            {
+                var @case = type.Cases[index];
+                if (@case.Fields.IsEmpty)
+                    continue;
+                var spelled = self + "." + KotlinNames.Escaped(@case.Name);
+                body.Append('\n').Append(Indent).Append("private fun ").Append(CaseFunction("read", index)).Append("(reader: ").Append(codec.Reader)
+                    .Append("): ").Append(spelled).Append(" =\n");
+                Construct(body, codec, Indent + Indent, spelled, @case.Fields);
+                body.Append('\n').Append(Indent).Append("private fun ").Append(CaseFunction("write", index)).Append("(writer: ").Append(codec.Writer)
+                    .Append(", value: ").Append(spelled).Append(") {\n");
+                body.Append(Indent + Indent).Append(WriteIndex(index, count)).Append('\n');
+                foreach (var field in @case.Fields)
+                    body.Append(Indent + Indent).Append(codec.Write(field.Type, "value." + KotlinNames.Escaped(KotlinNames.Member(field.Name)))).Append('\n');
+                body.Append(Indent).Append("}\n");
+            }
+        }
+
         codec.Helpers(body);
         body.Append("}\n");
     }
@@ -229,7 +262,8 @@ internal static class KotlinValueTypes
         body.Append(indent).Append(')').Append(tail);
     }
 
-    // The construction of a value from its fields, read in order, as the last line or lines of a lambda.
+    // The construction of a value from its fields, read in order, as the last line or lines of a lambda or of a
+    // function's expression body.
     private static void Construct(StringBuilder body, Codec codec, string indent, string constructor, EquatableArray<FieldModel> fields)
     {
         body.Append(indent);
@@ -294,18 +328,41 @@ internal static class KotlinValueTypes
 
     private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
 
+    // The private function of a union's codec that reads or writes the case at this index.
+    private static string CaseFunction(string verb, int index) => verb + "Case" + Number(index);
+
+    private static string WriteIndex(int index, string count) => $"writer.writeIndex({Number(index)}, {count})";
+
     /// <summary>
     /// What one codec object, or one model, reads and writes values with, and the private helpers it needs for them. It
     /// writes the reader, the writer, the items of lists and nullable values and the helpers by the names it is given:
     /// a codec object's own, or a model's, which start with an underscore so that no contract's name is one of them.
     /// </summary>
+    /// <remarks>
+    /// A codec object reads and writes each value of a list or a nullable type with a private function of its own, one
+    /// for each such type of its fields, <c>readValueN</c> and <c>writeValueN</c>, numbered as the fields first use them.
+    /// The runtime's <c>readList</c>, <c>readNullable</c>, <c>writeList</c> and <c>writeNullable</c> are inline, so each
+    /// such value would otherwise put its whole read or write, and each level of lists and nullables inside it, in the
+    /// method of the record or the case: a <c>List&lt;R?&gt;?</c> writes in about 1,070 bytes, and each level of nullable
+    /// list more about 700, so some 60 such fields would pass the JVM's 65,535 bytes of a method. In a function of its own
+    /// a value is bounded by its one type, at most 6,689 bytes at the deepest nesting a contract allows, as
+    /// <see cref="KotlinLimits"/> measures. Any other value, a scalar or
+    /// a record, union or enum, is one call where its field is read or written, and stays there. The functions are the
+    /// codec object's, whose names no contract's name becomes. A model reads and writes each stream's value in a lambda
+    /// of its own, a method each, so its values stay where they are.
+    /// </remarks>
     internal sealed class Codec(KotlinImports imports, string owner, string reader = "reader", string writer = "writer", string item = "item", string helpers = "")
     {
         private bool _durations;
 
+        // The list and nullable types the codec object reads and writes in functions of their own, in order of first use;
+        // null for a model's.
+        private readonly List<ValueTypeModel>? _values;
+
         internal Codec(KotlinImports imports, NamedTypeModel type)
             : this(imports, type.Name)
         {
+            _values = [];
         }
 
         internal KotlinImports Imports => imports;
@@ -318,8 +375,27 @@ internal static class KotlinValueTypes
         // The spelling of the codec of a type the package generates.
         internal static string Name(string type) => KotlinNames.Escaped(type + "Codec");
 
-        // The expression that reads a value of the type from the reader.
-        internal string Read(ValueTypeModel value)
+        // The expression that reads a value of the type from the reader: a call of its own function, when it has one.
+        internal string Read(ValueTypeModel value) =>
+            OwnFunction(value) is { } index ? $"readValue{Number(index)}({reader})" : ReadInline(value);
+
+        // The statement that writes the value of the expression, as Read reads it.
+        internal string Write(ValueTypeModel value, string expression) =>
+            OwnFunction(value) is { } index ? $"writeValue{Number(index)}({writer}, {expression})" : WriteInline(value, expression, 1);
+
+        // The number of the value's own function, when the value has one, as the remarks say.
+        private int? OwnFunction(ValueTypeModel value)
+        {
+            if (_values is null || !(value.IsNullable || value.Kind == ValueKind.List))
+                return null;
+            var index = _values.IndexOf(value);
+            if (index >= 0)
+                return index;
+            _values.Add(value);
+            return _values.Count - 1;
+        }
+
+        private string ReadInline(ValueTypeModel value)
         {
             var single = value.Kind switch
             {
@@ -331,7 +407,7 @@ internal static class KotlinValueTypes
                 ValueKind.Instant => $"{reader}.readInstant()",
                 ValueKind.Duration => Durations($"{helpers}readDuration({reader})"),
                 ValueKind.Color => $"{reader}.readColor()",
-                ValueKind.List => $"{reader}.readList {{ {Read(value.Item!)} }}",
+                ValueKind.List => $"{reader}.readList {{ {ReadInline(value.Item!)} }}",
                 ValueKind.Named => $"{Name(value.Name!)}.read({reader})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
@@ -340,12 +416,12 @@ internal static class KotlinValueTypes
 
         // The statement that writes the value of the expression, of the type, with `writer`; `depth` names the item
         // of a list or the present value of a nullable one, one name for each level of them.
-        internal string Write(ValueTypeModel value, string expression, int depth)
+        private string WriteInline(ValueTypeModel value, string expression, int depth)
         {
             if (value.IsNullable)
             {
                 var present = Item(depth);
-                return $"{writer}.writeNullable({expression}) {{ _, {present} -> {Write(value with { IsNullable = false }, present, depth + 1)} }}";
+                return $"{writer}.writeNullable({expression}) {{ _, {present} -> {WriteInline(value with { IsNullable = false }, present, depth + 1)} }}";
             }
 
             return value.Kind switch
@@ -358,15 +434,31 @@ internal static class KotlinValueTypes
                 ValueKind.Instant => $"{writer}.writeInstant({expression})",
                 ValueKind.Duration => Durations($"{helpers}writeDuration({writer}, {expression})"),
                 ValueKind.Color => $"{writer}.writeColor({expression})",
-                ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {Write(value.Item!, Item(depth), depth + 1)} }}",
+                ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {WriteInline(value.Item!, Item(depth), depth + 1)} }}",
                 ValueKind.Named => $"{Name(value.Name!)}.write({writer}, {expression})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
         }
 
-        // The codec's private helpers, after its read and write: those for a duration when a field holds one.
+        // The codec's private helpers, after its read and write: each list or nullable value's functions, and those for
+        // a duration when a value holds one.
         internal void Helpers(StringBuilder body, string indent = Indent)
         {
+            for (var index = 0; index < (_values?.Count ?? 0); index++)
+            {
+                var value = _values![index];
+                var spelled = Spell(imports, value);
+                body.Append('\n')
+                    .Append(indent).Append("private fun readValue").Append(Number(index)).Append('(').Append(reader).Append(": ").Append(Reader)
+                    .Append("): ").Append(spelled).Append(" =\n")
+                    .Append(indent + Indent).Append(ReadInline(value)).Append('\n')
+                    .Append('\n')
+                    .Append(indent).Append("private fun writeValue").Append(Number(index)).Append('(').Append(writer).Append(": ").Append(Writer)
+                    .Append(", value: ").Append(spelled).Append(") {\n")
+                    .Append(indent + Indent).Append(WriteInline(value, "value", 1)).Append('\n')
+                    .Append(indent).Append("}\n");
+            }
+
             if (!_durations)
                 return;
 
