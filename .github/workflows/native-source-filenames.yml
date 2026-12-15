@@ -1,9 +1,8 @@
 name: Native source filenames
 
 on:
-  # These filters were widened when the Kotlin job's JAR probe became a Gradle build of the emitter's longest names, a
-  # heavier job with more inputs: they cover everything both jobs' results depend on. The Kotlin job's Gradle build configures every project of
-  # src/android; the build tool's tests reference src/build, src/analyzers and src/core; the Swift job builds the
+  # These filters cover everything both jobs' results depend on. The Kotlin job's Gradle build configures every project
+  # of src/android; the build tool's tests reference src/build, src/analyzers and src/core; the Swift job builds the
   # Swift emitter's output against src/swift's runtime and SwiftUI library.
   pull_request:
     # Converting back to draft lets concurrency cancel the active run.
