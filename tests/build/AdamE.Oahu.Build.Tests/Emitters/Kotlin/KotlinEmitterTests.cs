@@ -53,6 +53,7 @@ public sealed class KotlinEmitterTests
     [InlineData("kotlin.app")]
     [InlineData("java")]
     [InlineData("java.app")]
+    [InlineData("java.aux")]
     public void A_package_of_the_Kotlin_library_or_the_JVM_is_refused(string package)
     {
         var refused = Assert.Single(Run(EmitContextTests.Clock, package).Diagnostics);
@@ -71,6 +72,7 @@ public sealed class KotlinEmitterTests
     [InlineData("androidx.compose.runtime", false)]
     [InlineData("kotlinx", false)]
     [InlineData("kotlinx.coroutines.flow", false)]
+    [InlineData("android.aux", false)]
     [InlineData("androidxyz", true)]
     [InlineData("androidapp.screens", true)]
     [InlineData("kotlinx_app", true)]
@@ -108,6 +110,7 @@ public sealed class KotlinEmitterTests
     [InlineData("com.adamessenmacher.oahu.app", false)]
     [InlineData("Com.AdamEssenmacher.Oahu", false)]
     [InlineData("COM.ADAMESSENMACHER.OAHU.SCREENS", false)]
+    [InlineData("com.adamessenmacher.oahu.aux", false)]
     [InlineData("com.adamessenmacher.oahux", true)]
     [InlineData("com.adamessenmacher.oahu_app", true)]
     [InlineData("com.adamessenmacher", true)]
@@ -945,7 +948,8 @@ public sealed class KotlinEmitterTests
     }
 
     // A package with a segment of a device's name is a folder of that name: the option is refused, once, before any
-    // file is planned; a segment that only begins with one is not.
+    // file is planned; a segment that only begins with one is not. A package that another rule refuses is told as that
+    // rule, as A_package_that_is_or_is_inside_Oahu_s_is_refused and the library tests hold for a segment aux.
     [Theory]
     [InlineData("com.aux.app", "AUX")]
     [InlineData("com.example.LPT1", "LPT1")]
