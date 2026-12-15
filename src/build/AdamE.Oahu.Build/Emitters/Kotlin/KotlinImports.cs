@@ -16,6 +16,8 @@ internal sealed record KotlinSymbol(string Package, string Name)
     internal static readonly KotlinSymbol Math = new("java.lang", "Math");
     internal static readonly KotlinSymbol Instant = new("java.time", "Instant");
     internal static readonly KotlinSymbol Duration = new("java.time", "Duration");
+    internal static readonly KotlinSymbol LocalDate = new("java.time", "LocalDate");
+    internal static readonly KotlinSymbol LocalTime = new("java.time", "LocalTime");
 
     private const string Runtime = "com.adamessenmacher.oahu.runtime";
     internal static readonly KotlinSymbol OahuColor = new(Runtime, "OahuColor");
