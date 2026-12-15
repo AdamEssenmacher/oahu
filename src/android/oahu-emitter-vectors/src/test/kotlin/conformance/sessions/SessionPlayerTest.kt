@@ -135,8 +135,10 @@ private class Step(
  *   is the running step.
  * - A message's value is checked as soon as the model has applied it, before any step inside it runs. During the opening
  *   the model is not built yet, so each stream's last value there is checked once the opening ends.
- * - Collectors run on a queue the player drains after each top-level step, so a collector's call is never inside a
- *   delivery.
+ * - Collectors run on a queue the player drains after each delivery returns and after each top-level step, so a
+ *   collector takes each event before the next is delivered, as one the runtime resumes inline does, and its 64-slot
+ *   buffer never fills during a call that sends many. A collector here only records what it receives and makes no port
+ *   call, so draining it inside a call cannot change the order of the port calls.
  * - Each collector keeps its own list of what it received. The first collector of a stream must receive every message
  *   of the stream since the subscribe, which holds while at most 64 of them come before its collect step, the newest 64
  *   the runtime keeps for it; a session past that fails. A later collector of the stream must receive only the
@@ -277,6 +279,7 @@ private class Player(private val session: Session, private val probing: Boolean 
             // The model applied the message before receive returned, as nothing else was being applied.
             if (check != null) if (model == null) openingChecks[step.stream] = check else check()
         }
+        runCollectors()
         if (refused != null) {
             assertEquals("faults reported for the refused batch of step ${step.index}", faultsBefore + 1, faults.size)
             if (!probing) refusedAt(step, refused)
