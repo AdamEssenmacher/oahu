@@ -59,9 +59,11 @@ internal sealed class AppBuild : IDisposable
     /// unset, each framework's build does.
     /// </param>
     /// <param name="folder">The start of the name of the folder that holds the projects.</param>
+    /// <param name="appFramework">The app's one <c>TargetFramework</c>, in place of <see cref="Framework"/>.</param>
+    /// <param name="appProperties">More of the app's properties.</param>
     internal AppBuild(
         string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null,
-        string folder = "oahu-native-build R&D'é-")
+        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null)
     {
         _directory = Directory.CreateTempSubdirectory(folder);
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
@@ -81,7 +83,7 @@ internal sealed class AppBuild : IDisposable
             """);
         WriteContract(contract);
         var frameworks = targetFrameworks is null
-            ? $"<TargetFramework>{Framework}</TargetFramework>"
+            ? $"<TargetFramework>{appFramework ?? Framework}</TargetFramework>"
             : $"<TargetFrameworks>{targetFrameworks}</TargetFrameworks>";
         var inFramework = (targetFrameworks, targetsIn) switch
         {
@@ -97,6 +99,7 @@ internal sealed class AppBuild : IDisposable
                 {frameworks}
                 <OahuNativeToolPath>{Escaped(Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
                 <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
+                {appProperties}
               </PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="../Contracts/Contracts.csproj"{library}/>
