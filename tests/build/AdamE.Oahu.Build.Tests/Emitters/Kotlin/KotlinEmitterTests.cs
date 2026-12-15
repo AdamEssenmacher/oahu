@@ -408,7 +408,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Fields_of_one_list_or_nullable_type_share_its_functions()
     {
-        var text = File(Run("oahu 1 contract Shared\nstream 0 state Row: Row\ntype Row = record {A: list<int>, B: int?, C: list<int>, D: list<int>?, E: int?}"), "Row");
+        var text = File(Run("oahu 2 contract Shared\nstream 0 state Row: Row\ntype Row = record {A: list<int>, B: int?, C: list<int>, D: list<int>?, E: int?}"), "Row");
 
         Assert.Contains("        Row(\n            readValue0(reader),\n            readValue1(reader),\n            readValue0(reader),\n            readValue2(reader),\n            readValue1(reader),\n        )\n", text, StringComparison.Ordinal);
         Assert.Contains("            writeValue0(writer, value.c)\n", text, StringComparison.Ordinal);
@@ -698,7 +698,7 @@ public sealed class KotlinEmitterTests
     {
         var union = "U" + new string('n', 199);
         var @case = "C" + new string('c', caseLength - 1);
-        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 1 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{{@case} {{}}, Done {{}}}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{{@case} {{}}, Done {{}}}}"));
 
         var name = $"{union}${@case}.class";
         Assert.Equal(accepted ? 255 : 256, name.Length);
@@ -724,7 +724,7 @@ public sealed class KotlinEmitterTests
     public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
     {
         var union = "U" + new string('n', 200);
-        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 1 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{C{new string('c', 60)} {{}}}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{C{new string('c', 60)} {{}}}}"));
 
         Assert.Equal([EmitRules.StemTooLong], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
     }
@@ -838,7 +838,7 @@ public sealed class KotlinEmitterTests
     public void A_contract_or_a_type_past_a_size_limit_is_one_diagnostic()
     {
         var wide = string.Join(", ", Numbered("I", "int", 246));
-        var union = Unchecked(("App.IBigViewModel", $"oahu 1 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
+        var union = Unchecked(("App.IBigViewModel", $"oahu 2 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
         var model = Run(Lists(500).Replace("\ntype Row", "\nstream 500 state Title: string\nmember 0 method GetTitle()\ntype Row", StringComparison.Ordinal));
 
         Assert.Equal([KotlinRules.TooLarge], union.Diagnostics.Select(diagnostic => diagnostic.Id));
@@ -848,15 +848,15 @@ public sealed class KotlinEmitterTests
     private static Func<int, string> Name(string prefix) => index => string.Create(CultureInfo.InvariantCulture, $"{prefix}{index}");
 
     private static string Lists(int count) =>
-        "oahu 1 contract Big\n" + string.Join("\n", Enumerable.Range(0, count).Select(Name("stream "))
+        "oahu 2 contract Big\n" + string.Join("\n", Enumerable.Range(0, count).Select(Name("stream "))
             .Select((stream, index) => string.Create(CultureInfo.InvariantCulture, $"{stream} list L{index}: Row"))) + "\ntype Row = keyed record {Key: string}";
 
     private static string Edits(int count) =>
-        "oahu 1 contract Big\n" +
+        "oahu 2 contract Big\n" +
         string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"stream {index} editable E{index}: int"))) + "\n" +
         string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"member {index} edit E{index}: stream {index}")));
 
-    private static string Typed(string type) => $"oahu 1 contract Big\nstream 0 state S: T\ntype T = {type}";
+    private static string Typed(string type) => $"oahu 2 contract Big\nstream 0 state S: T\ntype T = {type}";
 
     // A union of cases named C0, C1 and on, the first `filled` of them with fields of an int each, the rest empty.
     private static string Union(int cases, int fields, int? filled = null) =>
