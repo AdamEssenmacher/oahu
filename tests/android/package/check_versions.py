@@ -28,6 +28,7 @@ UPSTREAM = {
     "Xamarin.AndroidX.Compose.Runtime": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Compose.Runtime.Saveable": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Compose.UI": lambda catalog: catalog["versions"]["compose"],
+    "Xamarin.AndroidX.Compose.UI.Graphics": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Lifecycle.Runtime": lambda catalog: catalog["libraries"]["lifecycle-runtime"]["version"],
     "Xamarin.AndroidX.SavedState.SavedState.Compose":
         lambda catalog: catalog["libraries"]["savedstate-compose"]["version"],
