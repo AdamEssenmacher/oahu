@@ -563,6 +563,53 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "ab", ""), model.proposals)
     }
 
+    // Three events in one turn after which the field's text and the model's value are both back where the effect last
+    // saw them, and only the agreed text the key settled differs: a key, then a model change and a write in either
+    // order, the write by the app or by undo. A key after both settles all three values itself, and without a key the
+    // agreed text does not change.
+
+    /** raf:0470111308. A later clear reaches the model, as the effect saw that the key moved the agreed text. */
+    private fun aRoundTripAfterAKeyLeavesTheFieldAgreed(events: (Model) -> Unit) {
+        val model = Model("ab")
+        show(model)
+        select(2)
+        ui.runOnIdle {
+            input.commitText("c", 1)
+            events(model)
+        }
+        assertShows("ab", TextRange(2))
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("", TextRange(0))
+        assertEquals("", model.text)
+        assertEquals(listOf("abc", ""), model.proposals)
+    }
+
+    @Test
+    fun aKeyThenAModelChangeThenAWriteBackInOneTurnLeaveTheFieldAgreed() = aRoundTripAfterAKeyLeavesTheFieldAgreed {
+        it.change("ab")
+        field.state.edit { replace(0, length, "ab") }
+    }
+
+    @Test
+    fun aKeyThenAWriteThenAModelChangeBackInOneTurnLeaveTheFieldAgreed() = aRoundTripAfterAKeyLeavesTheFieldAgreed {
+        field.state.edit { replace(0, length, "ab") }
+        it.change("ab")
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aKeyThenAnUndoThenAModelChangeBackInOneTurnLeaveTheFieldAgreed() = aRoundTripAfterAKeyLeavesTheFieldAgreed {
+        field.state.undoState.undo()
+        it.change("ab")
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aKeyThenAModelChangeThenAnUndoInOneTurnLeaveTheFieldAgreed() = aRoundTripAfterAKeyLeavesTheFieldAgreed {
+        it.change("ab")
+        field.state.undoState.undo()
+    }
+
     // Another model. The property form makes a state of its own for each property reference, in the composition that
     // gives it; the two-function form binds one model, and the app gives another one its own state with `key`.
 

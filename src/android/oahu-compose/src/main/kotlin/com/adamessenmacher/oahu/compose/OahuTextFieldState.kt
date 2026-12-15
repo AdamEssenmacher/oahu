@@ -33,18 +33,25 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     internal var value: () -> String by mutableStateOf(value)
     private var propose: (String) -> Unit = propose
 
+    /** The model's value when the state is made, read without subscribing the composition that makes it. */
+    private val initial: String = Snapshot.withoutReadObservation(value)
+
     /**
      * The text the field and the model last agreed on. A field's text other than this, while the model's value is
-     * this, was written past the input transformation. Read and written on the UI thread only.
+     * this, was written past the input transformation. It is snapshot state, which the effect observes with the two
+     * texts: a key settles it inside the input transformation, and the field's text and the model's value can both
+     * come back to what the effect last saw in the same turn, so only this shows that the effect has more to do. Read
+     * and written on the UI thread only.
      */
-    private var agreed: String = Snapshot.withoutReadObservation(value)
+    internal var agreed: String by mutableStateOf(initial)
+        private set
 
     /**
      * The text field's own state: its text, which is the model's value, its selection and its undo history. A text
      * written here by undo or redo, or by the app, such as `state.clearText()` for a clear button, is proposed once the
      * code that wrote it has run, and the field then shows what the model settled on.
      */
-    public val state: TextFieldState = TextFieldState(agreed)
+    public val state: TextFieldState = TextFieldState(initial)
 
     /**
      * Proposes each change the user makes to the text, then shows the model's value in its place if it differs. A call
@@ -131,11 +138,14 @@ public fun rememberOahuTextFieldState(property: KMutableProperty0<String>): Oahu
     return field
 }
 
-/** Brings [field]'s text and its model's value together whenever either changes, while [field] is composed. */
+/**
+ * Brings [field]'s text and its model's value together whenever either changes or the agreed text does, while [field]
+ * is composed. A pass that agrees writes the agreed text, so it runs at most one more pass, which finds them equal.
+ */
 @Composable
 private fun Reconcile(field: OahuTextFieldState) {
     LaunchedEffect(field) {
-        snapshotFlow { field.state.text.toString() to field.value() }.collect { (shown, settled) ->
+        snapshotFlow { Triple(field.state.text.toString(), field.value(), field.agreed) }.collect { (shown, settled) ->
             field.reconcile(shown, settled)
         }
     }
