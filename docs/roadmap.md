@@ -82,6 +82,9 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
   On each supported Windows build platform, compile generated types for every name covered by the [source filename suffix rule](contracts.md#names) through the Android build, including any intermediate class directories. Load and use each expected class from the final output, including `Nul`, so that a missing class fails the check even if compilation succeeds. If a supported build loses a class or cannot write it, decide whether its output path can preserve the declared names or the naming rule must change before claiming support. The [hand-written `Aux` probe](../tests/conformance/kotlin/windows-device-name/README.md) gives the directory and JAR results for that name.
 
 - [ ] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package.
+
+  Compose text fields: a binding that shows the settled value as the user types and keeps the caret in place. [Text fields in Compose](architecture.md#text-fields-in-compose) describes it.
+
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## Not scheduled
@@ -95,7 +98,6 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Localization and culture
 - Previews generated from C# fixtures
 - Text fields inside keyed-list rows
-- Compose text fields: a binding that shows the settled value as the user types and keeps the caret in place
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications

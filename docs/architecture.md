@@ -440,12 +440,17 @@ On Android a proposal settles before the setter returns, on the UI thread, and a
 2. An edit the model settles as typed leaves the text, the caret and the composition as they are.
 3. An edit the model changes or refuses is replaced by the settled value in the same edit, so the field never shows the text the user typed. The caret keeps its place in the text around it.
 4. A change the model makes on its own is shown at once, with the same caret rule, whether the field has focus or not.
+5. A text written to the state past the input transformation, by undo or redo or by the app's own code, is proposed too, right after it is written, and the field then shows what the model settled on. A clear button is one line:
+
+```kotlin
+TextButton(onClick = { name.state.clearText() }) { Text("Clear") }
+```
 
 The caret rule compares the two texts in graphemes, the characters a user sees, so no offset splits an emoji or a letter with its combining mark. With the common prefix and the common suffix that does not overlap it, an offset in the prefix stays where it is, one in the suffix keeps its distance from the end, and one inside the part that changed goes to the end of the part that replaced it. The prefix wins a tie, so text the model adds at the caret comes after it: "5" with the caret after it, settled as "5.00", keeps the caret after the "5". Each end of a selection is mapped on its own.
 
 The binding rewrites a composition the model changed, which ends it, as Compose's own input transformations do, a length limit for example, and the keyboard starts again from the field's text. SwiftUI differs: a SwiftUI field does not take a value set while it has focus, and a value pushed into its marked text ends the composition the keyboard is still building, so [`OahuSettled`](#text-fields-in-swiftui) shows a settled value 50 ms after the last keystroke and keeps it out of a composition. A Compose input transformation runs inside the edit, before the field or the keyboard sees the text, so the binding needs no hold and no timer.
 
-The binding keeps no copy of its own. Its state is remembered, not saved, so when a screen is created again the field shows the model's value, with the caret at its end. The latest functions it is given are used, so a field passed another model's property shows that model's value. A proposal that throws is not caught: the exception reaches the keyboard's call, as one thrown by any input transformation does. Undo, from a hardware keyboard's shortcut or from `state.undoState`, restores an earlier text of the field without proposing it, as Compose does not run input transformations for undo: the field shows that text, which the model has not settled on, until the next edit proposes the text the user then sees.
+Its state is remembered, not saved, so when a screen is created again the field shows the model's value, with the caret at its end. The latest functions it is given are used. When they belong to another model (another property reference, or, for the two-function form, a value function that returns another text), the field shows that model's value and proposes nothing of the old model's text to it. If the model and the field both changed before the binding saw either, the model's value wins. A proposal that throws is not caught: the exception reaches the keyboard's call, as one thrown by any input transformation does.
 
 ## The native code generator
 
