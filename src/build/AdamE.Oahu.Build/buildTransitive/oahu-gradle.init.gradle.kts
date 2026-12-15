@@ -25,7 +25,11 @@ fun setting(name: String): String =
 val oahuRoot = File(setting("OAHU_GRADLE_ROOT")).canonicalFile
 val oahuWork = File(setting("OAHU_GRADLE_WORK"))
 val oahuModule = setting("OAHU_GRADLE_MODULE")
-val oahuModuleFolder = File(setting("OAHU_GRADLE_MODULE_FOLDER")).canonicalFile
+val oahuModuleFolder = File(setting("OAHU_GRADLE_MODULE_FOLDER"))
+
+// A folder's path as the file system has it, links followed and letter case as on disk, so that screens and Screens
+// are one folder where the file system does not tell case; canonicalFile keeps the case it was given on macOS.
+fun realPath(folder: File): String = try { folder.toPath().toRealPath().toString() } catch (e: java.io.IOException) { folder.canonicalPath }
 val oahuVariant = setting("OAHU_GRADLE_VARIANT")
 val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
 
@@ -47,10 +51,10 @@ if (gradle.parent == null) {
             "oahu-error: The Gradle build at $oahuRoot has no project $oahuModule. Include the module's folder in its settings, " +
                 "or name the project with ModulePath on the OahuGradleModule item.")
         // The generator writes the models into the module's folder, so another project's AAR would hold none of them.
-        if (module.projectDir.canonicalFile != oahuModuleFolder) {
+        if (realPath(module.projectDir) != realPath(oahuModuleFolder)) {
             throw GradleException(
-                "oahu-error: The Gradle project $oahuModule is in ${module.projectDir.canonicalFile}, not in the module's folder " +
-                    "$oahuModuleFolder. Set ModulePath on the OahuGradleModule item to the project of that folder, or leave it out.")
+                "oahu-error: The Gradle project $oahuModule is in ${realPath(module.projectDir)}, not in the module's folder " +
+                    "${realPath(oahuModuleFolder)}. Set ModulePath on the OahuGradleModule item to the project of that folder, or leave it out.")
         }
     }
     gradle.allprojects {

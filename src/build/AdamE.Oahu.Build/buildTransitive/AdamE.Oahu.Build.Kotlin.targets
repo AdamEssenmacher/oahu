@@ -213,31 +213,32 @@
             <Output TaskParameter="Lines" ItemName="_OahuGradleLogLine" />
         </ReadLinesFromFile>
         <PropertyGroup>
-            <_OahuKotlinError>^e: (file://)?(.+?):([0-9]+):([0-9]+) (.*)$</_OahuKotlinError>
+            <_OahuKotlinUriError>^e: file://(.+?):([0-9]+):([0-9]+) (.*)$</_OahuKotlinUriError>
+            <_OahuKotlinPathError>^e: (?!file://)(.+?):([0-9]+):([0-9]+) (.*)$</_OahuKotlinPathError>
             <_OahuInitError>^(.*[ >])?oahu-error: (.*)$</_OahuInitError>
         </PropertyGroup>
         <ItemGroup>
-            <_OahuGradleError Include="@(_OahuGradleLogLine->Distinct())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuKotlinError)'))">
-                <Uri>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinError)', '$1'))</Uri>
-                <Path>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinError)', '$2'))</Path>
-                <Place>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinError)', '($3,$4)'))</Place>
-                <Text>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinError)', '$5'))</Text>
-            </_OahuGradleError>
             <!--
                 A file's URI encodes its path, as %20 for a space and %C3%A9 for an é; and a Windows path is file:///C:/…,
-                whose / before the drive is not the path's.
+                whose / before the drive is not the path's. Each path is made in the item's own Include, from its own
+                line: a later update of the items would batch them by path, which MSBuild compares ignoring case, and
+                give Foo.kt's error FOO.kt's path. Lines are distinct by case too, for the same reason.
             -->
-            <_OahuGradleError Condition="'%(Uri)' != ''">
-                <Path>$([System.Uri]::UnescapeDataString('%(Path)'))</Path>
+            <_OahuGradleError Include="@(_OahuGradleLogLine->DistinctWithCase())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuKotlinUriError)'))">
+                <Path>$([System.Text.RegularExpressions.Regex]::Replace($([System.Uri]::UnescapeDataString($([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinUriError)', '$1')))), '^/([A-Za-z]:)', '$1'))</Path>
+                <Place>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinUriError)', '($2,$3)'))</Place>
+                <Text>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinUriError)', '$4'))</Text>
             </_OahuGradleError>
-            <_OahuGradleError>
-                <Path>$([System.Text.RegularExpressions.Regex]::Replace('%(Path)', '^/([A-Za-z]:)', '$1'))</Path>
+            <_OahuGradleError Include="@(_OahuGradleLogLine->DistinctWithCase())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuKotlinPathError)'))">
+                <Path>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinPathError)', '$1'))</Path>
+                <Place>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinPathError)', '($2,$3)'))</Place>
+                <Text>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinPathError)', '$4'))</Text>
             </_OahuGradleError>
-            <_OahuGradleInitError Include="@(_OahuGradleLogLine->Distinct())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuInitError)'))">
+            <_OahuGradleInitError Include="@(_OahuGradleLogLine->DistinctWithCase())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuInitError)'))">
                 <Text>$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuInitError)', '$2'))</Text>
             </_OahuGradleInitError>
         </ItemGroup>
-        <WriteLinesToFile File="$(_OahuGradleErrors)" Lines="@(_OahuGradleError->'%(Path)%(Place): error : %(Text)'->Distinct())" Overwrite="true" Condition="'@(_OahuGradleError)' != ''" />
+        <WriteLinesToFile File="$(_OahuGradleErrors)" Lines="@(_OahuGradleError->'%(Path)%(Place): error : %(Text)'->DistinctWithCase())" Overwrite="true" Condition="'@(_OahuGradleError)' != ''" />
         <Exec Command="$(_OahuGradleShow)" EnvironmentVariables="OAHU_GRADLE_ERRORS=$([MSBuild]::Escape('$(_OahuGradleErrors)'))"
               Condition="'@(_OahuGradleError)' != ''" IgnoreExitCode="true" EchoOff="true" ContinueOnError="ErrorAndContinue"
               StdOutEncoding="utf-8" StdErrEncoding="utf-8" />
@@ -304,8 +305,17 @@
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsModule)src/;$(_OahuGradleItemsModule)libs/;$(_OahuGradleItemsModule)build/;$(_OahuGradleItemsModule).gradle/" Condition="'$(_OahuGradleItemsShared)' == 'true'" />
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsRoot)gradle/;$(_OahuGradleItemsRoot)buildSrc/;$(_OahuGradleItemsRoot)build/;$(_OahuGradleItemsRoot).gradle/" Condition="'$(_OahuGradleItemsRoot)' != ''" />
             <_OahuGradleItemsScript Include="**/build.gradle.kts;**/build.gradle;**/settings.gradle.kts;**/settings.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
-            <_OahuGradleItemsFolder Include="@(_OahuGradleItemsScript->'%(RootDir)%(Directory)'->Distinct())" Exclude="$(_OahuGradleItemsProject)" />
-            <_OahuGradleItemsFile Include="%(_OahuGradleItemsFolder.Identity)**/*.jar;%(_OahuGradleItemsFolder.Identity)**/*.aar;%(_OahuGradleItemsFolder.Identity)**/*.so;%(_OahuGradleItemsFolder.Identity)**/*.java;%(_OahuGradleItemsFolder.Identity)**/proguard*" OahuSdkDefault="true" />
+            <_OahuGradleItemsFolder Include="@(_OahuGradleItemsScript->'%(RootDir)%(Directory)')" Exclude="$(_OahuGradleItemsProject)" />
+        </ItemGroup>
+        <!--
+            The globs of each folder, as a transform writes them: each path as it is, where Distinct and batching would
+            take App/ and app/ for one folder. A folder listed twice only repeats a removal.
+        -->
+        <PropertyGroup>
+            <_OahuGradleItemsGlobs>@(_OahuGradleItemsFolder->'%(Identity)**/*.jar;%(Identity)**/*.aar;%(Identity)**/*.so;%(Identity)**/*.java;%(Identity)**/proguard*')</_OahuGradleItemsGlobs>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuGradleItemsFile Include="$(_OahuGradleItemsGlobs)" OahuSdkDefault="true" />
             <!-- The SDK's default items, marked, so that the removal below matches them alone, and not the project's. -->
             <AndroidLibrary Condition="'%(AndroidLibrary.DefiningProjectName)%(AndroidLibrary.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />
             <AndroidJavaSource Condition="'%(AndroidJavaSource.DefiningProjectName)%(AndroidJavaSource.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />

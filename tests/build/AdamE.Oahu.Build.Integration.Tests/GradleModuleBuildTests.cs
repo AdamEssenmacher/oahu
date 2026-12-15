@@ -221,6 +221,23 @@ public sealed class GradleModuleBuildTests : IDisposable
             Items(Types, "-p:Module=Screens"));
     }
 
+    // Two other projects whose folders differ only in case, where the file system tells case: each folder's items go.
+    [Fact]
+    public void Other_projects_whose_folders_differ_only_by_case_each_lose_their_default_items()
+    {
+        _ = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
+        Files("Screens/build.gradle.kts", "Other/build.gradle", "Other/libs/one.jar", "libs/own.jar");
+        Assert.SkipUnless(
+            !Directory.Exists(Path.Combine(_app.Root, "App", "other")),
+            "This file system does not tell Other from other, so the two are one folder.");
+        Files("other/build.gradle", "other/libs/two.jar");
+        SdkDefaults();
+
+        Assert.Equal(
+            ["libs/own.jar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false"],
+            Items(["AndroidLibrary"], "-p:Module=Screens"));
+    }
+
     // Foo.kt and FOO.kt are two files where the file system tells case, and each is an input of its own.
     [Fact]
     public void Inputs_whose_paths_differ_only_by_case_are_each_an_input()
