@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using AdamE.Oahu.Build.Emitters.Kotlin;
@@ -72,8 +73,11 @@ public sealed class KotlinEmitterTests
         var emitted = Run(EmitContextTests.Clock, package);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], emitted.Files.Select(file => file.Path.Relative));
-        Assert.All(emitted.Files, file => Assert.Contains($"\npackage {package}\n", file.Text, StringComparison.Ordinal));
+        var (providers, files) = Split(emitted);
+        Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], files.Select(file => file.Path.Relative));
+        Assert.All(files, file => Assert.Contains($"\npackage {package}\n", file.Text, StringComparison.Ordinal));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/ClockScreenProvider.kt"], providers.Select(file => file.Path.Relative));
+        Assert.Contains($"\nimport {package}.Clock\n", Assert.Single(providers).Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -484,7 +488,9 @@ public sealed class KotlinEmitterTests
             ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt", "com/example/app/Two.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(
+            ["com/adamessenmacher/oahu/screens/OneScreenProvider.kt", "com/adamessenmacher/oahu/screens/TwoScreenProvider.kt", "com/example/app/One.kt", "com/example/app/Point.kt", "com/example/app/Two.kt"],
+            emitted.Files.Select(file => file.Path.Relative));
     }
 
     // The contracts' rules refuse two types of one name and other lines, and the emitter does not rely on them.
@@ -542,19 +548,23 @@ public sealed class KotlinEmitterTests
             clash.Message);
     }
 
+    // Fields of one type named with a prefix and an index, as F0: int, F1: int.
+    private static IEnumerable<string> Numbered(string prefix, string type, int count) =>
+        Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"{prefix}{index}: {type}"));
+
     public static TheoryData<string, int, bool> Widths => new()
     {
         // 124 non-null longs and an int: 1 + 248 + 1 + 4 masks + 1 = 255 slots, the most; one more int is 256.
-        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int")), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int").Append("More: int")), 256, false },
+        { string.Join(", ", Numbered("L", "long", 124).Append("Last: int")), 255, true },
+        { string.Join(", ", Numbered("L", "long", 124).Append("Last: int").Append("More: int")), 256, false },
         // Ints alone: 245 take 1 + 245 + 8 + 1 = 255; 246 take 256.
-        { string.Join(", ", Enumerable.Range(0, 245).Select(index => $"I{index}: int")), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 246).Select(index => $"I{index}: int")), 256, false },
+        { string.Join(", ", Numbered("I", "int", 245)), 255, true },
+        { string.Join(", ", Numbered("I", "int", 246)), 256, false },
         // A nullable long or double is boxed, of one slot; a double is two.
-        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
-            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 28).Select(index => $"I{index}: int"))), 255, true },
-        { string.Join(", ", Enumerable.Range(0, 50).Select(index => $"L{index}: long").Concat(Enumerable.Range(0, 50).Select(index => $"D{index}: double"))
-            .Concat(Enumerable.Range(0, 20).Select(index => $"N{index}: long?")).Concat(Enumerable.Range(0, 29).Select(index => $"I{index}: int"))), 256, false },
+        { string.Join(", ", Numbered("L", "long", 50).Concat(Numbered("D", "double", 50))
+            .Concat(Numbered("N", "long?", 20)).Concat(Numbered("I", "int", 28))), 255, true },
+        { string.Join(", ", Numbered("L", "long", 50).Concat(Numbered("D", "double", 50))
+            .Concat(Numbered("N", "long?", 20)).Concat(Numbered("I", "int", 29))), 256, false },
     };
 
     // The data class's copy$default takes the value, the fields, a mask for each 32 fields and a marker: the JVM loads
@@ -572,8 +582,8 @@ public sealed class KotlinEmitterTests
         {
             Assert.Empty(record.Emitted.Diagnostics);
             Assert.Empty(union.Emitted.Diagnostics);
-            Assert.Equal(3, record.Emitted.Files.Length);
-            Assert.Equal(3, union.Emitted.Files.Length);
+            Assert.Equal(4, record.Emitted.Files.Length);
+            Assert.Equal(4, union.Emitted.Files.Length);
             return;
         }
 
@@ -583,7 +593,7 @@ public sealed class KotlinEmitterTests
             var wide = Assert.Single(emitted.Diagnostics);
             Assert.Equal((KotlinRules.TooManyParameterSlots, NativeSeverity.Error), (wide.Id, wide.Severity));
             Assert.Equal(
-                $"[kotlin] contract App.IWideViewModel, {origin}: the data class of {what}, of {count} fields, has a copy$default of {slots} JVM parameter " +
+                string.Create(CultureInfo.InvariantCulture, $"[kotlin] contract App.IWideViewModel, {origin}: the data class of {what}, of {count} fields, has a copy$default of {slots} JVM parameter ") +
                 "slots, more than the 255 a method may have; a non-null long or double field takes two: move some fields into a record of their own",
                 wide.Message);
         }
@@ -612,7 +622,14 @@ public sealed class KotlinEmitterTests
         var emitted = Run(EmitContextTests.Board);
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["com/example/app/Board.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/BoardScreenProvider.kt", "com/example/app/Board.kt"], emitted.Files.Select(file => file.Path.Relative));
+    }
+
+    /// <summary>The screen providers a run emits, in the fixed package, and the rest of its files.</summary>
+    internal static (List<OutputFile> Providers, List<OutputFile> Others) Split(Emitted emitted)
+    {
+        var providers = emitted.Files.Where(file => file.Path.Relative.StartsWith("com/adamessenmacher/oahu/screens/", StringComparison.Ordinal)).ToList();
+        return (providers, emitted.Files.Except(providers).ToList());
     }
 
     private static Emitted Run(string signature, string package = "com.example.app") => Run(package, ("App.I" + Contract(signature) + "ViewModel", signature));
@@ -620,10 +637,12 @@ public sealed class KotlinEmitterTests
     private static Emitted Run(params (string FullName, string Signature)[] contracts) => Run("com.example.app", contracts);
 
     private static Emitted Run(string package, params (string FullName, string Signature)[] contracts) =>
-        EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        Resolved(EmitContext.Run(new KotlinEmitter(), EmitContextTests.Set(contracts), new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken));
 
     // Contracts given to the emitter as their signatures parse, with none of the rules the set checks.
-    internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts)
+    internal static Emitted Unchecked(params (string FullName, string Signature)[] contracts) => Unchecked("com.example.app", contracts);
+
+    internal static Emitted Unchecked(string package, params (string FullName, string Signature)[] contracts)
     {
         var set = new ContractSet(
             ImmutableArray.Create("App.dll"),
@@ -631,7 +650,20 @@ public sealed class KotlinEmitterTests
                 new StampedContract(contract.FullName, "App", contract.Signature, ContractSignature.Parse(contract.Signature).Model!),
                 ImmutableArray.Create("App.dll"))).ToImmutableArray(),
             ImmutableArray<NativeDiagnostic>.Empty);
-        return EmitContext.Run(new KotlinEmitter(), set, App, TestContext.Current.CancellationToken);
+        return Resolved(EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken));
+    }
+
+    // Every file of every run the tests make writes no name alone that it neither declares nor imports and its package
+    // does not generate, as the checked-in files do not: so every text a test expects is held to it too.
+    private static Emitted Resolved(Emitted emitted)
+    {
+        foreach (var folder in emitted.Files.GroupBy(file => Path.GetDirectoryName(file.Path.Relative)))
+        {
+            var package = KotlinConformanceSourcesTests.PackageNames(folder.Select(file => file.Path.Relative));
+            Assert.All(folder, file => Assert.Empty(KotlinConformanceSourcesTests.UnresolvedNames(file.Text, package).Select(name => $"{file.Path.Relative}: {name}")));
+        }
+
+        return emitted;
     }
 
     private static string Contract(string signature) => signature.Split('\n')[0]["oahu 2 contract ".Length..];
