@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
@@ -17,7 +18,8 @@ fun CounterViewModelScreen(model: CounterViewModel) {
         content = {},
         modifier = Modifier
             .semantics { contentDescription = "The counter" }
-            .pointerInput(model) { awaitPointerEventScope { while (true) { awaitPointerEvent(); model.increment() } } }
+            // A tap is a press, maybe moves, and a release: the release alone increments, once a tap.
+            .pointerInput(model) { awaitPointerEventScope { while (true) { if (awaitPointerEvent().type == PointerEventType.Release) model.increment() } } }
             .drawBehind { drawRect(Color.Blue, size = size.copy(width = size.width * (count % 10) / 10f)) },
     ) { _, constraints -> layout(constraints.maxWidth, constraints.minHeight) {} }
 }

@@ -81,16 +81,37 @@ step() {
 work() { printf '%s' "$app/obj/$1/net11.0-android/android-x64/oahu/gradle"; }
 apk() { printf '%s' "$app/bin/$1/net11.0-android/android-x64/com.adamessenmacher.oahu.gradlemoduleapp-Signed.apk"; }
 
-# Whether the APK of a configuration's build holds the text, as a class's descriptor or a string of its code. grep
-# reads all of unzip's output, as a grep that stopped at the first match would fail the pipe.
+# Whether the APK of a configuration's build holds the text, as a string of its code. grep reads all of unzip's output,
+# as a grep that stopped at the first match would fail the pipe.
 holds() {
     unzip -p "$(apk "$1")" 'classes*.dex' | LC_ALL=C grep -acF -- "$2" > /dev/null
+}
+
+# The Android SDK's dexdump, of its newest build tools.
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
+dexdump=$(ls -d "$sdk"/build-tools/*/dexdump 2> /dev/null | sort -V | tail -n 1)
+[[ -x $dexdump ]] || { echo "check-build.sh: no dexdump in $sdk/build-tools; set ANDROID_HOME to the Android SDK." >&2; exit 2; }
+
+# Whether a DEX file of the APK of a configuration's build defines the class of the descriptor, as Lcom/example/A;. A
+# descriptor's text alone is also in each signature that names the class, so the class definitions are read.
+defines() {
+    local dex=$copy/dex
+    rm -rf "$dex"
+    mkdir -p "$dex"
+    unzip -q -o "$(apk "$1")" 'classes*.dex' -d "$dex"
+    local file
+    for file in "$dex"/classes*.dex; do
+        "$dexdump" "$file" | grep -cxF -- "  Class descriptor  : '$2'" > /dev/null && return 0
+    done
+    return 1
 }
 
 # Makes the copy's sources the checkout's again, each changed file written now, so that the build sees it changed;
 # what the builds write stays. Gradle's dependency verification is src/android's, with the Oahu group trusted: its
 # artifacts are the packages' own, packed in this run, which src/android's build makes as its own projects.
 sync_sources() {
+    # A failure here is no step's, so the last step's log is not shown for it.
+    log=
     # The links followed first, into a folder of plain files, as rsync's --checksum does not follow them on macOS.
     rm -rf "$copy/checkout"
     cp -RL "$here" "$copy/checkout"
@@ -157,15 +178,15 @@ if grep -qF "$repository/src/" "$log"; then
     fail "The build from the packages used the checkout's sources."
 fi
 [[ -f $generated/CounterViewModel.kt ]] || fail 'The generator wrote no CounterViewModel.kt.'
-holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
-holds Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
+defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
+defines Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
 
 step '2. A build with nothing changed' again
 build Debug || fail 'The build with nothing changed failed.'
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
 grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'
-holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
+defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
 
 step '3. A changed screen' screen
 perl -pi -e 's/"The counter"/"The changed counter"/' "$screen"
@@ -188,8 +209,8 @@ perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen"
 mv "$screen" "$screens/TallyViewModelScreen.kt"
 log=$copy/logs/rename-followed.log
 build Debug || fail 'The build after the screen followed the rename failed.'
-holds Debug "$types/TallyViewModel;" || fail 'The APK has no class of the renamed model.'
-! holds Debug "$types/CounterViewModel;" || fail "The APK still has the old model's class."
+defines Debug "$types/TallyViewModel;" || fail 'The APK has no class of the renamed model.'
+! defines Debug "$types/CounterViewModel;" || fail "The APK still has the old model's class."
 sync_sources
 
 step '5. A generation error' generation
@@ -202,7 +223,8 @@ rm -f "$(work Debug)/gradle.log"
 if build Debug -p:OahuKotlinGeneratedFolder=Screens/src/main/kotlin; then
     fail 'The build into a folder the generator refuses succeeded.'
 fi
-grep -m 1 -E 'error OAHU2[0-9]{2}:' "$log" || fail "The build gave no error of the generator's."
+grep -m 1 -F 'error OAHU204:' "$log" || fail "The build gave no OAHU204, the generator's refusal of the folder."
+grep -m 1 -F 'error OAHU215:' "$log" || fail 'The build gave no OAHU215, which stops the build after a generation error.'
 ! ran_gradle || fail 'The build ran Gradle after a generation error.'
 [[ ! -e $(work Debug)/gradle.log ]] || fail 'Gradle wrote a log after a generation error.'
 cmp -s "$copy/module-before.aar" "$(work Debug)/module.aar" || fail "The generation error changed the module's AAR."
@@ -221,7 +243,7 @@ sync_sources
 step '7. A Release build' release
 build Release || fail 'The Release build failed.'
 grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
-holds Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
+defines Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
 
 step '8. A module that compiles no Kotlin' no-kotlin
 # The Android Gradle plugin 9 without its built-in Kotlin, and the module's script without its kotlin block, which
@@ -249,5 +271,5 @@ log=$copy/logs/clean-only.log
 log=$copy/logs/clean.log
 build Debug || fail 'The build after Clean failed.'
 ran_gradle || fail 'The build after Clean ran no Gradle.'
-holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK after Clean has no class of the module's screen."
+defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK after Clean has no class of the module's screen."
 echo "check-build.sh: every step passed. The app is $(apk Debug)."
