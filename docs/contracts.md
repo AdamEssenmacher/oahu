@@ -712,7 +712,9 @@ var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
 var faded = new Category("Archive", new OahuColor(0x1e, 0x88, 0xe5, 128));
 ```
 
-Use it when the view model decides a color: a color the user picks, a theme the user chooses, or a color that comes with data, such as a category's or a label's. Without it, a contract would carry a color as a string or an `int`, and each screen would read it its own way, although platforms disagree on whether the alpha comes first or last. Styles stay native: fonts, spacing, control styles and the colors a screen always uses belong in the screen, not in the contract.
+Use `OahuColor` when color is part of the application's data. A painting app can save the color the user picked for a brush, and a calendar can share a category's color across devices. A user can also save a custom theme's palette as application data. A common representation spares each screen from guessing whether the alpha byte comes first or last.
+
+Keep styling in the native screen. For example, the model can report a validation error and the screen can choose how to present it for the current appearance and accessibility settings. Fixed colors such as a toolbar's brand accent belong in the native screen along with fonts, spacing and control styles. See [Minimize the cost of the seam](architecture.md#minimize-the-cost-of-the-seam).
 
 - **Components.** The red, green and blue are sRGB. The alpha is the opacity, from 0, fully transparent, to 255, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha.
 - **Building one.** A color has two constructors, and each names every component it sets: `new OahuColor(red, green, blue)` is opaque, with an alpha of 255, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast.
