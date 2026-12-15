@@ -166,4 +166,23 @@ public sealed class KotlinLanguageTests : IDisposable
             Assert.True(File.Exists(Path.Combine(_app.Root, "App", "Screens", "src", "main", "kotlin", "generated", "com", "example", "screens", "CounterViewModel.kt")));
         }
     }
+
+    // A reference that exists in the project's intermediate folder stays: only a missing one is left out there.
+    [Fact]
+    public void A_reference_that_exists_in_the_projects_intermediate_folder_stays()
+    {
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), """
+            <Project>
+              <Target Name="AddReference" AfterTargets="ResolveAssemblyReferences">
+                <Copy SourceFiles="@(ReferencePath)" DestinationFiles="$(IntermediateOutputPath)Present.dll" Condition="'%(Filename)' == 'System.Runtime'" />
+                <ItemGroup><ReferencePath Include="$(IntermediateOutputPath)Present.dll" /></ItemGroup>
+              </Target>
+            </Project>
+            """);
+
+        _app.MSBuild("-t:OahuGenerateNative", "-p:TargetPlatformIdentifier=android").Succeeded();
+
+        var arguments = File.ReadAllLines(Path.Combine(_app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu-native.rsp"));
+        Assert.Contains(arguments, line => line.StartsWith("--reference ", StringComparison.Ordinal) && line.EndsWith($"{Path.DirectorySeparatorChar}Present.dll\"", StringComparison.Ordinal));
+    }
 }
