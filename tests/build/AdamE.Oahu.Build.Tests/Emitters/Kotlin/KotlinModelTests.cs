@@ -366,7 +366,7 @@ public sealed class KotlinModelTests
             ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
             ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
 
-        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/OneScreenProvider.kt", "com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
         Assert.Equal(EmitRules.NameClash, Assert.Single(emitted.Diagnostics).Id);
     }
 
