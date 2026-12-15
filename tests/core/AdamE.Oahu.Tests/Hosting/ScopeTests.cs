@@ -225,6 +225,58 @@ public sealed class ScopeTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // A mount whose close waits for a pass is not one that has closed, so the prune keeps it. Once the loop has ended
+    // with no pass left, the scope's close is what closes it.
+    [Fact]
+    public void The_prune_keeps_a_closing_mount_and_the_close_after_the_loop_ended_closes_it()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        var closing = new List<OahuMount>();
+        var caller = new Exporter(log)
+        {
+            Action = () =>
+            {
+                for (var index = 0; index < OahuScope.FirstPrune; index++)
+                {
+                    var child = owner.Scope.Add(Child(log, "child", index + 1));
+                    child.Dispose();
+                    closing.Add(child);
+                }
+                owner.Scope.Add(new Cleanup(() => log.Add("last")));
+            },
+        };
+
+        caller.Run(0, []);
+        host.Loop.Dispose();
+
+        Assert.Equal(OahuScope.FirstPrune + 1, owner.Scope.HeldCount);
+        Assert.All(closing, child => Assert.Equal(OahuMountState.Closing, child.State));
+        owner.Dispose();
+        Assert.All(closing, child => Assert.Equal(OahuMountState.Closed, child.State));
+        Assert.Equal(["last", .. Enumerable.Repeat("child native", OahuScope.FirstPrune)], log);
+    }
+
+    // A held resource whose disposal closes the scope again finds the close begun, and the close goes on.
+    [Fact]
+    public void A_resource_that_closes_the_scope_from_its_disposal_does_not_restart_the_close()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => log.Add("first")));
+        owner.Scope.Add(new Cleanup(() =>
+        {
+            owner.Dispose();
+            log.Add("second");
+        }));
+
+        owner.Dispose();
+
+        Assert.Equal(["second", "first"], log);
+    }
+
     private static void ThrowBroke() => throw new FormatException("Broke.");
 
     private static OahuMount Child(List<string> log, string name, long id) =>
