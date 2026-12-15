@@ -26,6 +26,8 @@ public sealed partial class WireVectorTests
         ["int-overflow"] = ["The int at byte offset {0} does not fit in 32 bits"],
         ["bool-or-double-truncated"] = ["The input ends before the bool", "The input ends inside a double"],
         ["instant-range"] = ["The instant at byte offset {0} is {0} milliseconds from the Unix epoch, outside the range"],
+        ["day-range"] = ["The day at byte offset {0} is {0} days from 1970-01-01, outside the range"],
+        ["time-range"] = ["The time of day at byte offset {0} is {0} ticks from midnight, outside the range"],
         ["color-truncated"] = ["The input ends inside a color"],
         ["string-length-exceeds-bytes"] = ["The string at byte offset {0} is {0} byte(s) long, but only {0} byte(s) remain"],
         ["string-utf8"] = ["The string at byte offset {0} is not well-formed UTF-8"],
@@ -41,7 +43,7 @@ public sealed partial class WireVectorTests
 
     private static readonly HashSet<string> ViaCodes =
         new(
-            ["int-varuint", "time-long", "string-length", "list-count", "part", "index-varuint", "batch-count",
+            ["int-varuint", "time-long", "day-int", "string-length", "list-count", "part", "index-varuint", "batch-count",
                 "tag-varuint", "op-index", "op-row"],
             StringComparer.Ordinal);
 
@@ -68,6 +70,7 @@ public sealed partial class WireVectorTests
         ["Doubles"] = ["double"],
         ["Strings"] = ["string"],
         ["Instants and durations"] = ["instant", "duration"],
+        ["Days and times of day"] = ["day", "time"],
         ["Colors"] = ["color"],
         ["Nullable values"] = ["nullable"],
         ["Lists"] = ["list"],
@@ -82,9 +85,12 @@ public sealed partial class WireVectorTests
     };
 
     // The columns a table with a Bytes column may have. Each is compared with its vector, except Duration, whose
-    // cells are words.
+    // cells are words, and a Time of day cell that starts with words rather than a clock reading.
     private static readonly HashSet<string> ByteTableColumns =
-        new(["Value", "Zigzag value", "Instant", "Milliseconds", "Duration", "Ticks", "Bytes"], StringComparer.Ordinal);
+        new(
+            ["Value", "Zigzag value", "Instant", "Milliseconds", "Duration", "Ticks", "Day", "Days", "Time of day",
+                "Bytes"],
+            StringComparer.Ordinal);
 
     // The rows of the page's byte tables whose Bytes cell describes the bytes in words, by their keys. Every other row
     // lists its bytes or says it is no bytes, and its vector must have exactly those bytes.
@@ -286,10 +292,10 @@ public sealed partial class WireVectorTests
             Assert.True(unknown.Count == 0, $"The page's row {row.Key} has columns the harness does not compare: " +
                 string.Join(", ", unknown));
 
-            // A number in the Value column of a table of integers, and the Milliseconds and Ticks columns, is the
+            // A number in the Value column of a table of integers, and the Milliseconds, Ticks and Days columns, is the
             // vector's value; the Zigzag value column is that value zigzag-encoded, and the value of the bytes.
             var numeric = vector.Type is PrimitiveType { Kind: var kind } && IsNumber(kind);
-            foreach (var column in new[] { "Value", "Milliseconds", "Ticks", "Zigzag value" })
+            foreach (var column in new[] { "Value", "Milliseconds", "Ticks", "Days", "Zigzag value" })
             {
                 var index = row.Header.ToList().IndexOf(column);
                 if (index < 0 || (column == "Value" && !numeric))
@@ -325,6 +331,31 @@ public sealed partial class WireVectorTests
                 Assert.True(
                     instant.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) == milliseconds,
                     $"The page's row {row.Key} is the instant {text}; {vector.Name} has {milliseconds} milliseconds.");
+            }
+
+            // The Day column starts with the day in ISO 8601, which is the vector's days since 1970-01-01.
+            var dayIndex = row.Header.ToList().IndexOf("Day");
+            if (dayIndex >= 0)
+            {
+                var text = row.Cells[dayIndex].Split(',')[0];
+                var day = DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                var days = vector.Value!.GetValue<int>();
+                Assert.True(
+                    day.DayNumber - DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber == days,
+                    $"The page's row {row.Key} is the day {text}; {vector.Name} has {days} days.");
+            }
+
+            // A Time of day cell that starts with a digit starts with the clock reading, which is the vector's ticks
+            // since midnight. One that starts with a letter describes the time in words.
+            var timeIndex = row.Header.ToList().IndexOf("Time of day");
+            if (timeIndex >= 0 && char.IsAsciiDigit(row.Cells[timeIndex][0]))
+            {
+                var text = row.Cells[timeIndex].Split(',')[0];
+                var time = TimeOnly.ParseExact(text, ["HH:mm", "HH:mm:ss.fffffff"], CultureInfo.InvariantCulture);
+                var ticks = vector.Value!.GetValue<string>();
+                Assert.True(
+                    time.Ticks.ToString(CultureInfo.InvariantCulture) == ticks,
+                    $"The page's row {row.Key} is the time of day {text}; {vector.Name} has {ticks} ticks.");
             }
         }
     }
@@ -448,7 +479,7 @@ public sealed partial class WireVectorTests
     private static bool IsNumber(Primitive kind) => kind switch
     {
         Primitive.Int or Primitive.Long or Primitive.Count or Primitive.VarUInt or Primitive.Instant or
-            Primitive.Duration => true,
+            Primitive.Duration or Primitive.Day or Primitive.Time => true,
         Primitive.Bool or Primitive.Double or Primitive.Color or Primitive.String or Primitive.Unit => false,
     };
 #pragma warning restore CS8524

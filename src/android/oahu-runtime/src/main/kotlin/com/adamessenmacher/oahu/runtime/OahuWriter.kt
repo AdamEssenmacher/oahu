@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 /** A value the wire format cannot represent. */
 @PublishedApi
@@ -92,6 +94,16 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
     }
 
     public fun writeDurationTicks(ticks: Long): Unit = writeLong(ticks)
+
+    /** Writes a day as days since 1970-01-01. Refuses a day outside years 0001 through 9999. */
+    public fun writeDay(value: LocalDate): Unit = writing {
+        val days = value.toEpochDay()
+        if (days !in epochDays) throw OahuEncodingException("day-range")
+        writeInt(days.toInt())
+    }
+
+    /** Writes a time of day as 100 ns ticks since midnight, rounding a part of a tick down. */
+    public fun writeTime(value: LocalTime): Unit = writeLong(value.toNanoOfDay() / 100)
 
     public fun writeColor(value: OahuColor): Unit = writing {
         output.write(value.red)

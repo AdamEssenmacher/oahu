@@ -169,6 +169,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuReader {
 	public final fun readBounded-4PLdz1A (JLjava/lang/String;)I
 	public final fun readCallback (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public final fun readColor ()Lcom/adamessenmacher/oahu/runtime/OahuColor;
+	public final fun readDay ()Ljava/time/LocalDate;
 	public final fun readDouble ()D
 	public final fun readDurationTicks ()J
 	public final fun readFlag (Ljava/lang/String;Ljava/lang/String;)Z
@@ -181,6 +182,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuReader {
 	public final fun readNullable (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	public final fun readSequenceCount (Z)I
 	public final fun readString ()Ljava/lang/String;
+	public final fun readTime ()Ljava/time/LocalTime;
 	public final fun setDepth (I)V
 	public final fun setOpenCallbacks (I)V
 }
@@ -205,6 +207,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuWriter {
 	public final fun writeBool (Z)V
 	public final fun writeColor (Lcom/adamessenmacher/oahu/runtime/OahuColor;)V
 	public final fun writeCount (I)V
+	public final fun writeDay (Ljava/time/LocalDate;)V
 	public final fun writeDouble (D)V
 	public final fun writeDurationTicks (J)V
 	public final fun writeIndex (II)V
@@ -215,6 +218,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuWriter {
 	public final fun writeLong (J)V
 	public final fun writeNullable (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)V
 	public final fun writeString (Ljava/lang/String;)V
+	public final fun writeTime (Ljava/time/LocalTime;)V
 	public final fun writing (Lkotlin/jvm/functions/Function0;)V
 }
 

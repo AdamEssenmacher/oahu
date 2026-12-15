@@ -26,6 +26,14 @@ public ref struct OahuReader
     private const long MinInstantMilliseconds = -62_135_596_800_000;
     private const long MaxInstantMilliseconds = 253_402_300_799_999;
 
+    // DateOnly.MinValue and MaxValue, in days since 1970-01-01.
+    private const int MinDay = -719_162;
+    private const int MaxDay = 2_932_896;
+
+    // TimeOnly.MinValue and MaxValue, in 100-nanosecond ticks since midnight.
+    private const long MinTimeTicks = 0;
+    private const long MaxTimeTicks = 863_999_999_999;
+
     // A string of at most this many bytes is decoded on the stack.
     private const int StackDecodedBytes = 256;
 
@@ -283,6 +291,66 @@ public ref struct OahuReader
     /// <returns>The duration read.</returns>
     /// <exception cref="OahuFormatException">The integer is malformed, as for <see cref="ReadLong"/>.</exception>
     public TimeSpan ReadDuration() => new(ReadLong());
+
+    /// <summary>
+    /// Reads a day: a calendar day with no time of day and no time zone, the number of days since 1970-01-01, written as
+    /// an <see cref="int"/>.
+    /// </summary>
+    /// <remarks>
+    /// The calendar is the proleptic Gregorian one. The value must be in the range a <see cref="DateOnly"/> holds, from
+    /// 0001-01-01 to 9999-12-31, so every <see cref="DateOnly"/> can be read.
+    /// </remarks>
+    /// <returns>The day read.</returns>
+    /// <exception cref="OahuFormatException">
+    /// The integer is malformed, as for <see cref="ReadInt"/>, or the day is outside the range of
+    /// <see cref="DateOnly"/>.
+    /// </exception>
+    public DateOnly ReadDay()
+    {
+        var start = _offset;
+        var days = ReadInt();
+        if (days is < MinDay or > MaxDay)
+        {
+            _offset = start;
+            throw new OahuFormatException(
+                $"The day at byte offset {start} is {days.ToString(CultureInfo.InvariantCulture)} days from " +
+                $"1970-01-01, outside the range from {MinDay.ToString(CultureInfo.InvariantCulture)} (0001-01-01) to " +
+                $"{MaxDay.ToString(CultureInfo.InvariantCulture)} (9999-12-31).",
+                start);
+        }
+
+        return DateOnly.FromDayNumber(days + OahuFormat.UnixEpochDayNumber);
+    }
+
+    /// <summary>
+    /// Reads a time of day: a reading of a clock with no day and no time zone, the number of 100-nanosecond ticks since
+    /// midnight, written as a <see cref="long"/>.
+    /// </summary>
+    /// <remarks>
+    /// The value must be in the range a <see cref="TimeOnly"/> holds, from 00:00 to 23:59:59.9999999, so every
+    /// <see cref="TimeOnly"/> can be read.
+    /// </remarks>
+    /// <returns>The time of day read.</returns>
+    /// <exception cref="OahuFormatException">
+    /// The integer is malformed, as for <see cref="ReadLong"/>, or the time of day is outside the range of
+    /// <see cref="TimeOnly"/>.
+    /// </exception>
+    public TimeOnly ReadTime()
+    {
+        var start = _offset;
+        var ticks = ReadLong();
+        if (ticks is < MinTimeTicks or > MaxTimeTicks)
+        {
+            _offset = start;
+            throw new OahuFormatException(
+                $"The time of day at byte offset {start} is {ticks.ToString(CultureInfo.InvariantCulture)} ticks " +
+                $"from midnight, outside the range from {MinTimeTicks.ToString(CultureInfo.InvariantCulture)} " +
+                $"(00:00) to {MaxTimeTicks.ToString(CultureInfo.InvariantCulture)} (23:59:59.9999999).",
+                start);
+        }
+
+        return new TimeOnly(ticks);
+    }
 
     /// <summary>Reads a color: four bytes, its red, green, blue and alpha components, in that order.</summary>
     /// <remarks>

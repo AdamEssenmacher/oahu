@@ -52,6 +52,28 @@ class OahuReaderTest {
     }
 
     @Test
+    fun aDayOrTimeOutOfRangeLeavesTheReaderAtTheStartOfTheField() {
+        val cases = listOf<Triple<(OahuWriter) -> Unit, (OahuReader) -> Any, String>>(
+            Triple({ it.writeInt(-719_163) }, { it.readDay() }, "day-range"),
+            Triple({ it.writeInt(2_932_897) }, { it.readDay() }, "day-range"),
+            Triple({ it.writeLong(-1) }, { it.readTime() }, "time-range"),
+            Triple({ it.writeLong(864_000_000_000) }, { it.readTime() }, "time-range"),
+        )
+        for ((write, read, reason) in cases) {
+            val bytes = OahuWriter.encode {
+                it.writeCount(42)
+                write(it)
+            }
+            val reader = OahuReader(ByteBuffer.wrap(bytes))
+            assertEquals(42, reader.readCount())
+            val failure = assertThrows(OahuFormatException::class.java) { read(reader) }
+            assertEquals(reason, failure.reason)
+            assertEquals(1, failure.offset)
+            assertEquals(bytes.size - 1, reader.remaining)
+        }
+    }
+
+    @Test
     fun countOverflowLeavesTheReaderAtTheStartOfTheCount() {
         val bytes = OahuWriter.encode {
             it.writeCount(42)
