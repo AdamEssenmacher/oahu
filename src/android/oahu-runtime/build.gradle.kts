@@ -290,8 +290,11 @@ val jniKeepRulesCheck = tasks.register<JniKeepRulesCheck>("jniKeepRulesCheck") {
 
 tasks.check { dependsOn(jniKeepRulesCheck) }
 
+// The shared wire vectors, found from this module so that another Gradle root that includes it finds them too. A
+// missing file fails the task when it reads its sources: Gradle skips a missing source and would copy nothing.
+val wireVectors = layout.projectDirectory.file("../../../tests/conformance/wire-format/vectors.json").asFile
 tasks.processTestResources {
-    from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
+    from(provider { wireVectors.also { check(it.isFile) { "The shared wire vectors are missing: $it" } } })
 }
 
 // The runtime as a Maven module, which the .NET package carries in its maven/ folder. The .NET build passes the package
