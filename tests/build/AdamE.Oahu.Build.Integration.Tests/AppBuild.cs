@@ -173,7 +173,7 @@ internal sealed class AppBuild : IDisposable
     }
 
     // A file beside the test assembly, where its build put it.
-    private static string Beside(params string[] path) => Path.Combine([AppContext.BaseDirectory, .. path]);
+    internal static string Beside(params string[] path) => Path.Combine([AppContext.BaseDirectory, .. path]);
 
     private BuildRun Dotnet(string[] arguments)
     {
@@ -217,7 +217,7 @@ internal sealed class AppBuild : IDisposable
 
     // A path as a project file's attribute or property holds it: escaped for MSBuild, which reads %, $, @, ', ;, * and ?
     // in it as its own syntax, then for XML.
-    private static string Escaped(string path) =>
+    internal static string Escaped(string path) =>
         SecurityElement.Escape(path.Replace("%", "%25", StringComparison.Ordinal)
             .Replace("$", "%24", StringComparison.Ordinal).Replace("@", "%40", StringComparison.Ordinal)
             .Replace("'", "%27", StringComparison.Ordinal).Replace(";", "%3B", StringComparison.Ordinal)

@@ -41,6 +41,27 @@
             Condition="'$(_CanOutputAppBundle)' == 'true' and '$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''" />
 
     <!--
+        Whether this build generates native code, for the analyzer: the generator reads the contracts of the assemblies the
+        project references, so a contract the project declares itself gets no native model, which the analyzer reports as
+        OAHU055. A build generates when it has an OahuNativeLanguage item, or a Swift package in an iOS build, or a Gradle
+        module in an Android build; an item the project does not declare is empty. The items are the project's, which a
+        property can read only in a target: this one runs just before the SDK writes the compiler-visible properties, in
+        every build that compiles, a design-time build's too, and in each target framework's build with that framework's
+        items. A build that an outer build generated for compiles the same contracts, so it says so too.
+    -->
+    <Target Name="_OahuGeneratesNative" BeforeTargets="GenerateMSBuildEditorConfigFileCore">
+        <PropertyGroup>
+            <OahuGeneratesNative>false</OahuGeneratesNative>
+            <OahuGeneratesNative Condition="'@(OahuNativeLanguage)' != '' or
+                                            ('$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '') or
+                                            ('$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != '')">true</OahuGeneratesNative>
+        </PropertyGroup>
+    </Target>
+    <ItemGroup>
+        <CompilerVisibleProperty Include="OahuGeneratesNative" />
+    </ItemGroup>
+
+    <!--
         The iOS build's Swift language, from the project's Swift package: its module, folder and item, with no error, so
         that another framework's build can ask for the folder. A project that declares more than one package has none,
         and its iOS build fails on that in _OahuAddSwiftLanguage.
