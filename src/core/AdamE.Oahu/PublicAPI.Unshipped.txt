@@ -305,3 +305,9 @@ AdamE.Oahu.KeyedListSource<T>.Connection.Apply(System.Collections.Generic.IReadO
 AdamE.Oahu.KeyedListSource<T>.Connection.IsConnected.get -> bool
 AdamE.Oahu.KeyedListSource<T>.Connection.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
 AdamE.Oahu.KeyedListSource<T>.Connection.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
+AdamE.Oahu.Hosting.OahuScopeOwner
+AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
+AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
+AdamE.Oahu.Hosting.OahuScopeOwner.Scope.get -> AdamE.Oahu.OahuScope!
+AdamE.Oahu.OahuScope
+AdamE.Oahu.OahuScope.Add<T>(T resource) -> T
