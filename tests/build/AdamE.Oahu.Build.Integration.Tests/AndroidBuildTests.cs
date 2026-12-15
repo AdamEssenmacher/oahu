@@ -88,7 +88,7 @@ public sealed class AndroidBuildTests : IDisposable
 
     // As Visual Studio and Rider build a project to read its references and compiler options, on every edit.
     [Fact]
-    public void A_design_time_build_generates_nothing()
+    public void A_design_time_build_generates_nothing_and_the_check_builds_the_library_it_reads()
     {
         _app.Build("-t:Restore").Succeeded();
 
@@ -96,6 +96,16 @@ public sealed class AndroidBuildTests : IDisposable
             "-t:Compile", "-p:DesignTimeBuild=true", "-p:BuildingProject=false",
             "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true", "-v:d").Succeeded();
 
+        Assert.False(Directory.Exists(Generated));
+
+        // The check, from a checkout whose library a design-time build did not build: it builds the library and reads
+        // its contracts, and finds their files missing.
+        Assert.False(File.Exists(Path.Combine(_app.Root, "Contracts", "bin", "Debug", AppBuild.Framework, "Contracts.dll")));
+        var check = _app.MSBuild("-t:OahuCheckNative", "-v:n", "-clp:NoSummary");
+
+        Assert.NotEqual(0, check.ExitCode);
+        Assert.Contains($"kotlin: missing {Path.Combine(Generated, "com", "example", "screens", "CounterViewModel.kt")}", check.Output, StringComparison.Ordinal);
+        Assert.Contains("error OAHU217: ", check.Output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Generated));
     }
 }

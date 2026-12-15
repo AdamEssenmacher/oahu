@@ -133,4 +133,37 @@ public sealed class KotlinLanguageTests : IDisposable
         Assert.Contains("--kotlin-package \"com.example.screens\"", arguments);
         Assert.Contains($"--reference \"{Path.Combine(_app.Root, "Contracts", "bin", "Debug", AppBuild.Framework, "Contracts.dll")}\"", arguments);
     }
+
+    // As the Android SDK lists the assembly of the app's resources before it writes it: a reference that is missing and
+    // in the project's intermediate folder is left out, and one missing anywhere else reaches the generator, which
+    // reports it.
+    [Theory]
+    [InlineData("$(IntermediateOutputPath)Later.dll", false)]
+    [InlineData("$(MSBuildProjectDirectory)/$(IntermediateOutputPath)Later.dll", false)]
+    [InlineData("../Contracts/bin/Missing.dll", true)]
+    public void A_missing_reference_is_left_out_only_in_the_projects_intermediate_folder(string reference, bool reported)
+    {
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <Target Name="AddReference" AfterTargets="ResolveAssemblyReferences">
+                <ItemGroup><ReferencePath Include="{reference}" /></ItemGroup>
+              </Target>
+            </Project>
+            """);
+
+        var run = _app.MSBuild("-t:OahuGenerateNative", "-p:TargetPlatformIdentifier=android", "-clp:NoSummary");
+
+        var arguments = File.ReadAllText(Path.Combine(_app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu-native.rsp"));
+        Assert.Equal(reported, System.Text.RegularExpressions.Regex.IsMatch(arguments, @"(Later|Missing)\.dll"));
+        if (reported)
+        {
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains("Missing.dll : error OAHU203: The assembly cannot be read", run.Output, StringComparison.Ordinal);
+        }
+        else
+        {
+            run.Succeeded();
+            Assert.True(File.Exists(Path.Combine(_app.Root, "App", "Screens", "src", "main", "kotlin", "generated", "com", "example", "screens", "CounterViewModel.kt")));
+        }
+    }
 }

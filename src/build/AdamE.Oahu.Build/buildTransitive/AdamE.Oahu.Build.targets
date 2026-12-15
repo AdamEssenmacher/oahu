@@ -236,6 +236,7 @@
             <_OahuNativeEnvironment>OAHU_DOTNET=$([MSBuild]::Escape('$(_OahuDotnetHost)'));OAHU_GENERATOR=$([MSBuild]::Escape('$(OahuNativeToolPath)'));OAHU_RESPONSE_FILE=$([MSBuild]::Escape('$(_OahuNativeResponseFile)'))</_OahuNativeEnvironment>
             <_OahuNativeExec>"$OAHU_DOTNET" exec "$OAHU_GENERATOR" "@$OAHU_RESPONSE_FILE"</_OahuNativeExec>
             <_OahuNativeExec Condition="$([MSBuild]::IsOSPlatform('Windows'))">"%OAHU_DOTNET%" exec "%OAHU_GENERATOR%" "@%OAHU_RESPONSE_FILE%"</_OahuNativeExec>
+            <_OahuIntermediateFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)').ToLowerInvariant())</_OahuIntermediateFolder>
         </PropertyGroup>
         <ItemGroup>
             <_OahuNativeLanguage Include="@(OahuNativeLanguage)">
@@ -247,11 +248,13 @@
             <_OahuNativeReference Include="@(ReferencePath)" Condition="'@(OahuContractAssembly)' == ''" />
             <!--
                 An Android build that generates early lists the assembly of the app's Android resources among its
-                references before it writes it, which a first build reads before it is there. It holds no contract, nor
-                does any other reference not written yet.
+                references before it writes it, in the project's intermediate folder, which a first build reads before
+                it is there. So that build leaves out a reference that is missing and in that folder, a file of this
+                project's build not written yet, which holds no contract. Any other missing reference reaches the
+                generator, which reports it. Paths compare as full paths in lower case, as the folders' check does.
             -->
             <_OahuNativeReference Remove="@(_OahuNativeReference)"
-                                  Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != '' and !Exists('%(_OahuNativeReference.FullPath)')" />
+                                  Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != '' and !Exists('%(_OahuNativeReference.FullPath)') and $([System.String]::Copy('%(_OahuNativeReference.FullPath)').ToLowerInvariant().StartsWith('$(_OahuIntermediateFolder)'))" />
             <_OahuNativeArgument Include="@(_OahuNativeReference->'--reference &quot;%(FullPath)&quot;')" />
             <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-out &quot;%(Folder)&quot;')" />
             <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-%(NameOption) &quot;%(Name)&quot;')" />
