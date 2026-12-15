@@ -16,12 +16,19 @@ public data class List(@JvmJvmField public val items: CollectionsList<Int>)
 
 internal object ListCodec {
     fun read(reader: RuntimeOahuReader): List = reader.nested {
-        List(reader.readList { reader.readInt() })
+        List(readValue0(reader))
     }
 
     fun write(writer: OahuWriter, value: List) {
         writer.nested {
-            writer.writeList(value.items) { _, item1 -> writer.writeInt(item1) }
+            writeValue0(writer, value.items)
         }
+    }
+
+    private fun readValue0(reader: RuntimeOahuReader): CollectionsList<Int> =
+        reader.readList { reader.readInt() }
+
+    private fun writeValue0(writer: OahuWriter, value: CollectionsList<Int>) {
+        writer.writeList(value) { _, item1 -> writer.writeInt(item1) }
     }
 }
