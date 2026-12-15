@@ -120,7 +120,10 @@ public sealed class KotlinEmitterTests
         if (accepted)
         {
             Assert.Empty(emitted.Diagnostics);
-            Assert.Equal(4, emitted.Files.Length);
+            var (providers, files) = Split(emitted);
+            var folders = package.Replace('.', '/');
+            Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], files.Select(file => file.Path.Relative));
+            Assert.Equal(["com/adamessenmacher/oahu/screens/ClockScreenProvider.kt"], providers.Select(file => file.Path.Relative));
             return;
         }
 
