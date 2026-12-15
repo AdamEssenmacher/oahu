@@ -166,7 +166,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 declaredTypes[type.Name] = origin;
 
                 // A type of a device's name declares nothing more, as a type past a size limit, so that it is one diagnostic.
-                if (DeviceNamed(context, origin, type.Name, "the C# type", "the C# type",
+                if (DeviceNamed(context, origin, type.Name, "the C# type of that name", "the C# type",
                         KotlinClassFiles.Of(type).Select(each => each.Name).Prepend(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension).FileName)))
                 {
                     continue;
@@ -217,7 +217,7 @@ internal sealed class KotlinEmitter : INativeEmitter
 
             // A model of a device's name is not generated and declares nothing more, as a model past its size limit.
             var provider = KotlinScreenProvider.ClassName(model.NativeName);
-            if (DeviceNamed(context, origin, model.NativeName, "the model of the C# contract interface", "the contract interface",
+            if (DeviceNamed(context, origin, model.NativeName, $"the model of the C# contract interface {contract.Stamp.FullName}", "the contract interface",
                     KotlinClassFiles.Of(model).Concat(KotlinClassFiles.OfProvider(model))
                         .Prepend(new OutputPath(screens, provider, NativeLanguage.Kotlin.Extension).FileName)
                         .Prepend(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension).FileName)))
@@ -305,7 +305,7 @@ internal sealed class KotlinEmitter : INativeEmitter
             context.Report(
                 KotlinRules.DeviceName,
                 origin,
-                $"the Kotlin class {name}, {what} of that name, " +
+                $"the Kotlin class {name}, {what}, " +
                 (file.EndsWith(".class", StringComparison.Ordinal) ? "compiles to the class file " : "is written to the source file ") +
                 $"{file}, whose name before its first dot is {device}, a name Windows reserves for a device: a build on Windows " +
                 "may not be able to write it, as one on Windows Server 2022 could not write AUX.class; so that a contract builds the " +

@@ -920,7 +920,7 @@ public sealed class KotlinEmitterTests
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
         Assert.Equal(
-            $"[kotlin] contract App.I{name}: the Kotlin class {name}, the model of the C# contract interface of that name, compiles to " +
+            $"[kotlin] contract App.I{name}: the Kotlin class {name}, the model of the C# contract interface App.I{name}, compiles to " +
             $"the class file {name}.class, whose name before its first dot is {name.ToUpperInvariant()}, a name Windows reserves for a " +
             "device: a build on Windows may not be able to write it, as one on Windows Server 2022 could not write AUX.class; so " +
             "that a contract builds the same everywhere, the Kotlin emitter refuses each such name on every system, in any letter " +
