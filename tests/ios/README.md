@@ -26,6 +26,7 @@ The running call's cancellation sets a last state, which reaches neither the clo
 They check that a provider whose class adopts `OAHUScreenProvider` through its base class is accepted, and its screen created and released.
 They check that a contract with no provider class, a class of the provider's name that does not adopt `OAHUScreenProvider`, and a provider with another contract's hash each throw their message, which for the mismatch is checked up to the two hashes it starts with, ask no provider for a screen, keep no provider, and dispose `owned` once.
 Last, they check that what `owned` throws as the host disposes it after a failure reaches `OnFailure` on the main thread, and the caller gets the creation's exception.
+They also check the overload that takes a factory: a null factory and a worker thread throw and the factory does not run; a parent the factory builds, which is not `IDisposable`, adds a child mount and a plain resource to its scope, and disposing the container closes them after the parent's own teardown, newest first; and a contract with no provider closes the scope after the factory ran.
 
 The mount checks follow, with the same contracts.
 They check that `OahuScreens.Mount` refuses a null argument and a worker thread and leaves `owned` untouched, and that `OahuScreens.Mount<ISmokeGreeting>` converts to the delegate a parent view model would hold.
@@ -34,7 +35,13 @@ They check that disposing the mount unregisters the ID, closes the native screen
 They check that two mounts, one made through the delegate, get distinct IDs that each draw their own screen.
 They check that a missing provider, a class that is not a provider and a hash mismatch each throw, dispose `owned` once, keep no provider and register nothing, as the next mount's ID, one past the last, shows; and that what `owned` throws after a failed mount reaches `OnFailure`.
 They check that in an app without `OAHUMounts`, which the host's internal registry class name stands in for, a mount throws the host's message after closing the created screen once, releasing the port and the handle and disposing `owned`, keeps no provider, and that a mount works once the name is restored.
-Last, they check that a child mount disposed inside its parent's member call is unregistered at once and reads `Closing` with its screen still open, and closes once, disposing `owned`, on a later pass.
+They check that a child mount disposed inside its parent's member call is unregistered at once and reads `Closing` with its screen still open, and closes once, disposing `owned`, on a later pass.
+Last, they check the overload that takes a factory.
+A null factory and a worker thread throw and the factory does not run.
+A parent the factory builds, which is not `IDisposable`, adds two child mounts and a plain resource to its scope, and disposing its mount closes them after the parent's own teardown, newest first.
+A factory that throws after adding a child mount and a plain resource leaves with its own exception, the child closed and the resource disposed once; one that returns null throws the host's exception and closes the scope; and a contract with no provider closes the scope after the factory ran.
+What a scope resource throws as the scope closes after the factory failed reaches `OnFailure` on the main thread, and the caller gets the factory's exception.
+Inside a parent's member call, a factory that throws leaves its child mount `Closing`, and the child closes once on a later pass.
 The registry's broken rules end the process, so no check breaks one.
 
 The app prints a line starting with `PASS` or `FAIL` for each check, then `PASS iOS host smoke` only if all passed, and exits. Launched with the argument `disposed-port`, it instead keeps a port strongly in the fixture, as a native screen must not, disposes it and calls it, which must end the process with the port's fixed message; the runner's `--ends-the-process` option requires that message in place of a PASS line.
