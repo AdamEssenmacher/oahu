@@ -41,6 +41,8 @@
             <_OahuGradleRoot>$(_OahuGradleRootKts)</_OahuGradleRoot>
             <_OahuGradleRoot Condition="$(_OahuGradleRootGroovy.Length) &gt; $(_OahuGradleRoot.Length)">$(_OahuGradleRootGroovy)</_OahuGradleRoot>
             <_OahuGradleRoot Condition="'$(_OahuGradleRoot)' != ''">$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)'))</_OahuGradleRoot>
+            <!-- The repository's folder, a relative one from the project's folder, as every path of the project is. -->
+            <_OahuGradleRepository Condition="'$(OahuAndroidMavenRepository)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuAndroidMavenRepository)'))</_OahuGradleRepository>
             <_OahuGradleWrapperName>gradlew</_OahuGradleWrapperName>
             <_OahuGradleWrapperName Condition="$([MSBuild]::IsOSPlatform('Windows'))">gradlew.bat</_OahuGradleWrapperName>
         </PropertyGroup>
@@ -50,8 +52,8 @@
                Text="The Gradle build $(_OahuGradleRoot) has no Gradle wrapper, $(_OahuGradleWrapperName): Oahu builds the module with the build's own wrapper, and downloads no Gradle itself. Add gradlew and gradlew.bat with gradle wrapper." />
         <Error Code="OAHU227" Condition="'$(OahuAndroidMavenRepository)' == '' or '$(OahuAndroidVersion)' == ''"
                Text="AdamE.Oahu.Android's Maven repository is not set, so the Gradle module $(_OahuGradleModuleFolder) has no Oahu runtime to build with. Reference the AdamE.Oahu.Android package, or set OahuAndroidMavenRepository and OahuAndroidVersion." />
-        <Error Code="OAHU227" Condition="'$(OahuAndroidMavenRepository)' != '' and !Exists('$(OahuAndroidMavenRepository)')"
-               Text="AdamE.Oahu.Android's Maven repository $(OahuAndroidMavenRepository) does not exist." />
+        <Error Code="OAHU227" Condition="'$(_OahuGradleRepository)' != '' and !Exists('$(_OahuGradleRepository)')"
+               Text="AdamE.Oahu.Android's Maven repository $(_OahuGradleRepository) does not exist." />
         <Error Code="OAHU221" Condition="'$(SupportedOSPlatformVersion)' == '' or $([MSBuild]::VersionLessThan('$(SupportedOSPlatformVersion)', '28'))"
                Text="The app supports Android $(SupportedOSPlatformVersion), and the Oahu runtime needs API level 28 or later. Set SupportedOSPlatformVersion to 28 or later." />
         <PropertyGroup>
@@ -62,6 +64,8 @@
             <!-- The root's own folder, a build of one project: MakeRelative gives "." for two folders that are one. -->
             <_OahuGradleModuleRelative Condition="'$(_OahuGradleModuleRelative)' == '.'"></_OahuGradleModuleRelative>
             <_OahuGradleModulePath Condition="'$(_OahuGradleModulePath)' == ''">:$(_OahuGradleModuleRelative.Replace('/', ':'))</_OahuGradleModulePath>
+            <!-- A path from the root, as Gradle names a project: screens is :screens. -->
+            <_OahuGradleModulePath Condition="!$(_OahuGradleModulePath.StartsWith(':'))">:$(_OahuGradleModulePath)</_OahuGradleModulePath>
             <_OahuGradleTask>$(_OahuGradleModulePath):oahuHandBack</_OahuGradleTask>
             <_OahuGradleTask Condition="'$(_OahuGradleModulePath)' == ':'">:oahuHandBack</_OahuGradleTask>
             <!-- The module's coordinates in its POM and its JavaArtifact: one group of the app's, the module's last name. -->
@@ -92,9 +96,6 @@
     -->
     <Target Name="_OahuGradleLocalProperties" DependsOnTargets="_OahuGradleSettings"
             Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''">
-        <PropertyGroup>
-            <_OahuGradleRepository>$([MSBuild]::NormalizeDirectory('$(OahuAndroidMavenRepository)'))</_OahuGradleRepository>
-        </PropertyGroup>
         <ItemGroup>
             <_OahuGradleLocalProperty Include="# Written by AdamE.Oahu.Build on each build of the app, for settings.gradle.kts: do not edit, and leave it out of source control." />
             <_OahuGradleLocalProperty Include="oahu.repository=$(_OahuGradleRepository.Replace('\', '\\'))" />
@@ -138,13 +139,14 @@
             <_OahuGradleInput Include="@(OahuGradleInput)" />
             <_OahuGradleInput Include="$(MSBuildThisFileFullPath);$(_OahuGradleInit)" />
         </ItemGroup>
-        <GetFileHash Files="@(_OahuGradleInput->Distinct())">
+        <!-- Distinct by case too: on a case-sensitive file system Foo.kt and FOO.kt are two inputs. -->
+        <GetFileHash Files="@(_OahuGradleInput->DistinctWithCase())">
             <Output TaskParameter="Items" ItemName="_OahuGradleInputHash" />
         </GetFileHash>
         <ItemGroup>
             <_OahuGradleCaptured Include="variant|$(_OahuGradleVariant)" />
             <_OahuGradleCaptured Include="module|$(_OahuGradleModulePath) $(_OahuGradleArtifact)" />
-            <_OahuGradleCaptured Include="runtime|$(OahuAndroidVersion) $(OahuAndroidMavenRepository)" />
+            <_OahuGradleCaptured Include="runtime|$(OahuAndroidVersion) $(_OahuGradleRepository)" />
             <_OahuGradleCaptured Include="java|$(_OahuGradleJava)" />
             <_OahuGradleCaptured Include="android|$(_OahuGradleAndroidSdk)" />
             <_OahuGradleCaptured Include="@(_OahuGradleInputHash->'%(FullPath)|%(FileHash)')" />
@@ -192,7 +194,7 @@
         <PropertyGroup>
             <_OahuGradleStaged>$([MSBuild]::NormalizeDirectory('$(_OahuGradleWork)', 'staged'))</_OahuGradleStaged>
             <_OahuGradleErrors>$(_OahuGradleWork)errors.txt</_OahuGradleErrors>
-            <_OahuGradleEnvironment>OAHU_GRADLE_WRAPPER=$([MSBuild]::Escape('$(_OahuGradleRoot)$(_OahuGradleWrapperName)'));OAHU_GRADLE_INIT=$([MSBuild]::Escape('$(_OahuGradleInit)'));OAHU_GRADLE_ROOT=$([MSBuild]::Escape('$(_OahuGradleRoot)'));OAHU_GRADLE_WORK=$([MSBuild]::Escape('$(_OahuGradleWork)'));OAHU_GRADLE_CACHE=$([MSBuild]::Escape('$(_OahuGradleWork)project-cache'));OAHU_GRADLE_KOTLIN=$([MSBuild]::Escape('$(_OahuGradleWork)kotlin'));OAHU_GRADLE_LOG=$([MSBuild]::Escape('$(_OahuGradleLog)'));OAHU_GRADLE_TASK=$([MSBuild]::Escape('$(_OahuGradleTask)'));OAHU_GRADLE_MODULE=$([MSBuild]::Escape('$(_OahuGradleModulePath)'));OAHU_GRADLE_VARIANT=$(_OahuGradleVariant);OAHU_GRADLE_ARTIFACT=$([MSBuild]::Escape('$(_OahuGradleArtifact)'))</_OahuGradleEnvironment>
+            <_OahuGradleEnvironment>OAHU_GRADLE_WRAPPER=$([MSBuild]::Escape('$(_OahuGradleRoot)$(_OahuGradleWrapperName)'));OAHU_GRADLE_INIT=$([MSBuild]::Escape('$(_OahuGradleInit)'));OAHU_GRADLE_ROOT=$([MSBuild]::Escape('$(_OahuGradleRoot)'));OAHU_GRADLE_WORK=$([MSBuild]::Escape('$(_OahuGradleWork)'));OAHU_GRADLE_CACHE=$([MSBuild]::Escape('$(_OahuGradleWork)project-cache'));OAHU_GRADLE_KOTLIN=$([MSBuild]::Escape('$(_OahuGradleWork)kotlin'));OAHU_GRADLE_LOG=$([MSBuild]::Escape('$(_OahuGradleLog)'));OAHU_GRADLE_TASK=$([MSBuild]::Escape('$(_OahuGradleTask)'));OAHU_GRADLE_MODULE=$([MSBuild]::Escape('$(_OahuGradleModulePath)'));OAHU_GRADLE_MODULE_FOLDER=$([MSBuild]::Escape('$(_OahuGradleModuleFolder)'));OAHU_GRADLE_VARIANT=$(_OahuGradleVariant);OAHU_GRADLE_ARTIFACT=$([MSBuild]::Escape('$(_OahuGradleArtifact)'))</_OahuGradleEnvironment>
             <_OahuGradleEnvironment Condition="'$(JAVA_HOME)' == '' and '$(_OahuGradleJava)' != ''">$(_OahuGradleEnvironment);JAVA_HOME=$([MSBuild]::Escape('$(_OahuGradleJava)'))</_OahuGradleEnvironment>
             <_OahuGradleEnvironment Condition="'$(ANDROID_HOME)' == '' and '$(ANDROID_SDK_ROOT)' == '' and '$(_OahuGradleAndroidSdk)' != ''">$(_OahuGradleEnvironment);ANDROID_HOME=$([MSBuild]::Escape('$(_OahuGradleAndroidSdk)'))</_OahuGradleEnvironment>
             <_OahuGradleExec>/bin/sh "$OAHU_GRADLE_WRAPPER" --console=plain --init-script "$OAHU_GRADLE_INIT" --project-cache-dir "$OAHU_GRADLE_CACHE" "-Pkotlin.project.persistent.dir=$OAHU_GRADLE_KOTLIN" "$OAHU_GRADLE_TASK" &gt; "$OAHU_GRADLE_LOG" 2&gt;&amp;1</_OahuGradleExec>
@@ -273,9 +275,11 @@
         default, from its AutoImport.props, and a Gradle build in that folder holds such files that are Gradle's: a
         module's sources, libraries and rules, which its AAR already holds or which only its build reads, Android
         Studio's build outputs, and the root's gradle/wrapper/gradle-wrapper.jar, which the SDK would bind. So the SDK's
-        default items of those files are not the app's: those of a module's folder, and of its build's gradle, buildSrc,
-        build and .gradle folders. A module that is the project's folder, or holds it, shares it with the app's own Java
-        and libraries, so of it only the src, libs, build and .gradle folders are Gradle's. An item the project writes
+        default items of those files are not the app's: those of a module's folder, of its build's gradle, buildSrc,
+        build and .gradle folders, and of every other folder in the project's folder with a Gradle build or settings
+        script, such as another project of the build that Android Studio built. A module that is the project's folder,
+        or holds it, shares it with the app's own Java and libraries, so of it only the src, libs, build and .gradle
+        folders are Gradle's, and the project's folder is never another project's whole. An item the project writes
         itself, with Include, stays the app's wherever it is: MSBuild records the file that defined each item, and only
         those that AutoImport.props defined go. An item of an Update keeps the file of its Include, and goes with it.
         This holds whenever the project declares a module, with OahuKotlin false too, as the Gradle build is there all
@@ -299,6 +303,8 @@
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsModule)" Condition="'$(_OahuGradleItemsShared)' != 'true'" />
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsModule)src/;$(_OahuGradleItemsModule)libs/;$(_OahuGradleItemsModule)build/;$(_OahuGradleItemsModule).gradle/" Condition="'$(_OahuGradleItemsShared)' == 'true'" />
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsRoot)gradle/;$(_OahuGradleItemsRoot)buildSrc/;$(_OahuGradleItemsRoot)build/;$(_OahuGradleItemsRoot).gradle/" Condition="'$(_OahuGradleItemsRoot)' != ''" />
+            <_OahuGradleItemsScript Include="**/build.gradle.kts;**/build.gradle;**/settings.gradle.kts;**/settings.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+            <_OahuGradleItemsFolder Include="@(_OahuGradleItemsScript->'%(RootDir)%(Directory)'->Distinct())" Exclude="$(_OahuGradleItemsProject)" />
             <_OahuGradleItemsFile Include="%(_OahuGradleItemsFolder.Identity)**/*.jar;%(_OahuGradleItemsFolder.Identity)**/*.aar;%(_OahuGradleItemsFolder.Identity)**/*.so;%(_OahuGradleItemsFolder.Identity)**/*.java;%(_OahuGradleItemsFolder.Identity)**/proguard*" OahuSdkDefault="true" />
             <!-- The SDK's default items, marked, so that the removal below matches them alone, and not the project's. -->
             <AndroidLibrary Condition="'%(AndroidLibrary.DefiningProjectName)%(AndroidLibrary.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />
@@ -311,6 +317,7 @@
             <AndroidNativeLibrary Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
             <JavaSourceJar Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
             <ProguardConfiguration Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <_OahuGradleItemsScript Remove="@(_OahuGradleItemsScript)" />
             <_OahuGradleItemsFolder Remove="@(_OahuGradleItemsFolder)" />
             <_OahuGradleItemsFile Remove="@(_OahuGradleItemsFile)" />
         </ItemGroup>

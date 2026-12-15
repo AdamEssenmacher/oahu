@@ -3,6 +3,7 @@
 //   OAHU_GRADLE_ROOT      the Gradle build's root folder, which holds its settings script
 //   OAHU_GRADLE_WORK      the .NET build's own folder for this Gradle build, one per configuration, framework and RID
 //   OAHU_GRADLE_MODULE    the module's Gradle path, as :screens
+//   OAHU_GRADLE_MODULE_FOLDER  the module's folder, which the generator writes into and which must be that project's
 //   OAHU_GRADLE_VARIANT   debug or release
 //   OAHU_GRADLE_ARTIFACT  group:artifact:version, the module's coordinates in its POM
 //
@@ -24,6 +25,7 @@ fun setting(name: String): String =
 val oahuRoot = File(setting("OAHU_GRADLE_ROOT")).canonicalFile
 val oahuWork = File(setting("OAHU_GRADLE_WORK"))
 val oahuModule = setting("OAHU_GRADLE_MODULE")
+val oahuModuleFolder = File(setting("OAHU_GRADLE_MODULE_FOLDER")).canonicalFile
 val oahuVariant = setting("OAHU_GRADLE_VARIANT")
 val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
 
@@ -41,16 +43,21 @@ gradle.allprojects {
 // The main build alone: buildSrc and included builds run this script too, as builds of their own.
 if (gradle.parent == null) {
     gradle.projectsLoaded {
-        if (rootProject.findProject(oahuModule) == null) {
+        val module = rootProject.findProject(oahuModule) ?: throw GradleException(
+            "oahu-error: The Gradle build at $oahuRoot has no project $oahuModule. Include the module's folder in its settings, " +
+                "or name the project with ModulePath on the OahuGradleModule item.")
+        // The generator writes the models into the module's folder, so another project's AAR would hold none of them.
+        if (module.projectDir.canonicalFile != oahuModuleFolder) {
             throw GradleException(
-                "oahu-error: The Gradle build at $oahuRoot has no project $oahuModule. Include the module's folder in its settings, " +
-                    "or name the project with ModulePath on the OahuGradleModule item.")
+                "oahu-error: The Gradle project $oahuModule is in ${module.projectDir.canonicalFile}, not in the module's folder " +
+                    "$oahuModuleFolder. Set ModulePath on the OahuGradleModule item to the project of that folder, or leave it out.")
         }
     }
     gradle.allprojects {
         if (path == oahuModule) {
             afterEvaluate {
-                if (!pluginManager.hasPlugin("com.android.library")) {
+                // A script that failed to evaluate may not have applied its plugins yet, and Gradle reports why it failed.
+                if (state.failure == null && !pluginManager.hasPlugin("com.android.library")) {
                     throw GradleException("oahu-error: The module $oahuModule is not an Android library: apply the com.android.library plugin, whose AAR the app gets.")
                 }
             }
