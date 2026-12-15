@@ -85,6 +85,37 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
         Assert.DoesNotContain("OAHU055", run.Output, StringComparison.Ordinal);
     }
 
+    private const string SwiftPackage = """<OahuSwiftPackage Include="Screens" />""";
+
+    private const string GradleModule = """<OahuGradleModule Include="Screens" Package="com.example.screens" />""";
+
+    // The app's own items, the Swift package and the Gradle module, each in its own platform's build alone, unless the
+    // language is turned off: the target is run alone, with the platform given, so no platform's build is needed.
+    [Theory]
+    [InlineData(SwiftPackage, "ios", "", "true")]
+    [InlineData(GradleModule, "android", "", "true")]
+    [InlineData(SwiftPackage, "android", "", "false")]
+    [InlineData(GradleModule, "ios", "", "false")]
+    [InlineData(SwiftPackage, "", "", "false")]
+    [InlineData(GradleModule, "", "", "false")]
+    [InlineData(SwiftPackage, "ios", "-p:OahuSwift=false", "false")]
+    [InlineData(GradleModule, "android", "-p:OahuKotlin=false", "false")]
+    [InlineData("", "ios", "", "false")]
+    [InlineData("", "android", "", "false")]
+    public void A_platforms_own_item_says_that_its_build_generates(string item, string platform, string setting, string generates)
+    {
+        var project = Project($"<TargetFramework>{AppBuild.Framework}</TargetFramework>", item);
+        string[] arguments = ["msbuild", project, "-t:_OahuGeneratesNative", "-getProperty:OahuGeneratesNative"];
+        if (platform != "")
+            arguments = [.. arguments, $"-p:TargetPlatformIdentifier={platform}"];
+        if (setting != "")
+            arguments = [.. arguments, setting];
+
+        var run = _app.Run(arguments).Succeeded();
+
+        Assert.Equal(generates, run.Output.Trim());
+    }
+
     // As Visual Studio and Rider build each framework of a project to read its compiler options: the analyzer config the
     // compiler is given says that the project generates in the framework whose build has the item alone.
     [Fact]
