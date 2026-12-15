@@ -68,8 +68,11 @@ internal static class ContainerChecks
     {
         var failures = HostLoopChecks.Failures.Count;
         await VerifyArgumentsLeaveOwnedAsync(context);
+        await VerifyFactoryArgumentsRunNothingAsync(context);
         await VerifyContainerAsync(context);
+        VerifyScopeClosesLast(context);
         VerifyMissingProvider(context);
+        VerifyFailedContainerClosesScope(context);
         VerifyHashMismatch(context);
         VerifyUnconstructedProvider(context);
         VerifyConstructorThrows(context);
@@ -89,12 +92,30 @@ internal static class ContainerChecks
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!, owned), "a null view model");
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, null!), "a null owned");
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, viewModel), "a null context without owned");
-        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!), "a null view model without owned");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, owned)));
         if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
             throw new InvalidOperationException("A call from a worker did not throw InvalidOperationException.", offThread);
         if (log.Count != 0)
             throw new InvalidOperationException("A refused call took something: " + string.Join('|', log));
+    }
+
+    // A null argument or the wrong thread throws before anything is created: the factory does not run.
+    private static async Task VerifyFactoryArgumentsRunNothingAsync(Context context)
+    {
+        var ran = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            ran = true;
+            return new GreetingModel([], "Hello");
+        };
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, factory), "a null context with a factory");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
+        var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, factory)));
+        if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
+            throw new InvalidOperationException("A call with a factory from a worker did not throw InvalidOperationException.", offThread);
+        if (ran)
+            throw new InvalidOperationException("A refused call ran its factory.");
     }
 
     // A screen found by name returns its view, with the model connected; a member call reaches the view model; and
@@ -146,6 +167,37 @@ internal static class ContainerChecks
         }
     }
 
+    // A parent that a factory builds with a scope, and that is not IDisposable, adds a child mount and a plain resource.
+    // Disposing the container closes the parent's own screen first, then the scope, newest first.
+    private static void VerifyScopeClosesLast(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var container = OahuScreens.CreateContainer<ISmokeGreeting>(context, scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new GreetingModel(log, "Parent");
+        });
+        try
+        {
+            if (child?.State != OahuMountState.Open)
+                throw new InvalidOperationException("The child is not open while its parent is.");
+            ExpectLog(log, "subscribe", "while the parent is open");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|plain|child", "after the parent closed");
+            if (child.State != OahuMountState.Closed || KotlinProbes.Screens.Closes() != 2)
+                throw new InvalidOperationException($"The parent's close did not close its child: {child.State}, {KotlinProbes.Screens.Closes()}.");
+        }
+        finally
+        {
+            container.Dispose();
+            child?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
     // A contract with no provider class in the app: the message names the contract, the class and the likely cause,
     // before anything native was created, and owned is disposed once. A missing class is not kept, since an on-demand
     // feature module can add it later, so the second lookup looks again and carries a new ClassNotFoundException.
@@ -169,6 +221,20 @@ internal static class ContainerChecks
             ExpectLog(log, "owned", $"after the {attempt} lookup of a missing provider");
             previous = failure;
         }
+    }
+
+    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed.
+    private static void VerifyFailedContainerClosesScope(Context context)
+    {
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, scope =>
+        {
+            scope.Add(new Owned(log, name: "plain"));
+            return new Counter(log);
+        }));
+        if (failure is not InvalidOperationException || !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal))
+            throw new InvalidOperationException("A container with a factory and a missing provider did not throw the lookup's exception.", failure);
+        ExpectLog(log, "plain", "after a container with a factory and a missing provider");
     }
 
     // A provider generated from another version of the contract: the core's exception, with both hashes, and the
@@ -380,11 +446,11 @@ internal static class ContainerChecks
         public void Dispose() => end();
     }
 
-    internal sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
+    internal sealed class Owned(List<string> log, Exception? failure = null, string name = "owned") : IDisposable
     {
         public void Dispose()
         {
-            log.Add("owned");
+            log.Add(name);
             if (failure is not null)
                 throw failure;
         }
