@@ -45,15 +45,15 @@ public sealed class OahuScope
     /// <returns><paramref name="resource"/>.</returns>
     /// <remarks>
     /// The scope disposes the resource once when it closes, unless it is a mount that has closed before then, which the
-    /// scope forgets. Once the close has begun, including inside a held resource's own disposal, this disposes
-    /// <paramref name="resource"/> and then throws; if that disposal throws, its exception is thrown instead. A call on
-    /// another thread is a fault: it is reported to the loop's host, the caller is thrown an
-    /// <see cref="OahuFaultException"/>, and nothing is held.
+    /// scope forgets. A resource added twice is disposed twice. Once the close has begun, including inside a held
+    /// resource's own disposal, this disposes <paramref name="resource"/> and then throws; if that disposal throws, its
+    /// exception is thrown instead. A call on another thread is a fault: it is reported to the loop's host, the caller
+    /// is thrown an <see cref="OahuFaultException"/>, and nothing is held.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is null.</exception>
     /// <exception cref="ObjectDisposedException">The scope's close has begun.</exception>
     /// <exception cref="OahuFaultException">The call was made off the UI thread.</exception>
-    public T Add<T>(T resource) where T : IDisposable
+    public T Add<T>(T resource) where T : class, IDisposable
     {
         ArgumentNullException.ThrowIfNull(resource);
         _loop.CheckThread(AddOffThreadMessage);
@@ -98,7 +98,9 @@ public sealed class OahuScope
             }
             catch (Exception failure)
             {
-                (failures ??= []).Add(failure);
+                // A fault the loop has reported already is not a failure too, as in a screen's teardown.
+                if (!_loop.HasReported(failure))
+                    (failures ??= []).Add(failure);
             }
         }
 

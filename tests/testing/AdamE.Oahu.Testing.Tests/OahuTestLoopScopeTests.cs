@@ -162,6 +162,108 @@ public sealed class OahuTestLoopScopeTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
+    // A fault the loop has reported already that a scope's resource throws as the scope closes after the factory
+    // threw is not a failure: the factory's exception leaves, and the test takes no failure.
+    [Fact]
+    public void A_scope_resource_that_throws_a_fault_the_loop_reported_after_the_factory_threw_is_no_failure()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        var fault = Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
+        var factoryBroke = new FormatException("The factory broke.");
+
+        var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(new Owned(() => throw fault));
+            throw factoryBroke;
+        }));
+
+        Assert.Same(factoryBroke, thrown);
+        Assert.Empty(test.TakeFailures());
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    // From code that reads a value the core refuses the exporter's creation after the factory ran, and the fault is
+    // thrown. The scope is closed before it leaves.
+    [Fact]
+    public void A_factory_mount_from_code_that_reads_a_value_throws_the_fault_and_closes_the_scope()
+    {
+        using var test = new OahuTestLoop();
+        var parent = new Child();
+        var parentMount = test.Mount<IChild>(parent);
+        var owned = new Owned();
+        Exception? refused = null;
+        parent.Reading = () => refused = Record.Exception(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(owned);
+            return new Child();
+        }));
+
+        var thrown = Record.Exception(() => test.Run(() => parent.Exporter!.Run(Child.ReadsThroughCallback, [])));
+
+        Assert.IsType<OahuFaultException>(refused);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(thrown)));
+        Assert.Equal(1, owned.Disposals);
+        parentMount.Dispose();
+        test.Finish();
+    }
+
+    // Inside a native call a factory mount that succeeds closes its scope, newest first, when its mount's close runs
+    // on the pass after another native call requested it.
+    [Fact]
+    public void A_factory_mount_made_and_closed_inside_native_calls_closes_its_scope_newest_first_on_the_pass()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+        OahuMount? first = null;
+        OahuMount? second = null;
+        OahuMount? parent = null;
+        test.RunAsNativeCall(() => parent = test.Mount<IChild>(scope =>
+        {
+            first = scope.Add(test.Mount<IChild>(new Child()));
+            scope.Add(new Owned(() => log.Add($"older: {first!.State} {second!.State}")));
+            second = scope.Add(test.Mount<IChild>(new Child()));
+            scope.Add(new Owned(() => log.Add($"newer: {first!.State} {second!.State}")));
+            return new Child();
+        }));
+
+        test.RunAsNativeCall(() =>
+        {
+            parent!.Dispose();
+            log.Add($"requested: {parent.State}");
+        });
+
+        Assert.Equal(
+            ["requested: Closing", "newer: Open Open", "older: Open Closed"],
+            log);
+        Assert.Equal(OahuMountState.Closed, first!.State);
+        test.Finish();
+    }
+
+    // The message names the contract the exporter was created for, for a factory mount as for the other overload,
+    // and for a class registered as its own contract. Finish closes neither mount, so neither scope is closed.
+    [Fact]
+    public void Finish_names_the_contract_of_a_factory_mount_left_open_and_closes_no_scope()
+    {
+        var test = new OahuTestLoop();
+        var owned = new Owned();
+        test.Mount<IChild>(scope =>
+        {
+            scope.Add(owned);
+            return new Child();
+        });
+        test.Mount(_ => new RegisteredClassChild());
+
+        var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
+
+        Assert.Contains(
+            "2 mount(s) still open, of contract(s) " + ChildExporter.ContractNativeName +
+            ", RegisteredClassChildViewModel:",
+            thrown.Message);
+        Assert.Equal(0, owned.Disposals);
+    }
+
     // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
     // and the screen, which owns the scope, closes in teardown order, the scope last, before the exception leaves. What the scope throws then is one of the screen's teardown failures.
     [Fact]

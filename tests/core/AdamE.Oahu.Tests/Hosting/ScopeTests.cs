@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
@@ -223,6 +224,115 @@ public sealed class ScopeTests
         Assert.Equal(["child native"], log);
         Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    // A mount whose close waits for a pass is not one that has closed, so the prune keeps it. Once the loop has ended
+    // with no pass left, the scope's close is what closes it.
+    [Fact]
+    public void The_prune_keeps_a_closing_mount_and_the_close_after_the_loop_ended_closes_it()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        var closing = new List<OahuMount>();
+        var caller = new Exporter(log)
+        {
+            Action = () =>
+            {
+                for (var index = 0; index < OahuScope.FirstPrune; index++)
+                {
+                    var child = owner.Scope.Add(Child(log, "child", index + 1));
+                    child.Dispose();
+                    closing.Add(child);
+                }
+                owner.Scope.Add(new Cleanup(() => log.Add("last")));
+            },
+        };
+
+        caller.Run(0, []);
+        host.Loop.Dispose();
+
+        Assert.Equal(OahuScope.FirstPrune + 1, owner.Scope.HeldCount);
+        Assert.All(closing, child => Assert.Equal(OahuMountState.Closing, child.State));
+        owner.Dispose();
+        Assert.All(closing, child => Assert.Equal(OahuMountState.Closed, child.State));
+        Assert.Equal(["last", .. Enumerable.Repeat("child native", OahuScope.FirstPrune)], log);
+    }
+
+    // A held resource whose disposal closes the scope again finds the close begun, and the close goes on.
+    [Fact]
+    public void A_resource_that_closes_the_scope_from_its_disposal_does_not_restart_the_close()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => log.Add("first")));
+        owner.Scope.Add(new Cleanup(() =>
+        {
+            owner.Dispose();
+            log.Add("second");
+        }));
+
+        owner.Dispose();
+
+        Assert.Equal(["second", "first"], log);
+    }
+
+    // A fault the loop has reported already, such as the one a thread check threw, is not a failure of the close.
+    [Fact]
+    public void A_member_that_throws_a_fault_the_loop_reported_leaves_the_close_throwing_nothing()
+    {
+        using var host = new LoopHarness();
+        var fault = ReportedFault();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => log.Add("first")));
+        owner.Scope.Add(new Cleanup(() => throw fault));
+
+        var thrown = Record.Exception(owner.Dispose);
+
+        Assert.Null(thrown);
+        Assert.Equal(["first"], log);
+        Assert.Single(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void With_a_fault_the_loop_reported_and_one_other_failure_only_the_other_leaves_as_itself()
+    {
+        using var host = new LoopHarness();
+        var fault = ReportedFault();
+        var broke = new FormatException();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => throw broke));
+        owner.Scope.Add(new Cleanup(() => throw fault));
+
+        var thrown = Record.Exception(owner.Dispose);
+
+        Assert.Same(broke, thrown);
+    }
+
+    [Fact]
+    public void A_resource_added_twice_is_disposed_twice()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var resource = new Cleanup(() => disposals++);
+        owner.Scope.Add(resource);
+        owner.Scope.Add(resource);
+
+        owner.Dispose();
+
+        Assert.Equal(2, disposals);
+    }
+
+    // The fault a source's thread check throws to the code that set it off the loop's thread: reported, and marked so.
+    private static OahuFaultException ReportedFault()
+    {
+        var source = new StateSource<int>(0);
+        source.Subscribe(new CountingObserver<int>());
+        return Assert.IsType<OahuFaultException>(OtherThread.Catch(() => source.Set(1)));
     }
 
     private static void ThrowBroke() => throw new FormatException("Broke.");

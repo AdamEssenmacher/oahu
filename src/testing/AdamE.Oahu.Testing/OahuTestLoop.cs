@@ -446,10 +446,9 @@ public sealed class OahuTestLoop : IDisposable
     /// If <paramref name="factory"/> is null, the call is on another thread, or the test loop is over, this throws and
     /// creates nothing. From then on the scope is the test loop's, and a failure closes it in one of two ways. If the
     /// factory throws or returns null, or the exporter or the stand-in screen is not created, the test loop closes the
-    /// scope before the exception leaves. If the screen was created and its registration fails, the screen closes in
-    /// teardown order and closes the scope last: before the exception leaves, or, inside a native call, on a later
-    /// pass. What the scope throws as it closes then is recorded as a failure for <see cref="TakeFailures"/>. Either
-    /// way, the creation's exception is the one thrown.
+    /// scope before the exception leaves. Once the stand-in screen exists it owns the scope, so a registration that
+    /// fails closes the scope with the screen, last in teardown order. What the scope throws as it closes then is
+    /// recorded as a failure for <see cref="TakeFailures"/>. Either way, the creation's exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
@@ -489,8 +488,7 @@ public sealed class OahuTestLoop : IDisposable
             throw;
         }
 
-        // The screen owns the scope now. If registration fails, the screen's close closes it last: at once, or on a
-        // later pass inside a native call.
+        // The screen owns the scope now. If registration fails, the screen's close closes it last.
         return RegisterStandIn(screen);
     }
 
