@@ -196,9 +196,9 @@ build Debug || fail 'The build after undoing the rename failed.'
 log=$copy/logs/generation.log
 cp "$(work Debug)/module.aar" "$copy/module-before.aar"
 rm -f "$(work Debug)/gradle.log"
-# A generated folder that holds the hand-written screen, which the generator does not own.
+# A generated folder that holds the module's own generated folder, which the generator refuses, OAHU204.
 if build Debug -p:OahuKotlinGeneratedFolder=Screens/src/main/kotlin; then
-    fail 'The build into a folder the generator does not own succeeded.'
+    fail 'The build into a folder the generator refuses succeeded.'
 fi
 grep -m 1 -E 'error OAHU2[0-9]{2}:' "$log" || fail "The build gave no error of the generator's."
 ! ran_gradle || fail 'The build ran Gradle after a generation error.'
