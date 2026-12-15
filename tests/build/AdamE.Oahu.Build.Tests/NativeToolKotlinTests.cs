@@ -31,6 +31,14 @@ public sealed class NativeToolKotlinTests : IDisposable
         {
             IOahuEditable<string> Title { get; }
         }
+
+        [OahuContract]
+        public interface IOahuConnection
+        {
+            IOahuState<int> Value { get; }
+
+            void Handler(int handler);
+        }
         """;
 
     // The contracts of the Compose module's oahu-screens folder, as an app writes them in C#.
@@ -77,7 +85,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         Path.Combine(KotlinConformanceSourcesTests.Root, "src", "android", "oahu-compose", "src", "oahu-screens", "kotlin");
 
     // The provider of each contract of Nested, by its path from the output folder.
-    private static readonly string[] NestedProviders = [$"{Providers}CompanionScreenProvider.kt", $"{Providers}PreviewScreenProvider.kt"];
+    private static readonly string[] NestedProviders = [$"{Providers}CompanionScreenProvider.kt", $"{Providers}OahuConnectionScreenProvider.kt", $"{Providers}PreviewScreenProvider.kt"];
 
     private (int Exit, string Output, string Error) Run(CancellationToken cancellationToken, params string[] args)
     {
@@ -141,14 +149,14 @@ public sealed class NativeToolKotlinTests : IDisposable
     {
         var read = StampReader.Read(Assembly);
         Assert.Equal(
-            [("Conformance.ICompanion", KotlinConformanceSourcesTests.Companion), ("Conformance.IPreview", KotlinConformanceSourcesTests.Preview)],
+            [("Conformance.ICompanion", KotlinConformanceSourcesTests.Companion), ("Conformance.IOahuConnection", KotlinConformanceSourcesTests.Connection), ("Conformance.IPreview", KotlinConformanceSourcesTests.Preview)],
             read.Contracts.Select(contract => (contract.FullName, contract.Signature)).Order());
 
         var (exit, output, error) = Write();
 
         Assert.Equal(0, exit);
         Assert.Equal("", error);
-        Assert.Equal($"kotlin: 5 written, 0 deleted, 0 unchanged in {Out}\n", output);
+        Assert.Equal($"kotlin: 7 written, 0 deleted, 0 unchanged in {Out}\n", output);
         var files = Files(Out);
         Assert.Equal(NestedProviders, files.Keys.Where(path => path.StartsWith(Providers, StringComparison.Ordinal)));
         Assert.Equal(Generated(CheckedIn), WithoutProviders(files, NestedProviders));
@@ -184,7 +192,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         var again = Write();
         var check = Write("--check");
 
-        Assert.Equal((0, $"kotlin: 0 written, 0 deleted, 5 unchanged in {Out}\n", ""), again);
+        Assert.Equal((0, $"kotlin: 0 written, 0 deleted, 7 unchanged in {Out}\n", ""), again);
         Assert.Equal(written, NativePipelineTests.Snapshot(Out));
         Assert.Equal(0, check.Exit);
         Assert.Equal("", check.Error);
@@ -208,7 +216,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Contains("Preview.kt", check.Output, StringComparison.Ordinal);
         Assert.Contains("Companion.kt", check.Output, StringComparison.Ordinal);
         Assert.Contains("CompanionScreenProvider.kt", check.Output, StringComparison.Ordinal);
-        Assert.Equal((0, $"kotlin: 1 written, 2 deleted, 2 unchanged in {Out}\n", ""), repair);
+        Assert.Equal((0, $"kotlin: 1 written, 2 deleted, 4 unchanged in {Out}\n", ""), repair);
         Assert.False(File.Exists(Path.Combine(Out, "conformance", "nested", "Companion.kt")));
         Assert.False(File.Exists(Path.Combine(Out, "com", "adamessenmacher", "oahu", "screens", "CompanionScreenProvider.kt")));
         Assert.Equal(File.ReadAllText(Path.Combine(CheckedIn, "conformance", "nested", "Preview.kt")), File.ReadAllText(preview));

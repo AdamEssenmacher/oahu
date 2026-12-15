@@ -61,11 +61,87 @@ public sealed class KotlinEmitterTests
         Assert.EndsWith("are the Kotlin standard library's and the JVM's own.", refused.Message, StringComparison.Ordinal);
     }
 
+    // The libraries generated files import names from are refused, the package itself and every package inside it, as a
+    // generated class could have the full name of one the file imports; a name that only starts as one does, and one of
+    // other letter case, which the JVM keeps apart, are other packages.
+    [Theory]
+    [InlineData("android", false)]
+    [InlineData("android.app", false)]
+    [InlineData("androidx", false)]
+    [InlineData("androidx.compose.runtime", false)]
+    [InlineData("kotlinx", false)]
+    [InlineData("kotlinx.coroutines.flow", false)]
+    [InlineData("androidxyz", true)]
+    [InlineData("androidapp.screens", true)]
+    [InlineData("kotlinx_app", true)]
+    [InlineData("AndroidX.compose", true)]
+    [InlineData("com.example.androidx", true)]
+    public void A_package_of_a_library_the_generated_files_import_is_refused(string package, bool accepted)
+    {
+        var emitted = Run(EmitContextTests.Clock, package);
+
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.NotEmpty(emitted.Files);
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(NativeRules.OptionInvalid, refused.Id);
+        var root = package.Split('.')[0];
+        Assert.Equal(
+            $"[kotlin] the option package cannot be \"{package}\": the package {root} and the packages inside it are Android's, " +
+            "AndroidX's and the Kotlin libraries' own, whose classes the generated files import, and a generated class could " +
+            "have one's full name: choose a package of the app's own, such as its application ID, com.example.app.",
+            refused.Message);
+    }
+
+    // Oahu's package and every package inside it, in any letter case, are Oahu's own: OAHU401. A sibling and a package
+    // around Oahu's are other packages, whose files sit beside the providers' folders without clashing.
+    [Theory]
+    [InlineData("com.adamessenmacher.oahu", false)]
+    [InlineData("com.adamessenmacher.oahu.runtime", false)]
+    [InlineData("com.adamessenmacher.oahu.compose.abi", false)]
+    [InlineData("com.adamessenmacher.oahu.screens", false)]
+    [InlineData("com.adamessenmacher.oahu.app", false)]
+    [InlineData("Com.AdamEssenmacher.Oahu", false)]
+    [InlineData("COM.ADAMESSENMACHER.OAHU.SCREENS", false)]
+    [InlineData("com.adamessenmacher.oahux", true)]
+    [InlineData("com.adamessenmacher.oahu_app", true)]
+    [InlineData("com.adamessenmacher", true)]
+    [InlineData("com", true)]
+    [InlineData("oahu.com.adamessenmacher", true)]
+    public void A_package_that_is_or_is_inside_Oahu_s_is_refused(string package, bool accepted)
+    {
+        var emitted = Run(EmitContextTests.Clock, package);
+
+        if (accepted)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            var (providers, files) = Split(emitted);
+            var folders = package.Replace('.', '/');
+            Assert.Equal([$"{folders}/Clock.kt", $"{folders}/Time.kt", $"{folders}/Zone.kt"], files.Select(file => file.Path.Relative));
+            Assert.Equal(["com/adamessenmacher/oahu/screens/ClockScreenProvider.kt"], providers.Select(file => file.Path.Relative));
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.PackageInsideOahu, NativeSeverity.Error), (refused.Id, refused.Severity));
+        Assert.Equal(
+            $"[kotlin] the option package cannot be \"{package}\": the package com.adamessenmacher.oahu and the packages inside it, " +
+            "in any letter case, are Oahu's own, of its runtime, its Compose library and the screen providers it generates: " +
+            "choose a package of the app's own, such as its application ID, com.example.app.",
+            refused.Message);
+    }
+
     [Theory]
     [InlineData("app", "app")]
     [InlineData("com.example.app", "com/example/app")]
     [InlineData("_internal.v2.App", "_internal/v2/App")]
-    [InlineData("kotlinx.app", "kotlinx/app")]
+    [InlineData("kotlinxyz.app", "kotlinxyz/app")]
     [InlineData("javax.app", "javax/app")]
     [InlineData("com.value.data", "com/value/data")]
     public void Each_file_is_in_its_package_s_folders_and_named_after_its_type(string package, string folders)
@@ -545,6 +621,34 @@ public sealed class KotlinEmitterTests
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Equal(
             "[kotlin] contract App.IStepsViewModel, type Step, DONE: the generated name DONE is, in union com.example.app.Step, the name Done too, generated for contract App.IStepsViewModel, type Step, Done",
+            clash.Message);
+    }
+
+    // A case whose name clashes declares nothing more, neither its fields nor its JVM limit, so one clash is one
+    // diagnostic, as a type's and a model member's is.
+    [Fact]
+    public void A_case_whose_name_clashes_declares_nothing_more()
+    {
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Contains("the generated name DONE is, in union com.example.app.Step, the name Done too", clash.Message, StringComparison.Ordinal);
+    }
+
+    // Two fields of one Kotlin name, which the contracts' rules refuse and the emitter does not rely on, are a clash in
+    // the record's scope, which compares with letter case, as its JVM fields are of one class.
+    [Fact]
+    public void Two_fields_of_one_Kotlin_name_are_a_clash_of_names()
+    {
+        var emitted = Unchecked(("App.IShapesViewModel", "oahu 2 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
+
+        Assert.Empty(emitted.Files);
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            "[kotlin] contract App.IShapesViewModel, type Shape, fun: the generated name fun is, in record com.example.app.Shape, the name fun too, generated for contract App.IShapesViewModel, type Shape, Fun",
             clash.Message);
     }
 

@@ -335,8 +335,8 @@ tasks.register<Jar>("jniSmokeJar") {
  * Compiles code written as generated code against the runtime as a Gradle consumer of its API sees it: a sample model
  * and its test. Once as written, which must succeed, and once with every `@file:OptIn(OahuGeneratedApi::class)` line
  * taken out, which must fail with only the opt-in error, at each marked name the files use. So a hand-written screen
- * that calls the connection, the codecs or the preview port's codec members cannot compile. The list operations are not
- * marked, so a preview can use them.
+ * that calls the connection, the codecs or the preview port's codec members and `updateList` cannot compile.
+ * `ListOp` is not marked, so a preview can build list operations with it.
  */
 abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Classpath abstract val compiler: ConfigurableFileCollection
@@ -435,7 +435,7 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
     markedNames.set(
         listOf(
             "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
-            "OahuReader", "OahuWriter", "setState", "setList", "publish", "onMethod", "onEdit",
+            "OahuReader", "OahuWriter", "setState", "setList", "updateList", "publish", "onMethod", "onEdit",
         )
     )
     workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))

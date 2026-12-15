@@ -141,6 +141,13 @@ public sealed class KotlinConformanceSourcesTests
     }
 
     /// <summary>
+    /// A model named as the runtime's class every model holds, whose file imports that class under an alias; with a
+    /// state named as its preview function's parameter, value, and a method named, and taking a value named, as its
+    /// preview handler's parameter, handler.
+    /// </summary>
+    internal static readonly string Connection = "oahu 2 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
+
+    /// <summary>
     /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
     /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
     /// </summary>
@@ -164,7 +171,7 @@ public sealed class KotlinConformanceSourcesTests
         {
             "oahu" => (Set(), "conformance.values"),
             "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
             "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
             _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
         };
