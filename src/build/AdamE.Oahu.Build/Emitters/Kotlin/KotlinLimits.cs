@@ -48,9 +48,9 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// but a Task method's, 59.6. Extrapolated, not measured, from the two points of editables: the preview's constants
 /// grow about 42 a unit, and would reach 65,535 near 1,550 deepest editables and edits; from the Task methods, the
 /// model's grow about 60 a unit, and would reach it near 1,100. The limit is kept at 500, which is measured to compile
-/// for each of these three kinds at the deepest value, where the nearest JVM limit is at most 45% used: the model's
-/// constants with 500 Task methods (29,810 of 65,535), and the preview's with editables, about 33% (21,328). 500 is
-/// under half of the first failure extrapolated for Task methods, under a third of that for editables, and under a
+/// for each of these three kinds at the deepest value, where the nearest JVM limit is under 46% used: the model's
+/// constants with 500 Task methods (29,810 of 65,535, 45.5%), and the preview's with editables, about 33% (21,328). 500
+/// is under half of the first failure extrapolated for Task methods, under a third of that for editables, and under a
 /// quarter, 21%, of the measured shallow one. It is the lower number because a limit can be raised later without
 /// breaking a contract that compiles today, and cannot be lowered.
 ///

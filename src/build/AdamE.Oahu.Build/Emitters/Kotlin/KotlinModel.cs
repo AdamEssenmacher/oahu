@@ -339,8 +339,9 @@ internal static class KotlinModel
             $"Calls {member.Name} on the view model and waits until this call's work has ended, whatever its outcome, or until " +
             "the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI " +
             "thread.",
-            "Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the work " +
-            "has ended, the call throws the coroutine's CancellationException.");
+            "Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method " +
+            "that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or " +
+            "the screen has closed.");
         Function(body, codec, member, $"public suspend fun {AwaitedName(member.Name)}", "callAwaited");
     }
 

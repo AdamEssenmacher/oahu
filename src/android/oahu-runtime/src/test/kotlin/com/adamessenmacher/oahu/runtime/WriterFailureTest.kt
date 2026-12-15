@@ -115,6 +115,62 @@ class WriterFailureTest {
         }
     }
 
+    // A list whose size says one number and whose iteration gives another.
+    private class MiscountedList<T>(override val size: Int, private val items: List<T>) : AbstractList<T>() {
+        override fun get(index: Int): T = throw AssertionError("Indexed lookup at $index")
+        override fun iterator(): Iterator<T> = items.iterator()
+    }
+
+    private val miscounts = listOf(1 to 3, 3 to 1, 2 to 0, 0 to 2)
+
+    @Test
+    fun aListWhoseIterationDisagreesWithItsSizeIsRefused() {
+        for ((size, iterated) in miscounts) {
+            val items = MiscountedList(size, List(iterated) { it })
+            var after = false
+            val failure = assertThrows("$size/$iterated", OahuEncodingException::class.java) {
+                OahuWriter.encode { writer ->
+                    // The refusal is thrown where writeList is called, and a codec that catches it cannot send the bytes.
+                    assertThrows(OahuEncodingException::class.java) {
+                        writer.writeList(items, OahuWriter::writeInt)
+                        after = true
+                    }
+                    writer.writeBool(true)
+                }
+            }
+            assertEquals("$size/$iterated", "list-count-mismatch", failure.reason)
+            assertEquals("$size/$iterated", false, after)
+        }
+    }
+
+    @Test
+    fun aBatchWhoseIterationDisagreesWithItsSizeIsRefused() {
+        for ((size, iterated) in miscounts.filter { it.first > 0 }) {
+            val operations = MiscountedList(size, List<ListOp<String>>(iterated) { ListOp.Clear })
+            var after = false
+            val failure = assertThrows("$size/$iterated", OahuEncodingException::class.java) {
+                OahuWriter.encode { writer ->
+                    assertThrows(OahuEncodingException::class.java) {
+                        writer.writeBatch(operations, { it }, OahuWriter::writeString)
+                        after = true
+                    }
+                }
+            }
+            assertEquals("$size/$iterated", "list-count-mismatch", failure.reason)
+            assertEquals("$size/$iterated", false, after)
+        }
+    }
+
+    @Test
+    fun aListOrBatchWhoseIterationAgreesWithItsSizeIsWrittenAsBefore() {
+        val bytes = OahuWriter.encode {
+            it.writeList(MiscountedList(2, listOf(1, 2)), OahuWriter::writeInt)
+            it.writeList(MiscountedList(0, emptyList<Int>()), OahuWriter::writeInt)
+            it.writeBatch(MiscountedList(2, listOf(ListOp.Clear, ListOp.Clear)), { key: String -> key }, OahuWriter::writeString)
+        }
+        assertEquals(listOf(2, 2, 4, 0, 2, 4, 4), bytes.map { it.toInt() })
+    }
+
     // Indexed lookup walks a LinkedList. Its iterator traverses each node just once.
     private class SequentialList<T>(items: List<T>) : LinkedList<T>(items) {
         override fun get(index: Int): T = throw AssertionError("Indexed lookup at $index")

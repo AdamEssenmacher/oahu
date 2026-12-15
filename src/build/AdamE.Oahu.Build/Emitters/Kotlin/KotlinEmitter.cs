@@ -18,18 +18,18 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// same output folder, <c>com/adamessenmacher/oahu/screens/DownloadScreenProvider.kt</c>.
 /// </para>
 /// <para>
-/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope Kotlin
-/// declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a union's
-/// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
-/// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
-/// every enum. A model's name is in the package, beside the types; its members, the properties of its streams and the
-/// functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model; their JVM getters, setters and methods in another, which reserves
-/// what every JVM object has; and each method's parameter in a scope of its method. The app's screen of a model,
-/// <c>NScreen</c>, is in the package too, and the provider's class in the fixed package, which ignores letter case as
-/// a package does. A name is written with
-/// <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with
-/// one signature line, is one declaration and one file. A file is generated only for a type whose names were all
-/// declared, and a model only when its names were and every type its contract uses was generated.
+/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope
+/// Kotlin declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a
+/// union's cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class
+/// files compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin
+/// gives every enum. A model's name is in the package, beside the types; its members, the properties of its streams and
+/// the functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model;
+/// their JVM getters, setters and methods in another, which reserves what every JVM object has; and each method's
+/// parameter in a scope of its method. The app's screen of a model, <c>NScreen</c>, is in the package too, and the
+/// provider's class in the fixed package, which ignores letter case as a package does. A name is written with <see
+/// cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with one
+/// signature line, is one declaration and one file. A file is generated only for a type whose names were all declared,
+/// and a model only when its names were and every type its contract uses was generated.
 /// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
@@ -159,6 +159,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
+            // The kinds of the contract's types, which a data class's fields name, indexed once for all its types.
+            var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
             foreach (var type in contract.Stamp.Model.Types)
             {
                 if (seen.TryGetValue(type.Name, out var first) && first == type)
@@ -188,7 +190,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 // A type whose codec or members clash is not checked for its class files' names, so that a clash is
                 // one diagnostic, not also OAHU400 for the clashing cases.
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
-                declared &= DeclareMembers(context, package, contract, type);
+                declared &= DeclareMembers(context, package, contract, type, jvm);
                 if (declared && ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case))))
                     types.Add((type, origin));
             }
@@ -443,11 +445,11 @@ internal sealed class KotlinEmitter : INativeEmitter
     }
 
     // The fields of a record, the cases of a union and the fields of each, and the members of an enum, each in the
-    // scope of what declares them, in the spelling generated code gives them.
-    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type)
+    // scope of what declares them, in the spelling generated code gives them. The JVM class given is the contract's, of
+    // no name, built once for its types: a record's or a case's data class takes its own name with it.
+    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type, JvmClass jvm)
     {
         var qualified = $"{package}.{type.Name}";
-        var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
         var declared = true;
         switch (type.Kind)
         {

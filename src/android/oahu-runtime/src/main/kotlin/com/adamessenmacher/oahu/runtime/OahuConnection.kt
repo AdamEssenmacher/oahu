@@ -214,18 +214,25 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * never used again. It is registered as waiting before the port runs it. Where the code after the call runs depends
      * on whether it waited. When it did not, because the port answered that the work was already over or the call did
      * nothing, it returns without suspending, whatever the coroutine's dispatcher, and the code after it runs at once.
-     * When it waited, the code after it runs in a later turn of the main thread, posted with [Dispatchers.Main], never
-     * inside the sink call that completed it or the close that ended it. By then more may have been delivered, and the
-     * screen may have closed.
+     * When it waited, it is let go in a later turn of the main thread, posted with [Dispatchers.Main], never inside the
+     * sink call that completed it or the close that ended it. The coroutine's own dispatcher then decides where the code
+     * after it runs: on the main thread for [Dispatchers.Main] or an unconfined dispatcher, and on a worker for a worker
+     * dispatcher, even if the call began on the main thread, where its next call on this connection is a fault. By then
+     * more may have been delivered, and the screen may have closed.
      *
-     * Cancelling the coroutine while the call waits asks the port to cancel the call, with [OahuPort.cancel], once, in a
-     * later turn of the main thread, posted as a resume is, never inside the cancel. No cancel is sent for a call that
-     * has completed or returned by that turn, on a closed screen, after a fault, or once the port is gone. The call goes
-     * on waiting, in a context that cannot be cancelled, until it completes or the screen closes, as above, and then
-     * throws the coroutine's [kotlinx.coroutines.CancellationException]: a C# method that takes a cancellation token
-     * sees its token cancelled and decides when its `Task` ends, and a method that takes none is not affected. A
-     * coroutine already cancelled when it calls still runs the member, and the cancel follows if the call waits. A call
-     * that did not wait returns normally.
+     * A port whose `runAwaited` throws ends the call without a wait: it leaves the table and the exception leaves this
+     * function. Its id stays used, so a later completion for it is a fault.
+     *
+     * Cancelling the coroutine while the call waits asks the port to cancel the call, with [OahuPort.cancel], once, in
+     * a later turn of the main thread, posted as a resume is, never inside the cancel. A port whose `cancel` throws
+     * there is a fault, reported through the port, and the calls still waiting return as for any fault whose report
+     * returns. No cancel is sent for a call that has completed or returned by that turn, on a closed screen, after a
+     * fault, or once the port is gone. The call goes on waiting, in a context that cannot be cancelled, until it
+     * completes or the screen closes, as above, and then throws the coroutine's
+     * [kotlinx.coroutines.CancellationException]: a C# method that takes a cancellation token sees its token cancelled
+     * and decides when its `Task` ends, and a method that takes none is not affected. A coroutine already cancelled
+     * when it calls still runs the member, and the cancel follows if the call waits. A call that did not wait returns
+     * normally.
      */
     public suspend fun callAwaited(member: Int, write: (OahuWriter) -> Unit = {}) {
         checkOwner()
@@ -242,7 +249,14 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             if (isClosed) return
             waiters[call] = waiter
         }
-        val completed = host.runAwaited(member, call, argument)
+        val completed = try {
+            host.runAwaited(member, call, argument)
+        } catch (failure: Throwable) {
+            // The call never waits, and its id stays used: a later completion for it is a fault. A close or a fault
+            // inside the port's call has already taken it out of the table.
+            synchronized(waiters) { if (waiters[call] === waiter) waiters.remove(call) }
+            throw failure
+        }
         val waits = synchronized(waiters) {
             when {
                 completed -> {
@@ -271,12 +285,18 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     /**
      * Asks the port to cancel [call] if it is still waiting: not after it has completed or returned, on a closed screen,
-     * after a fault, or once the port is gone. The waiter stays in the table, and the call goes on waiting.
+     * after a fault, or once the port is gone. The waiter stays in the table, and the call goes on waiting. It runs in
+     * a posted turn with no caller on the stack, so a port whose `cancel` throws is a fault, reported through the port.
      */
     private fun cancelIfWaiting(call: Long) {
         if (isClosed) return
         val host = port.get() ?: return
-        if (synchronized(waiters) { call in waiters }) host.cancel(call)
+        if (!synchronized(waiters) { call in waiters }) return
+        try {
+            host.cancel(call)
+        } catch (failure: Throwable) {
+            fault(host, "Call $call failed during cancel: ${describe(failure)}")
+        }
     }
 
     private fun post(action: () -> Unit) =

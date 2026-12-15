@@ -207,6 +207,22 @@ class AwaitedCancelTest {
         assertEquals(listOf("returned 3", "cancelled 2", "returned 1"), log)
     }
 
+    // The posted turn has no caller to hand the failure to, so it is the connection's fault, and the waits end.
+    @Test
+    fun aPortWhoseCancelThrowsIsAFaultAndTheWaitingCallsReturn() = runTest {
+        posting()
+        port.onRunAwaited = { _, _, _ -> false }
+        port.onCancel = { throw IllegalStateException("refused") }
+        val first = start(1)
+        start(2)
+        first.cancel()
+        runCurrent()
+        assertEquals(listOf(1L), port.cancels)
+        assertEquals(listOf("Call 1 failed during cancel: java.lang.IllegalStateException"), port.faults)
+        assertEquals(listOf("cancelled 1", "returned 2"), log)
+        assertTrue(connection.isClosed)
+    }
+
     @Test
     fun aCancelOffTheOwnerThreadArrivesOnTheOwnerThreadOnce() = runTest {
         posting()
