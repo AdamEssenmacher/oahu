@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
 public object AwaitedProbe {
     private val log = mutableListOf<String>()
     private var connection: OahuConnection? = null
-    // The connection holds its port weakly, so a port this probe makes is held here until the next open.
+    // The connection holds its port weakly, so a port this probe makes is held here until close. Nothing reads it, so
+    // KotlinProbes.pro keeps the field through R8, which would otherwise drop the write and let the port be collected.
     private var logging: OahuPort? = null
     private var kept: Job? = null
     // The calls run on the main thread, where the connection resumes them.
@@ -102,6 +103,7 @@ public object AwaitedProbe {
     public fun close() {
         connection?.close()
         connection = null
+        logging = null
     }
 
     /** The lines logged since the last call, one per line, and clears them. */

@@ -50,14 +50,20 @@ class SampleModelTest {
         assertEquals(2, model.count)
         assertEquals("New Draft", model.title)
         assertEquals("Renamed", runBlocking { model.saved.first() })
+        // The preview port answers an awaited call at once, so it returns without a main dispatcher.
+        runBlocking { model.awaitRename("Next ") }
+        assertEquals(3, model.count)
+        assertEquals("Next Draft", model.title)
 
         port.setList(3, listOf(Task("a", "First"), Task("b", "Second")), { it.key }, TaskCodec::read, TaskCodec::write)
         assertEquals(listOf("First", "Second"), model.tasks.map { it.title })
+        port.updateList(3, listOf(ListOp.Replace(1, Task("b", "Third"))))
+        assertEquals(listOf("First", "Third"), model.tasks.map { it.title })
 
         model._close()
         assertEquals(0, port.liveSubscriptions)
         assertNull(port.reportedFault)
-        assertEquals(listOf(0, 1), port.calls.map { it.member })
+        assertEquals(listOf(0, 1, 1), port.calls.map { it.member })
     }
 
     @Test
