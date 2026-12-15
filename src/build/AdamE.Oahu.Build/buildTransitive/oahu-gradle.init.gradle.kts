@@ -1,0 +1,114 @@
+// Run by AdamE.Oahu.Build.Kotlin.targets with --init-script, so that the app's Gradle scripts need no setting for the
+// .NET build. Every value comes from the environment, which the targets set:
+//   OAHU_GRADLE_ROOT      the Gradle build's root folder, which holds its settings script
+//   OAHU_GRADLE_WORK      the .NET build's own folder for this Gradle build, one per configuration, framework and RID
+//   OAHU_GRADLE_MODULE    the module's Gradle path, as :screens
+//   OAHU_GRADLE_VARIANT   debug or release
+//   OAHU_GRADLE_ARTIFACT  group:artifact:version, the module's coordinates in its POM
+//
+// Each project of the build, and of buildSrc and included builds, builds in a folder of the work folder named after its
+// own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder.
+// The task oahuHandBack, on the module, builds the variant's AAR and writes it, and a POM of the module's direct runtime
+// dependencies at the versions Gradle resolved, as staged/module.aar and staged/module.pom in the work folder. A line
+// that starts with "oahu-error: " is a build error of the .NET build, with the rest of the line as its text.
+
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+
+fun setting(name: String): String =
+    System.getenv(name)?.takeIf { it.isNotEmpty() } ?: throw GradleException("oahu-error: $name is not set: run this init script from the .NET build.")
+
+val oahuRoot = File(setting("OAHU_GRADLE_ROOT")).canonicalFile
+val oahuWork = File(setting("OAHU_GRADLE_WORK"))
+val oahuModule = setting("OAHU_GRADLE_MODULE")
+val oahuVariant = setting("OAHU_GRADLE_VARIANT")
+val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
+
+gradle.allprojects {
+    val folder = projectDir.canonicalFile
+    val relative = folder.relativeToOrNull(oahuRoot)?.invariantSeparatorsPath?.takeUnless { it.startsWith("..") }
+    val name = when (relative) {
+        null -> "outside/${folder.name}-${Integer.toHexString(folder.path.hashCode())}"
+        "" -> "root"
+        else -> "projects/$relative"
+    }
+    layout.buildDirectory.set(File(oahuWork, "build/$name"))
+}
+
+// The main build alone: buildSrc and included builds run this script too, as builds of their own.
+if (gradle.parent == null) {
+    gradle.projectsLoaded {
+        if (rootProject.findProject(oahuModule) == null) {
+            throw GradleException(
+                "oahu-error: The Gradle build at $oahuRoot has no project $oahuModule. Include the module's folder in its settings, " +
+                    "or name the project with ModulePath on the OahuGradleModule item.")
+        }
+    }
+    gradle.allprojects {
+        if (path == oahuModule) {
+            afterEvaluate {
+                if (!pluginManager.hasPlugin("com.android.library")) {
+                    throw GradleException("oahu-error: The module $oahuModule is not an Android library: apply the com.android.library plugin, whose AAR the app gets.")
+                }
+            }
+            pluginManager.withPlugin("com.android.library") { registerHandBack(this@allprojects) }
+        }
+    }
+}
+
+// The Android plugin adds the variant's tasks and configurations after the module's script ran, so the task finds them
+// when it is configured, as the task graph is built, and not when it is registered.
+fun registerHandBack(project: Project) {
+    val capitalized = oahuVariant.replaceFirstChar { it.uppercase() }
+    val variant = oahuVariant
+    val staged = File(oahuWork, "staged")
+    val module = oahuModule
+    val (group, artifact, version) = oahuArtifact
+    project.tasks.register("oahuHandBack") {
+        val bundle = project.tasks.named("bundle${capitalized}Aar", AbstractArchiveTask::class.java)
+        val aar = bundle.flatMap { it.archiveFile }
+        val graph = project.configurations.named("${variant}RuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }
+        dependsOn(bundle)
+        inputs.file(aar)
+        outputs.upToDateWhen { false }
+        doLast {
+            val direct = graph.get().dependencies.filterIsInstance<ResolvedDependencyResult>().filter { !it.isConstraint }
+            // A platform, as a BOM, gives versions and no classes.
+            fun isPlatform(dependency: ResolvedDependencyResult) = dependency.resolvedVariant.attributes.let { attributes ->
+                attributes.keySet().filter { it.name == "org.gradle.category" }
+                    .any { attributes.getAttribute(it).toString() in setOf("platform", "enforced-platform") }
+            }
+            val projects = direct.map { it.selected.id }.filterIsInstance<ProjectComponentIdentifier>()
+            if (projects.isNotEmpty()) {
+                val named = projects.joinToString(", ") { it.displayName }
+                throw GradleException(
+                    "oahu-error: The module $module depends on $named of the same Gradle build, whose classes its AAR does not hold, " +
+                        "so the app would not have them. Move them into the module, or depend on a published library instead.")
+            }
+            fun xml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val dependencies = direct.filterNot(::isPlatform).mapNotNull { it.selected.id as? ModuleComponentIdentifier }
+                .distinctBy { it.group to it.module }
+                .joinToString("") {
+                    "\n    <dependency><groupId>${xml(it.group)}</groupId><artifactId>${xml(it.module)}</artifactId>" +
+                        "<version>${xml(it.version)}</version><scope>runtime</scope></dependency>"
+                }
+            staged.mkdirs()
+            aar.get().asFile.copyTo(File(staged, "module.aar"), overwrite = true)
+            File(staged, "module.pom").writeText(
+                """
+                |<?xml version="1.0" encoding="UTF-8"?>
+                |<project xmlns="http://maven.apache.org/POM/4.0.0">
+                |  <modelVersion>4.0.0</modelVersion>
+                |  <groupId>${xml(group)}</groupId>
+                |  <artifactId>${xml(artifact)}</artifactId>
+                |  <version>${xml(version)}</version>
+                |  <packaging>aar</packaging>
+                |  <dependencies>$dependencies
+                |  </dependencies>
+                |</project>
+                |""".trimMargin())
+        }
+    }
+}

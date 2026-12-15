@@ -25,7 +25,8 @@
         The files go to <module>/src/main/kotlin/generated unless OahuKotlinGeneratedFolder says where: a folder in
         src/main/kotlin, which Gradle's Android build compiles with no setting, as the package's folders under it hold
         the files. OahuKotlin set to false leaves Kotlin out. That build generates early, before the Android SDK reads
-        the app's Android libraries, as _OahuGenerateNativeForAndroid says.
+        the app's Android libraries, as _OahuGenerateNativeForAndroid says, and then builds the module with Gradle
+        and adds its AAR to them, as AdamE.Oahu.Build.Kotlin.targets says.
     -->
 
     <!--
@@ -329,4 +330,5 @@
     </Target>
 
     <Import Project="$(MSBuildThisFileDirectory)AdamE.Oahu.Build.Swift.targets" />
+    <Import Project="$(MSBuildThisFileDirectory)AdamE.Oahu.Build.Kotlin.targets" />
 </Project>
