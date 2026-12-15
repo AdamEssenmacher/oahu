@@ -53,7 +53,7 @@ public sealed class OahuScope
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is null.</exception>
     /// <exception cref="ObjectDisposedException">The scope's close has begun.</exception>
     /// <exception cref="OahuFaultException">The call was made off the UI thread.</exception>
-    public T Add<T>(T resource) where T : IDisposable
+    public T Add<T>(T resource) where T : class, IDisposable
     {
         ArgumentNullException.ThrowIfNull(resource);
         _loop.CheckThread(AddOffThreadMessage);
