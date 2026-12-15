@@ -119,38 +119,112 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.False(Directory.Exists($"{Work()}staged"));
     }
 
-    // As the Android SDK adds them by default from the project's folder: the Gradle build's are not the app's.
-    [Fact]
-    public void The_Gradle_builds_jars_sources_and_rules_are_not_the_apps_items()
+    // The Android SDK's default items, as its AutoImport.props adds them from the project's folder, and a stand-in for
+    // the SDK's target that reads the Android libraries, which the targets run before.
+    private void SdkDefaults(string projectItems = "")
     {
-        foreach (var file in new[] { "Android/gradle/wrapper/gradle-wrapper.jar", "Android/Screens/build/outputs/aar/Screens-debug.aar", "Android/Screens/proguard-rules.pro", "Android/Screens/src/main/java/A.java", "Android/buildSrc/build/libs/b.jar", "Kept/kept.aar" })
+        Directory.CreateDirectory(Path.Combine(_app.Root, "App", "sdk"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "sdk", "AutoImport.props"), """
+            <Project>
+              <ItemGroup>
+                <AndroidLibrary Include="**/*.jar;**/*.aar" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+                <AndroidJavaSource Include="**/*.java" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+                <ProguardConfiguration Include="**/proguard-rules.pro" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <Import Project="sdk/AutoImport.props" />
+              <ItemGroup>{projectItems}</ItemGroup>
+              <Target Name="_CategorizeAndroidLibraries" />
+            </Project>
+            """);
+    }
+
+    private void Files(params string[] files)
+    {
+        foreach (var file in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_app.Root, "App", file))!);
             File.WriteAllText(Path.Combine(_app.Root, "App", file), "");
         }
+    }
 
-        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), """
-            <Project>
-              <ItemGroup>
-                <AndroidLibrary Include="**/*.jar;**/*.aar" />
-                <AndroidJavaSource Include="**/*.java" />
-                <ProguardConfiguration Include="**/proguard-rules.pro" />
-              </ItemGroup>
-            </Project>
-            """);
-
-        var run = Build("-getItem:AndroidLibrary", "-getItem:AndroidJavaSource", "-getItem:ProguardConfiguration").Succeeded();
-
+    // Each item's path from the project's folder, and its Bind, of the types given, after the SDK read the libraries.
+    private string[] Items(string[] types, params string[] properties)
+    {
+        var run = Build(["-t:_CategorizeAndroidLibraries", .. properties, .. types.Select(type => $"-getItem:{type}")]).Succeeded();
         using var json = Json(run.Output);
-        string[] Items(string name) => json.RootElement.GetProperty("Items").TryGetProperty(name, out var items)
-            ? [.. items.EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!).Distinct()]
-            : [];
-        var libraries = Items("AndroidLibrary");
-        Assert.Equal(2, libraries.Length);
-        Assert.Contains($"{Work()}module.aar", libraries);
-        Assert.Contains(libraries, item => item.EndsWith("kept.aar", StringComparison.Ordinal));
-        Assert.Empty(Items("AndroidJavaSource"));
-        Assert.Empty(Items("ProguardConfiguration"));
+        var project = Path.Combine(_app.Root, "App") + S;
+        return
+        [
+            .. types.SelectMany(type => json.RootElement.GetProperty("Items").TryGetProperty(type, out var items)
+                ? items.EnumerateArray().Select(item => item.GetProperty("FullPath").GetString()!.Replace(project, "", StringComparison.Ordinal).Replace('\\', '/')
+                    + (item.TryGetProperty("Bind", out var bind) ? $" Bind={bind.GetString()}" : ""))
+                : []).Order(StringComparer.Ordinal),
+        ];
+    }
+
+    private static readonly string[] Types = ["AndroidLibrary", "AndroidJavaSource", "ProguardConfiguration"];
+
+    // A module in a folder of its own: every default item of its folder, and of its build's gradle, buildSrc, build
+    // and .gradle folders, is the Gradle build's. An item the project writes itself stays, once, wherever it is.
+    [Fact]
+    public void The_SDKs_default_items_of_the_Gradle_build_are_not_the_apps_and_the_projects_own_stay()
+    {
+        Files(
+            "Android/gradle/wrapper/gradle-wrapper.jar", "Android/Screens/build/outputs/aar/Screens-debug.aar", "Android/Screens/proguard-rules.pro",
+            "Android/Screens/src/main/java/A.java", "Android/Screens/libs/vendor.aar", "Android/buildSrc/build/libs/b.jar", "Kept/kept.aar",
+            "Java/Helper.java");
+        SdkDefaults("""<AndroidLibrary Include="Android/Screens/libs/vendor.aar" Bind="false" />""");
+
+        Assert.Equal(
+            ["Android/Screens/libs/vendor.aar Bind=false", "Java/Helper.java", "Kept/kept.aar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false"],
+            Items(Types));
+    }
+
+    // A module that is the project's folder, in a build of one project: of the module only its src, libs, build and
+    // .gradle folders are Gradle's, and the project's own Java, libraries and rules stay the app's. Its Gradle path is
+    // the root's, ":".
+    [Fact]
+    public void A_module_that_is_the_projects_folder_leaves_the_projects_own_Java_and_libraries_to_it()
+    {
+        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
+        Files(
+            "gradle/wrapper/gradle-wrapper.jar", "build/outputs/aar/App-debug.aar", "src/main/java/A.java", "libs/vendor.aar", "Java/Helper.java",
+            "Libraries/kept.aar", "proguard-rules.pro");
+        SdkDefaults();
+
+        Assert.Equal(
+            ["Java/Helper.java", "Libraries/kept.aar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false", "proguard-rules.pro"],
+            Items(Types, "-p:Module=."));
+        Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(":oahuHandBack", gradle.LastArguments[^1]);
+        Assert.Empty(_gradle.Runs);
+    }
+
+    // The Gradle build is there whatever OahuKotlin says, and the SDK would bind its wrapper's jar.
+    [Fact]
+    public void With_Kotlin_off_the_Gradle_builds_items_are_still_not_the_apps_and_no_Gradle_runs()
+    {
+        Files("Android/gradle/wrapper/gradle-wrapper.jar", "Kept/kept.aar");
+        SdkDefaults();
+
+        Assert.Equal(["Kept/kept.aar"], Items(["AndroidLibrary"], "-p:OahuKotlin=false"));
+        Assert.Empty(_gradle.Runs);
+    }
+
+    // A build for one system that lacks the other's wrapper script.
+    [Fact]
+    public void A_build_without_the_other_systems_wrapper_script_builds()
+    {
+        File.Delete(Path.Combine(Android, OperatingSystem.IsWindows() ? "gradlew" : "gradlew.bat"));
+
+        Build().Succeeded();
+
+        Assert.Single(_gradle.Runs);
     }
 
     [Fact]
@@ -329,6 +403,31 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         Assert.Single(Regex.Matches(run.Output, Regex.Escape("App.csproj : error : The module :Screens depends on project :core of the same Gradle build.")));
         Assert.Contains("error OAHU228: ", run.Output, StringComparison.Ordinal);
+    }
+
+    // A failure with no error of the compiler's or the init script's, as of a dependency that no repository has: the
+    // error gives Gradle's own account of it, so that the log need not be opened.
+    [Fact]
+    public void A_failure_of_no_Kotlin_error_gives_what_Gradle_says_went_wrong()
+    {
+        _gradle.Mode("fail", """
+            FAILURE: Build failed with an exception.
+
+            * What went wrong:
+            Could not resolve all files for configuration ':Screens:debugRuntimeClasspath'.
+            > Could not find com.example:missing:1.0.
+              Required by:
+                  project ':Screens'
+
+            * Try:
+            > Run with --stacktrace option to get the stack trace.
+            """);
+
+        var run = Refused();
+
+        Assert.Single(Regex.Matches(run.Output, Regex.Escape(
+            $"error OAHU228: Gradle could not build the module :Screens of {Android}{S} into its AAR. Gradle says: Could not resolve all files for configuration ':Screens:debugRuntimeClasspath'. > Could not find com.example:missing:1.0. Required by: project ':Screens' Its log is {Work()}gradle.log.")));
+        Assert.Single(Regex.Matches(run.Output, ": error "));
     }
 
     [Fact]

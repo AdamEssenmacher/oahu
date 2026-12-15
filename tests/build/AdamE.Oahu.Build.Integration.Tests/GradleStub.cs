@@ -35,9 +35,13 @@ internal sealed class GradleStub
         mkdir -p "$OAHU_GRADLE_WORK/staged" && cp "$here/stub.aar" "$OAHU_GRADLE_WORK/staged/module.aar" && cp "$here/stub.pom" "$OAHU_GRADLE_WORK/staged/module.pom"
         """;
 
-    // The cmd wrapper. Delayed expansion prints a value with & or ' as it is, and set prints each variable so.
+    // The cmd wrapper. Delayed expansion prints a value with & or ' as it is, and set prints each variable so; the
+    // code page 65001 writes the record in UTF-8, as the tests read it, and not in the console's OEM code page. cmd
+    // splits an argument at an =, which the targets quote so that it reaches the wrapper whole, as Gradle's own wrapper
+    // passes them on.
     private const string Batch = """
         @echo off
+        chcp 65001 >nul
         setlocal EnableDelayedExpansion
         set "here=%~dp0DATA\"
         >>"%here%gradle-runs.txt" echo run
