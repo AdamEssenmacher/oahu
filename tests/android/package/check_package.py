@@ -21,6 +21,7 @@ RUN_ON = (
     "Xamarin.AndroidX.Compose.Runtime",
     "Xamarin.AndroidX.Compose.Runtime.Saveable",
     "Xamarin.AndroidX.Compose.UI",
+    "Xamarin.AndroidX.Compose.UI.Graphics",
     "Xamarin.AndroidX.Lifecycle.Runtime",
     "Xamarin.AndroidX.SavedState.SavedState.Compose",
 )

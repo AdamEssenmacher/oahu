@@ -37,6 +37,10 @@ android {
     }
     publishing { singleVariant("release") }
     buildFeatures { compose = true }
+    // The Kotlin emitter's output for two contracts, models and screen providers, checked in and kept current by a test
+    // of the build tool (KotlinConformanceSourcesTests). The tests compile it against their own screens, as an app's
+    // module does, and drive each provider as the host does.
+    sourceSets.named("test") { kotlin.directories.add("src/oahu-screens/kotlin") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -85,6 +89,8 @@ kotlin {
 dependencies {
     api(project(":oahu-runtime"))
     api(libs.compose.runtime)
+    // OahuColor.toColor() returns its Color, so a screen that calls it names this library's type.
+    api(libs.compose.ui.graphics)
     api(libs.compose.foundation)
     implementation(libs.compose.runtime.saveable)
     implementation(libs.compose.ui)
