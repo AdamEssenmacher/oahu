@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 
 namespace AdamE.Oahu.Build.Emitters.Kotlin;
@@ -179,10 +179,11 @@ internal sealed class KotlinEmitter : INativeEmitter
                     continue;
                 }
 
+                // A type whose codec or members clash is not checked for its class files' names, so that a clash is
+                // one diagnostic, not also OAHU400 for the clashing cases.
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
                 declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
-                declared &= ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case)));
-                if (declared)
+                if (declared && ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case))))
                     types.Add((type, origin));
             }
         }
