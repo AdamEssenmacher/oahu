@@ -219,6 +219,20 @@ public sealed class KotlinModelTests
             Assert.Single(emitted.Diagnostics).Message);
     }
 
+    // A Task method GetTitle whose JVM method clashes with a state Title's getter is told once: its suspend form
+    // awaitGetTitle, which a method AwaitGetTitle would clash with too, is not declared.
+    [Fact]
+    public void A_Task_method_whose_JVM_name_clashes_declares_no_suspend_form()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel",
+            "oahu 2 contract Screen\nstream 0 state Title: string\nmember 0 method GetTitle() task\nmember 1 method AwaitGetTitle()"));
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        Assert.Equal(
+            "[kotlin] contract App.IScreenViewModel, GetTitle: the generated name getTitle is, in the JVM methods of com.example.app.Screen, the name getTitle too, generated for contract App.IScreenViewModel, Title",
+            Assert.Single(emitted.Diagnostics).Message);
+    }
+
     // A state's getter is getTitle() on the JVM, as is a method GetTitle: the class file cannot have both.
     [Theory]
     [InlineData("state Title: string", "GetTitle()", "getTitle", "Title")]
