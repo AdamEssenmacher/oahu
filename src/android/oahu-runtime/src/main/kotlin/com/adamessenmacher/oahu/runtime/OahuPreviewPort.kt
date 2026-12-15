@@ -201,6 +201,9 @@ public class OahuPreviewPort : OahuPort {
         return true
     }
 
+    /** Ignored: the preview never leaves a call waiting, so the connection never has one to cancel. */
+    override fun cancel(call: Long) {}
+
     private fun readAction(member: Int, bytes: ByteArray, read: (OahuReader) -> () -> Unit): () -> Unit {
         readingMember = member
         try {

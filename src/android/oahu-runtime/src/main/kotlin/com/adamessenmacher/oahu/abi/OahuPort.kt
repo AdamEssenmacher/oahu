@@ -26,6 +26,14 @@ public interface OahuPort {
     public fun runAwaited(member: Int, call: Long, argument: ByteBuffer): Boolean
 
     /**
+     * Ask to cancel a call [runAwaited] answered false for, which the screen still waits for. A C# method that takes a
+     * cancellation token sees its call's own token cancelled within this call; the completion still follows when its
+     * `Task` ends. An id that names no call that can be cancelled is ignored, since a cancel can cross the call's
+     * completion. A member may cause nested delivery.
+     */
+    public fun cancel(call: Long)
+
+    /**
      * Report a terminal fault synchronously on the calling thread, even for a thread violation.
      * The host ends the process inside this call. A test port can record the fault and return.
      * No implementation may throw across this boundary.

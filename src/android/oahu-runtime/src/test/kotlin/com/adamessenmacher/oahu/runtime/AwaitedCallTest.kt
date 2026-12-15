@@ -9,8 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -326,46 +324,6 @@ class AwaitedCallTest {
                 assertEquals(case, if (case == "fault") 1 else 0, port.faults.size)
             }
         }
-    }
-
-    // Until the port can be asked to cancel, cancelling the coroutine does not end its wait: the call returns once
-    // its work completes, and then throws the coroutine's cancellation.
-    @Test
-    fun aCancelledCoroutineGoesOnWaitingAndThrowsOnceTheCallHasCompleted() = runTest {
-        posting()
-        port.onRunAwaited = { _, _, _ -> false }
-        val job = start(1)
-        job.cancel()
-        runCurrent()
-        assertTrue(log.isEmpty())
-        assertTrue(job.isActive.not() && !job.isCompleted)
-        port.sink.complete(1)
-        runCurrent()
-        assertEquals(listOf("cancelled 1"), log)
-        assertTrue(job.isCancelled && job.isCompleted)
-        assertTrue(port.faults.isEmpty())
-    }
-
-    @Test
-    fun aCoroutineCancelledBeforeItCallsStillRunsTheMember() = runTest {
-        posting()
-        port.onRunAwaited = { _, _, _ -> false }
-        val job = CoroutineScope(UnconfinedTestDispatcher(testScheduler)).launch {
-            currentCoroutineContext().cancel()
-            try {
-                connection.callAwaited(5)
-                log += "returned 5"
-            } catch (cancelled: CancellationException) {
-                log += "cancelled 5"
-                throw cancelled
-            }
-        }
-        assertEquals(listOf(5 to 1L), port.awaited)
-        assertTrue(log.isEmpty())
-        port.sink.complete(1)
-        runCurrent()
-        assertEquals(listOf("cancelled 5"), log)
-        assertTrue(job.isCancelled)
     }
 
     @Test

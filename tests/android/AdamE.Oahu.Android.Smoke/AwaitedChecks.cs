@@ -22,6 +22,7 @@ internal static class AwaitedChecks
         await VerifyAwaitedRunThroughThePortAsync();
         await VerifyAwaitedRunThroughTheConnectionAsync();
         await VerifyCloseReturnsAWaitingCallOnceAsync();
+        await VerifyAwaitedCancelAsync();
     }
 
     // The port's runAwaited answers with a JNI boolean, and the sink's complete carries the id, both past 32 bits. A
@@ -97,6 +98,44 @@ internal static class AwaitedChecks
         screen.ExpectNoFault();
     }
 
+    // The connection runs WaitForCancel through a Kotlin port that logs each cancel it is sent, and the check cancels the
+    // call's coroutine. The cancel reaches the port in a later turn, not inside the coroutine's cancel, and the
+    // exporter's Cancel cancels the method's own token. The call goes on waiting until the method ends, after a change it
+    // makes as it stops, with the cancellation it ends with, which is expected and is not a failure. A second cancel of
+    // the coroutine, which has ended, sends nothing.
+    private static async Task VerifyAwaitedCancelAsync()
+    {
+        using var screen = new Screen();
+        KotlinProbes.Awaited.OpenLoggingCancels(screen.Port);
+        KotlinProbes.Awaited.TakeLog();
+        KotlinProbes.Awaited.Start(AwaitedExporter.WaitForCancel);
+        await Task.Delay(100);
+        var log = KotlinProbes.Awaited.TakeLog();
+        if (!log.Contains($"started awaited {AwaitedExporter.WaitForCancel}") || !screen.Exporter.Waiting ||
+            log.Any(static line => line.StartsWith("cancel", StringComparison.Ordinal) || line.StartsWith("awaited", StringComparison.Ordinal)))
+            throw new InvalidOperationException("WaitForCancel did not start, or returned or was cancelled at once: " + Join(log));
+
+        KotlinProbes.Awaited.CancelKept();
+        log.AddRange(KotlinProbes.Awaited.TakeLog());
+        if (log.Contains("cancel sent 1") || screen.Exporter.TokenCancelled)
+            throw new InvalidOperationException("The cancel reached the port inside the coroutine's cancel: " + Join(log));
+        await WaitForLog(log, $"awaited {AwaitedExporter.WaitForCancel} returned cancelled");
+        ExpectInOrder(
+            log, "cancelled the awaited coroutine", "cancel sent 1", "decode 0 = 1001", "apply 0 = 1001",
+            $"awaited {AwaitedExporter.WaitForCancel} returned cancelled");
+        if (!screen.Exporter.TokenCancelled || screen.Exporter.Waiting ||
+            log.Count(static line => line.StartsWith("cancel sent", StringComparison.Ordinal)) != 1)
+            throw new InvalidOperationException("The C# token was not cancelled once, or the method had not ended: " + Join(log));
+
+        KotlinProbes.Awaited.CancelKept();
+        await Task.Delay(100);
+        log = KotlinProbes.Awaited.TakeLog();
+        if (log.Any(static line => line.StartsWith("cancel sent", StringComparison.Ordinal)) || screen.Exporter.Count.Current != 1001)
+            throw new InvalidOperationException("A cancel after the call returned did something: " + Join(log));
+        KotlinProbes.Awaited.Close();
+        screen.ExpectNoFault();
+    }
+
     private static void ExpectInOrder(List<string> log, params string[] expected)
     {
         var at = -1;
@@ -160,17 +199,25 @@ internal static class AwaitedChecks
     }
 
     /// <summary>
-    /// Stream 0, an int state. Members 1, which adds one to it, and 4, Hold, a Task that waits for
-    /// <see cref="ReleaseHold"/> and then adds 100 to the int before it ends.
+    /// Stream 0, an int state. Members 1, which adds one to it; 4, Hold, a Task that waits for
+    /// <see cref="ReleaseHold"/> and then adds 100 to the int before it ends; and 5, WaitForCancel, a Task that takes a
+    /// token, waits until it is cancelled, then adds 1000 to the int and ends with the cancellation.
     /// </summary>
     private sealed class AwaitedExporter() : OahuExporter("AwaitedProbe", 1)
     {
         internal const int AddOne = 1;
         internal const int Hold = 4;
+        internal const int WaitForCancel = 5;
 
         private TaskCompletionSource? _held;
 
         internal StateSource<int> Count { get; } = new(1);
+
+        /// <summary>Whether WaitForCancel is running.</summary>
+        internal bool Waiting { get; private set; }
+
+        /// <summary>Whether WaitForCancel saw its token cancelled.</summary>
+        internal bool TokenCancelled { get; private set; }
 
         protected override IDisposable? OpenStream(int stream) =>
             stream == 0 ? Forward(stream, Count, static (writer, value) => writer.WriteInt(value)) : null;
@@ -185,6 +232,9 @@ internal static class AwaitedChecks
                 case Hold:
                     CallTask(argument, HoldAsync);
                     break;
+                case WaitForCancel:
+                    CallTask(argument, WaitForCancelAsync);
+                    break;
             }
         }
 
@@ -196,6 +246,25 @@ internal static class AwaitedChecks
             _held = new TaskCompletionSource();
             await _held.Task;
             Count.Set(Count.Current + 100);
+        }
+
+        private async Task WaitForCancelAsync(CancellationToken token)
+        {
+            Waiting = true;
+            try
+            {
+                await Task.Delay(System.Threading.Timeout.Infinite, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                TokenCancelled = true;
+                Count.Set(Count.Current + 1000);
+                throw;
+            }
+            finally
+            {
+                Waiting = false;
+            }
         }
     }
 }

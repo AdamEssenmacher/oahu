@@ -1,4 +1,5 @@
 public abstract interface class com/adamessenmacher/oahu/abi/OahuPort {
+	public abstract fun cancel (J)V
 	public abstract fun connect (Lcom/adamessenmacher/oahu/abi/OahuSink;)V
 	public abstract fun reportFault (Ljava/lang/String;)V
 	public abstract fun run (ILjava/nio/ByteBuffer;)V
@@ -133,6 +134,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuKeyedListKt {
 
 public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort : com/adamessenmacher/oahu/abi/OahuPort {
 	public fun <init> ()V
+	public fun cancel (J)V
 	public fun connect (Lcom/adamessenmacher/oahu/abi/OahuSink;)V
 	public final fun getCalls ()Ljava/util/List;
 	public final fun getLiveSubscriptions ()I

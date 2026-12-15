@@ -37,6 +37,8 @@ internal class VectorPort : OahuPort {
         return true
     }
 
+    override fun cancel(call: Long) {}
+
     override fun reportFault(message: String) {
         fault = message
     }

@@ -17,6 +17,7 @@ class JniNamesTest {
                 "unsubscribe(I)V",
                 "run(ILjava/nio/ByteBuffer;)V",
                 "runAwaited(IJLjava/nio/ByteBuffer;)Z",
+                "cancel(J)V",
                 "reportFault(Ljava/lang/String;)V",
             ),
             instanceMethods(OahuPort::class.java),
