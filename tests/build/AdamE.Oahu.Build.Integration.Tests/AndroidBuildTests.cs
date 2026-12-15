@@ -78,6 +78,7 @@ public sealed class AndroidBuildTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Generated, ".oahu-generated")));
         Assert.True(At(run, "AndroidPrepareForBuild") < At(run, "OahuGenerateNative"));
         Assert.True(At(run, "OahuGenerateNative") < At(run, "OahuBuildGradleModule"));
+        Assert.True(At(run, "OahuBuildGradleModule") < At(run, "_VerifyJavaDependencies"));
         Assert.True(At(run, "OahuBuildGradleModule") < At(run, "_CategorizeAndroidLibraries"));
         Assert.Single(_gradle.Runs);
         Assert.True(At(run, "_CategorizeAndroidLibraries") < At(run, "ResolveReferences"));
@@ -97,7 +98,8 @@ public sealed class AndroidBuildTests : IDisposable
     }
 
     // Uninstall, RunTests and the SDK's run and debugger targets run AndroidPrepareForBuild and read no Android library:
-    // run alone, as they run it, it neither writes the module nor fails on one that is not a Gradle module.
+    // run alone, as they run it, it neither writes the module nor fails on one that is not a Gradle module, and runs no
+    // Gradle.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -112,6 +114,7 @@ public sealed class AndroidBuildTests : IDisposable
         Assert.Equal(0, Generations(run));
         Assert.False(Directory.Exists(Generated));
         Assert.DoesNotContain("OAHU216", run.Output, StringComparison.Ordinal);
+        Assert.Empty(_gradle.Runs);
     }
 
     // As Visual Studio and Rider build a project to read its references and compiler options, on every edit.

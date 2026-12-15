@@ -151,10 +151,4 @@ internal static class NativeRules
     /// build's error at its file, line and column, without an ID; this one names the log.
     /// </summary>
     internal const string GradleBuildFailed = "OAHU228";
-
-    /// <summary>
-    /// The Gradle build's own: <c>OahuBuildGradleModule</c> ran after the SDK read the app's Android libraries, so the
-    /// app would not have the module's classes.
-    /// </summary>
-    internal const string AndroidLibrariesRead = "OAHU229";
 }

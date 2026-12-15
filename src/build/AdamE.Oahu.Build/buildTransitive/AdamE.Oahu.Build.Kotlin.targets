@@ -21,7 +21,7 @@
                 }
             }
 
-        OahuBuildGradleModule runs right after OahuGenerateNative, early in the build, and before the SDK reads the app's
+        OahuBuildGradleModule runs right after OahuGenerateNative, early in the build, right before the SDK reads the app's
         Android libraries. It runs Gradle with oahu-gradle.init.gradle.kts, in a work folder of this build's own,
         $(IntermediateOutputPath)oahu/gradle, which persists so that Gradle stays incremental: one for each
         configuration, framework and runtime identifier, so two builds never write one. The init script moves every
@@ -251,25 +251,20 @@
         <WriteLinesToFile File="$(_OahuGradleStamp)" Lines="@(_OahuGradleBuilt)" Overwrite="true" />
     </Target>
 
-    <Target Name="_OahuNoteAndroidLibrariesRead" AfterTargets="_CategorizeAndroidLibraries">
-        <PropertyGroup>
-            <_OahuAndroidLibrariesRead>true</_OahuAndroidLibrariesRead>
-        </PropertyGroup>
-    </Target>
-
     <!--
         Builds the Gradle module when it changed, and adds its AAR to the app's Android libraries, whether it built or not,
-        unbound: the host finds a screen provider by its class name. Its POM feeds the SDK's Java dependency check, which
-        AdamE.Oahu.Android tells of what it brings. A target that runs it after the SDK read the Android libraries, in
-        _CategorizeAndroidLibraries, would leave the AAR out of the app, which is an error. A generation error stops the
-        build before Gradle, and the last AAR stays.
+        unbound: the host finds a screen provider by its class name. It runs where the generator does, right before the
+        SDK reads the Android libraries in _CategorizeAndroidLibraries, and so only in a build that reads them:
+        Uninstall, RunTests and the SDK's run and debugger targets run AndroidPrepareForBuild too and run no Gradle. It
+        runs before _VerifyJavaDependencies too, the SDK's Java dependency check, which reads the AAR's POM, and which
+        AdamE.Oahu.Android tells of what it brings; both are BeforeTargets of _CategorizeAndroidLibraries, so naming the
+        check keeps that order whatever order MSBuild runs them in. A generation error stops the build before Gradle, and
+        the last AAR stays.
     -->
     <Target Name="OahuBuildGradleModule"
-            AfterTargets="AndroidPrepareForBuild"
+            BeforeTargets="_VerifyJavaDependencies;_CategorizeAndroidLibraries"
             DependsOnTargets="OahuGenerateNative;_OahuGradleSettings;_OahuRunGradle"
             Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <Error Code="OAHU229" Condition="'$(_OahuAndroidLibrariesRead)' == 'true'"
-               Text="OahuBuildGradleModule ran after the SDK read the app's Android libraries, so the app would not have the Gradle module's classes. Order no target that depends on it after _CategorizeAndroidLibraries." />
         <!--
             The Android SDK adds every .jar, .aar, .so, .java and proguard-rules.pro of the project's folder to the app
             by default, and a module there holds such files that are Gradle's: its sources and rules, which its AAR
