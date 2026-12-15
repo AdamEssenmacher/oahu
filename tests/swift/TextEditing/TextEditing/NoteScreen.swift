@@ -275,8 +275,10 @@ struct NoteScreen: View {
 /// how the harness makes, on any machine, the order in which keys after a release reached the field without
 /// reaching the binding.
 ///
-/// Each edit is traced with the field's caret after it. `afterNextEdit`, when set, runs once, one main-queue turn after
-/// the next edit.
+/// Each edit is traced with the field's caret after it. With `-sample`, the field that made the edit is also read 100
+/// ms after it, whether it still has focus or not, and traced as `sample 100 ms after edit <n>: "<text>"`, so a test
+/// can tell from the app's own clock whether a settled value reached the field by then; XCUITest's reads are too
+/// coarse for it. `afterNextEdit`, when set, runs once, one main-queue turn after the next edit.
 @MainActor
 @Observable
 final class KeyLog {
@@ -290,6 +292,7 @@ final class KeyLog {
             arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
         }
     }()
+    @ObservationIgnored private let samples = ProcessInfo.processInfo.arguments.contains("-sample")
     @ObservationIgnored var afterNextEdit: (@MainActor () -> Void)?
 
     private init() {
@@ -318,6 +321,14 @@ final class KeyLog {
                 MainActor.assumeIsolated {
                     Trace.shared.record("after the edit")
                     action()
+                }
+            }
+        }
+        if samples, let field {
+            let edit = texts.count
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                MainActor.assumeIsolated {
+                    Trace.shared.record("sample 100 ms after edit \(edit): \(Trace.quoted(Self.text(of: field)))")
                 }
             }
         }

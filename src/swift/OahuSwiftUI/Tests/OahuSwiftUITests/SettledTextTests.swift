@@ -249,17 +249,20 @@ struct SettledTextTests {
         #expect(harness.value == "a")
     }
 
+    // "1" is refused, and "c" comes while the field still shows "ab1": the user's change, "c" after "ab1", is made to
+    // the model's "ab", so "abc" is proposed, and the field ends showing it.
     @available(macOS 14, *)
-    @Test func aKeyTypedDuringTheHoldOfARefusedEditIsProposedOnTheRefusedTextAndLost() {
+    @Test func aKeyTypedDuringTheHoldOfARefusedEditIsMadeToTheModelsValue() {
         let harness = Harness()
         harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
         harness.type("ab")
         harness.type("ab1")
         harness.type("ab1c")
-        #expect(harness.proposals == ["ab", "ab1", "ab1c"])
+        #expect(harness.proposals == ["ab", "ab1", "abc"])
+        #expect(harness.shown == "ab1c")
         harness.advance(milliseconds: 50)
-        #expect(harness.shown == "ab")
-        #expect(harness.value == "ab")
+        #expect(harness.shown == "abc")
+        #expect(harness.value == "abc")
     }
 
     @available(macOS 14, *)
@@ -332,7 +335,7 @@ struct SettledTextTests {
         harness.advance(milliseconds: 1000)
         #expect(!harness.settled.checking)
         #expect(harness.shown == "AB")
-        #expect(harness.settled.revision == 5)
+        #expect(harness.settled.revision == 6)
     }
 
     @available(macOS 14, *)
@@ -503,8 +506,8 @@ struct SettledTextTests {
         #expect(harness.shown == "Server")
     }
 
-    // Typing faster than the hold with an uppercasing view model: each key is typed into the held text and
-    // proposed, and the field ends showing the answer to the last.
+    // Typing faster than the hold with an uppercasing view model: each key is typed into the held text, and made to
+    // the model's value, which is upper case up to it; the field ends showing the answer to the last.
     @available(macOS 14, *)
     @Test func keysTypedFasterThanTheHoldEndWithTheLastAnswer() {
         let harness = Harness()
@@ -517,7 +520,7 @@ struct SettledTextTests {
         #expect(harness.shown == "abc")
         harness.advance(milliseconds: 50)
         #expect(harness.shown == "ABC")
-        #expect(harness.proposals == ["a", "ab", "abc"])
+        #expect(harness.proposals == ["a", "Ab", "ABc"])
     }
 
     // The same with a release between keys, as on a slow machine: each key is typed into the answer shown.
@@ -559,7 +562,8 @@ struct SettledTextTests {
 
     // raf:5162507738, raf:d2fe525dc9: SwiftUI sets "ab", and before the main-queue turn ends the field reports "abc",
     // with no set. That this view set in the turn does not make the second report the set's: its text is not what was
-    // set, so it is proposed.
+    // set, so it is proposed. The set, made during the hold of "a", is made to the model's "A"; the report is proposed
+    // as the field's text.
     @available(macOS 14, *)
     @Test func aReportAfterThisViewsSetInTheSameTurnIsProposed() {
         let harness = Harness()
@@ -569,7 +573,7 @@ struct SettledTextTests {
         harness.fieldText = "ab"
         harness.typeWithoutEndingTheTurn("ab")
         harness.typeUnset("abc")
-        #expect(harness.proposals == ["a", "ab", "abc"])
+        #expect(harness.proposals == ["a", "Ab", "abc"])
         #expect(harness.shown == "abc")
         harness.advance(milliseconds: 50)
         #expect(harness.shown == "ABC")
@@ -621,7 +625,8 @@ struct SettledTextTests {
     }
 
     // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed
-    // again, and does not have SwiftUI read the binding again.
+    // again, and does not have SwiftUI read the binding again. The set changes the text held, which has SwiftUI read
+    // once.
     @available(macOS 14, *)
     @Test func aChangeSwiftUISetIsProposedOnce() {
         let harness = Harness()
@@ -631,8 +636,8 @@ struct SettledTextTests {
         let revision = harness.settled.revision
         harness.fieldText = "ab"
         harness.keystroke("ab")
-        #expect(harness.proposals == ["a", "ab"])
-        #expect(harness.settled.revision == revision)
+        #expect(harness.proposals == ["a", "Ab"])
+        #expect(harness.settled.revision == revision + 1)
     }
 
     // A report of the model's value is not an edit: were SwiftUI's write of the settled value reported, it would not be
@@ -737,5 +742,141 @@ struct SettledTextTests {
         #expect(harness.shown == "")
         harness.type("a")
         #expect(harness.proposals == ["a", "a"])
+    }
+
+    // SwiftUI is told to read the binding again when a hold starts and when the text held changes, so that it records
+    // the held text even when the model does not notify; not for an edit settled as typed, nor for a set of the text
+    // held already.
+    @available(macOS 14, *)
+    @Test func swiftUIReadsAgainWhenAHoldStartsOrTheHeldTextChangesAndNotForAnAcceptedEdit() {
+        let harness = Harness()
+        let start = harness.settled.revision
+        harness.type("x")
+        #expect(harness.settled.held == nil)
+        #expect(harness.settled.revision == start)
+        harness.answer = { $0.uppercased() }
+        harness.type("xa")
+        #expect(harness.settled.revision == start + 1)
+        harness.type("xab")
+        #expect(harness.settled.revision == start + 2)
+        harness.type("xab")
+        #expect(harness.settled.revision == start + 2)
+    }
+
+    // A backspace during the hold of "ab", which the model holds as "AB": the change ends inside the part that
+    // differs, so it has no place in "AB", and the field's text "a" is proposed.
+    @available(macOS 14, *)
+    @Test func aChangeEndingInsideThePartThatDiffersProposesTheFieldsText() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.keystroke("a")
+        harness.keystroke("ab")
+        harness.keystroke("a")
+        #expect(harness.proposals == ["a", "Ab", "a"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "A")
+    }
+
+    // A key typed between the "a" and the "b" of a held "ab" that the model holds as "AB": both ends of the change are
+    // strictly inside the part that differs, and "axb" is proposed.
+    @available(macOS 14, *)
+    @Test func anInsertionStrictlyInsideThePartThatDiffersProposesTheFieldsText() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.type("ab")
+        harness.type("axb")
+        #expect(harness.proposals == ["ab", "axb"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "AXB")
+    }
+
+    // The field reports "ab1c" during the hold of the refused "ab1", with no set: the report is proposed as the field's
+    // text, as the model's value read inside SwiftUI's update can be old, and is refused.
+    @available(macOS 14, *)
+    @Test func aReportDuringAHoldIsProposedAsTheFieldsText() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        harness.fieldText = "ab1"
+        harness.keystroke("ab1")
+        harness.typeUnset("ab1c")
+        #expect(harness.proposals == ["ab", "ab1", "ab1c"])
+        #expect(harness.value == "ab")
+    }
+
+    // The model changes by itself to "zab" during the hold of the refused "ab1", and "c" is typed: the key is made to
+    // the model's value as it is at the set.
+    @available(macOS 14, *)
+    @Test func aKeyAfterTheModelChangedByItselfDuringAHoldIsMadeToTheNewValue() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.type("ab")
+        harness.type("ab1")
+        harness.value = "zab"
+        harness.type("ab1c")
+        #expect(harness.proposals == ["ab", "ab1", "zabc"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "zabc")
+    }
+
+    // "xy" pasted over the "bc" of a held "abcd1", whose "1" was refused: the replaced range lies before the part that
+    // differs, so the paste is made to "abcd".
+    @available(macOS 14, *)
+    @Test func aPasteOverASelectionDuringAHoldIsMadeToTheModelsValue() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.type("abcd")
+        harness.type("abcd1")
+        harness.type("axyd1")
+        #expect(harness.proposals == ["abcd", "abcd1", "axyd"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "axyd")
+    }
+
+    // The "b" of a held "ab1", whose "1" was refused, is deleted: the deletion ends where the part that differs
+    // starts, so it is made to "ab".
+    @available(macOS 14, *)
+    @Test func aDeletionEndingWhereThePartThatDiffersStartsIsMadeToTheModelsValue() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.type("ab")
+        harness.type("ab1")
+        harness.type("a1")
+        #expect(harness.proposals == ["ab", "ab1", "a"])
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "a")
+    }
+
+    // A backspace of the refused "1" during its hold gives the model's value, "ab", which is proposed all the same,
+    // and the field shows it with nothing held.
+    @available(macOS 14, *)
+    @Test func aBackspaceOfARefusedKeyDuringItsHoldProposesTheModelsValue() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.type("ab")
+        harness.type("ab1")
+        harness.type("ab")
+        #expect(harness.proposals == ["ab", "ab1", "ab"])
+        #expect(harness.settled.held == nil)
+        #expect(harness.shown == "ab")
+    }
+
+    // A change the field reported without a set has SwiftUI read the binding again once: when it starts a hold, and
+    // when the model settles it as typed, so SwiftUI gives the field the model's value in place of the one it read.
+    @available(macOS 14, *)
+    @Test func aReportHasSwiftUIReadOnceWhetherItStartsAHoldOrNot() {
+        let harness = Harness()
+        harness.answer = { $0.count < 3 ? $0.uppercased() : $0 }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.advance(milliseconds: 100)
+        let revision = harness.settled.revision
+        harness.typeUnset("ab")
+        #expect(harness.settled.held == "ab")
+        #expect(harness.settled.revision == revision + 1)
+        harness.typeUnset("abc")
+        #expect(harness.settled.held == nil)
+        #expect(harness.settled.revision == revision + 2)
     }
 }

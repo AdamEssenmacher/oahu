@@ -377,6 +377,49 @@ final class TextEditingUITests: XCTestCase {
         }
     }
 
+    /// "1" is refused, and "c" follows in the same `typeText`, 14 to 33 ms later on the iOS 17.5 and 27.2 simulators,
+    /// inside the 50 ms hold, while the field still shows "ab1": in both wrapped forms the key is made to the model's
+    /// "ab", and the field and the model end with "abc". Proposed as the field's text, "ab1c", it was refused too.
+    func testAKeyTypedRightAfterARefusedKeyIsKeptInEachWrappedForm() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("refuseDigits", form)
+            focus()
+            field.typeText("ab")
+            field.typeText("1c")
+            waitFor(field, toShow: "abc")
+            XCTAssertEqual(state(), "field=abc caret=3 marked=false title=abc", name)
+        }
+    }
+
+    /// "1" typed into the middle of "ab" is refused, and the field shows "ab" within 100 ms of the key, by the app's
+    /// own clock (`-sample`, see `KeyLog` in the app). A native model does not notify when it stores the value it
+    /// held: without the wrapper telling SwiftUI to read again when a hold starts, its field showed the refusal only at
+    /// the second release, 156 to 166 ms after the key, and with it at the first, 53 to 67 ms after (iOS 17.5, 18.6
+    /// and 27.2). Of the offsets sampled in those measurements (a turn, 20, 60, 100, 150 and 300 ms), 100 ms has the
+    /// widest margin from both: 33 ms after the latest first release and 56 ms before the earliest second.
+    func testARefusalShowsAtTheFirstReleaseInEachWrappedForm() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("refuseDigits", form + ["-sample"])
+            focus()
+            field.typeText("ab")
+            app.buttons["caret1"].tap()
+            guard let before = Self.edits(in: keysLabel.label)?.count else {
+                XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
+                return
+            }
+            field.typeText("1")
+            waitFor(field, toShow: "ab")
+            let entry = "sample 100 ms after edit \(before + 1): "
+            var sample: String?
+            for _ in 0..<5 where sample == nil {
+                app.buttons["read"].tap()
+                sample = traceLabel.label.components(separatedBy: "; ").first { $0.contains(entry) }
+                    .map { String($0[$0.range(of: entry)!.upperBound...]) }
+            }
+            XCTAssertEqual(sample, "\"ab\"", "\(name): trace \(traceLabel.label)")
+        }
+    }
+
     // MARK: The plain binding, without OahuSettled
 
     /// Before iOS 18, a focused SwiftUI `TextField` on a plain binding keeps what was typed after editing ends, while

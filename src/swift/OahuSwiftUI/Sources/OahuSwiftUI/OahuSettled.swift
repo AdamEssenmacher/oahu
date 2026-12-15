@@ -31,11 +31,19 @@ import SwiftUI
 ///   returns. If S equals T, nothing is held: the field shows T, which is the model's value, and the caret stays
 ///   where it is. If S differs, the field is given T until the hold ends, 50 ms after the last set; then it is given
 ///   S, and SwiftUI replaces the text, with the caret at the end. A set not proposed starts a new hold too when S
-///   differs, as the field has just drawn T.
-/// - A second keystroke during a hold: the field's text is the held text plus the key, and that is proposed. After a
-///   refused edit, a key typed within the hold is proposed on top of the refused text, so the view model refuses it
-///   too and the field ends showing the settled value: the key is lost. A cut or a dropped character loses nothing.
-///   Typed after the hold, the same key is a new edit, and reaches the view model.
+///   differs, as the field has just drawn T. When a hold starts, or the text held changes, SwiftUI is told to read
+///   the binding again, so that it records T even from a model that does not notify when it settles on the value it
+///   held already, as a native `@Observable` model refusing an edit; without that, such a refusal showed at the second
+///   release, about 160 ms after the key, and with it at the first, 53 to 67 ms after (iOS 17.5, 18.6 and 27.2).
+/// - A second keystroke during a hold: the field shows the held text B, so SwiftUI sets B with the key, while the
+///   model holds S. The view finds the user's change from B to that text, as one replacement, and makes it to the
+///   model's value, read just before, which it proposes: after a refusal of "ab1" over "ab", a "c" proposes "abc", and
+///   under upper case "a", "b", "c" typed fast propose "a", "Ab" and "ABc". The set itself is still the text recorded
+///   as the last proposal. Two limits: when an end of the change lies strictly inside the part where B and S differ,
+///   it has no place in S, and the field's whole text is proposed, as a backspace under upper case of "ab" held over
+///   "AB" proposes "a"; and a key SwiftUI did not set, which the field reports (see below), is proposed as the field's
+///   text, so after a refusal such a key can still be refused with the refused text, and lost. Typed after the hold,
+///   a key is a new edit of the value the field shows.
 /// - The view model changes the value by itself: the field is given the new value at once, except during a hold,
 ///   which shows it when it ends, and during a composition.
 /// - The field has marked text (an input method is composing): it is given its own text, so no value, settled or
@@ -111,8 +119,10 @@ import SwiftUI
 ///   - its text is the model's value: the field is back at that value; the last proposal ends, and a held text is
 ///     retired, with SwiftUI told to read again, so the field is not given back what the user deleted; nothing is
 ///     proposed, so a write of the model's value, were it reported, is never taken for an edit;
-///   - otherwise: it is a change SwiftUI did not set, an edit all the same, proposed and held as a set's text would
-///     be, and SwiftUI is told to read again, so it gives the field the held text in place of the value it read.
+///   - otherwise: it is a change SwiftUI did not set, an edit all the same, held as a set's text would be, and
+///     SwiftUI is told to read again, so it gives the field the held text in place of the value it read. It is
+///     proposed as the field's text, not made to the model's value: a report can come inside SwiftUI's update of the
+///     view, where the binding gives the value it cached when it was made, and the harness saw it give an old value.
 /// - A set after such a report is any set: a set of the last proposal is dropped, any other is proposed. In seven
 ///   traces of the text-editing harness, title field and search field, with the main thread kept busy for 45 to 120
 ///   ms after the first key on iOS 27.2, no set followed a report that SwiftUI did not set, so no other record of

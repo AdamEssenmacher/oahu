@@ -139,18 +139,51 @@ final class SettledText {
     /// after the apply, the field is given P throughout, and a repeat is dropped; a value changed to B and back to A
     /// is a new edit of A only if the field was given B in between.
     ///
+    /// The text proposed for T is T itself, except while a text B is held and M differs from B: then it is the user's
+    /// change from B to T made to M (see `edit`). The record above is of T either way, as T is what SwiftUI sets again.
+    ///
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
         watchForTheTextChange(of: typed)
-        edit(typed, read: model, propose: propose)
+        edit(typed, read: model, propose: propose, setBySwiftUI: true)
     }
 
-    /// Runs an edit of the field to `typed`, set by SwiftUI or reported by the field alone.
-    private func edit(_ typed: String, read model: () -> String, propose: (String) -> Void) {
+    /// Runs an edit of the field to `typed`, set by SwiftUI or reported by the field alone, and returns whether it
+    /// told SwiftUI to read the binding again.
+    ///
+    /// During a hold the field shows the held text B while the model holds another value M, so a key typed then gives
+    /// B with the key, and proposing that whole text would propose B again: after a refusal of B the key would be
+    /// refused with it. An edit is a change of the model's value, so the user's change from B to `typed`, found as one
+    /// replacement, is made to M, read just before (see `TextDifference.rebase`). When an end of the change lies inside
+    /// the part where B and M differ, it has no place in M, and `typed` is proposed as it is. This is done for a set
+    /// alone, not for a change the field reported: a report can come inside SwiftUI's update of the view, where the
+    /// binding gives the value it cached when it was made, so M read there can be old (in the text-editing harness it
+    /// gave "A" while the model held "AB", and a key was lost). The last proposal recorded is `typed`, which is what
+    /// SwiftUI sets again.
+    ///
+    /// SwiftUI is told to read again when the edit starts a hold or changes the text held. The binding gives SwiftUI
+    /// the value it cached when it was made while a view update runs, and SwiftUI writes the field only when that
+    /// value changed between its own updates. A model that does not notify when it settles on the value it already
+    /// held, as a native `@Observable` model storing an equal value, makes SwiftUI read nothing new: it never records
+    /// the held text, so the release, which gives the old value, looks like no change, and the field showed the
+    /// refused text until the second release, about 160 ms after the key (measured on iOS 17.5, 18.6 and 27.2). Read
+    /// again at the hold, it shows the refusal at the first release, 53 to 67 ms after the key. An edit settled as
+    /// typed holds nothing and is not read again.
+    @discardableResult
+    private func edit(
+        _ typed: String, read model: () -> String, propose: (String) -> Void, setBySwiftUI: Bool
+    ) -> Bool {
         released = 0
         if typed != proposal {
-            propose(typed)
+            var proposed = typed
+            if setBySwiftUI, let base = held {
+                let current = model()
+                if current != base, let rebased = TextDifference.rebase(typed, from: base, onto: current) {
+                    proposed = rebased
+                }
+            }
+            propose(proposed)
             proposal = typed
         }
         let settled = model()
@@ -158,10 +191,13 @@ final class SettledText {
         if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
-        } else {
-            held = typed
-            hold()
+            return false
         }
+        let changed = held != typed
+        held = typed
+        hold()
+        if changed { revision &+= 1 }
+        return changed
     }
 
     /// Forgets everything: the view left the hierarchy. A check still due does nothing.
@@ -246,8 +282,8 @@ final class SettledText {
             }
             return
         }
-        edit(field.text, read: binding.read, propose: binding.propose)
-        revision &+= 1
+        // SwiftUI reads again once, whether the edit told it to or not.
+        if !edit(field.text, read: binding.read, propose: binding.propose, setBySwiftUI: false) { revision &+= 1 }
     }
 
     /// Holds for `hold` from now, in place of any check still due.
