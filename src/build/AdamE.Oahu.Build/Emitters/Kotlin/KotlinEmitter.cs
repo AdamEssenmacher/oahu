@@ -392,9 +392,10 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
-            if (method.ReturnsTask)
+            var jvmDeclared = context.Names.Declare(jvm, name, origin);
+            declared &= jvmDeclared;
+            if (method.ReturnsTask && jvmDeclared)
                 awaited.Add(method);
-            declared &= context.Names.Declare(jvm, name, origin);
             if (method.Value is { } value)
             {
                 var parameters = $"method {qualified}.{name}";
@@ -405,7 +406,8 @@ internal sealed class KotlinEmitter : INativeEmitter
 
         // The suspend form of each Task method, awaitX, a function of the model and a JVM method of its own, declared after
         // every name of the contract, so that a stream or a method of its name keeps it and the Task method is the one
-        // told, as the generated form. Only a method whose own name is declared declares it, for one diagnostic.
+        // told, as the generated form. Only a method whose own names, as a member and as a JVM method, are declared
+        // declares it, for one diagnostic.
         foreach (var method in awaited)
         {
             var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));

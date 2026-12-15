@@ -795,7 +795,7 @@ Keep styling in the native screen. For example, the model can report a validatio
 - **`ToString`** writes `#rrggbbaa`, two lowercase hex digits for each component with the alpha last, as CSS reads it: `#1e88e5ff` for the color above. It is the same in every culture.
 - **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
 
-In Swift, generated code holds a color as the runtime's `OahuColor`, which compares by its four components as here and needs no SwiftUI. A SwiftUI screen converts it in one call, `Color(category.color)`, with the initializer the `OahuSwiftUI` library adds, exactly in sRGB with the alpha as the opacity. How other native runtimes present a color is specified with each of them, in a later milestone of the [roadmap](roadmap.md).
+In Swift, generated code holds a color as the runtime's `OahuColor`, which compares by its four components as here and needs no SwiftUI. A SwiftUI screen converts it in one call, `Color(category.color)`, with the initializer the `OahuSwiftUI` library adds, exactly in sRGB with the alpha as the opacity. In Kotlin, generated code holds a color as the runtime's `OahuColor`, which compares by its four components in the same way and needs no Compose. A Compose screen converts it in one call, `category.color.toColor()`, with the extension the Compose library adds, exactly in sRGB with the alpha straight, as Compose's `Color(red, green, blue, alpha)` takes it.
 
 ## Equality
 
