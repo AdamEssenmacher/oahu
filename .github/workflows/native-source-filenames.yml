@@ -112,12 +112,14 @@ jobs:
           Remove-Item Env:OAHU_KOTLIN_LONGEST_NAMES_OUT
           $longestSources = @(Get-ChildItem -LiteralPath (Join-Path $sources $generated $package) -Filter *.kt -File |
             Where-Object { $_.BaseName.Length -eq 200 } | ForEach-Object Name)
-          if ($longestSources.Count -ne 4) {
-            throw "Expected four Kotlin sources of a 200-character stem, found $($longestSources.Count)."
+          # The record's, the enum's and the union's; the model's screen provider, the fourth, is not compiled here.
+          if ($longestSources.Count -ne 3) {
+            throw "Expected three Kotlin sources of a 200-character stem, found $($longestSources.Count)."
           }
+          # The sources are deeper here than the legacy limit allows too.
           git init --quiet $sources
-          git -C $sources add -- .
-          git -C $sources -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
+          git -C $sources -c core.longpaths=true add -- .
+          git -C $sources -c core.longpaths=true -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
 
           # Override any runner Git setting so this checkout exercises the legacy limit.
           $PSNativeCommandUseErrorActionPreference = $false
