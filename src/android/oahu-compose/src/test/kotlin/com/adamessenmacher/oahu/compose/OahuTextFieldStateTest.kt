@@ -6,21 +6,27 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextRange
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -274,43 +280,6 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), model.proposals)
     }
 
-    @Test
-    fun aFieldGivenAnotherModelShowsItsValueAndProposesToIt() {
-        val first = Model("first")
-        val second = Model("second", upper)
-        var model by mutableStateOf(first)
-        ui.setContent {
-            // Lambdas that capture the model of this composition, so another model means other lambdas.
-            val current = model
-            field = rememberOahuTextFieldState({ current.text }, { current.text = it })
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        ui.runOnIdle { model = second }
-        assertShows("second", TextRange(6))
-        type("!")
-        assertShows("SECOND!", TextRange(7))
-        assertEquals(emptyList<String>(), first.proposals)
-        assertEquals(listOf("second!"), second.proposals)
-    }
-
-    @Test
-    fun aFieldGivenAnotherPropertyShowsItsValue() {
-        val first = Model("first")
-        val second = Model("second")
-        var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        ui.runOnIdle { model = second }
-        assertShows("second", TextRange(6))
-        type("!")
-        assertEquals("second!", second.text)
-        assertEquals("first", first.text)
-    }
-
     /**
      * A proposal that throws is not caught: the exception leaves the input method's call, as one thrown by any input
      * transformation does, and in an app it ends the process as any exception on the UI thread does. Compose then
@@ -458,98 +427,8 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "ab", "", "ab"), model.proposals)
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
-    @Test
-    fun aFieldGivenAnotherModelAfterUndoShowsItsValueAndProposesNothingToIt() {
-        val first = Model("")
-        val second = Model("second")
-        var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        type("a", "b")
-        ui.runOnIdle { field.state.undoState.undo() }
-        ui.runOnIdle { model = second }
-        assertShows("second", TextRange(0))
-        assertEquals(listOf("a", "ab", ""), first.proposals)
-        assertEquals(emptyList<String>(), second.proposals)
-    }
-
-    /**
-     * A clear and a switch in the same turn: the clear is read before the composition that takes the new property, so
-     * it goes to the model the field was bound to, and the new model's value is shown with nothing proposed to it.
-     */
-    @Test
-    fun aFieldGivenAnotherModelAsItIsClearedProposesNothingToTheNewOne() {
-        val first = Model("same")
-        val second = Model("same")
-        var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        ui.runOnIdle {
-            model = second
-            field.state.clearText()
-        }
-        assertShows("same", TextRange(0))
-        assertEquals(listOf(""), first.proposals)
-        assertEquals(emptyList<String>(), second.proposals)
-    }
-
-    /**
-     * A text written in the composition that gives the field another property, before the field takes it: the effect
-     * has not seen the text yet when the new property arrives, and must not propose it to the new model, although the
-     * new model's value is the text the field and the old model agreed on.
-     */
-    @Test
-    fun aTextWrittenAsTheFieldTakesAnotherModelIsNotProposedToIt() {
-        val first = Model("same")
-        val second = Model("same")
-        var model by mutableStateOf(first)
-        var clear = false
-        ui.setContent {
-            val current = model
-            SideEffect {
-                if (clear) {
-                    clear = false
-                    field.state.clearText()
-                }
-            }
-            field = rememberOahuTextFieldState(current::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        ui.runOnIdle {
-            clear = true
-            model = second
-        }
-        assertShows("same", TextRange(0))
-        assertEquals(emptyList<String>(), first.proposals)
-        assertEquals(emptyList<String>(), second.proposals)
-    }
-
-    @Test
-    fun aFieldGivenAnotherModelWithTheSameValueProposesALaterClearToIt() {
-        val first = Model("same")
-        val second = Model("same")
-        var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
-        ui.runOnIdle { model = second }
-        ui.runOnIdle { field.state.clearText() }
-        assertShows("", TextRange(0))
-        assertEquals(emptyList<String>(), first.proposals)
-        assertEquals(listOf(""), second.proposals)
-    }
     // Two events in one turn, before the effect runs between them: a key (K), a change the model makes (M), a write
-    // past the input transformation by the app (W) or by undo (U), and a switch to another model (S).
+    // past the input transformation by the app (W) or by undo (U).
 
     @Test
     fun aKeyThenAModelChangeInOneTurnShowsTheModelsValue() {
@@ -684,17 +563,88 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "ab", ""), model.proposals)
     }
 
-    /** The key arrives before the composition that gives the field the new property, so the old model takes it. */
-    @Test
-    fun aSwitchThenAKeyInOneTurnGivesTheKeyToTheOldModelAndShowsTheNewOne() {
-        val first = Model("first")
-        val second = Model("second")
-        var model by mutableStateOf(first)
+    // Another model. The property form makes a state of its own for each property reference, in the composition that
+    // gives it; the two-function form binds one model, and the app gives another one its own state with `key`.
+
+    /** Runs once from a SideEffect placed after the remember call, in the next composition. */
+    private var afterRemember: (() -> Unit)? = null
+
+    private fun showEither(model: () -> Model) {
         ui.setContent {
+            field = rememberOahuTextFieldState(model()::text)
+            SideEffect { afterRemember?.also { afterRemember = null }?.invoke() }
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+    }
+
+    /** The input connection the keyboard gets once the field restarts its input session. */
+    private fun reconnect() = ui.runOnIdle {
+        input = checkNotNull(composeView(ui.activity.window.decorView).onCreateInputConnection(EditorInfo()))
+    }
+
+    @Test
+    fun boundReferencesToOneModelsPropertyAreEqualAndToTwoModelsAreNot() {
+        val first = Model("same")
+        val second = Model("same")
+        val one: Any = first::text
+        assertEquals(one, first::text)
+        assertEquals(one.hashCode(), (first::text).hashCode())
+        assertNotEquals(one, second::text)
+    }
+
+    @Test
+    fun typingAndRecomposingKeepTheState() {
+        val model = Model("")
+        var count by mutableStateOf(0)
+        ui.setContent {
+            BasicText("$count")
             field = rememberOahuTextFieldState(model::text)
             BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
         }
         focus()
+        val kept = ui.runOnIdle { field }
+        type("a")
+        ui.runOnIdle { count++ }
+        type("b")
+        ui.runOnIdle { assertSame(kept, field) }
+        assertShows("ab", TextRange(2))
+        assertEquals(listOf("a", "ab"), model.proposals)
+    }
+
+    /**
+     * The field keeps the focus and restarts its input session on the new state. The old input connection edits
+     * nothing any more, and the keyboard's next key, on the new connection, is typed on the new model's text.
+     */
+    @Test
+    fun aFieldGivenAnotherPropertyGetsAStateOfItsOwnAndKeepsTheFocus() {
+        val first = Model("first")
+        val second = Model("second", upper)
+        var model by mutableStateOf(first)
+        showEither { model }
+        type("!")
+        val old = ui.runOnIdle { field }
+        val oldInput = input
+        ui.runOnIdle { model = second }
+        ui.runOnIdle { assertNotSame(old, field) }
+        ui.onNodeWithTag("field").assertIsFocused()
+        assertShows("second", TextRange(6))
+        ui.runOnIdle { oldInput.commitText("x", 1) }
+        reconnect()
+        type("?")
+        assertShows("SECOND?", TextRange(7))
+        assertEquals(listOf("first!"), first.proposals)
+        assertEquals(listOf("second?"), second.proposals)
+        ui.runOnIdle { assertEquals("first!", old.state.text.toString()) }
+    }
+
+    /** The key arrives before the composition that gives the field the new property, so the old model takes it. */
+    @Test
+    fun aKeyBeforeTheSwitchingCompositionGoesToTheOldModel() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
         ui.runOnIdle {
             model = second
             input.commitText("!", 1)
@@ -704,16 +654,95 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), second.proposals)
     }
 
+    /**
+     * raf:73774bb043. A key in the switching composition, after the new state is remembered and before its effect
+     * runs, reaches the old state through the input connection the keyboard still holds: the old model takes it, and
+     * nothing of the old model's text reaches the new one.
+     */
+    @Test
+    fun aKeyInsideTheSwitchingCompositionGoesToTheOldModel() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle {
+            afterRemember = { input.commitText("!", 1) }
+            model = second
+        }
+        assertShows("second", TextRange(6))
+        assertEquals("second", second.text)
+        assertEquals(emptyList<String>(), second.proposals)
+        assertEquals(listOf("first!"), first.proposals)
+        reconnect()
+        type("?")
+        assertEquals(listOf("second?"), second.proposals)
+    }
+
+    @Test
+    fun aKeyAfterTheSwitchGoesToTheNewModel() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle { model = second }
+        reconnect()
+        type("!")
+        assertShows("second!", TextRange(7))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(listOf("second!"), second.proposals)
+    }
+
+    /**
+     * raf:6494d55e31. The new model takes the very text the old one and the field agreed on, in the switching
+     * composition: the new state's effect still sees it as the new model's change, and a later clear reaches it.
+     */
+    @Test
+    fun aNewModelThatTakesTheOldModelsTextAsTheFieldSwitchesIsShownAndCleared() {
+        val first = Model("a")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
+        type("b")
+        assertShows("ab", TextRange(2))
+        ui.runOnIdle {
+            afterRemember = { second.change("ab") }
+            model = second
+        }
+        assertShows("ab", TextRange(2))
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("", TextRange(0))
+        assertEquals("", second.text)
+        assertEquals(listOf(""), second.proposals)
+        assertEquals(listOf("ab"), first.proposals)
+    }
+
+    /**
+     * raf:0d747f5ff2. A composition on the old model's text ends with the old state: the new state has none, and the
+     * keyboard's next commit, after the session restarts, inserts at the caret of the new model's text.
+     */
+    @Test
+    fun aCompositionOnTheOldModelDoesNotReachTheNewOne() {
+        val first = Model("")
+        val second = Model("ni")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle { input.setComposingText("ni", 1) }
+        ui.runOnIdle { assertEquals(TextRange(0, 2), field.state.composition) }
+        ui.runOnIdle { model = second }
+        ui.runOnIdle { assertNull(field.state.composition) }
+        reconnect()
+        ui.runOnIdle { input.commitText("你", 1) }
+        assertShows("ni你", TextRange(3))
+        assertEquals(listOf("ni你"), second.proposals)
+        assertEquals(listOf("ni"), first.proposals)
+    }
+
     @Test
     fun aSwitchThenTheNewModelsChangeInOneTurnShowsTheChange() {
         val first = Model("first")
         val second = Model("second")
         var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
+        showEither { model }
         ui.runOnIdle {
             model = second
             second.change("changed")
@@ -723,26 +752,23 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), second.proposals)
     }
 
+    /** The undo history is the old state's, so undo after a switch has nothing to undo. */
     @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun undoAfterASwitchBringsBackNothingOfTheOldModel() {
         val first = Model("first")
         val second = Model("second")
         var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
+        showEither { model }
         type("!")
         ui.runOnIdle { model = second }
-        assertShows("second", TextRange(6))
         ui.runOnIdle {
             assertEquals(false, field.state.undoState.canUndo)
             field.state.undoState.undo()
         }
         assertShows("second", TextRange(6))
         assertEquals(emptyList<String>(), second.proposals)
+        reconnect()
         type("?")
         ui.runOnIdle { field.state.undoState.undo() }
         assertShows("second", TextRange(6))
@@ -755,29 +781,85 @@ class OahuTextFieldStateTest {
         val first = Model("a")
         val second = Model("ab")
         var model by mutableStateOf(first)
-        ui.setContent {
-            field = rememberOahuTextFieldState(model::text)
-            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
-        }
-        focus()
+        showEither { model }
         type("b")
-        assertShows("ab", TextRange(2))
         ui.runOnIdle { model = second }
         ui.runOnIdle {
             assertEquals(false, field.state.undoState.canUndo)
             field.state.undoState.undo()
         }
         assertShows("ab", TextRange(2))
-        assertEquals("ab", second.text)
         assertEquals(emptyList<String>(), second.proposals)
     }
 
-    /** The two-function form tells a model only by its value, so a model with the same text keeps the history. */
+    @Test
+    fun aFieldGivenAnotherModelWithTheSameValueProposesALaterClearToIt() {
+        val first = Model("same")
+        val second = Model("same")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle { model = second }
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("", TextRange(0))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(listOf(""), second.proposals)
+    }
+
+    /**
+     * A clear button that also selects the next record: the clear is written to the old state, and its effect sees it
+     * before the composition that gives the field the new property, so the old model takes it, in either order.
+     */
+    private fun clearAndSwitchInOneTurn(clearFirst: Boolean) {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle {
+            val old = field
+            if (clearFirst) old.state.clearText()
+            model = second
+            if (!clearFirst) old.state.clearText()
+        }
+        assertShows("second", TextRange(6))
+        assertEquals(listOf(""), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    @Test
+    fun aClearThenASwitchInOneTurnClearsTheOldModel() = clearAndSwitchInOneTurn(clearFirst = true)
+
+    @Test
+    fun aSwitchThenAClearOfTheOldStateInOneTurnClearsTheOldModel() = clearAndSwitchInOneTurn(clearFirst = false)
+
+    /**
+     * A write to the old state once the switching composition runs is seen by no effect: the old state's effect ends
+     * with that composition. Nothing is proposed, as for any field that leaves the composition.
+     */
+    @Test
+    fun aWriteToTheOldStateInTheSwitchingCompositionIsProposedToNoModel() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        showEither { model }
+        ui.runOnIdle {
+            val old = field
+            afterRemember = { old.state.clearText() }
+            model = second
+        }
+        assertShows("second", TextRange(6))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    /**
+     * Without `key`, functions of another model are a change of the one model the state binds: its value is shown as
+     * the model's change, and the history is kept, so undo proposes the earlier model's text to the new one.
+     */
     @OptIn(ExperimentalFoundationApi::class)
     @Test
-    fun functionsOfAModelWithTheSameTextKeepTheHistory() {
-        val first = Model("a")
-        val second = Model("ab")
+    fun functionsOfAnotherModelWithoutKeyAreAChangeOfTheBoundModel() {
+        val first = Model("first")
+        val second = Model("second", upper)
         var model by mutableStateOf(first)
         ui.setContent {
             val current = model
@@ -785,8 +867,52 @@ class OahuTextFieldStateTest {
             BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
         }
         focus()
-        type("b")
+        type("!")
+        val kept = ui.runOnIdle { field }
         ui.runOnIdle { model = second }
-        ui.runOnIdle { assertEquals(true, field.state.undoState.canUndo) }
+        assertShows("second", TextRange(6))
+        ui.runOnIdle {
+            assertSame(kept, field)
+            field.state.undoState.undo()
+        }
+        assertShows("FIRST!", TextRange(6))
+        assertEquals(listOf("first!"), first.proposals)
+        assertEquals(listOf("first!"), second.proposals)
+    }
+
+    /**
+     * With `key` around the call, another model gets a state of its own, as the property form does: the field keeps
+     * the focus, a key in the switching composition goes to the old model, and undo has nothing of the old model's.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun functionsOfAnotherModelUnderKeyGetAStateOfTheirOwn() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            val current = model
+            field = key(current) { rememberOahuTextFieldState({ current.text }, { current.text = it }) }
+            SideEffect { afterRemember?.also { afterRemember = null }?.invoke() }
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        type("!")
+        val old = ui.runOnIdle { field }
+        ui.runOnIdle {
+            afterRemember = { input.commitText("?", 1) }
+            model = second
+        }
+        ui.runOnIdle {
+            assertNotSame(old, field)
+            assertEquals(false, field.state.undoState.canUndo)
+        }
+        ui.onNodeWithTag("field").assertIsFocused()
+        assertShows("second", TextRange(6))
+        reconnect()
+        type(".")
+        assertShows("second.", TextRange(7))
+        assertEquals(listOf("first!", "first!?"), first.proposals)
+        assertEquals(listOf("second."), second.proposals)
     }
 }
