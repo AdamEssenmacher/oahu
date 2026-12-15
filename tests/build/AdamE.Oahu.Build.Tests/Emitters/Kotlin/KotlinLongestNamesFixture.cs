@@ -105,6 +105,30 @@ public sealed class KotlinLongestNamesFixture
         Assert.Contains(expected, diagnostic.Message, StringComparison.Ordinal);
     }
 
+    // A folder that holds anything is refused before a file is written, so that the fixture never mixes its files with
+    // another's or replaces one.
+    [Fact]
+    public void A_folder_that_is_not_empty_is_refused_and_keeps_what_it_holds()
+    {
+        var folder = Directory.CreateTempSubdirectory("oahu-longest-names-").FullName;
+        try
+        {
+            var kept = Path.Combine(folder, "Keep.txt");
+            File.WriteAllText(kept, "Keep this\n");
+            var (emitted, set) = Emit(Record, Enum, Union, UnionCase, ShortCase, ModelName);
+
+            var refused = Assert.Throws<InvalidOperationException>(() => Write(folder, emitted, ClassFiles(set)));
+
+            Assert.Equal($"{folder} must be empty or not exist.", refused.Message);
+            Assert.Equal([kept], Directory.GetFileSystemEntries(folder));
+            Assert.Equal("Keep this\n", File.ReadAllText(kept));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // A contract with a state of each type and a stream of each kind, so that its model has every holder.
     private static (Emitted Emitted, ContractSet Set) Emit(string record, string @enum, string union, string unionCase, string shortCase, string model)
     {
@@ -142,7 +166,8 @@ public sealed class KotlinLongestNamesFixture
 
     private static void Write(string folder, Emitted emitted, List<string> classes)
     {
-        Assert.True(!Directory.Exists(folder) || !Directory.EnumerateFileSystemEntries(folder).Any(), $"{folder} must be empty or not exist.");
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+            throw new InvalidOperationException($"{folder} must be empty or not exist.");
         var sources = Path.Combine(folder, "kotlin");
         foreach (var file in emitted.Files.Where(file => !IsProvider(file)))
         {
