@@ -722,6 +722,18 @@ public sealed class KotlinEmitterTests
             refused.Message);
     }
 
+    // A union whose cases clash is that clash alone, though its cases' class files are too long too.
+    [Fact]
+    public void A_union_whose_cases_clash_is_not_also_a_class_file_name_too_long()
+    {
+        var union = "U" + new string('n', 199);
+        var tail = new string('c', 60);
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{Ca{tail} {{}}, CA{tail} {{}}}}"));
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == union);
+        Assert.Equal([EmitRules.NameClash], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     // A type whose source file's name is too long is the core's OAHU232 alone, though its class files are longer still.
     [Fact]
     public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
