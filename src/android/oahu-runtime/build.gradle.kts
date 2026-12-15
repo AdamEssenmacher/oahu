@@ -61,6 +61,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // Run the upstream signature checker directly so its Gradle reporting adapter is not required.
@@ -434,8 +435,9 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
     optInMessage.set("Oahu runtime API is for generated code and may change without notice.")
     markedNames.set(
         listOf(
-            "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
-            "OahuReader", "OahuWriter", "setState", "setList", "updateList", "publish", "onMethod", "onEdit",
+            "OahuConnection", "openSubscription", "bindEdit", "call", "callAwaited", "subscribeEvents",
+            "subscribeKeyedList", "OahuReader", "OahuWriter", "setState", "setList", "updateList", "publish", "onMethod",
+            "onEdit",
         )
     )
     workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))

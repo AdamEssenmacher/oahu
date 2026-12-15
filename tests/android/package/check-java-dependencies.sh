@@ -146,8 +146,9 @@ app brought "$direct" "$brought_ui" "$brought_ui_graphics" "$brought_runtime" "$
     "$brought_savedstate_compose" "$brought_kotlinx_coroutines_core" "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
 build brought
 
-app missing "$direct" "$brought_ui" "androidx.compose.foundation:foundation:$ui_version"
-build missing "error XA4242: Java dependency 'androidx.compose.foundation:foundation:$ui_version' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.Foundation' that could fulfill this dependency."
+# A library that no package brings, so a package added to the binding does not change this case.
+app missing "$direct" "$brought_ui" "com.example:widgets:1.0"
+build missing "error XA4241: Java dependency 'com.example:widgets:1.0' is not satisfied."
 
 app newer "$direct" "$newer_ui" "$brought_runtime"
 build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
