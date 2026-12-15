@@ -7,6 +7,7 @@ import com.adamessenmacher.oahu.abi.OahuSink
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuWriter
 import conformance.values.VectorPort
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -40,7 +41,7 @@ class SessionPlayerTest(private val name: String) {
         // The generated code carries no hash. Each generated file's header holds its lines of the signature it was
         // generated from: the model's file the contract's, streams' and members' lines in order, and each type's file
         // that type's line. The signature does not say the types' order, so their lines are compared as a set.
-        val headers = File(System.getProperty("oahu.sessions.generated")).listFiles { file -> file.name.endsWith(".kt") }!!.associate { file ->
+        val headers = File(property("oahu.sessions.generated")).listFiles { file -> file.name.endsWith(".kt") }!!.associate { file ->
             file.name to file.readLines().drop(1).takeWhile { it.startsWith("// ") }.map { it.removePrefix("// ") }
         }
         val (types, model) = session.signature.partition { it.startsWith("type ") }
@@ -57,7 +58,13 @@ class SessionPlayerTest(private val name: String) {
     }
 
     companion object {
-        private val folder = File(System.getProperty("oahu.sessions"))
+        // Read when used, so that a missing property fails with its own message, not in the class's initializer.
+        private val folder get() = File(property("oahu.sessions"))
+
+        // The test task of :oahu-emitter-vectors sets both properties; a runner that skips it does not.
+        private fun property(name: String) = checkNotNull(System.getProperty(name)) {
+            "The system property $name is not set. The Gradle task :oahu-emitter-vectors:test sets it, so run the tests through it."
+        }
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
@@ -92,8 +99,7 @@ private class Session(val signature: List<String>, val hash: String, val streams
 private class Step(
     val json: JsonObject,
     // A probe's own bytes for a message, in place of the file's.
-    val bytes: ByteArray = hex(json["hex"]?.asString ?: ""),
-    val probe: Boolean = false,
+    val bytes: ByteArray = hex(json["hex"]?.asString ?: "") { "Step ${json["step"]}: hex $it" },
 ) {
     val index = json["step"].asInt
     val direction: String = json["direction"].asString
@@ -110,12 +116,13 @@ private class Step(
         check(action in known[direction].orEmpty()) { "Step $index has a kind no player knows: $direction $action." }
     }
 
-    fun withBytes(bytes: ByteArray, refused: Int?): Step {
+    // A probe of this step with its own bytes, the list's rows after them, and the operation they are refused at.
+    fun withBytes(bytes: ByteArray, rows: List<Entry>, refused: Int?): Step {
         val copy = json.deepCopy()
         copy.remove("refused")
-        copy.remove("rows")
+        copy.add("rows", JsonArray().apply { rows.forEach { add(entryJson(it)) } })
         if (refused != null) copy.add("refused", JsonObject().apply { addProperty("operation", refused) })
-        return Step(copy, bytes, probe = true)
+        return Step(copy, bytes)
     }
 }
 
@@ -185,7 +192,7 @@ private class Player(private val session: Session, private val probing: Boolean 
                     for (check in openingChecks.values) check()
                     openingChecks.clear()
                 }
-                while (queue.isNotEmpty()) queue.removeFirst().run()
+                runCollectors()
                 collectorFailure?.let { throw it }
                 check(faults.size <= faultsAllowed) { "The model reported a fault at step ${step.index}: ${faults.last()}" }
             }
@@ -201,17 +208,31 @@ private class Player(private val session: Session, private val probing: Boolean 
         }
     }
 
+    private fun runCollectors() {
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+    }
+
     private fun model() = checkNotNull(model) { "Step ${steps[next].index}: the model has not opened." }
 
-    // The next step, which must be of this kind and inside the step running now.
-    private fun expect(action: String, matches: (Step) -> Boolean = { true }): Step {
-        val step = checkNotNull(steps.getOrNull(next)) { "The model made a port call ($action) after the session ended." }
-        check(step.action == action && matches(step)) { "Step ${step.index} is ${step.action}, but the model made a port call: $action." }
+    // The next step, which must be of this kind, of this stream or member if one is given, and inside the step running
+    // now.
+    private fun expect(action: String, stream: Int? = null, member: Int? = null): Step {
+        val asked = action + (stream?.let { " of stream $it" } ?: "") + (member?.let { " of member $it" } ?: "")
+        val step = checkNotNull(steps.getOrNull(next)) { "The model made a port call ($asked) after the session ended." }
+        val matches = step.action == action && (stream == null || step.stream == stream) && (member == null || step.member == member)
+        check(matches) { "Step ${step.index} is ${described(step)}, but the model made a port call: $asked." }
         check(step.inside == running.lastOrNull()?.index) {
             "Step ${step.index} is inside ${step.inside}, but arrived inside ${running.lastOrNull()?.index}."
         }
         next++
         return step
+    }
+
+    // A step's action and the stream or member it names.
+    private fun described(step: Step) = step.action + when {
+        step.json.has("stream") -> " of stream ${step.stream}"
+        step.json.has("member") -> " of member ${step.member}"
+        else -> ""
     }
 
     // Runs [action] as [step], then each step inside it that the port does not answer, and checks none is left.
@@ -245,8 +266,8 @@ private class Player(private val session: Session, private val probing: Boolean 
             "state" -> { { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { ReadingCodec.write(it, model().level) })) } }
             "editable" -> { { assertEquals("step ${step.index}", hex(step.bytes), hex(encode { it.writeString(model().title) })) } }
             "list" -> {
-                checkNotNull(step.json["rows"] ?: if (step.probe) JsonObject() else null) { "Step ${step.index}, a keyed list's message, has no rows." }
-                step.rows?.let { rows -> { assertEquals("rows after step ${step.index}", rows, model().entries) } }
+                checkNotNull(step.rows) { "Step ${step.index}, a keyed list's message, has no rows." }
+                    .let { rows -> { assertEquals("rows after step ${step.index}", rows, model().entries) } }
             }
             "events" -> null
             else -> error("Step ${step.index} names stream ${step.stream}, of kind $kind.")
@@ -263,13 +284,20 @@ private class Player(private val session: Session, private val probing: Boolean 
     }
 
     // The batch is refused at the operation the file names: in a model that played the session to here, the
-    // operations before it apply with no fault, and those up to it fault.
+    // operations before it apply with no fault and leave the rows they make, and those up to it fault and leave the
+    // rows the file gives, those before the batch.
     private fun refusedAt(step: Step, operation: Int) {
         val operations = step.value!!.asJsonArray.map { it.asJsonObject }
         assertEquals("the batch of step ${step.index}, written again", hex(step.bytes), hex(batch(operations)))
         val before = steps.take(step.index)
-        if (operation > 0) Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(operations.take(operation)), null)), probing = true).play()
-        Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(operations.take(operation + 1)), operation)), probing = true).play()
+        val rows = checkNotNull(before.lastOrNull { it.action == "message" && it.stream == step.stream }?.rows) {
+            "Step ${step.index} refuses a batch on stream ${step.stream}, which has no rows before it."
+        }
+        if (operation > 0) {
+            val prefix = operations.take(operation)
+            Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(prefix), applied(rows, prefix), null)), probing = true).play()
+        }
+        Player(Session(session.signature, session.hash, session.streams, before + step.withBytes(batch(operations.take(operation + 1)), step.rows!!, operation)), probing = true).play()
     }
 
     private fun run(step: Step) {
@@ -308,15 +336,15 @@ private class Player(private val session: Session, private val probing: Boolean 
         this.sink = sink
     }
 
-    override fun subscribe(stream: Int) = within(expect("subscribe") { it.stream == stream })
+    override fun subscribe(stream: Int) = within(expect("subscribe", stream = stream))
 
     override fun unsubscribe(stream: Int) {
-        expect("unsubscribe") { it.stream == stream }
+        expect("unsubscribe", stream = stream)
     }
 
     override fun run(member: Int, argument: ByteBuffer) {
         val bytes = ByteArray(argument.remaining()).also { argument.get(it) }
-        val step = expect("call") { it.member == member }
+        val step = expect("call", member = member)
         assertArrayEquals("the bytes of the call of step ${step.index}", step.bytes, bytes)
         within(step)
     }
@@ -343,9 +371,37 @@ private fun batch(operations: List<JsonObject>): ByteArray = encode { writer ->
     }
 }
 
+// The rows [operations] leave when applied to [rows] in order, as the contracts' list operations say.
+private fun applied(rows: List<Entry>, operations: List<JsonObject>): List<Entry> {
+    val list = rows.toMutableList()
+    for (operation in operations) {
+        val (kind, fields) = operation.entrySet().single()
+        val field = fields.asJsonObject
+        when (kind) {
+            "insert" -> list.add(field["index"].asInt, entry(field["item"].asJsonObject))
+            "remove" -> list.removeAt(field["index"].asInt)
+            "move" -> list.add(field["to"].asInt, list.removeAt(field["from"].asInt))
+            "replace" -> list[field["index"].asInt] = entry(field["item"].asJsonObject)
+            "clear" -> list.clear()
+            else -> error("A batch has an operation no player knows: $kind.")
+        }
+    }
+    return list
+}
+
 private fun entry(json: JsonObject) = Entry(json["Key"].asString, json["Text"].asString, json["Rank"].asInt)
 
-private fun hex(text: String): ByteArray = ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+private fun entryJson(entry: Entry) = JsonObject().apply {
+    addProperty("Key", entry.key)
+    addProperty("Text", entry.text)
+    addProperty("Rank", entry.rank)
+}
+
+// Bytes as the README writes them: lowercase hex digits, two to a byte. [where] names the text in an error.
+private fun hex(text: String, where: (String) -> String): ByteArray {
+    check(text.matches(Regex("([0-9a-f]{2})*"))) { "${where("\"$text\"")} is not an even number of lowercase hex digits." }
+    return ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+}
 
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
