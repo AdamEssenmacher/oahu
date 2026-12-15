@@ -119,4 +119,95 @@ struct TextDifferenceTests {
     func theUsersChangeIsMadeToTheModelsValue(_ row: Rebase) {
         #expect(TextDifference.rebase(row.typed, from: row.base, onto: row.model) == row.rebased)
     }
+
+    struct Conversion: CustomTestStringConvertible, Sendable {
+        let label: String
+        let text: String
+        /// A UTF-16 offset, and the character offset it is in.
+        let utf16: Int
+        let characters: Int
+        var testDescription: String { label }
+    }
+
+    static let toCharacters: [Conversion] = [
+        .init(label: "empty text", text: "", utf16: 0, characters: 0),
+        .init(label: "past the end of an empty text", text: "", utf16: 2, characters: 0),
+        .init(label: "plain letters", text: "abc", utf16: 2, characters: 2),
+        .init(label: "end of text", text: "abc", utf16: 3, characters: 3),
+        .init(label: "past the end", text: "abc", utf16: 5, characters: 3),
+        .init(label: "after an emoji with a skin tone", text: "a👍🏽b", utf16: 5, characters: 2),
+        .init(label: "inside an emoji with a skin tone, between its scalars", text: "a👍🏽b", utf16: 3, characters: 1),
+        .init(label: "inside the surrogate pair of an emoji", text: "a👍🏽b", utf16: 2, characters: 1),
+        .init(label: "after a family emoji joined by zero-width joiners", text: "👨‍👩‍👧x", utf16: 8, characters: 1),
+        .init(label: "inside a family emoji", text: "👨‍👩‍👧x", utf16: 5, characters: 0),
+        .init(label: "after a letter with a combining mark", text: "e\u{301}x", utf16: 2, characters: 1),
+        .init(label: "before the combining mark of a letter", text: "e\u{301}x", utf16: 1, characters: 0),
+    ]
+
+    @Test(arguments: toCharacters)
+    func aUTF16OffsetIsTheStartOfTheCharacterItIsIn(_ row: Conversion) {
+        #expect(TextDifference.characters(utf16: row.utf16, in: row.text) == row.characters)
+    }
+
+    static let toUTF16: [Conversion] = [
+        .init(label: "empty text", text: "", utf16: 0, characters: 0),
+        .init(label: "plain letters", text: "abc", utf16: 2, characters: 2),
+        .init(label: "end of text", text: "abc", utf16: 3, characters: 3),
+        .init(label: "past the end", text: "abc", utf16: 3, characters: 5),
+        .init(label: "after an emoji with a skin tone", text: "a👍🏽b", utf16: 5, characters: 2),
+        .init(label: "after a family emoji joined by zero-width joiners", text: "👨‍👩‍👧x", utf16: 8, characters: 1),
+        .init(label: "after a letter with a combining mark", text: "e\u{301}x", utf16: 2, characters: 1),
+    ]
+
+    @Test(arguments: toUTF16)
+    func aCharacterOffsetIsTheUTF16OffsetOfItsStart(_ row: Conversion) {
+        #expect(TextDifference.utf16(characters: row.characters, in: row.text) == row.utf16)
+    }
+
+    struct Selection: CustomTestStringConvertible, Sendable {
+        let label: String
+        /// A selection of `x` in UTF-16 offsets, and where it is in `y`.
+        let selection: Range<Int>
+        let x: String
+        let y: String
+        let mapped: Range<Int>
+        var testDescription: String { label }
+    }
+
+    static let selections: [Selection] = [
+        .init(label: "an upper-cased key in the middle", selection: 2..<2, x: "AbC", y: "ABC", mapped: 2..<2),
+        .init(label: "a refused key in the middle", selection: 2..<2, x: "a1b", y: "ab", mapped: 1..<1),
+        .init(label: "a cut at the end, caret before it", selection: 3..<3, x: "abxcde", y: "abxcd", mapped: 3..<3),
+        .init(label: "a cut at the end, caret at the end", selection: 6..<6, x: "abxcde", y: "abxcd", mapped: 5..<5),
+        .init(label: "a caret inside the part that changed", selection: 2..<2, x: "XabY", y: "XABY", mapped: 3..<3),
+        .init(label: "a selection over a refused key", selection: 1..<4, x: "a1bc", y: "abc", mapped: 1..<3),
+        .init(
+            label: "a selection over the part that changed", selection: 1..<2, x: "abc", y: "aXYZc",
+            mapped: 1..<4),
+        .init(
+            label: "text the model inserted at the caret comes after it", selection: 2..<2, x: "1234", y: "12-34",
+            mapped: 2..<2),
+        .init(label: "equal texts", selection: 1..<2, x: "abc", y: "abc", mapped: 1..<2),
+        .init(label: "all of the text replaced", selection: 3..<3, x: "abc", y: "", mapped: 0..<0),
+        .init(
+            label: "a refused key after an emoji with a skin tone", selection: 5..<5, x: "👍🏽1x", y: "👍🏽x",
+            mapped: 4..<4),
+        .init(
+            label: "a caret after an emoji with a skin tone, before a refused key", selection: 4..<4, x: "👍🏽x1",
+            y: "👍🏽x", mapped: 4..<4),
+        .init(
+            label: "a caret after a family emoji that the model kept", selection: 8..<8, x: "👨‍👩‍👧ab", y: "👨‍👩‍👧AB",
+            mapped: 8..<8),
+        .init(
+            label: "a caret inside an emoji goes to its start", selection: 3..<3, x: "a👍🏽b", y: "a👍🏽B",
+            mapped: 1..<1),
+        .init(
+            label: "a caret after a letter with a combining mark", selection: 2..<2, x: "e\u{301}1", y: "e\u{301}",
+            mapped: 2..<2),
+    ]
+
+    @Test(arguments: selections)
+    func eachEndOfASelectionIsMappedInUTF16Offsets(_ row: Selection) {
+        #expect(TextDifference.map(row.selection, from: row.x, to: row.y) == row.mapped)
+    }
 }

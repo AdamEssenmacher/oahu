@@ -68,6 +68,15 @@ final class SettledText {
 
     /// Stops watching the view's field for a change of its text that SwiftUI did not set.
     @ObservationIgnored private var stopWatchingField: (@MainActor () -> Void)?
+    /// Stops watching the view's field for writes of its text by code: set from a release until the check after it,
+    /// the next edit, a reset or the field being forgotten, the window in which SwiftUI writes the released value
+    /// into the field; nil outside it.
+    @ObservationIgnored private var stopWatchingWrites: (@MainActor () -> Void)?
+    /// The field's text and selection just before the outermost write in progress, and how many writes are in
+    /// progress: a setter of the text can call another (SwiftUI sets the `text` of `TextEditor`'s text view, which
+    /// calls its `attributedText` setter), and the selection is set once, after the outermost.
+    @ObservationIgnored private var write: (text: String, selection: Range<Int>?)?
+    @ObservationIgnored private var writes = 0
     /// The binding a change of the field that SwiftUI did not set is proposed to: how to read the model's value, and
     /// how to propose a text. The view gives it at each evaluation of its body, so it is the binding it shows.
     @ObservationIgnored var binding: (read: @MainActor () -> String, propose: @MainActor (String) -> Void)?
@@ -145,6 +154,7 @@ final class SettledText {
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
+        stopWatchingTheWrites()
         watchForTheTextChange(of: typed)
         edit(typed, read: model, propose: propose, setBySwiftUI: true)
     }
@@ -257,13 +267,57 @@ final class SettledText {
     }
 
     private func forgetField() {
+        stopWatchingTheWrites()
         stopWatchingField?()
         stopWatchingField = nil
         captured = nil
     }
 
+    /// Watches the view's field, if it has one, for writes of its text by code, so that the write that shows the
+    /// value released keeps the selection (see `writeEnded`). Only the window after a release is watched, so a value
+    /// the view model changes by itself at another time replaces the text with the caret at the end, as without the
+    /// view.
+    private func watchTheWrites() {
+        stopWatchingTheWrites()
+        guard let captured else { return }
+        stopWatchingWrites = captured.watchWrites(
+            before: { [weak self] in self?.writeBegins() }, after: { [weak self] in self?.writeEnded() })
+    }
+
+    private func stopWatchingTheWrites() {
+        stopWatchingWrites?()
+        stopWatchingWrites = nil
+        write = nil
+        writes = 0
+    }
+
+    /// Code is about to write the field's text: at the outermost write, its text and selection are recorded.
+    private func writeBegins() {
+        writes += 1
+        guard writes == 1, let captured else { return }
+        write = (captured.text, captured.selection)
+    }
+
+    /// Code wrote the field's text. After the outermost write, if the field still has focus, does not compose and
+    /// shows another text than before, each end of the selection recorded is mapped from the text before to the text
+    /// after (see `TextDifference.map`), and the field's selection set there: the caret keeps its place in the text
+    /// before and after the part that changed, and one inside that part goes to the end of what replaced it. A write
+    /// that changed nothing sets nothing. A write that comes another way, which no watch sees, sets nothing either,
+    /// and the caret goes where UIKit puts it, at the end; nothing else is tried.
+    private func writeEnded() {
+        guard writes > 0 else { return }
+        writes -= 1
+        guard writes == 0, let write else { return }
+        self.write = nil
+        guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
+        let text = captured.text
+        guard text != write.text else { return }
+        captured.select(TextDifference.map(selection, from: write.text, to: text))
+    }
+
     /// The view's field reported a change of its text; what that means is stated in the view's type comment.
     private func fieldChanged() {
+        stopWatchingTheWrites()
         guard let identity = captured?.identity, let field = field() else { return }
         if let setter = Self.setsThisTurn[identity]?.view, setter !== self {
             // Another view's set in this turn took the field: the change is that view's, and the field no longer this
@@ -300,6 +354,8 @@ final class SettledText {
 
     private func checkDue(_ due: Int) {
         guard due == generation else { return }
+        // The window of the last release, if one is open, ends here.
+        stopWatchingTheWrites()
         let field = field()
         if let field, field.composing {
             // Never push into a composition: look again later. The hold ends when the marked text is gone, the
@@ -311,6 +367,10 @@ final class SettledText {
         case .idle:
             return
         case .holding:
+            // SwiftUI writes the value released into the field in this main-queue turn or in a later one, inside
+            // Core Animation's commit (measured on iOS 17.5, 18.6 and 27.2): the field is watched from before the
+            // change of `revision` until the check after it.
+            watchTheWrites()
             held = nil
             released += 1
             revision &+= 1
@@ -343,6 +403,14 @@ protocol SettledInput: AnyObject {
     /// Calls `body` each time the input reports a change of its text made by the user or an input method, until the
     /// returned closure is called.
     func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+    /// Its selection in UTF-16 offsets, a caret being an empty range; nil when it has none.
+    var selection: Range<Int>? { get }
+    /// Sets its selection to `range`, in UTF-16 offsets.
+    func select(_ range: Range<Int>)
+    /// Calls `before` just before code sets its text, and `after` just after the setter returns, until the returned
+    /// closure is called. A setter that calls another gives a nested pair.
+    func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
+        -> @MainActor () -> Void
 }
 
 #if canImport(UIKit)
@@ -376,6 +444,47 @@ private final class UIKitInput: SettledInput {
             center.addObserver(forName: name, object: input, queue: nil) { _ in MainActor.assumeIsolated(body) }
         }
         return { tokens.forEach(center.removeObserver) }
+    }
+
+    var selection: Range<Int>? {
+        guard let input, let range = input.selectedTextRange else { return nil }
+        let start = input.offset(from: input.beginningOfDocument, to: range.start)
+        let end = input.offset(from: input.beginningOfDocument, to: range.end)
+        return start..<max(start, end)
+    }
+
+    func select(_ range: Range<Int>) {
+        guard let input, let start = input.position(from: input.beginningOfDocument, offset: range.lowerBound),
+            let end = input.position(from: input.beginningOfDocument, offset: range.upperBound)
+        else { return }
+        input.selectedTextRange = input.textRange(from: start, to: end)
+    }
+
+    /// SwiftUI writes a field's text through its Objective-C setters: `attributedText` of a `UITextField` for
+    /// `TextField`, `SecureField` and the field of `.searchable` (`text` for that one on iOS 17.5), `attributedText`
+    /// of a `UITextView` for `TextField(axis: .vertical)`, and `text` of a `UITextView`, which calls the
+    /// `attributedText` setter, for `TextEditor` (measured on iOS 17.5, 18.6 and 27.2). Key-value observing both
+    /// keys with the prior option calls `before` before each setter and `after` once it has returned.
+    func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
+        -> @MainActor () -> Void
+    {
+        let observations: [NSKeyValueObservation]
+        let options: NSKeyValueObservingOptions = [.prior]
+        let report = { (prior: Bool) in MainActor.assumeIsolated { prior ? before() : after() } }
+        if let field = input as? UITextField {
+            observations = [
+                field.observe(\.text, options: options) { _, change in report(change.isPrior) },
+                field.observe(\.attributedText, options: options) { _, change in report(change.isPrior) },
+            ]
+        } else if let view = input as? UITextView {
+            observations = [
+                view.observe(\.text, options: options) { _, change in report(change.isPrior) },
+                view.observe(\.attributedText, options: options) { _, change in report(change.isPrior) },
+            ]
+        } else {
+            observations = []
+        }
+        return { observations.forEach { $0.invalidate() } }
     }
 }
 

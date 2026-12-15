@@ -1,7 +1,8 @@
 /// How one text differs from another, as one contiguous replacement: what `OahuSettled` uses to apply a change the user
-/// made to a held text to the model's value instead. Texts are compared by `Character`, so a replacement never splits
-/// a grapheme: an emoji with a modifier or a joiner, or a letter with a combining mark, is one unit. Offsets count
-/// characters.
+/// made to a held text to the model's value instead, and to keep the caret where it was when the field shows a
+/// settled value. Texts are compared by `Character`, so a replacement never splits a grapheme: an emoji with a modifier
+/// or a joiner, or a letter with a combining mark, is one unit. Offsets count characters, except where a function
+/// says it takes UTF-16 offsets, as UIKit's selection does.
 enum TextDifference {
     /// The length of the longest common prefix of `x` and `y`, and of the longest common suffix that does not overlap
     /// it in either text. `x[prefix ..< x.count - suffix]` is then replaced by `y[prefix ..< y.count - suffix]`, and
@@ -24,6 +25,33 @@ enum TextDifference {
         if offset <= prefix { return offset }
         if offset >= x.count - suffix { return y.count - (x.count - offset) }
         return y.count - suffix
+    }
+
+    /// Where the selection `selection` of `x` is in `y`, in UTF-16 offsets, as UIKit counts them: each end is turned
+    /// into characters, mapped by `map`, and turned back, and an end that would come before the start is put at it.
+    static func map(_ selection: Range<Int>, from x: String, to y: String) -> Range<Int> {
+        let from = Array(x), to = Array(y)
+        let start = map(characters(utf16: selection.lowerBound, in: x), from: from, to: to)
+        let end = max(start, map(characters(utf16: selection.upperBound, in: x), from: from, to: to))
+        return utf16(characters: start, in: y)..<utf16(characters: end, in: y)
+    }
+
+    /// The offset in characters of UTF-16 offset `offset` of `text`. An offset inside a character, between the
+    /// scalars of an emoji or before a combining mark, goes to that character's start; one past the end, to the end.
+    static func characters(utf16 offset: Int, in text: String) -> Int {
+        var units = 0
+        var count = 0
+        for character in text {
+            units += character.utf16.count
+            if units > offset { break }
+            count += 1
+        }
+        return count
+    }
+
+    /// The UTF-16 offset of character offset `offset` of `text`; one past the end is the end.
+    static func utf16(characters offset: Int, in text: String) -> Int {
+        text.prefix(max(0, offset)).utf16.count
     }
 
     /// The user's change of `base` into `typed`, made to `model` instead: the change is the one replacement that

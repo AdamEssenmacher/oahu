@@ -14,6 +14,8 @@ import UIKit
 /// - `-switch`: one wrapped field, which `Switch` binds to the title or the subtitle, to reuse its state;
 /// - `-sheet`: the wrapped title is a row of the screen, and `Open` presents a sheet whose whole form is wrapped, on
 ///   the subtitle, with the controls in it; the sheet covers the title row.
+/// With `-secure` the title's `TextField`, in the forms other than `-search`, is a `SecureField`, and with `-editor` a
+/// `TextEditor`.
 /// With `-native`, the title and the subtitle in each form are a native model's (see `NativeNote`), so `-native -plain`
 /// is a native model on plain bindings, as an app without Oahu has it, and `-native` alone the same model wrapped.
 /// A `Toggle` on a plain binding to an editable whose every edit is refused checks a control that is not text.
@@ -123,11 +125,23 @@ struct NoteScreen: View {
         }
     }
 
-    private func titleField(text: Binding<String>) -> some View {
-        TextField("Title", text: text, axis: vertical ? .vertical : .horizontal)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .accessibilityIdentifier("title")
+    @ViewBuilder private func titleField(text: Binding<String>) -> some View {
+        if form.contains("-secure") {
+            SecureField("Title", text: text)
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("title")
+        } else if form.contains("-editor") {
+            TextEditor(text: text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .frame(height: 80)
+                .accessibilityIdentifier("title")
+        } else {
+            TextField("Title", text: text, axis: vertical ? .vertical : .horizontal)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("title")
+        }
     }
 
     private func subtitleField(text: Binding<String>) -> some View {

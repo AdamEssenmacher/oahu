@@ -36,6 +36,46 @@ struct SettledTextTests {
         func reportChange() {
             for body in watchers.values { body() }
         }
+
+        /// The selection in UTF-16 offsets.
+        var selection: Range<Int>? = 0..<0
+        /// How many times the wrapper set the selection.
+        private(set) var selects = 0
+        /// How many watch this input's writes by code now.
+        var watchingWrites: Int { writeWatchers.count }
+
+        private var writeWatchers: [Int: (before: @MainActor () -> Void, after: @MainActor () -> Void)] = [:]
+
+        func select(_ range: Range<Int>) {
+            selects += 1
+            selection = range
+        }
+
+        func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
+            -> @MainActor () -> Void
+        {
+            let id = next
+            next += 1
+            writeWatchers[id] = (before, after)
+            return { [weak self] in self?.writeWatchers[id] = nil }
+        }
+
+        /// Code sets the text, as SwiftUI does when it shows a value: the watchers are called before, the text is
+        /// replaced and the caret put at its end, as UIKit does, and the watchers are called after. `nested` makes it a
+        /// setter that calls another, as `UITextView`'s `text` setter does, and that puts the caret at the end again
+        /// after the inner one returns, as a setter may: a selection set at the inner return would be undone.
+        func write(_ text: String, nested: Bool = false) {
+            let watchers = Array(writeWatchers.values)
+            for watcher in watchers { watcher.before() }
+            if nested { for watcher in watchers { watcher.before() } }
+            self.text = text
+            selection = text.utf16.count..<text.utf16.count
+            if nested {
+                for watcher in watchers { watcher.after() }
+                selection = text.utf16.count..<text.utf16.count
+            }
+            for watcher in watchers { watcher.after() }
+        }
     }
 
     /// A new wrapper of `FakeInput` for each look, as each look at UIKit's first responder makes one, so code that
@@ -54,6 +94,18 @@ struct SettledTextTests {
 
         func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
             input.watchTextChange(body)
+        }
+
+        var selection: Range<Int>? { input.selection }
+
+        func select(_ range: Range<Int>) {
+            input.select(range)
+        }
+
+        func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
+            -> @MainActor () -> Void
+        {
+            input.watchWrites(before: before, after: after)
         }
     }
 
@@ -149,6 +201,19 @@ struct SettledTextTests {
 
         /// What SwiftUI would show.
         var shown: String { settled.read(value) }
+
+        /// SwiftUI writes what it reads into the field, as it does after a release (see `FakeInput.write`).
+        func writeShown(nested: Bool = false) {
+            input.write(shown, nested: nested)
+        }
+
+        /// The user types `text` into the field, which shows `field` with the selection `selection` after it: one
+        /// keystroke as SwiftUI and UIKit report it.
+        func key(_ field: String, selection: Range<Int>) {
+            fieldText = field
+            input.selection = selection
+            keystroke(field)
+        }
 
         /// Moves the clock on, running what falls due on the way at its own time, earliest first.
         func advance(milliseconds: Int) {
@@ -878,5 +943,250 @@ struct SettledTextTests {
         harness.typeUnset("abc")
         #expect(harness.settled.held == nil)
         #expect(harness.settled.revision == revision + 2)
+    }
+
+    // MARK: The selection across the write of a settled value
+
+    // "b" typed between the "A" and the "C" of "AC" settles as "ABC". SwiftUI's write of it after the hold puts the
+    // caret at the end; the view sets it after the "B", where it was in "AbC".
+    @available(macOS 14, *)
+    @Test func theWriteOfAnUpperCasedValueKeepsTheCaretAfterTheKeyTyped() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "ABC")
+        #expect(harness.input.selection == 2..<2)
+    }
+
+    // "1" typed between the "a" and the "b" of "ab" is refused: the caret goes back to where the key was typed.
+    @available(macOS 14, *)
+    @Test func theWriteOfARefusalPutsTheCaretWhereTheKeyWasTyped() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.value = "ab"
+        harness.key("a1b", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "ab")
+        #expect(harness.input.selection == 1..<1)
+    }
+
+    // "x" typed after the "b" of "abcde" under a cut to five: the cut takes the "e" at the end, and the caret, in the
+    // part before it, stays after the "x".
+    @available(macOS 14, *)
+    @Test func theWriteOfACutAtTheEndLeavesACaretBeforeItWhereItWas() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(5)) }
+        harness.value = "abcde"
+        harness.key("abxcde", selection: 3..<3)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "abxcd")
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // A selection from the "1" to the end of "a1bc", the "1" refused: its start is in the common prefix and stays; its
+    // end is in the common suffix and keeps its distance from the end.
+    @available(macOS 14, *)
+    @Test func theWriteMapsEachEndOfASelection() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.value = "abc"
+        harness.key("a1bc", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.input.selection = 1..<4
+        harness.writeShown()
+        #expect(harness.input.text == "abc")
+        #expect(harness.input.selection == 1..<3)
+    }
+
+    // "ab" pasted between the "X" and the "Y" of "XY" settles as "XABY"; a caret between the "a" and the "b", strictly
+    // inside the part that changed, goes to the end of what replaced it.
+    @available(macOS 14, *)
+    @Test func theWritePutsACaretInsideThePartThatChangedAtTheEndOfWhatReplacedIt() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "XY"
+        harness.key("XabY", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "XABY")
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // "1" typed after an emoji with a skin tone, two characters and four UTF-16 units, then the caret moved to just
+    // after the emoji: UIKit's offsets are UTF-16, and the caret stays at offset 4, after the emoji.
+    @available(macOS 14, *)
+    @Test func theWriteKeepsACaretAfterAGraphemeOfSeveralScalarsInUTF16Offsets() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.value = "👍🏽x"
+        harness.key("👍🏽x1", selection: 6..<6)
+        harness.advance(milliseconds: 50)
+        harness.input.selection = 4..<4
+        harness.writeShown()
+        #expect(harness.input.text == "👍🏽x")
+        #expect(harness.input.selection == 4..<4)
+    }
+
+    // `UITextView`'s `text` setter calls its `attributedText` setter: the selection is recorded at the outer start
+    // and set once, after the outer setter, so that nothing the outer setter does after the inner one undoes it.
+    @available(macOS 14, *)
+    @Test func aNestedWriteSetsTheSelectionOnceAfterTheOuterSetter() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown(nested: true)
+        #expect(harness.input.selection == 2..<2)
+        #expect(harness.input.selects == 1)
+    }
+
+    /// A field that held "AbC", caret after the "b", settles on "ABC", and the window of the release is open.
+    @available(macOS 14, *)
+    private func releasedUpperCase() -> Harness {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        return harness
+    }
+
+    // The field starts composing after SwiftUI read the value released and before it writes it: the selection is not
+    // touched.
+    @available(macOS 14, *)
+    @Test func aWriteWhileTheFieldComposesSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.input.composing = true
+        harness.input.write("ABC")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // The field loses focus after SwiftUI read the value released and before it writes it.
+    @available(macOS 14, *)
+    @Test func aWriteAfterTheFieldLostFocusSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.input.isFocused = false
+        harness.input.write("ABC")
+        #expect(harness.input.selects == 0)
+    }
+
+    // A write of the text the field shows already changes nothing, and sets nothing.
+    @available(macOS 14, *)
+    @Test func aWriteThatChangesNothingSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.input.write("AbC")
+        #expect(harness.input.selects == 0)
+    }
+
+    // Before any release, during the hold, nothing is watched: a write of a value then replaces the text with the
+    // caret at the end, as without the view.
+    @available(macOS 14, *)
+    @Test func aWriteBeforeAnyReleaseSetsNoSelection() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        #expect(harness.input.watchingWrites == 0)
+        harness.input.write("ABC")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // The check 50 ms after the release ends the window: a later change from the view model replaces the text with
+    // the caret at the end.
+    @available(macOS 14, *)
+    @Test func aWriteAfterTheCheckThatFollowsTheReleaseSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.writeShown()
+        #expect(harness.input.selects == 1)
+        harness.advance(milliseconds: 50)
+        #expect(!harness.settled.checking)
+        harness.value = "SERVER"
+        harness.writeShown()
+        #expect(harness.input.selects == 1)
+        #expect(harness.input.selection == 6..<6)
+    }
+
+    // An edit after the release, before SwiftUI's write, ends the window.
+    @available(macOS 14, *)
+    @Test func aWriteAfterAnEditThatFollowedTheReleaseSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.answer = { $0 }
+        harness.key("AbCd", selection: 4..<4)
+        harness.input.write("X")
+        #expect(harness.input.selects == 0)
+    }
+
+    // So does a set by code, which no report follows.
+    @available(macOS 14, *)
+    @Test func aWriteAfterASetFromCodeThatFollowedTheReleaseSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.setFromCode("")
+        #expect(harness.input.watchingWrites == 0)
+        harness.input.write("")
+        #expect(harness.input.selects == 0)
+    }
+
+    // So does a change the field reports with no set.
+    @available(macOS 14, *)
+    @Test func aWriteAfterAReportThatFollowedTheReleaseSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.typeUnset("AbCd")
+        #expect(harness.input.watchingWrites == 0)
+        harness.input.write("ABCD")
+        #expect(harness.input.selects == 0)
+    }
+
+    @available(macOS 14, *)
+    @Test func aWriteAfterResetSetsNoSelection() {
+        let harness = releasedUpperCase()
+        harness.settled.reset()
+        harness.writeShown()
+        #expect(harness.input.selects == 0)
+    }
+
+    // A set from code takes no field: there is nothing to watch, and a write into the focused input sets nothing.
+    @available(macOS 14, *)
+    @Test func aReleaseWithNoFieldWatchesNothing() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        let other = FakeInput(isFocused: true, text: "ab")
+        harness.other = other
+        harness.setFromCode("ab")
+        harness.advance(milliseconds: 50)
+        #expect(other.watchingWrites == 0)
+        other.write("AB")
+        #expect(other.selects == 0)
+    }
+
+    // The field is watched for writes from the release to the check after it, and no longer once it loses focus; a
+    // release the check makes again, as the field did not take the value, watches it again.
+    @available(macOS 14, *)
+    @Test func theWritesAreWatchedFromEachReleaseToTheCheckAfterIt() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(5)) }
+        harness.composing = "abcd日本"
+        harness.type("abcd日本")
+        #expect(harness.input.watchingWrites == 0)
+        harness.advance(milliseconds: 200)
+        harness.composing = nil
+        harness.fieldText = "abcd日本"
+        #expect(harness.input.watchingWrites == 0)
+        harness.advance(milliseconds: 50)
+        #expect(harness.input.watchingWrites == 1)
+        harness.advance(milliseconds: 50)
+        #expect(harness.input.watchingWrites == 0)
+        harness.advance(milliseconds: 50)
+        #expect(harness.input.watchingWrites == 1)
+        harness.fieldText = nil
+        _ = harness.shown
+        #expect(harness.input.watchingWrites == 0)
     }
 }
