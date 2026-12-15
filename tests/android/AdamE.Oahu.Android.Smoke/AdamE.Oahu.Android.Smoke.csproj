@@ -113,11 +113,11 @@
         <Delete Files="$(KotlinProbeStamp)" Condition="'$(_KotlinProbeHeldHashed)' != 'true' or '@(_KotlinProbeUnmatched)' != ''" />
     </Target>
 
-    <!-- The build consumes a jar and the providers' AAR and POM in obj/<configuration>/kotlin, which only this target
+    <!-- The build consumes a jar and the providers' AAR and POM in $(KotlinProbeJarDir), which only this target
          writes, so a Gradle run outside MSBuild cannot make them look current. Gradle builds into a new directory of
          this run's own, which no other Gradle command writes: another build, or a Gradle run from the command line,
          cannot replace the classes, resources or files between their build and the move into
-         obj/<configuration>/kotlin. The stamp is deleted first and written last, with the inputs this build captured
+         $(KotlinProbeJarDir). The stamp is deleted first and written last, with the inputs this build captured
          and the hashes of the files its own Gradle command produced: a failed or interrupted run leaves no stamp, and a
          run whose files another build replaced before the stamp leaves one that no longer matches. Either reruns
          Gradle in the next build. The files are touched so that they are newer than the input list whatever time
