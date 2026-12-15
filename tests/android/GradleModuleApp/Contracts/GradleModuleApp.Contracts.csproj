@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The app's contract, in a library of its own, as an app keeps its contracts: the generator reads the library. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageVersion Include="AdamE.Oahu" Version="$(OahuPackageVersion)" />
+        <PackageReference Include="AdamE.Oahu" />
+    </ItemGroup>
+
+</Project>

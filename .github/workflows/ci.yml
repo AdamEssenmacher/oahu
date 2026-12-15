@@ -254,11 +254,16 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
 
       # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
-      # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it.
+      # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it. The core
+      # package, which it depends on, and AdamE.Oahu.Build are packed beside it at its version, for the apps below that
+      # are built from the packages.
       - name: Pack the Android package
         id: android-pack
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet pack src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -o "$RUNNER_TEMP/android-package"
+        run: |
+          JAVA_HOME="$JAVA_HOME_21_X64" dotnet pack src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -o "$RUNNER_TEMP/android-package"
+          dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/android-package"
+          dotnet pack src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -c Release -o "$RUNNER_TEMP/android-package"
 
       - name: Check the Android package's layout
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
@@ -271,12 +276,26 @@ jobs:
 
       # Apps that reference only the package and add a screens AAR with a POM: the SDK's Java dependency check accepts
       # what the package brings and still refuses what it does not, or a newer version, with central package
-      # management too. The core package, which the Android one depends on, is packed beside it.
+      # management too.
       - name: Check the Java dependencies an app gets from the package
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
-        run: |
-          dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/android-package"
-          JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" bash tests/android/package/check-java-dependencies.sh "$RUNNER_TEMP/android-package"
+        run: JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" bash tests/android/package/check-java-dependencies.sh "$RUNNER_TEMP/android-package"
+
+      # Real Android apps whose Gradle module is a stand-in that runs no Gradle: the build targets generate the Kotlin
+      # and build the module before the SDK reads the app's Android libraries, once for several runtime identifiers,
+      # and not in a design-time build. A machine without the workload skips them, so they run here.
+      - name: Build Android apps with the build targets and a stand-in Gradle build
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.AndroidBuildTests
+
+      # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
+      # APK holds the module's screen and the generated model, a build that runs no Gradle, a changed screen, a renamed
+      # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
+      # and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
+      - name: Check the build of an app's Gradle module
+        id: gradle-module-app
+        if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/android/GradleModuleApp/check-build.sh "$RUNNER_TEMP/android-package" "$RUNNER_TEMP/gradle-module-app"
 
       - name: Enable KVM for the emulator
         if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
@@ -327,7 +346,7 @@ jobs:
       # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
       # steps above that run after a failure still use the Gradle home.
       - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
-        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success') }}
+        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success' && steps.gradle-module-app.outcome == 'success') }}
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 

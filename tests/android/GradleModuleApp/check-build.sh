@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Builds the Gradle module app for android-x64 from the packed packages, as an app that references AdamE.Oahu.Build and
+# AdamE.Oahu.Android is built, with real Gradle, and checks the Gradle build's steps, each on the build before it:
+# 1. cold: Gradle builds the module, and the APK holds the screen's class and the generated model's;
+# 2. again with nothing changed: no Gradle runs;
+# 3. a changed screen: Gradle runs again, and the APK holds the change;
+# 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
+#    and passes once the screen follows, with the new model in the APK and not the old;
+# 5. a generation error: the build fails with the generator's error, runs no Gradle and leaves the module's AAR;
+# 6. a Kotlin error: the build fails with the error at its file, line and column, and with the error naming the log;
+# 7. a Release build: Gradle builds the release variant, and the APK holds the screen's class;
+# 8. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
+# The app it last builds is the copy as it is checked in, Debug, which an emulator can run.
+#
+# Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and
+# AdamE.Oahu.Android, packed at one version; the builds restore them from it alone, into a packages folder of the
+# copy's own, so no other cache serves them. COPY_FOLDER must not exist: the script copies the app, with the links of
+# its wrapper and version catalog followed, and the checkout's build settings into it, and builds and edits only that
+# copy, so it writes nothing of the checkout. The copy stays, with each step's log in its logs folder. JAVA_HOME, when
+# set, is the JDK of the .NET build and of Gradle.
+if (( $# != 2 )) || [[ ! -d $1 ]]; then
+    echo 'Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER' >&2
+    exit 2
+fi
+if [[ -e $2 ]]; then
+    echo "check-build.sh: $2 exists, and the script copies the app into a folder of its own." >&2
+    exit 2
+fi
+packages=$(cd "$1" && pwd)
+# The packages' one version, from the Android package's file name.
+shopt -s nullglob
+android_packages=("$packages"/AdamE.Oahu.Android.[0-9]*.nupkg)
+shopt -u nullglob
+if (( ${#android_packages[@]} != 1 )); then
+    echo "check-build.sh: $packages must hold one AdamE.Oahu.Android package, and holds ${#android_packages[@]}." >&2
+    exit 2
+fi
+version=$(basename "${android_packages[0]}" .nupkg)
+version=${version#AdamE.Oahu.Android.}
+for id in AdamE.Oahu AdamE.Oahu.Build; do
+    if [[ ! -f $packages/$id.$version.nupkg ]]; then
+        echo "check-build.sh: $packages has no $id.$version.nupkg, the version of its AdamE.Oahu.Android package." >&2
+        exit 2
+    fi
+done
+here=$(cd "$(dirname "$0")" && pwd)
+repository=$(cd "$here/../../.." && pwd)
+mkdir -p "$2/logs"
+copy=$(cd "$2" && pwd)
+app=$copy/GradleModuleApp/App
+kotlin=$app/Screens/src/main/kotlin
+screens=$kotlin/com/adamessenmacher/oahu/gradlemoduleapp
+screen=$screens/CounterViewModelScreen.kt
+generated=$kotlin/generated/com/adamessenmacher/oahu/gradlemoduleapp
+types=Lcom/adamessenmacher/oahu/gradlemoduleapp
+log=
+
+show_log() {
+    if [[ -n $log && -f $log ]]; then
+        echo "check-build.sh: the log of the step, $log:" >&2
+        cat "$log" >&2
+    fi
+}
+fail() {
+    show_log
+    echo "check-build.sh: $*" >&2
+    exit 1
+}
+trap 'status=$?; show_log; echo "check-build.sh: a command failed at line $LINENO with $status." >&2; exit $status' ERR
+
+step() {
+    echo "== $1"
+    log=$copy/logs/$2.log
+}
+
+# The Gradle work folder and the APK of a configuration's build.
+work() { printf '%s' "$app/obj/$1/net11.0-android/android-x64/oahu/gradle"; }
+apk() { printf '%s' "$app/bin/$1/net11.0-android/android-x64/com.adamessenmacher.oahu.gradlemoduleapp-Signed.apk"; }
+
+# Whether the APK of a configuration's build holds the text, as a class's descriptor or a string of its code. grep
+# reads all of unzip's output, as a grep that stopped at the first match would fail the pipe.
+holds() {
+    unzip -p "$(apk "$1")" 'classes*.dex' | LC_ALL=C grep -acF -- "$2" > /dev/null
+}
+
+# Makes the copy's sources the checkout's again, each changed file written now, so that the build sees it changed;
+# what the builds write stays. Gradle's dependency verification is src/android's, with the Oahu group trusted: its
+# artifacts are the packages' own, packed in this run, which src/android's build makes as its own projects.
+sync_sources() {
+    # The links followed first, into a folder of plain files, as rsync's --checksum does not follow them on macOS.
+    rm -rf "$copy/checkout"
+    cp -RL "$here" "$copy/checkout"
+    rsync -r --checksum --delete --exclude bin/ --exclude obj/ --exclude generated/ --exclude oahu.local.properties \
+        --exclude build/ --exclude .gradle/ --exclude .kotlin/ --exclude verification-metadata.xml \
+        "$copy/checkout/" "$copy/GradleModuleApp/"
+    python3 - "$repository/src/android/gradle/verification-metadata.xml" "$app/gradle/verification-metadata.xml" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+trust = '<trusted-artifacts>\n         <trust group="com.adamessenmacher.oahu"/>'
+assert text.count("<trusted-artifacts>") == 1
+open(sys.argv[2], "w", encoding="utf-8").write(text.replace("<trusted-artifacts>", trust))
+PY
+}
+
+java=()
+[[ -n ${JAVA_HOME-} ]] && java=("-p:JavaSdkDirectory=$JAVA_HOME")
+build() {
+    local configuration=$1
+    shift
+    (cd "$copy" && dotnet build "$app" -c "$configuration" -r android-x64 "-p:OahuPackageVersion=$version" \
+        "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n "$@") > "$log" 2>&1
+}
+ran_gradle() { grep -qF 'GradleModuleApp: Gradle builds :Screens' "$log"; }
+
+# The checkout's settings of a build, beside the app as they are above it in the checkout, and a NuGet.config whose
+# Oahu packages come from the package folder alone.
+for file in global.json Directory.Build.props Directory.Packages.props .editorconfig; do
+    cp "$repository/$file" "$copy/$file"
+done
+# The folder's path in a double-quoted XML attribute, with & first so that no entity is escaped twice.
+source=$(printf '%s' "$packages" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')
+cat > "$copy/NuGet.config" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+    <packageSources>
+        <clear />
+        <add key="oahu" value="$source" />
+        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    </packageSources>
+    <packageSourceMapping>
+        <packageSource key="oahu">
+            <package pattern="AdamE.Oahu" />
+            <package pattern="AdamE.Oahu.*" />
+        </packageSource>
+        <packageSource key="nuget.org">
+            <package pattern="*" />
+        </packageSource>
+    </packageSourceMapping>
+</configuration>
+XML
+mkdir -p "$copy/GradleModuleApp"
+sync_sources
+
+step "1. A cold build from the packages $version" cold
+build Debug || fail 'The cold build failed.'
+ran_gradle || fail 'The cold build ran no Gradle.'
+folder_version=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
+for id in adame.oahu adame.oahu.build adame.oahu.android; do
+    [[ -d $copy/packages/$id/$folder_version ]] || fail "The build did not restore $id $version into the copy's packages."
+done
+if grep -qF "$repository/src/" "$log"; then
+    grep -m 3 -F "$repository/src/" "$log" >&2
+    fail "The build from the packages used the checkout's sources."
+fi
+[[ -f $generated/CounterViewModel.kt ]] || fail 'The generator wrote no CounterViewModel.kt.'
+holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
+holds Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
+
+step '2. A build with nothing changed' again
+build Debug || fail 'The build with nothing changed failed.'
+! ran_gradle || fail 'The build with nothing changed ran Gradle.'
+grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
+    fail 'The build with nothing changed did not skip the Gradle run.'
+holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
+
+step '3. A changed screen' screen
+perl -pi -e 's/"The counter"/"The changed counter"/' "$screen"
+build Debug || fail 'The build after the change failed.'
+ran_gradle || fail 'The build after the change ran no Gradle.'
+holds Debug 'The changed counter' || fail "The APK does not hold the screen's change."
+sync_sources
+
+step '4. A renamed contract' rename
+contract=$copy/GradleModuleApp/Contracts/Contract.cs
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$contract"
+if build Debug; then
+    fail 'The build after the rename succeeded with a screen that names the old model.'
+fi
+[[ ! -e $generated/CounterViewModel.kt && -f $generated/TallyViewModel.kt ]] ||
+    fail 'The rename did not replace CounterViewModel.kt with TallyViewModel.kt.'
+grep -F "$screen(" "$log" | grep -qF ": error : Unresolved reference 'CounterViewModel'" ||
+    fail "The build gave no error at the screen for the old model's name."
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen"
+mv "$screen" "$screens/TallyViewModelScreen.kt"
+log=$copy/logs/rename-followed.log
+build Debug || fail 'The build after the screen followed the rename failed.'
+holds Debug "$types/TallyViewModel;" || fail 'The APK has no class of the renamed model.'
+! holds Debug "$types/CounterViewModel;" || fail "The APK still has the old model's class."
+sync_sources
+
+step '5. A generation error' generation
+log=$copy/logs/generation-before.log
+build Debug || fail 'The build after undoing the rename failed.'
+log=$copy/logs/generation.log
+cp "$(work Debug)/module.aar" "$copy/module-before.aar"
+rm -f "$(work Debug)/gradle.log"
+# A generated folder that holds the hand-written screen, which the generator does not own.
+if build Debug -p:OahuKotlinGeneratedFolder=Screens/src/main/kotlin; then
+    fail 'The build into a folder the generator does not own succeeded.'
+fi
+grep -m 1 -E 'error OAHU2[0-9]{2}:' "$log" || fail "The build gave no error of the generator's."
+! ran_gradle || fail 'The build ran Gradle after a generation error.'
+[[ ! -e $(work Debug)/gradle.log ]] || fail 'Gradle wrote a log after a generation error.'
+cmp -s "$copy/module-before.aar" "$(work Debug)/module.aar" || fail "The generation error changed the module's AAR."
+
+step '6. A Kotlin error' kotlin
+printf '\nval notANumber: Int = "text"\n' >> "$screen"
+line=$(wc -l < "$screen" | tr -d ' ')
+if build Debug; then
+    fail 'The build with a Kotlin error succeeded.'
+fi
+# The file's path is text, not a pattern: the copy's folder may hold what a pattern reads, as $.
+grep -F "$screen($line," "$log" | grep -E '\([0-9]+,[0-9]+\): error : ' || fail 'The Kotlin error is not an error at its file, line and column.'
+grep -m 1 -F 'error OAHU228: Gradle could not build the module :Screens' "$log" || fail 'The build gave no error that names the log.'
+sync_sources
+
+step '7. A Release build' release
+build Release || fail 'The Release build failed.'
+grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
+holds Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
+
+step '8. Clean, then a build' clean
+log=$copy/logs/clean-only.log
+(cd "$copy" && dotnet clean "$app" -c Debug -r android-x64 "-p:OahuPackageVersion=$version" \
+    "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n) > "$log" 2>&1 || fail 'Clean failed.'
+[[ ! -e $(work Debug) ]] || fail 'Clean left the Gradle work folder.'
+log=$copy/logs/clean.log
+build Debug || fail 'The build after Clean failed.'
+ran_gradle || fail 'The build after Clean ran no Gradle.'
+holds Debug "$types/CounterViewModelScreenKt;" || fail "The APK after Clean has no class of the module's screen."
+echo "check-build.sh: every step passed. The app is $(apk Debug)."
