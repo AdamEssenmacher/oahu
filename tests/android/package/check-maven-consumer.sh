@@ -27,14 +27,8 @@ export OAHU_CATALOG="$repository_root/src/android/gradle/libs.gradle.versions.to
 
 mkdir -p "$work/build/consumer" "$work/build/gradle"
 echo 'android.useAndroidX=true' > "$work/build/gradle.properties"
-# The build under src/android may name the Android SDK in its local.properties rather than through ANDROID_HOME, and the
-# consumer's compile needs the same SDK. Only the sdk.dir lines are carried over, as written, so that their escapes
-# keep their meaning, and nothing of the file is printed.
-local_properties="$repository_root/src/android/local.properties"
-if [[ -f $local_properties ]]; then
-    grep -E '^[[:space:]]*sdk\.dir[[:space:]]*[=:]' "$local_properties" > "$work/build/local.properties" ||
-        rm -f "$work/build/local.properties"
-fi
+# The build under src/android may name the Android SDK in its local.properties; the settings script reads it.
+export OAHU_LOCAL_PROPERTIES="$repository_root/src/android/local.properties"
 # Verify what the build downloads and runs against the repository's own verification metadata, as the build under
 # src/android does. The Oahu modules are the files this script checks, from the package's folder alone, and
 # check_package.py checks them against the hashes their .module files record: only their group at the package's
@@ -79,6 +73,19 @@ dependencyResolutionManagement {
     versionCatalogs { create("libs") { from(files(System.getenv("OAHU_CATALOG"))) } }
 }
 include(":consumer")
+
+// The consumer's compile needs the SDK the build under src/android uses, which its local.properties may name rather
+// than ANDROID_HOME. These settings are evaluated before the Android Gradle plugin reads this build's local.properties,
+// so they read that file as Java properties, resolve its sdk.dir against src/android as the plugin does, and write
+// that one key here, absolute. As there, sdk.dir then comes before ANDROID_HOME. Nothing of the file is printed.
+File(System.getenv("OAHU_LOCAL_PROPERTIES")).takeIf { it.isFile }?.let { file ->
+    val properties = java.util.Properties().apply { file.reader().use { load(it) } }
+    properties.getProperty("sdk.dir")?.let { dir ->
+        val sdk = java.util.Properties()
+        sdk.setProperty("sdk.dir", file.parentFile.resolve(dir).absoluteFile.normalize().path)
+        settingsDir.resolve("local.properties").writer().use { sdk.store(it, null) }
+    }
+}
 KTS
 # The plugins of the root of the build under src/android, so that the plugin classpath resolves to the versions its
 # verification metadata lists. The Android Gradle plugin alone would resolve the older Kotlin Gradle plugin it depends
