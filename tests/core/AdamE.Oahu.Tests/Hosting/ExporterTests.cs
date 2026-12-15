@@ -1060,6 +1060,8 @@ public sealed class ExporterTests
             Messages.Add((stream, message.ToArray()));
         }
 
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
+
         public List<byte[]> Bytes(int stream) =>
             [.. Messages.Where(message => message.Stream == stream).Select(message => message.Bytes)];
 

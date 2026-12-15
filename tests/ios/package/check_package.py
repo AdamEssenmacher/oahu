@@ -1,0 +1,200 @@
+"""Checks the AdamE.Oahu.iOS package: the host's assembly, the Swift runtime's two XCFrameworks with a device and a
+simulator slice each, stamped with the package's version, the Swift sources of both packages without their tests, and
+the props that give AdamE.Oahu.Build's targets the frameworks' folder.
+
+It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
+package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that. A TMPDIR
+whose path holds %x or %s crashes `dotnet msbuild` itself (.NET 11 SDK), before it reads the props.
+
+Usage: python3 check_package.py PATH/TO/AdamE.Oahu.iOS.<version>.nupkg
+"""
+
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from xml.etree import ElementTree
+
+MODULES = ("OahuRuntime", "OahuSwiftUI")
+PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
+# Each XCFramework's libraries: identifier, architectures and platform variant.
+SLICES = {
+    "ios-arm64": (("arm64",), None),
+    "ios-arm64_x86_64-simulator": (("arm64", "x86_64"), "simulator"),
+}
+# What NuGet itself writes into every package.
+NUGET_FILES = ("[Content_Types].xml", "_rels/", "package/")
+# The repository's SDK pin, which MSBuild, run outside the repository, would not find; absent from an exported copy.
+GLOBAL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "global.json")
+TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md")
+
+
+def check_framework(package, names, module, bundle_version):
+    errors = []
+    root = f"xcframeworks/{module}.xcframework/"
+    if root + "Info.plist" not in names:
+        return [f"Missing {root}Info.plist."]
+    libraries = plistlib.loads(package.read(root + "Info.plist")).get("AvailableLibraries", [])
+    found = {
+        library.get("LibraryIdentifier"): (tuple(sorted(library.get("SupportedArchitectures", []))),
+                                           library.get("SupportedPlatformVariant"))
+        for library in libraries
+    }
+    if found != SLICES:
+        errors.append(f"{module}.xcframework has the slices {found}, not {SLICES}.")
+    for library in libraries:
+        identifier = library.get("LibraryIdentifier")
+        framework = f"{root}{identifier}/{library.get('LibraryPath')}/"
+        binary = framework + module
+        if binary not in names:
+            errors.append(f"Missing {binary}.")
+        plist_path = framework + "Info.plist"
+        if plist_path not in names:
+            errors.append(f"Missing {plist_path}.")
+        else:
+            info = plistlib.loads(package.read(plist_path))
+            if info.get("CFBundleIdentifier") != f"AdamE.Oahu.{module}":
+                errors.append(f"{plist_path} has the bundle identifier {info.get('CFBundleIdentifier')!r}.")
+            for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+                if info.get(key) != bundle_version:
+                    errors.append(f"{plist_path} has the {key} {info.get(key)!r}, and the package {bundle_version!r}.")
+        # A module interface for each architecture, and no binary module, which only the compiler that wrote it reads.
+        suffix = "-simulator" if library.get("SupportedPlatformVariant") == "simulator" else ""
+        for architecture in library.get("SupportedArchitectures", []):
+            interface = f"{framework}Modules/{module}.swiftmodule/{architecture}-apple-ios{suffix}.swiftinterface"
+            if interface not in names:
+                errors.append(f"Missing {interface}.")
+        if any(name.startswith(framework + "Modules/") and name.endswith(".swiftmodule") for name in names):
+            errors.append(f"{framework} holds a binary module.")
+        symbols = library.get("DebugSymbolsPath")
+        if not symbols or not any(name.startswith(f"{root}{identifier}/{symbols}/{module}.framework.dSYM/")
+                                  for name in names):
+            errors.append(f"No dSYM for {module} in {identifier}.")
+    return errors
+
+
+def check_sources(names):
+    errors = []
+    for module in MODULES:
+        root = f"swift/{module}/"
+        if root + "Package.swift" not in names:
+            errors.append(f"Missing {root}Package.swift.")
+        if not any(name.startswith(f"{root}Sources/{module}/") and name.endswith(".swift") for name in names):
+            errors.append(f"No Swift source in {root}Sources/{module}/.")
+    # The tests read files of the checkout, so they stay there, and each manifest declares no test target without them.
+    tests = sorted(name for name in names if name.startswith(tuple(f"swift/{module}/Tests/" for module in MODULES)))
+    if tests:
+        errors.append(f"The packages' tests were packed: {tests[:5]}")
+    hidden = sorted(name for name in names if name.startswith("swift/")
+                    and any(part.startswith(".") for part in name.split("/")))
+    if hidden:
+        errors.append(f"What tools leave in a package's folder was packed: {hidden[:5]}")
+    others = sorted({name.split("/")[1] for name in names if name.startswith("swift/")} - set(MODULES))
+    if others:
+        errors.append(f"swift/ holds more than the two packages: {others}")
+    return errors
+
+
+def evaluate_props(package_path):
+    """The folder the props give an app's build, as MSBuild evaluates it from the extracted package."""
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        print("Skipped evaluating the props: dotnet is not on the path.")
+        return []
+    # MSBuild runs in another folder, where a relative entry of PATH would name nothing.
+    dotnet = os.path.abspath(dotnet)
+    with tempfile.TemporaryDirectory() as work:
+        extracted = os.path.join(work, "package")
+        with zipfile.ZipFile(package_path) as package:
+            package.extractall(extracted)
+        # The project and the package sit in one folder, which MSBuild runs in, so neither the command line nor the
+        # Import names the temporary folder, whose path may hold characters that either would need quoted or escaped.
+        # The project has no SDK, so it imports nothing but the props: no Directory.Build.props from above the folder.
+        with open(os.path.join(work, "app.proj"), "w") as file:
+            file.write(f'<Project><Import Project="package/{PROPS}" /></Project>')
+        if os.path.isfile(GLOBAL_JSON):
+            shutil.copy(GLOBAL_JSON, work)
+        result = subprocess.run([dotnet, "msbuild", "app.proj", "-getProperty:OahuSwiftRuntimeFolder"],
+                                cwd=work, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            return [f"MSBuild could not evaluate {PROPS}, and exited with {result.returncode}: "
+                    f"{result.stdout}{result.stderr}"]
+        folder = result.stdout.strip()
+        expected = os.path.join(os.path.realpath(extracted), "xcframeworks") + os.sep
+        if os.path.realpath(folder) + os.sep != expected or not folder.endswith(("/", "\\")):
+            return [f"{PROPS} sets OahuSwiftRuntimeFolder to {folder!r}, not the package's xcframeworks folder."]
+        missing = [module for module in MODULES
+                   if not os.path.isfile(os.path.join(folder, f"{module}.xcframework", "Info.plist"))]
+        if missing:
+            return [f"The folder {PROPS} gives does not hold {missing}."]
+    return []
+
+
+def check(package_path):
+    errors = []
+    with zipfile.ZipFile(package_path) as package:
+        names = set(package.namelist())
+        (manifest,) = [name for name in names if "/" not in name and name.endswith(".nuspec")]
+        nuspec = ElementTree.fromstring(package.read(manifest))
+        package_id = nuspec.findtext("{*}metadata/{*}id")
+        version = nuspec.findtext("{*}metadata/{*}version")
+        if package_id != "AdamE.Oahu.iOS":
+            errors.append(f"The package id is {package_id!r}, not 'AdamE.Oahu.iOS'.")
+        # A bundle version holds only numbers, as build-xcframeworks.sh writes it.
+        bundle_version = re.sub(r"[-+].*$", "", version)
+        # In three numbers, as the pack compares it: NuGet writes at least three, and the pack refuses a fourth.
+        numbers = bundle_version.split(".")
+        if len(numbers) > 3:
+            errors.append(f"The version {version!r} has four numbers, which a bundle version cannot hold.")
+        bundle_version = ".".join((numbers + ["0", "0"])[:max(3, len(numbers))])
+        # NuGet leaves build metadata out of a dependency's version.
+        identity_version = re.sub(r"\+.*$", "", version)
+
+        dependencies = {d.get("id"): d.get("version") for d in nuspec.iter() if d.tag.endswith("dependency")}
+        if dependencies.get("AdamE.Oahu") != identity_version:
+            errors.append(f"AdamE.Oahu is a dependency at {dependencies.get('AdamE.Oahu')!r}, "
+                          f"not at {identity_version!r}.")
+
+        library = re.compile(r"lib/net[0-9.]+-ios[0-9.]*/AdamE\.Oahu\.iOS\.(dll|xml)")
+        libraries = sorted(name for name in names if library.fullmatch(name))
+        if len(libraries) != 2 or len({name.split("/")[1] for name in libraries}) != 1:
+            errors.append(f"Expected AdamE.Oahu.iOS.dll and .xml in one lib/ folder, found {libraries}.")
+
+        if PROPS not in names:
+            errors.append(f"Missing {PROPS}.")
+        else:
+            props = package.read(PROPS).decode()
+            if "'$(MSBuildThisFileDirectory)', '..', 'xcframeworks'" not in props:
+                errors.append(f"{PROPS} does not point at the package's xcframeworks folder.")
+            if "Condition=\"'$(OahuSwiftRuntimeFolder)' == ''\"" not in props:
+                errors.append(f"{PROPS} replaces an OahuSwiftRuntimeFolder the app set.")
+
+        for module in MODULES:
+            errors += check_framework(package, names, module, bundle_version)
+        frameworks = {name.split("/")[1] for name in names if name.startswith("xcframeworks/")}
+        if frameworks != {f"{module}.xcframework" for module in MODULES}:
+            errors.append(f"xcframeworks/ holds {sorted(frameworks)}.")
+        errors += check_sources(names)
+
+        unexpected = sorted(name for name in names if name != manifest
+                            and not name.startswith(TOP_LEVEL) and not name.startswith(NUGET_FILES))
+        if unexpected:
+            errors.append(f"Files outside the package's folders: {unexpected}")
+    if not errors:
+        errors += evaluate_props(package_path)
+    return errors
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    problems = check(sys.argv[1])
+    for problem in problems:
+        print(f"::error::{problem}")
+    if problems:
+        sys.exit(1)
+    print(f"{sys.argv[1]} has the expected layout.")

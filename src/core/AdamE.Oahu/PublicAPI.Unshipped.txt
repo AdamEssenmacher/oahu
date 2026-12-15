@@ -9,6 +9,7 @@ AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> v
 AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>
 AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.IOahuSink
+AdamE.Oahu.Hosting.IOahuSink.Complete(long call) -> void
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
 AdamE.Oahu.Hosting.OahuExporter.Call(System.ReadOnlySpan<byte> argument, System.Action! method) -> void
@@ -18,6 +19,7 @@ AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, Sys
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.Tasks.Task!>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.Cancel(long call) -> void
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
 AdamE.Oahu.Hosting.OahuExporter.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.OahuExporter.ContractName.get -> string!
@@ -30,6 +32,7 @@ AdamE.Oahu.Hosting.OahuExporter.OahuExporter(string! contractName, ulong contrac
 AdamE.Oahu.Hosting.OahuExporter.ReportFault(string! message) -> void
 AdamE.Oahu.Hosting.OahuExporter.ReportFault(string! message, System.Exception! cause) -> void
 AdamE.Oahu.Hosting.OahuExporter.Run(int member, System.ReadOnlySpan<byte> argument) -> void
+AdamE.Oahu.Hosting.OahuExporter.RunAwaited(int member, long call, System.ReadOnlySpan<byte> argument) -> bool
 AdamE.Oahu.Hosting.OahuExporter.Subscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuLoop
@@ -229,6 +232,7 @@ override sealed AdamE.Oahu.ListOp<T>.Move.Equals(AdamE.Oahu.ListOp<T>? other) ->
 override sealed AdamE.Oahu.ListOp<T>.Remove.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 override sealed AdamE.Oahu.ListOp<T>.Replace.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 static AdamE.Oahu.Hosting.OahuLoop.EndProcess(System.Exception! cause) -> void
+static AdamE.Oahu.KeyedListSource<T>.FromConnection(System.Func<System.Collections.Generic.IEnumerable<T>!>! read, System.Func<AdamE.Oahu.KeyedListSource<T>.Connection!, System.IDisposable!>! connect) -> AdamE.Oahu.KeyedListSource<T>!
 static AdamE.Oahu.ListOp<T>.Clear.operator !=(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Clear.operator ==(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Insert.operator !=(AdamE.Oahu.ListOp<T>.Insert? left, AdamE.Oahu.ListOp<T>.Insert? right) -> bool
@@ -243,6 +247,9 @@ static AdamE.Oahu.ListOp<T>.Replace.operator !=(AdamE.Oahu.ListOp<T>.Replace? le
 static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
 static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
+static AdamE.Oahu.OahuEditable.FromProperty<T>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<T>! read, System.Action<T>! write) -> AdamE.Oahu.IOahuEditable<T>!
+static AdamE.Oahu.OahuKeyedList.FromCollection<TItem, TRow>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<System.Collections.Generic.IReadOnlyList<TItem>?>! read, System.Func<TItem, TRow>! row) -> AdamE.Oahu.KeyedListSource<TRow>!
+static AdamE.Oahu.OahuKeyedList.FromCollection<TItem, TRow>(System.Collections.Generic.IReadOnlyList<TItem>! collection, System.Func<TItem, TRow>! row) -> AdamE.Oahu.KeyedListSource<TRow>!
 static AdamE.Oahu.OahuList.Create<T>(params System.ReadOnlySpan<T> items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.CreateRange<T>(System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.ToOahuList<T>(this System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
@@ -272,12 +279,16 @@ AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyL
 AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
 AdamE.Oahu.KeyedListSource<T>.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
 AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!
+AdamE.Oahu.OahuEditable
+AdamE.Oahu.OahuKeyedList
 AdamE.Oahu.OahuState
 static AdamE.Oahu.OahuState.Derive<T, TResult>(AdamE.Oahu.IOahuState<T>! input, System.Func<T, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, System.Func<T1, T2, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, System.Func<T1, T2, T3, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
 static AdamE.Oahu.OahuState.Derive<T1, T2, T3, T4, TResult>(AdamE.Oahu.IOahuState<T1>! first, AdamE.Oahu.IOahuState<T2>! second, AdamE.Oahu.IOahuState<T3>! third, AdamE.Oahu.IOahuState<T4>! fourth, System.Func<T1, T2, T3, T4, TResult>! compute) -> AdamE.Oahu.IOahuState<TResult>!
+static AdamE.Oahu.OahuState.FromCanExecute(System.Windows.Input.ICommand! command) -> AdamE.Oahu.IOahuState<bool>!
 static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Func<System.Action!, System.IDisposable!>! listen) -> AdamE.Oahu.IOahuState<T>!
+static AdamE.Oahu.OahuState.FromProperty<T>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<T>! read) -> AdamE.Oahu.IOahuState<T>!
 static AdamE.Oahu.Wire.OahuWriter.NotNull<T>(T? value, string! position) -> T!
 static AdamE.Oahu.Wire.OahuWriter.ThrowNotACase(string! unionName, System.Type! actual) -> void
 static AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<TEnum>(string! enumName, TEnum value) -> void
@@ -289,3 +300,8 @@ abstract AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.CreateE
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.get -> string!
 AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<TContract>.Signature.init -> void
 static AdamE.Oahu.Hosting.OahuExporter.Create<TContract>(TContract! viewModel) -> AdamE.Oahu.Hosting.OahuExporter!
+AdamE.Oahu.KeyedListSource<T>.Connection
+AdamE.Oahu.KeyedListSource<T>.Connection.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
+AdamE.Oahu.KeyedListSource<T>.Connection.IsConnected.get -> bool
+AdamE.Oahu.KeyedListSource<T>.Connection.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.KeyedListSource<T>.Connection.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void

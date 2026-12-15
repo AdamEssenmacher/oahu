@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    `maven-publish`
 }
 
 // A .NET build names a directory that only its own Gradle command writes. This project builds in a folder of it named
@@ -34,6 +35,7 @@ android {
         minSdk = 28
         consumerProguardFiles("consumer-rules.pro")
     }
+    publishing { singleVariant("release") }
     buildFeatures { compose = true }
     // The Kotlin emitter's output for two contracts, models and screen providers, checked in and kept current by a test
     // of the build tool (KotlinConformanceSourcesTests). The tests compile it against their own screens, as an app's
@@ -98,4 +100,24 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.compose.ui.test.manifest)
     testRuntimeOnly(libs.espresso.core)
+}
+
+// The release AAR as a Maven module beside the runtime's, as oahu-runtime/build.gradle.kts publishes it. Its dependency
+// on the runtime project becomes one on com.adamessenmacher.oahu:oahu-runtime at the same version.
+group = "com.adamessenmacher.oahu"
+publishing {
+    publications {
+        create<MavenPublication>("oahu") {
+            afterEvaluate { from(components["release"]) }
+            artifactId = "oahu-compose"
+            version = providers.gradleProperty("oahuVersion").getOrElse("0.0.0-local")
+        }
+    }
+    repositories {
+        maven {
+            name = "oahu"
+            url = uri(providers.gradleProperty("oahuBuildDirectory").map { file(it).resolve("maven") }
+                .getOrElse(rootProject.layout.buildDirectory.dir("maven").get().asFile))
+        }
+    }
 }

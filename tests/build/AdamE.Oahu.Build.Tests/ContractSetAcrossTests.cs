@@ -16,7 +16,7 @@ public sealed class ContractSetAcrossTests
 {
     private const string Compared = "compared ignoring letter case and underscores";
 
-    private const string Other = "oahu 1 contract Other\nstream 0 state Shown: Person\ntype Person = record {Name: string}";
+    private const string Other = "oahu 2 contract Other\nstream 0 state Shown: Person\ntype Person = record {Name: string}";
 
     // Two contracts of one native name, in two assemblies, are each an error naming the other, and neither is the set's.
     // The types they use read alike, so they are one type and do not clash.
@@ -55,7 +55,7 @@ public sealed class ContractSetAcrossTests
     [Fact]
     public void A_contract_that_uses_a_type_of_another_s_native_name_is_refused_naming_it()
     {
-        var uses = "oahu 1 contract Other\nstream 0 state Shown: Screen\ntype Screen = record {Name: string}";
+        var uses = "oahu 2 contract Other\nstream 0 state Shown: Screen\ntype Screen = record {Name: string}";
 
         var set = Read(("App", "App.IScreen", SignatureTexts.Sample), ("Lib", "Lib.IOther", uses));
 
@@ -76,8 +76,8 @@ public sealed class ContractSetAcrossTests
     [InlineData(false)]
     public void Two_contracts_whose_types_of_one_name_differ_are_each_refused_in_either_order(bool appFirst)
     {
-        var app = ("App", "App.IA", "oahu 1 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}");
-        var lib = ("Lib", "Lib.IB", "oahu 1 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}");
+        var app = ("App", "App.IA", "oahu 2 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}");
+        var lib = ("Lib", "Lib.IB", "oahu 2 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}");
 
         var set = appFirst ? Read(app, lib) : Read(lib, app);
 
@@ -121,9 +121,9 @@ public sealed class ContractSetAcrossTests
     public void Three_contracts_each_using_a_type_of_one_name_name_one_and_count_the_rest()
     {
         var set = Read(
-            ("Alpha", "Alpha.IAlpha", "oahu 1 contract Alpha\nstream 0 state Shown: Person\ntype Person = record {Name: string}"),
-            ("Beta", "Beta.IBeta", "oahu 1 contract Beta\nstream 0 state Shown: Person\ntype Person = record {Name: int}"),
-            ("Gamma", "Gamma.IGamma", "oahu 1 contract Gamma\nstream 0 state Shown: Person\ntype Person = record {Name: bool}"));
+            ("Alpha", "Alpha.IAlpha", "oahu 2 contract Alpha\nstream 0 state Shown: Person\ntype Person = record {Name: string}"),
+            ("Beta", "Beta.IBeta", "oahu 2 contract Beta\nstream 0 state Shown: Person\ntype Person = record {Name: int}"),
+            ("Gamma", "Gamma.IGamma", "oahu 2 contract Gamma\nstream 0 state Shown: Person\ntype Person = record {Name: bool}"));
 
         const string Rest = ", and contracts use 1 other type of that name";
         Assert.Empty(set.Contracts);
@@ -146,9 +146,9 @@ public sealed class ContractSetAcrossTests
     {
         (string, string, string)[] contracts =
         [
-            ("Alpha", "Alpha.IAlpha", "oahu 1 contract Alpha\nstream 0 state Shown: Person\ntype Person = record {Name: string}"),
-            ("Beta", "Beta.IBeta", "oahu 1 contract Beta\nstream 0 state Shown: Person\nstream 1 state Feel: Mood\ntype Person = record {Name: int}\ntype Mood = enum {Calm}"),
-            ("Gamma", "Gamma.IGamma", "oahu 1 contract Gamma\nstream 0 state Feel: Mood\ntype Mood = enum {Busy}"),
+            ("Alpha", "Alpha.IAlpha", "oahu 2 contract Alpha\nstream 0 state Shown: Person\ntype Person = record {Name: string}"),
+            ("Beta", "Beta.IBeta", "oahu 2 contract Beta\nstream 0 state Shown: Person\nstream 1 state Feel: Mood\ntype Person = record {Name: int}\ntype Mood = enum {Calm}"),
+            ("Gamma", "Gamma.IGamma", "oahu 2 contract Gamma\nstream 0 state Feel: Mood\ntype Mood = enum {Busy}"),
         ];
 
         var set = Read([.. contracts.Skip(rotation), .. contracts.Take(rotation)]);
@@ -175,7 +175,7 @@ public sealed class ContractSetAcrossTests
         var stamps = Enumerable.Range(0, Contracts).Select(contract =>
         {
             var name = $"C{contract.ToString(CultureInfo.InvariantCulture)}";
-            var text = new StringBuilder($"oahu 1 contract {name}\nstream 0 state Shown: R0");
+            var text = new StringBuilder($"oahu 2 contract {name}\nstream 0 state Shown: R0");
             for (var record = 0; record < Records - 1; record++)
                 text.Append(CultureInfo.InvariantCulture, $"\ntype R{record} = record {{Next: R{record + 1}?}}");
             var signature = text.Append(CultureInfo.InvariantCulture, $"\ntype R{Records - 1} = record {{{name}: int}}").ToString();

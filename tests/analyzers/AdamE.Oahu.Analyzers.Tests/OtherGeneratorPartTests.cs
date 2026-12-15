@@ -25,8 +25,8 @@ public sealed class OtherGeneratorPartTests
     private const string Usings = ExporterGeneratorTests.Usings;
 
     // The contract hash of IScreen with Shape(string Key), as a row and as a plain record.
-    private const string KeyedHash = "0x1a6199051e6788b9UL";
-    private const string UnkeyedHash = "0xd8aa24237752a29aUL";
+    private const string KeyedHash = "0x1c0c1fdc7df8346bUL";
+    private const string UnkeyedHash = "0xb22efed34ef7ac3bUL";
 
     private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
         Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
@@ -63,8 +63,8 @@ public sealed class OtherGeneratorPartTests
     }
 
     // The contract hash of IScreen with the union Shape(string Key) { A(string Key) }, as a row and as a plain union.
-    private const string KeyedUnionHash = "0x0b2501497c69b995UL";
-    private const string UnkeyedUnionHash = "0x9e9cc3a87f4f7bf6UL";
+    private const string KeyedUnionHash = "0xd9091d98fa41ba00UL";
+    private const string UnkeyedUnionHash = "0x82af0c5b6e46eee5UL";
 
     // A union is a row as a record is, so an interface or alias another generator supplies changes its row identity too.
     [Theory]
@@ -123,7 +123,7 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
-        Assert.Contains("OahuSignature = \"oahu 1 contract Screen\\nstream 0 state Value: Shape\\ntype Shape = record {}\";", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("OahuSignature = \"oahu 2 contract Screen\\nstream 0 state Value: Shape\\ntype Shape = record {}\";", run.Exporter, StringComparison.Ordinal);
         AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {}", "type Shape = keyed record {Key: string}");
     }
 
@@ -799,8 +799,8 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
-    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "member 0 method Apply()", "member 0 method Apply(item: int)")]
-    [InlineData("Int32", "System.Threading.CancellationToken", "int", "member 0 method Apply(item: int)", "member 0 method Apply()")]
+    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "member 0 method Apply() task", "member 0 method Apply(item: int) task")]
+    [InlineData("Int32", "System.Threading.CancellationToken", "int", "member 0 method Apply(item: int) task", "member 0 method Apply() task")]
     public async Task A_generated_alias_switches_a_method_parameter_between_a_value_and_the_screen_token(
         string name, string target, string extensionType, string oldRole, string newRole)
     {
@@ -895,7 +895,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
-        Assert.Contains("0x596a68aa6733cfd3UL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x48bd73d1d98152ebUL", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         AssertGeneral(error, "Value", "type Shape = record {Count: double}", "type Shape = record {Count: int}");
         Assert.Equal(error.Location, Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree)).Location);
@@ -928,7 +928,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Analyzer);
         Assert.Contains("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
-        Assert.Contains("0xbcf51f8bbe6805e4UL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0xa9897100b0ed8ac2UL", run.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1226,7 +1226,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
         if (generated)
         {
-            Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0x4c3633a2ead31c80UL", run.Exporter, StringComparison.Ordinal);
             Assert.Contains("NotNull<global::App.Detail>", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             var error = Assert.Single(run.Analyzer);
@@ -1238,7 +1238,7 @@ public sealed class OtherGeneratorPartTests
         }
         else
         {
-            Assert.Contains("0xcf1779915e541b4fUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0x1f6a086f86c872e1UL", run.Exporter, StringComparison.Ordinal);
             Assert.Contains("NotNull<global::App.Outer.Detail>", run.Exporter, StringComparison.Ordinal);
             Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             Assert.Empty(run.Analyzer);
@@ -1272,7 +1272,7 @@ public sealed class OtherGeneratorPartTests
 
         var sawExtraField = addField && output == Output.Initialization;
         Assert.Equal(sawExtraField, run.Exporter.Contains("writer.WriteInt(value.Y)", StringComparison.Ordinal));
-        Assert.Contains(sawExtraField ? "0xcf1779915e541b4fUL" : "0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains(sawExtraField ? "0x1f6a086f86c872e1UL" : "0x4c3633a2ead31c80UL", run.Exporter, StringComparison.Ordinal);
         if (addField && output == Output.Ordinary)
         {
             var error = Assert.Single(run.Analyzer);
@@ -1511,8 +1511,8 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("Codec.ReadCancellationToken", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("member 0 method Apply()", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("member 0 method Apply(item: CancellationToken)", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("member 0 method Apply() task", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("member 0 method Apply(item: CancellationToken) task", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2264,7 +2264,7 @@ public sealed class OtherGeneratorPartTests
         if (output == Output.Ordinary)
         {
             Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-            Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0x4c3633a2ead31c80UL", run.Exporter, StringComparison.Ordinal);
             var error = Assert.Single(run.Analyzer);
             AssertGeneral(error, "Value", DetailX, DetailXY, Rebound("Detail", "App.Detail", "App.Parent.Detail"));
             var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
@@ -2274,7 +2274,7 @@ public sealed class OtherGeneratorPartTests
         else
         {
             Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
-            Assert.Contains("0xcf1779915e541b4fUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0x1f6a086f86c872e1UL", run.Exporter, StringComparison.Ordinal);
             Assert.Empty(run.Analyzer);
         }
     }
@@ -2875,7 +2875,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("ReadCancellationToken", generated.Exporter, StringComparison.Ordinal);
         Assert.Contains(nested ? "CallTask<global::App.Outer.CancellationToken>" : "CallTask<global::App.CancellationToken>", source.Exporter, StringComparison.Ordinal);
         Assert.Contains("Codec.ReadCancellationToken", source.Exporter, StringComparison.Ordinal);
-        AssertGeneral(Assert.Single(generated.Analyzer), "item", "member 0 method Apply()", "member 0 method Apply(item: CancellationToken)");
+        AssertGeneral(Assert.Single(generated.Analyzer), "item", "member 0 method Apply() task", "member 0 method Apply(item: CancellationToken) task");
     }
 
     // An edit that adds a parameter whose type another generator's record takes, beside the screen's token: the
@@ -2898,7 +2898,7 @@ public sealed class OtherGeneratorPartTests
         var built = await Run([edit], new Writes(NestedToken));
         Assert.Equal(exporter, built.Exporter);
         Assert.Equal(built.Analyzer.Select(Shown), (await Analyze(output, [edited])).Select(Shown));
-        AssertGeneral(Assert.Single(built.Analyzer), "item", "member 0 method Apply()", "member 0 method Apply(item: CancellationToken)");
+        AssertGeneral(Assert.Single(built.Analyzer), "item", "member 0 method Apply() task", "member 0 method Apply(item: CancellationToken) task");
 
         static string Shown(Diagnostic diagnostic) =>
             $"{diagnostic.Id} {diagnostic.Location.SourceSpan} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}";
@@ -3027,7 +3027,7 @@ public sealed class OtherGeneratorPartTests
         // The writer converts the generated record to the one Oahu read, which the exporter written for the build would
         // not: OAHU047 on the contract, though the wire signature is the same.
         Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
-        Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x4c3633a2ead31c80UL", run.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3372,13 +3372,13 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
-        Assert.Contains("0xd8aa24237752a29aUL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0xb22efed34ef7ac3bUL", run.Exporter, StringComparison.Ordinal);
         AssertGeneral(Assert.Single(run.Analyzer), "Value", "type Shape = record {Key: string}", "type Shape = keyed record {Key: string}");
 
         var inSource = await Run([Contract(), Row, RowPart]);
         Assert.Empty(inSource.Compiler);
         Assert.Empty(inSource.Analyzer);
-        Assert.Contains("0x1a6199051e6788b9UL", inSource.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x1c0c1fdc7df8346bUL", inSource.Exporter, StringComparison.Ordinal);
     }
 
     // Every generator sees what another writes at its initialization, so the record is read as the row it is.
@@ -3389,7 +3389,7 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Analyzer);
-        Assert.Contains("0x1a6199051e6788b9UL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x1c0c1fdc7df8346bUL", run.Exporter, StringComparison.Ordinal);
     }
 
     // An exporter written before an edit has as many declarations of the interface as the source: an edit that makes

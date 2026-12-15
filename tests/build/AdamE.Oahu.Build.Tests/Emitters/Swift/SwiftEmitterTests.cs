@@ -17,7 +17,7 @@ public sealed class SwiftEmitterTests
 {
     // The design's example: two contracts that share the record Owner.
     internal const string Download = """
-        oahu 1 contract DownloadViewModel
+        oahu 2 contract DownloadViewModel
         stream 0 state FileName: string
         stream 1 state Status: DownloadStatus
         stream 2 editable Note: string
@@ -27,7 +27,7 @@ public sealed class SwiftEmitterTests
         member 0 edit Note: stream 2
         member 1 method Cancel()
         member 2 method SaveTo(destination: Destination)
-        member 3 method Retry()
+        member 3 method Retry() task
         type DownloadStatus = union {Waiting {}, Running {Fraction: double, Attempt: int}, Failed {Reason: string, ReportedBy: Owner?}, Default {Took: duration, At: instant}}
         type Owner = record {Name: string, Manager: Owner?}
         type PartRow = keyed record {Key: string, Name: string, Bytes: long, Tint: color}
@@ -36,7 +36,7 @@ public sealed class SwiftEmitterTests
         """;
 
     internal const string History = """
-        oahu 1 contract HistoryViewModel
+        oahu 2 contract HistoryViewModel
         stream 0 state Owners: list<Owner>
         stream 1 state Selected: Owner?
         member 0 method Select(owner: Owner?)
@@ -49,7 +49,9 @@ public sealed class SwiftEmitterTests
         var emitted = Run(EmitContextTests.Set(("App.IDownloadViewModel", Download), ("App.IHistoryViewModel", History)));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Equal(["Destination.swift", "DownloadStatus.swift", "Owner.swift", "PartRow.swift", "Priority.swift"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(
+            ["Destination.swift", "DownloadStatus.swift", "DownloadViewModel.swift", "DownloadViewModelScreenProvider.swift", "HistoryViewModel.swift", "HistoryViewModelScreenProvider.swift", "Owner.swift", "PartRow.swift", "Priority.swift"],
+            emitted.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
         Assert.Equal(DestinationSwift, File(emitted, "Destination"));
         Assert.Equal(DownloadStatusSwift, File(emitted, "DownloadStatus"));
         Assert.Equal(OwnerSwift, File(emitted, "Owner"));
@@ -59,7 +61,7 @@ public sealed class SwiftEmitterTests
 
     // Lists inside lists, nullable lists and nullable items, and an instant, whose Foundation the file imports.
     internal const string Values = """
-        oahu 1 contract Values
+        oahu 2 contract Values
         stream 0 state Value: Nest
         stream 1 state Rows: Board
         stream 2 state Tree: Tree
@@ -79,41 +81,86 @@ public sealed class SwiftEmitterTests
         """;
 
     [Fact]
-    public void The_emitter_is_Swift_s_takes_no_option_and_plans_one_flat_file_for_each_type()
+    public void The_emitter_is_Swift_s_takes_the_module_and_plans_one_flat_file_for_each_type_each_model_and_each_provider()
     {
         var emitter = new SwiftEmitter();
         var emitted = Run(EmitContextTests.Set(("App.IValues", Values)));
 
         Assert.Equal("swift", emitter.Language);
-        Assert.Empty(emitter.Options);
+        var option = Assert.Single(emitter.Options);
+        Assert.Equal(("module", true), (option.Name, option.Required));
         Assert.Empty(emitted.Diagnostics);
         Assert.Equal(
-            ["Board.swift", "Branch.swift", "Few.swift", "ID.swift", "Item.swift", "Keywords.swift", "Nest.swift", "Owner.swift", "Tree.swift", "Words.swift"],
-            emitted.Files.Select(file => file.Path.Relative));
+            ["Board.swift", "Branch.swift", "Few.swift", "ID.swift", "Item.swift", "Keywords.swift", "Nest.swift", "Owner.swift", "Tree.swift", "Values.swift", "ValuesScreenProvider.swift", "Words.swift"],
+            emitted.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
     }
 
     [Fact]
-    public void An_option_is_refused_before_the_emitter_runs()
+    public void A_run_with_no_module_is_refused_before_the_emitter_runs()
     {
         var emitted = EmitContext.Run(
-            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string> { ["module"] = "App" },
-            TestContext.Current.CancellationToken);
+            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string>(), TestContext.Current.CancellationToken);
 
         Assert.Empty(emitted.Files);
         Assert.Equal(
-            [new NativeDiagnostic(NativeRules.OptionInvalid, NativeSeverity.Error, "[swift] the option module is not one the swift emitter takes, which takes none.", null)],
+            [new NativeDiagnostic(NativeRules.OptionInvalid, NativeSeverity.Error, "[swift] the option module is required.", null)],
             emitted.Diagnostics);
     }
 
-    // Value types only: a contract with no record, union or enum plans nothing, and a contract's streams and members are
-    // not generated until the model is.
+    // A module the generated code can be in: an ASCII identifier, not a keyword, and none of the modules it imports. A
+    // type named like the module is allowed, as nothing generated names the module. A lone underscore is the keyword
+    // `_`, which an import refuses; a contextual word, such as `actor` or `some`, imports as any name does.
+    [Theory]
+    [InlineData("App", null)]
+    [InlineData("_app2", null)]
+    [InlineData("__", null)]
+    [InlineData("actor", null)]
+    [InlineData("some", null)]
+    [InlineData("_", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Clock", null)]
+    [InlineData("Time", null)]
+    [InlineData("Combine", null)]
+    [InlineData("", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("2App", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("App.Screens", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Caf\u00e9", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("class", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Self", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Any", "a Swift module name is an ASCII letter or an underscore and then ASCII letters, digits and underscores, and not a Swift keyword")]
+    [InlineData("Swift", "generated code, or the app's screens in the same module, name the module Swift, so the generated files cannot be in a module of that name")]
+    [InlineData("Foundation", "generated code, or the app's screens in the same module, name the module Foundation, so the generated files cannot be in a module of that name")]
+    [InlineData("Observation", "generated code, or the app's screens in the same module, name the module Observation, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuRuntime", "generated code, or the app's screens in the same module, name the module OahuRuntime, so the generated files cannot be in a module of that name")]
+    [InlineData("OahuSwiftUI", "generated code, or the app's screens in the same module, name the module OahuSwiftUI, so the generated files cannot be in a module of that name")]
+    [InlineData("SwiftUI", "generated code, or the app's screens in the same module, name the module SwiftUI, so the generated files cannot be in a module of that name")]
+    public void The_module_is_checked_by_the_core_with_OAHU300(string escaped, string? reason)
+    {
+        var module = System.Text.RegularExpressions.Regex.Unescape(escaped);
+        var emitted = EmitContext.Run(
+            new SwiftEmitter(), EmitContextTests.Set(("App.IClockViewModel", EmitContextTests.Clock)), new Dictionary<string, string> { ["module"] = module },
+            TestContext.Current.CancellationToken);
+
+        if (reason is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.NotEmpty(emitted.Files);
+            return;
+        }
+
+        Assert.Empty(emitted.Files);
+        Assert.Equal(
+            [new NativeDiagnostic(SwiftRules.ModuleRefused, NativeSeverity.Error, $"[swift] the option module cannot be \"{module}\": {reason}.", null)],
+            emitted.Diagnostics);
+    }
+
+    // A contract with no record, union or enum plans its model and its screen provider alone.
     [Fact]
-    public void A_contract_with_no_value_type_plans_no_file()
+    public void A_contract_with_no_value_type_plans_its_model_and_its_provider_alone()
     {
         var emitted = Run(EmitContextTests.Set(("App.IBoardViewModel", EmitContextTests.Board)));
 
         Assert.Empty(emitted.Diagnostics);
-        Assert.Empty(emitted.Files);
+        Assert.Equal(["Board.swift", "BoardScreenProvider.swift"], emitted.Files.Select(file => file.Path.Relative));
     }
 
     [Fact]
@@ -151,7 +198,7 @@ public sealed class SwiftEmitterTests
     public void A_row_naming_ID_only_in_a_list_declares_the_alias()
     {
         var emitted = Run(EmitContextTests.Set(("App.IRows", """
-            oahu 1 contract Rows
+            oahu 2 contract Rows
             stream 0 list Rows: Row
             type Row = keyed record {Key: string, Others: list<ID>}
             type ID = record {Number: long}
@@ -218,7 +265,7 @@ public sealed class SwiftEmitterTests
     {
         foreach (var row in new[] { $"keyed record {{Key: string, Value: {place}}}", $"keyed union {{Box {{Key: string, Value: {place}}}, Other {{Key: string}}}}" })
         {
-            var emitted = Run(EmitContextTests.Set(("App.IRows", $"oahu 1 contract Rows\nstream 0 list Rows: Row\ntype Row = {row}\ntype ID = record {{Number: long}}")));
+            var emitted = Run(EmitContextTests.Set(("App.IRows", $"oahu 2 contract Rows\nstream 0 list Rows: Row\ntype Row = {row}\ntype ID = record {{Number: long}}")));
 
             Assert.Empty(emitted.Diagnostics);
             Assert.Contains("_OahuOuter_ID", File(emitted, "Row"), StringComparison.Ordinal);
@@ -228,13 +275,13 @@ public sealed class SwiftEmitterTests
 
         foreach (var plain in new[] { $"record {{Value: {place}}}", $"union {{Box {{Value: {place}}}, Other {{}}}}" })
         {
-            var emitted = Run(EmitContextTests.Set(("App.IPlain", $"oahu 1 contract Plain\nstream 0 state Value: Holder\ntype Holder = {plain}\ntype ID = record {{Number: long}}")));
+            var emitted = Run(EmitContextTests.Set(("App.IPlain", $"oahu 2 contract Plain\nstream 0 state Value: Holder\ntype Holder = {plain}\ntype ID = record {{Number: long}}")));
 
             Assert.Empty(emitted.Diagnostics);
             Assert.DoesNotContain("_OahuOuter", string.Concat(emitted.Files.Select(file => file.Text)), StringComparison.Ordinal);
         }
 
-        var held = Run(EmitContextTests.Set(("App.IHeld", $"oahu 1 contract Held\nstream 0 list Rows: Row\ntype Row = keyed record {{Key: string, Holder: Holder}}\ntype Holder = record {{Value: {place}}}\ntype ID = record {{Number: long}}")));
+        var held = Run(EmitContextTests.Set(("App.IHeld", $"oahu 2 contract Held\nstream 0 list Rows: Row\ntype Row = keyed record {{Key: string, Holder: Holder}}\ntype Holder = record {{Value: {place}}}\ntype ID = record {{Number: long}}")));
         Assert.Empty(held.Diagnostics);
         Assert.DoesNotContain("_OahuOuter", string.Concat(held.Files.Select(file => file.Text)), StringComparison.Ordinal);
     }
@@ -251,7 +298,7 @@ public sealed class SwiftEmitterTests
     public void ID_used_by_no_row_is_named_bare_and_has_no_alias()
     {
         var emitted = Run(EmitContextTests.Set(("App.IPlain", """
-            oahu 1 contract Plain
+            oahu 2 contract Plain
             stream 0 state Value: Holder
             type Holder = record {Owner: ID, Owners: list<ID>}
             type ID = record {Number: long}
@@ -282,7 +329,7 @@ public sealed class SwiftEmitterTests
     public void A_type_outside_the_cycle_it_refers_to_and_a_list_of_itself_are_stored_inline()
     {
         var emitted = Run(EmitContextTests.Set(("App.ICycles", """
-            oahu 1 contract Cycles
+            oahu 2 contract Cycles
             stream 0 state Value: Outside
             type Outside = union {Holds {Owner: Owner, Maybe: Owner?}, Folder {Folder: Folder}}
             type Owner = record {Name: string, Manager: Owner?}
@@ -299,7 +346,7 @@ public sealed class SwiftEmitterTests
     public void A_union_case_holding_its_own_union_is_indirect()
     {
         var emitted = Run(EmitContextTests.Set(("App.IExpressions", """
-            oahu 1 contract Expressions
+            oahu 2 contract Expressions
             stream 0 state Value: Expression
             type Expression = union {Number {Value: double}, Negate {Operand: Expression}, Add {Left: Expression, Right: Expression?}}
             """)));
@@ -328,7 +375,7 @@ public sealed class SwiftEmitterTests
     {
         var name = char.ToUpperInvariant(keyword[0]) + keyword[1..];
         var emitted = Run(EmitContextTests.Set(("App.IWords", $$$"""
-            oahu 1 contract Words
+            oahu 2 contract Words
             stream 0 state Value: Holder
             stream 1 state Choice: Choice
             stream 2 state Shape: Shape
@@ -375,7 +422,7 @@ public sealed class SwiftEmitterTests
     public void A_contextual_word_is_not_escaped(string name)
     {
         var emitted = Run(EmitContextTests.Set(("App.IWords", $$$"""
-            oahu 1 contract Words
+            oahu 2 contract Words
             stream 0 state Value: Holder
             type Holder = record {{{{name}}}: string}
             """)));
@@ -392,7 +439,7 @@ public sealed class SwiftEmitterTests
     public void A_member_named_like_a_conformance_s_member_is_allowed_as_it_is()
     {
         var emitted = Run(EmitContextTests.Set(("App.ISame", """
-            oahu 1 contract Same
+            oahu 2 contract Same
             stream 0 state Value: Holder
             stream 1 state Choice: Choice
             stream 2 list Rows: Row
@@ -414,7 +461,7 @@ public sealed class SwiftEmitterTests
     public void A_type_named_like_a_platform_or_runtime_type_is_bare_and_the_platform_s_is_qualified()
     {
         var emitted = Run(EmitContextTests.Set(("App.IHostile", """
-            oahu 1 contract Hostile
+            oahu 2 contract Hostile
             stream 0 state Value: Holder
             type Holder = record {Text: String, Moment: Date, Span: Duration, Items: Array, Problem: Error, Outcome: Result, Tint: Color, Reading: OahuReader, Paint: OahuColor, Kind: Type, Shape: Protocol, Real: Real}
             type String = record {Value: string}
@@ -459,7 +506,7 @@ public sealed class SwiftEmitterTests
     public void A_record_with_no_field_has_an_empty_initializer_and_codec()
     {
         var emitted = Run(EmitContextTests.Set(("App.IEmpty", """
-            oahu 1 contract Empty
+            oahu 2 contract Empty
             stream 0 state Value: Nothing
             type Nothing = record {}
             """)));
@@ -496,7 +543,7 @@ public sealed class SwiftEmitterTests
     public void A_union_or_enum_of_one_case_reads_it_as_the_default()
     {
         var emitted = Run(EmitContextTests.Set(("App.IValues", Values), ("App.IOne", """
-            oahu 1 contract One
+            oahu 2 contract One
             stream 0 state Value: Single
             type Single = enum {Only}
             """)));
@@ -510,12 +557,12 @@ public sealed class SwiftEmitterTests
     public void A_type_named_as_a_Windows_device_is_declared_by_its_name_in_a_file_with_an_underscore()
     {
         var emitted = Run(EmitContextTests.Set(("App.IDevice", """
-            oahu 1 contract Device
+            oahu 2 contract Device
             stream 0 state Value: Aux
             type Aux = record {Name: string}
             """)));
 
-        var file = Assert.Single(emitted.Files);
+        var file = Assert.Single(emitted.Files, file => file.Path.Stem == "Aux");
         Assert.Equal("Aux_.swift", file.Path.Relative);
         Assert.Contains("\nstruct Aux: ", file.Text, StringComparison.Ordinal);
     }
@@ -525,9 +572,9 @@ public sealed class SwiftEmitterTests
     public void A_type_whose_file_name_is_too_long_is_the_core_s_to_refuse()
     {
         var name = "L" + new string('o', 200);
-        var emitted = Run(EmitContextTests.Set(("App.ILong", $"oahu 1 contract Long\nstream 0 state Value: {name}\ntype {name} = record {{Name: string}}")));
+        var emitted = Run(EmitContextTests.Set(("App.ILong", $"oahu 2 contract Long\nstream 0 state Value: {name}\ntype {name} = record {{Name: string}}")));
 
-        Assert.Empty(emitted.Files);
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == name);
         Assert.Equal(EmitRules.StemTooLong, Assert.Single(emitted.Diagnostics).Id);
     }
 
@@ -545,7 +592,7 @@ public sealed class SwiftEmitterTests
             Assert.False(file.Text.EndsWith("\n\n", StringComparison.Ordinal), $"{file.Path.Relative} ends with an empty line");
             Assert.DoesNotContain("\n\n\n", file.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(" \n", file.Text, StringComparison.Ordinal);
-            Assert.StartsWith("// Generated by AdamE.Oahu.Build. Do not edit.\n//\n// type ", file.Text, StringComparison.Ordinal);
+            Assert.StartsWith("// Generated by AdamE.Oahu.Build. Do not edit.\n//\n// ", file.Text, StringComparison.Ordinal);
         });
     }
 
@@ -556,15 +603,17 @@ public sealed class SwiftEmitterTests
     {
         var shared = Run(EmitContextTests.Set(("App.IDownloadViewModel", Download), ("App.IHistoryViewModel", History)));
         var clash = Run(Unchecked(
-            ("App.IFirst", "oahu 1 contract First\nstream 0 state Value: Owner\ntype Owner = record {Name: string}"),
-            ("App.ISecond", "oahu 1 contract Second\nstream 0 state Value: Owner\ntype Owner = record {Name: string, Age: int}")));
+            ("App.IFirst", "oahu 2 contract First\nstream 0 state Value: Owner\ntype Owner = record {Name: string}"),
+            ("App.ISecond", "oahu 2 contract Second\nstream 0 state Value: Owner\ntype Owner = record {Name: string, Age: int}")));
 
         Assert.Empty(shared.Diagnostics);
         Assert.Single(shared.Files, file => file.Path.Stem == "Owner");
         Assert.Equal(
             [Error(EmitRules.NameClash, "contract App.ISecond, type Owner: the generated name Owner is, in the Swift module, the name Owner too, generated for contract App.IFirst, type Owner")],
             clash.Diagnostics);
-        Assert.Equal("// type Owner = record {Name: string}", Assert.Single(clash.Files).Text.Split('\n')[2]);
+        // The second contract's model is not planned: its Owner is not generated.
+        Assert.Equal(["First.swift", "FirstScreenProvider.swift", "Owner.swift"], clash.Files.Select(file => file.Path.Relative).Order(StringComparer.Ordinal));
+        Assert.Equal("// type Owner = record {Name: string}", Assert.Single(clash.Files, file => file.Path.Stem == "Owner").Text.Split('\n')[2]);
     }
 
     [Theory]
@@ -576,7 +625,7 @@ public sealed class SwiftEmitterTests
     [InlineData("SwiftUI")]
     public void A_type_named_like_a_module_generated_code_names_is_OAHU301(string name)
     {
-        var emitted = Run(EmitContextTests.Set(("App.IHidden", $"oahu 1 contract Hidden\nstream 0 state Value: Holder\ntype Holder = record {{Value: {name}}}\ntype {name} = record {{Name: string}}")));
+        var emitted = Run(EmitContextTests.Set(("App.IHidden", $"oahu 2 contract Hidden\nstream 0 state Value: Holder\ntype Holder = record {{Value: {name}}}\ntype {name} = record {{Name: string}}")));
 
         Assert.Equal(
             [Error(SwiftRules.TypeHidesModule, $"contract App.IHidden, type {name}: The type '{name}' cannot be generated for Swift: generated code names the module '{name}', and a type of that name hides it. Rename the type.")],
@@ -590,7 +639,7 @@ public sealed class SwiftEmitterTests
     [InlineData("View", "is the SwiftUI protocol every screen names")]
     public void A_type_named_Self_Any_or_View_is_OAHU302(string name, string why)
     {
-        var emitted = Run(EmitContextTests.Set(("App.IRefused", $"oahu 1 contract Refused\nstream 0 state Value: {name}\ntype {name} = union {{Box {{Size: int}}}}")));
+        var emitted = Run(EmitContextTests.Set(("App.IRefused", $"oahu 2 contract Refused\nstream 0 state Value: {name}\ntype {name} = union {{Box {{Size: int}}}}")));
 
         Assert.Equal(
             [Error(SwiftRules.TypeNameRefused, $"contract App.IRefused, type {name}: The type '{name}' cannot be generated for Swift: '{name}' {why}. Rename the type.")],
@@ -603,7 +652,7 @@ public sealed class SwiftEmitterTests
     public void A_field_enum_member_or_union_case_named_self_is_OAHU303()
     {
         var emitted = Run(EmitContextTests.Set(("App.IMembers", """
-            oahu 1 contract Members
+            oahu 2 contract Members
             stream 0 state Holder: Holder
             stream 1 state Loud: Loud
             stream 2 state Choice: Choice
@@ -634,7 +683,7 @@ public sealed class SwiftEmitterTests
     public void A_case_named_key_in_a_keyed_union_is_OAHU304()
     {
         var emitted = Run(Unchecked(("App.IRows", """
-            oahu 1 contract Rows
+            oahu 2 contract Rows
             stream 0 list Rows: Row
             stream 1 list Loud: Loud
             stream 2 state Plain: Plain
@@ -657,7 +706,7 @@ public sealed class SwiftEmitterTests
     public void Two_names_with_one_Swift_spelling_are_OAHU231_in_their_scope()
     {
         var emitted = Run(Unchecked(("App.IClash", """
-            oahu 1 contract Clash
+            oahu 2 contract Clash
             stream 0 state Holder: Holder
             stream 1 state Choice: Choice
             stream 2 state Shape: Shape
@@ -681,7 +730,7 @@ public sealed class SwiftEmitterTests
     [Fact]
     public void One_problem_is_one_diagnostic()
     {
-        var emitted = Run(EmitContextTests.Set(("App.IOnce", "oahu 1 contract Once\nstream 0 state Value: View\ntype View = record {Self: int}")));
+        var emitted = Run(EmitContextTests.Set(("App.IOnce", "oahu 2 contract Once\nstream 0 state Value: View\ntype View = record {Self: int}")));
 
         Assert.Equal(SwiftRules.TypeNameRefused, Assert.Single(emitted.Diagnostics).Id);
     }
@@ -697,7 +746,7 @@ public sealed class SwiftEmitterTests
 
     // Runs the emitter, and checks of every run that each alias a file names is declared once in the run, and that
     // each one declared is named.
-    private static Emitted Run(ContractSet set)
+    internal static Emitted Run(ContractSet set)
     {
         var emitted = EmitContextTests.Run(new SwiftEmitter(), set);
         AliasesDeclaredExactlyWhereUsed(emitted);
@@ -720,15 +769,15 @@ public sealed class SwiftEmitterTests
         Assert.Equal(used.Order(StringComparer.Ordinal), declarations.Select(declaration => declaration.Alias).Order(StringComparer.Ordinal));
     }
 
-    private static string File(Emitted emitted, string stem) => Assert.Single(emitted.Files, file => file.Path.Stem == stem).Text;
+    internal static string File(Emitted emitted, string stem) => Assert.Single(emitted.Files, file => file.Path.Stem == stem).Text;
 
     private static int Count(string text, string part) => (text.Length - text.Replace(part, "", StringComparison.Ordinal).Length) / part.Length;
 
-    private static NativeDiagnostic Error(string id, string message) => new(id, NativeSeverity.Error, "[swift] " + message, EmitContextTests.HandPath);
+    internal static NativeDiagnostic Error(string id, string message) => new(id, NativeSeverity.Error, "[swift] " + message, EmitContextTests.HandPath);
 
     // The contracts as one assembly registers them, not checked by the contract set's rules: for names that the set
     // refuses, which an emitter does not rely on.
-    private static ContractSet Unchecked(params (string FullName, string Signature)[] contracts) =>
+    internal static ContractSet Unchecked(params (string FullName, string Signature)[] contracts) =>
         new(
             ImmutableArray.Create(EmitContextTests.HandPath),
             contracts.Select(contract => new SetContract(

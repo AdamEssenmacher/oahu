@@ -484,10 +484,11 @@ public sealed class OahuTestLoop : IDisposable
     /// Each is one report to the loop's <see cref="IOahuFailureSink"/>, as
     /// <see cref="IOahuFailureSink.ReportFailure"/> was given it. That member says which exception is reported for a
     /// method or an edit called through an exporter that threw, for a method whose <see cref="Task"/> failed or was
-    /// cancelled, and for a callback on the screen's token that threw. It is not always what awaiting the
-    /// <see cref="Task"/> throws: a fault the loop already reported, which the method let go, is not reported, and the
-    /// first other exception of the <see cref="Task"/> is; and once the screen's token is cancelled, the same holds for
-    /// a cancellation from a method that takes the token. Any thread, at any time.
+    /// cancelled, and for a callback on a method's token that threw as the token was cancelled. It is not always what
+    /// awaiting the <see cref="Task"/> throws: a fault the loop already reported, which the method let go, is not
+    /// reported, and the first other exception of the <see cref="Task"/> is; and once a method's token is cancelled, by
+    /// the screen's close or, for a call run awaited, by a cancel of that call, the same holds for a cancellation from
+    /// the method. Any thread, at any time.
     /// </remarks>
     /// <returns>The failures, oldest first. Empty if there are none.</returns>
     public IReadOnlyList<Exception> TakeFailures() => _host.TakeFailures();

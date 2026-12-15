@@ -139,8 +139,8 @@ internal static class KotlinModel
 
     /// <summary>
     /// The name a preview's function for a stream or a member has: <c>set</c> for a state, an editable and a keyed
-    /// list, <c>on</c> for an editable's edit and a method, <c>emit</c> for events, then the contract's name with its
-    /// first letter in upper case.
+    /// list, <c>update</c> for a keyed list too, <c>on</c> for an editable's edit and a method, <c>emit</c> for events,
+    /// then the contract's name with its first letter in upper case.
     /// </summary>
     internal static IEnumerable<(string Name, string Origin)> PreviewNames(ContractModel model)
     {
@@ -149,6 +149,8 @@ internal static class KotlinModel
             yield return ((stream.Kind == StreamKind.Events ? "emit" : "set") + KotlinNames.Capitalized(stream.Name), stream.Name);
             if (stream.Kind == StreamKind.Editable)
                 yield return ("on" + KotlinNames.Capitalized(stream.Name), stream.Name);
+            if (stream.Kind == StreamKind.KeyedList)
+                yield return ("update" + KotlinNames.Capitalized(stream.Name), stream.Name);
         }
 
         foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
@@ -216,6 +218,16 @@ internal static class KotlinModel
                     body.Append(Body).Append("public fun set").Append(capitalized).Append("(rows: ").Append(imports.External(KotlinSymbol.List)).Append('<').Append(type).Append(">) {\n")
                         .Append(Inner).Append("_port.setList(").Append(number).Append(", rows, { _row -> _row.key }, { _reader -> ").Append(codec.Read(stream.Type))
                         .Append(" }) { _writer, _row -> ").Append(codec.Write(stream.Type, "_row")).Append(" }\n")
+                        .Append(Body).Append("}\n\n");
+                    Doc(
+                        body,
+                        Body,
+                        $"Changes the keyed list {stream.Name} by one batch of operations, checked against its rows as a device " +
+                        $"checks a batch: one that breaks a rule throws and leaves the rows unchanged. Seed the rows with set{capitalized} " +
+                        "first. Once the model is built and collects the list, the batch is delivered to it.");
+                    body.Append(Body).Append("public fun update").Append(capitalized).Append("(operations: ").Append(imports.External(KotlinSymbol.List))
+                        .Append('<').Append(imports.External(KotlinSymbol.ListOp)).Append('<').Append(type).Append(">>) {\n")
+                        .Append(Inner).Append("_port.updateList(").Append(number).Append(", operations)\n")
                         .Append(Body).Append("}\n");
                     break;
                 default:
