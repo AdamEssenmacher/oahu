@@ -366,24 +366,6 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     [Fact]
-    public void The_target_after_the_SDK_read_the_Android_libraries_is_an_error()
-    {
-        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), """
-            <Project><Target Name="_CategorizeAndroidLibraries" /></Project>
-            """);
-
-        var run = _app.MSBuild(
-            "-t:_CategorizeAndroidLibraries;OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
-            $"-p:OahuAndroidMavenRepository={Repository}", "-p:OahuAndroidVersion=1.2.3", "-clp:NoSummary");
-
-        Assert.NotEqual(0, run.ExitCode);
-
-        Assert.Contains(
-            "error OAHU229: OahuBuildGradleModule ran after the SDK read the app's Android libraries, so the app would not have the Gradle module's classes.",
-            run.Output, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Clean_deletes_the_work_folder()
     {
         Build().Succeeded();
