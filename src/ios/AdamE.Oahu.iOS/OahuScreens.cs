@@ -150,7 +150,9 @@ public static class OahuScreens
     /// <c>owned</c>. After the argument and thread checks, this calls <see cref="Initialize()"/> and runs
     /// <paramref name="factory"/> on the main thread with a new <see cref="OahuScope"/>, to which the view model adds
     /// its child mounts and other resources. If the factory throws or returns null, the scope closes before the
-    /// exception leaves. From then on the scope is closed as that overload closes <c>owned</c>.
+    /// exception leaves. From then on the scope is closed as that overload closes <c>owned</c>. A view model the
+    /// factory returns that is <see cref="IDisposable"/> is added to the scope, so it is disposed first when the scope
+    /// closes.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
@@ -275,7 +277,8 @@ public static class OahuScreens
     /// argument and thread checks, this calls <see cref="Initialize()"/> and runs <paramref name="factory"/> on the
     /// main thread with a new <see cref="OahuScope"/>, to which the view model adds its child mounts and other
     /// resources. If the factory throws or returns null, the scope closes before the exception leaves. From then on the
-    /// scope is closed as that overload closes <c>owned</c>.
+    /// scope is closed as that overload closes <c>owned</c>. A view model the factory returns that is
+    /// <see cref="IDisposable"/> is added to the scope, so it is disposed first when the scope closes.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
@@ -297,8 +300,8 @@ public static class OahuScreens
         return Register(viewModel, owner);
     }
 
-    // Initializes, then runs the factory with a new scope. If it throws or returns null, the scope closes before the
-    // exception leaves.
+    // Initializes, then runs the factory with a new scope, to which a disposable view model is added last. If the
+    // factory throws or returns null, the scope closes before the exception leaves.
     private static (TContract ViewModel, OahuScopeOwner Owner) Build<TContract>(Func<OahuScope, TContract> factory)
         where TContract : class
     {
@@ -308,6 +311,8 @@ public static class OahuScreens
         {
             var viewModel = factory(owner.Scope)
                 ?? throw new InvalidOperationException("The factory returned no view model.");
+            if (viewModel is IDisposable disposable)
+                owner.Scope.Add(disposable);
             return (viewModel, owner);
         }
         catch

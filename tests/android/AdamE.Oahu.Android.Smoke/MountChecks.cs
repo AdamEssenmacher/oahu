@@ -23,6 +23,7 @@ internal static class MountChecks
         await VerifyFactoryArgumentsRunNothingAsync();
         await VerifyMountAsync(activity);
         VerifyScopeClosesLast();
+        VerifyDisposableParentClosesFirst();
         var lastId = await VerifyDistinctMountsAsync(activity);
         VerifyFailuresLeaveNothingRegistered(lastId);
         VerifyFailingFactoryClosesScope();
@@ -148,6 +149,37 @@ internal static class MountChecks
             parent.Dispose();
             first?.Dispose();
             second?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A disposable parent that a factory builds is added to its scope last, so disposing its mount disposes it once,
+    // after its own screen closes and before the child mount and the plain resource it added.
+    private static void VerifyDisposableParentClosesFirst()
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new DisposableModel(log, "Parent");
+        });
+        try
+        {
+            ExpectLog(log, "subscribe", "while the disposable parent is open");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            if (child?.State != OahuMountState.Closed)
+                throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
+        }
+        finally
+        {
+            parent.Dispose();
+            child?.Dispose();
             KotlinProbes.Screens.Reset();
         }
     }
@@ -334,18 +366,19 @@ internal static class MountChecks
         KotlinProbes.Screens.Reset();
     }
 
-    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed.
+    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed,
+    // with the disposable view model the factory returned first.
     private static void VerifyFailedMountClosesScope()
     {
         var log = new List<string>();
         var failure = Catch(() => OahuScreens.Mount<ISmokeMissing>(scope =>
         {
             scope.Add(new Owned(log, name: "plain"));
-            return new Counter(log);
+            return new DisposableModel(log, "Missing");
         }));
         if (failure is not InvalidOperationException || !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal))
             throw new InvalidOperationException("A mount with a factory and a missing provider did not throw the lookup's exception.", failure);
-        ExpectLog(log, "plain", "after a mount with a factory and a missing provider");
+        ExpectLog(log, "view model|plain", "after a mount with a factory and a missing provider");
     }
 
     // What owned throws as the host disposes it after a failure goes to OnFailure; the caller gets the creation's

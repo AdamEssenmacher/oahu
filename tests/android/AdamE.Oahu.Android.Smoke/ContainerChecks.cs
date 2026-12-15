@@ -71,6 +71,7 @@ internal static class ContainerChecks
         await VerifyFactoryArgumentsRunNothingAsync(context);
         await VerifyContainerAsync(context);
         VerifyScopeClosesLast(context);
+        VerifyDisposableParentClosesFirst(context);
         VerifyMissingProvider(context);
         VerifyFailedContainerClosesScope(context);
         VerifyHashMismatch(context);
@@ -191,6 +192,37 @@ internal static class ContainerChecks
             ExpectLog(log, "subscribe|unsubscribe|plain|child", "after the parent closed");
             if (child.State != OahuMountState.Closed || KotlinProbes.Screens.Closes() != 2)
                 throw new InvalidOperationException($"The parent's close did not close its child: {child.State}, {KotlinProbes.Screens.Closes()}.");
+        }
+        finally
+        {
+            container.Dispose();
+            child?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A disposable parent that a factory builds is added to its scope last, so disposing the container disposes it once,
+    // after its own screen closes and before the child mount and the plain resource it added.
+    private static void VerifyDisposableParentClosesFirst(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var container = OahuScreens.CreateContainer<ISmokeGreeting>(context, scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new DisposableModel(log, "Parent");
+        });
+        try
+        {
+            ExpectLog(log, "subscribe", "while the disposable parent is open");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            if (child?.State != OahuMountState.Closed)
+                throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
         }
         finally
         {
@@ -418,6 +450,20 @@ internal static class ContainerChecks
             });
             return held.Task;
         }
+    }
+
+    // A view model that logs its disposal, which a host adds to its scope when a factory returns it.
+    internal sealed class DisposableModel(List<string> log, string greeting) : ISmokeGreeting, ISmokeMissing, IDisposable
+    {
+        private readonly GreetingModel _model = new(log, greeting);
+
+        public IOahuState<string> Greeting => _model.Greeting;
+
+        public IOahuState<int> Count { get; } = new StateSource<int>(1);
+
+        public Task Hold(CancellationToken cancellation) => _model.Hold(cancellation);
+
+        public void Dispose() => log.Add("view model");
     }
 
     internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,

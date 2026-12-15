@@ -26,7 +26,7 @@ The running call's cancellation sets a last state, which reaches neither the clo
 They check that a provider whose class adopts `OAHUScreenProvider` through its base class is accepted, and its screen created and released.
 They check that a contract with no provider class, a class of the provider's name that does not adopt `OAHUScreenProvider`, and a provider with another contract's hash each throw their message, which for the mismatch is checked up to the two hashes it starts with, ask no provider for a screen, keep no provider, and dispose `owned` once.
 Last, they check that what `owned` throws as the host disposes it after a failure reaches `OnFailure` on the main thread, and the caller gets the creation's exception.
-They also check the overload that takes a factory: a null factory and a worker thread throw and the factory does not run; a parent the factory builds, which is not `IDisposable`, adds a child mount and a plain resource to its scope, and disposing the container closes them after the parent's own teardown, newest first; and a contract with no provider closes the scope after the factory ran.
+They also check the overload that takes a factory: a null factory and a worker thread throw and the factory does not run; a parent the factory builds, which is not `IDisposable`, adds a child mount and a plain resource to its scope, and disposing the container closes them after the parent's own teardown, newest first; a parent that is `IDisposable` is disposed once, after its screen closes and before what it added; and a contract with no provider closes the scope after the factory ran.
 
 The mount checks follow, with the same contracts.
 They check that `OahuScreens.Mount` refuses a null argument and a worker thread and leaves `owned` untouched, and that `OahuScreens.Mount<ISmokeGreeting>` converts to the delegate a parent view model would hold.
@@ -39,7 +39,8 @@ They check that a child mount disposed inside its parent's member call is unregi
 Last, they check the overload that takes a factory.
 A null factory and a worker thread throw and the factory does not run.
 A parent the factory builds, which is not `IDisposable`, adds two child mounts and a plain resource to its scope, and disposing its mount closes them after the parent's own teardown, newest first.
-A factory that throws after adding a child mount and a plain resource leaves with its own exception, the child closed and the resource disposed once; one that returns null throws the host's exception and closes the scope; and a contract with no provider closes the scope after the factory ran.
+A parent that is `IDisposable` is disposed once as its mount closes, after its screen and before the child mount and the plain resource it added.
+A factory that throws after adding a child mount and a plain resource leaves with its own exception, the child closed and the resource disposed once; one that returns null throws the host's exception and closes the scope; and a contract with no provider closes the scope after the factory ran, disposing first the `IDisposable` view model the factory returned.
 What a scope resource throws as the scope closes after the factory failed reaches `OnFailure` on the main thread, and the caller gets the factory's exception.
 Inside a parent's member call, a factory that throws leaves its child mount `Closing`, and the child closes once on a later pass.
 The registry's broken rules end the process, so no check breaks one.

@@ -22,11 +22,12 @@ internal static class MountChecks
         passed &= await HostLoopChecks.Check("Mount with a factory refuses a null factory or a worker and runs nothing", VerifyFactoryArgumentsRunNothingAsync);
         passed &= await HostLoopChecks.Check("a mount's ID draws its screen in the window, and disposing unregisters it and closes in order", VerifyMountAsync);
         passed &= await HostLoopChecks.Check("a parent built with a scope closes its children and resources last, newest first", VerifyScopeClosesLast);
+        passed &= await HostLoopChecks.Check("a disposable parent built with a scope is disposed first in its scope, once", VerifyDisposableParentClosesFirst);
         long lastId = 0;
         passed &= await HostLoopChecks.Check("two mounts get distinct IDs that draw their own screens", async () => lastId = await VerifyDistinctMountsAsync());
         passed &= await HostLoopChecks.Check("a mount that fails registers nothing and disposes owned", () => VerifyFailuresLeaveNothingRegistered(lastId));
         passed &= await HostLoopChecks.Check("a factory that throws or returns null closes its scope before the exception leaves", VerifyFailingFactoryClosesScope);
-        passed &= await HostLoopChecks.Check("a mount that fails after its factory ran closes the scope", VerifyFailedMountClosesScope);
+        passed &= await HostLoopChecks.Check("a mount that fails after its factory ran closes the scope with its disposable view model", VerifyFailedMountClosesScope);
         passed &= await HostLoopChecks.Check("what owned throws after a failed mount reaches OnFailure", () => VerifyThrowingOwnedIsReported(failures));
         passed &= await HostLoopChecks.Check("what a scope resource throws after a factory failed reaches OnFailure", () => VerifyThrowingScopeResourceIsReported(failures));
         passed &= await HostLoopChecks.Check("an app without the registry gets an exception, and the created screen closes", () => VerifyMissingRegistryClosesScreenAsync(failures));
@@ -174,6 +175,37 @@ internal static class MountChecks
         }
     }
 
+    // A disposable parent that a factory builds is added to its scope last, so disposing its mount disposes it once,
+    // after its own screen closes and before the child mount and the plain resource it added.
+    private static void VerifyDisposableParentClosesFirst()
+    {
+        Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new DisposableModel(log, "Parent");
+        });
+        try
+        {
+            ExpectLog(log, "subscribe", "while the disposable parent is open");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            if (child?.State != OahuMountState.Closed)
+                throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
+        }
+        finally
+        {
+            parent.Dispose();
+            child?.Dispose();
+            Screens.Reset();
+        }
+    }
+
     // Two mounts of one contract, one of them made through the delegate a parent view model would hold, get distinct
     // positive IDs, and each ID draws its own screen. Returns the later ID.
     private static async Task<long> VerifyDistinctMountsAsync()
@@ -305,18 +337,19 @@ internal static class MountChecks
         Screens.Reset();
     }
 
-    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed.
+    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed,
+    // with the disposable view model the factory returned first.
     private static void VerifyFailedMountClosesScope()
     {
         var log = new List<string>();
         var failure = Catch(() => OahuScreens.Mount<ISmokeMissing>(scope =>
         {
             scope.Add(new Owned(log, name: "plain"));
-            return new Counter(log);
+            return new DisposableModel(log, "Missing");
         }));
         if (failure is not InvalidOperationException || !failure.Message.Contains("OAHUSmokeMissingScreenProvider", StringComparison.Ordinal))
             throw new InvalidOperationException("A mount with a factory and a missing provider did not throw the lookup's exception.", failure);
-        ExpectLog(log, "plain", "after a mount with a factory and a missing provider");
+        ExpectLog(log, "view model|plain", "after a mount with a factory and a missing provider");
     }
 
     // What a scope resource throws as the scope closes after its factory failed goes to OnFailure; the caller gets the
