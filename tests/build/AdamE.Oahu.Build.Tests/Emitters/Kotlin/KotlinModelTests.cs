@@ -148,7 +148,7 @@ public sealed class KotlinModelTests
     public void Two_streams_whose_accessors_are_one_JVM_method_are_a_clash_of_names(string kind, string? jvm)
     {
         var edits = kind == "editable" ? "\nmember 0 edit IsOpen: stream 0\nmember 1 edit Open: stream 1" : "";
-        var emitted = Run($"oahu 1 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
+        var emitted = Run($"oahu 2 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
 
         if (jvm is null)
         {

@@ -132,7 +132,7 @@ public sealed class KotlinConformanceSourcesTests
     /// state named as its preview function's parameter, value, and a method named, and taking a value named, as its
     /// preview handler's parameter, handler.
     /// </summary>
-    internal static readonly string Connection = "oahu 1 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
+    internal static readonly string Connection = "oahu 2 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
 
     /// <summary>
     /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and

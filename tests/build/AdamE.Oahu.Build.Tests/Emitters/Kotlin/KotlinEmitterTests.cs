@@ -626,7 +626,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_case_whose_name_clashes_declares_nothing_more()
     {
-        var emitted = Unchecked(("App.IStepsViewModel", "oahu 1 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -639,7 +639,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Two_fields_of_one_Kotlin_name_are_a_clash_of_names()
     {
-        var emitted = Unchecked(("App.IShapesViewModel", "oahu 1 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
+        var emitted = Unchecked(("App.IShapesViewModel", "oahu 2 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
