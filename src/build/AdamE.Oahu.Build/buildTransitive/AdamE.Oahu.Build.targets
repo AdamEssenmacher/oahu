@@ -23,8 +23,10 @@
             <OahuGradleModule Include="Screens" Package="com.example.screens" />
 
         The files go to <module>/src/main/kotlin/generated unless OahuKotlinGeneratedFolder says where: a folder in
-        src/main/kotlin, which Gradle's Android build compiles with no setting, as the package's folders under it hold
-        the files. OahuKotlin set to false leaves Kotlin out. That build generates early, before the Android SDK reads
+        src/main/kotlin, which the module's Kotlin compilation compiles with no setting, as the package's folders under
+        it hold the files. The module compiles Kotlin with the Android Gradle plugin 9's built-in Kotlin, or on plugin 8
+        with the Kotlin Android plugin, org.jetbrains.kotlin.android: com.android.library alone on plugin 8 compiles no
+        Kotlin. OahuKotlin set to false leaves Kotlin out. That build generates early, before the Android SDK reads
         the app's Android libraries, as _OahuGenerateNativeForAndroid says, and then builds the module with Gradle
         and adds its AAR to them, as AdamE.Oahu.Build.Kotlin.targets says.
     -->
@@ -186,18 +188,20 @@
         The Android build of a project with a Gradle module generates early, before the Android SDK reads the app's
         Android libraries, so that a target ordered after OahuGenerateNative can build the module, with the generated
         Kotlin in it, and add what it builds to them. The SDK reads them in _CategorizeAndroidLibraries, which its build
-        runs right after AndroidPrepareForBuild, before ResolveReferences ends and long before CoreCompile: so the
-        generator runs right after AndroidPrepareForBuild, the last public target before it. It reads the references
-        that ResolveAssemblyReferences resolves, the referenced projects built and the framework's assemblies; the rest
-        of ResolveReferences runs later, in its own place. Every other build, an iOS one among them, generates after
-        ResolveReferences, before CoreCompile.
+        runs right after AndroidPrepareForBuild, before ResolveReferences ends and long before CoreCompile. So the
+        generator runs right before _CategorizeAndroidLibraries, as the SDK's own Maven restore and Java dependency check
+        do, and not after AndroidPrepareForBuild, the last public target before it: Uninstall, RunTests and the SDK's
+        run and debugger targets run AndroidPrepareForBuild too, compile nothing and read no Android library, and must
+        neither write the module nor fail on it. It reads the references that ResolveAssemblyReferences resolves, the
+        referenced projects built and the framework's assemblies; the rest of ResolveReferences runs later, in its own
+        place. Every other build, an iOS one among them, generates after ResolveReferences, before CoreCompile.
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is one build that compiles once, as
         for one: for each identifier the SDK then runs a build of its own that resolves what it publishes, and runs
         neither AndroidPrepareForBuild nor CoreCompile, so it generates nothing.
     -->
     <Target Name="_OahuGenerateNativeForAndroid"
-            AfterTargets="AndroidPrepareForBuild"
+            BeforeTargets="_CategorizeAndroidLibraries"
             DependsOnTargets="OahuGenerateNative"
             Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''" />
 

@@ -14,8 +14,10 @@
 
         The check keeps every library it is told of in one table by group and artifact, and fails on one it is told of
         twice. So a library the project names itself is left to the project: one of a package it references, which the
-        check reads from that package at the project's version, and one an AndroidLibrary, a PackageReference or a
-        ProjectReference names in its JavaArtifact, or an AndroidIgnoredJavaDependency names.
+        check reads from that package at the project's version; one an AndroidLibrary, a PackageReference or a
+        ProjectReference names in its JavaArtifact, or an AndroidIgnoredJavaDependency names; and one an
+        AndroidMavenLibrary names, which the SDK's Maven restore makes an AndroidLibrary with its JavaArtifact only after
+        this target, right before the check.
 
         It runs right after AndroidPrepareForBuild, the last public target before the check, so the items exist when it
         reads them, and sees the items any target before it added.
@@ -27,7 +29,7 @@
             <!-- Each a list with a ; before and after every entry, so that an entry is found whole. -->
             <_OahuAndroidNamedPackages>;@(PackageReference);</_OahuAndroidNamedPackages>
             <_OahuAndroidNamedPackages>$(_OahuAndroidNamedPackages.ToLowerInvariant())</_OahuAndroidNamedPackages>
-            <_OahuAndroidNamedArtifacts>;@(AndroidLibrary->'%(JavaArtifact)');@(PackageReference->'%(JavaArtifact)');@(ProjectReference->'%(JavaArtifact)');@(AndroidIgnoredJavaDependency);</_OahuAndroidNamedArtifacts>
+            <_OahuAndroidNamedArtifacts>;@(AndroidLibrary->'%(JavaArtifact)');@(PackageReference->'%(JavaArtifact)');@(ProjectReference->'%(JavaArtifact)');@(AndroidIgnoredJavaDependency);@(AndroidMavenLibrary->'%(Identity):%(Version)');</_OahuAndroidNamedArtifacts>
             <!-- The check splits a JavaArtifact at a ; , space, tab or line break. -->
             <_OahuAndroidNamedArtifacts>$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuAndroidNamedArtifacts)', '[;, &#9;&#10;&#13;]+', ';'))</_OahuAndroidNamedArtifacts>
         </PropertyGroup>

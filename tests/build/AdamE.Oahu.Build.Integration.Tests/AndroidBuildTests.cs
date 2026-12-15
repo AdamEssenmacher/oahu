@@ -16,8 +16,8 @@ public sealed class AndroidBuildTests : IDisposable
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet")
         {
+            // Standard error is left to the console: a pipe that is never read can fill and block the probe.
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
         };
         foreach (var argument in new[] { "workload", "list" })
             start.ArgumentList.Add(argument);
@@ -94,6 +94,24 @@ public sealed class AndroidBuildTests : IDisposable
         Assert.Equal(1, Generations(run));
         Assert.Single(_gradle.Runs);
         Assert.True(File.Exists(Path.Combine(Generated, "com", "example", "screens", "CounterViewModel.kt")));
+    }
+
+    // Uninstall, RunTests and the SDK's run and debugger targets run AndroidPrepareForBuild and read no Android library:
+    // run alone, as they run it, it neither writes the module nor fails on one that is not a Gradle module.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_preparation_alone_generates_nothing_and_checks_no_module(bool script)
+    {
+        _app.Build("-t:Restore").Succeeded();
+        if (!script)
+            File.Delete(Path.Combine(_app.Root, "App", "Screens", "build.gradle.kts"));
+
+        var run = _app.MSBuild("-t:AndroidPrepareForBuild", "-v:n").Succeeded();
+
+        Assert.Equal(0, Generations(run));
+        Assert.False(Directory.Exists(Generated));
+        Assert.DoesNotContain("OAHU216", run.Output, StringComparison.Ordinal);
     }
 
     // As Visual Studio and Rider build a project to read its references and compiler options, on every edit.

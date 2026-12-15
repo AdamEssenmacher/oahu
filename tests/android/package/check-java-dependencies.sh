@@ -8,7 +8,11 @@ set -euo pipefail
 # - missing: the POM also names a library the package does not bring, which is the check's error for that library;
 # - newer: the POM names a library the package brings at a newer version, which is the check's error too;
 # - central: the app uses central package management and references a package the package brings itself, which the
-#   check reads from that reference, and the app builds.
+#   check reads from that reference, and the app builds;
+# - override: so too with the reference's VersionOverride, and a PackageVersion of a version that does not exist;
+# - named: another AAR's JavaArtifact names a library the package brings, which is left to the app;
+# - maven: an AndroidMavenLibrary names a library the package brings, which is left to the app too. Its build runs
+#   to the check alone, as the library's classes are the package's too, which a whole build would refuse twice.
 # PACKAGES is a folder with the AdamE.Oahu.Android and AdamE.Oahu packages of one version. Needs the Android workload
 # and Python 3; packages the folder does not hold come from nuget.org. The JDK is the one JavaSdkDirectory, an
 # environment variable MSBuild reads as a property, or the SDK finds.
@@ -115,16 +119,18 @@ fail() {
     status=1
 }
 
-# Builds an app, and checks that it built or failed with exactly the Java dependency errors given, one line each.
+# Builds an app, and checks that it built or failed with exactly the errors given, one line each: every error of the
+# build, its file and project left out, so that an error not expected fails the check too. BUILD_TARGETS, when set,
+# are the targets the build runs.
 build() {
     local name=$1
     shift
     local log="$work/$name/build.log" expected actual
-    if dotnet build "$work/$name/App.csproj" -nologo -clp:NoSummary > "$log" 2>&1; then
+    if dotnet build "$work/$name/App.csproj" -nologo -clp:NoSummary ${BUILD_TARGETS:+"-t:$BUILD_TARGETS"} > "$log" 2>&1; then
         actual=
     else
-        actual=$(grep -oE 'error (XA424[0-9]|XAJDV[0-9]+|MSB4018)[^[]*' "$log" | sed 's/ *$//' | sort -u || true)
-        [[ -n $actual ]] || actual="failed: $(grep -E ' error ' "$log" | head -5)"
+        actual=$(sed -nE 's/^.*[: ]error ([A-Za-z]*[0-9]*) ?: (.*)$/error \1: \2/p' "$log" | sed -E 's/ \[[^]]*\]$//; s/ *$//' | sort -u)
+        [[ -n $actual ]] || actual="failed: $(tail -5 "$log")"
     fi
     expected=$(printf '%s\n' "$@" | sed '/^$/d' | sort -u)
     if [[ $actual == "$expected" ]]; then
@@ -158,5 +164,31 @@ cat > "$work/central/Directory.Packages.props" <<XML
 </Project>
 XML
 build central
+
+# The reference's VersionOverride is its version: a check that took the PackageVersion's would look up a version the
+# restore never read.
+app override '<PackageReference Include="AdamE.Oahu.Android" /><PackageReference Include="Xamarin.AndroidX.Compose.UI" VersionOverride="'"$ui_package"'" />' \
+    "$brought_ui" "$brought_kotlin_stdlib"
+cat > "$work/override/Directory.Packages.props" <<XML
+<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="AdamE.Oahu.Android" Version="$version" />
+    <PackageVersion Include="Xamarin.AndroidX.Compose.UI" Version="0.0.1" />
+  </ItemGroup>
+</Project>
+XML
+build override
+
+# An AAR of no classes, as the library's classes are the package's too.
+app named "$direct<AndroidLibrary Include=\"coroutines.aar\" Bind=\"false\" JavaArtifact=\"$brought_kotlinx_coroutines_core\" />" \
+    "$brought_ui" "$brought_kotlinx_coroutines_core"
+cp "$work/named/screens.aar" "$work/named/coroutines.aar"
+build named
+
+stdlib=${brought_kotlin_stdlib%:*}
+app maven "$direct<AndroidMavenLibrary Include=\"$stdlib\" Version=\"${brought_kotlin_stdlib##*:}\" Bind=\"false\" Pack=\"false\" VerifyDependencies=\"false\" />" \
+    "$brought_ui" "$brought_kotlin_stdlib"
+BUILD_TARGETS='AndroidPrepareForBuild;_CategorizeAndroidLibraries' build maven
 
 exit $status
