@@ -24,8 +24,18 @@ fi
 export OAHU_MAVEN="$work/package/maven" OAHU_VERSION="$version"
 export OAHU_CATALOG="$repository_root/src/android/gradle/libs.gradle.versions.toml"
 
-mkdir -p "$work/build/consumer"
+mkdir -p "$work/build/consumer" "$work/build/gradle"
 echo 'android.useAndroidX=true' > "$work/build/gradle.properties"
+# Verify what the build downloads and runs against the repository's own verification metadata, as the build under
+# src/android does. The Oahu modules are the files this script checks, from the package's folder alone, and
+# check_package.py checks them against the hashes their .module files record: only their group at the package's
+# version is trusted without a hash.
+awk -v rule="         <trust group=\"com.adamessenmacher.oahu\" version=\"$version\"/>" \
+    '{ print } /<trusted-artifacts>/ { print rule; added = 1 } END { exit !added }' \
+    "$repository_root/src/android/gradle/verification-metadata.xml" > "$work/build/gradle/verification-metadata.xml" || {
+    echo "The repository's verification metadata has no trusted-artifacts element." >&2
+    exit 1
+}
 cat > "$work/build/settings.gradle.kts" <<'KTS'
 pluginManagement {
     repositories {
@@ -49,8 +59,15 @@ dependencyResolutionManagement {
 }
 include(":consumer")
 KTS
+# The plugins of the root of the build under src/android, so that the plugin classpath resolves to the versions its
+# verification metadata lists. The Android Gradle plugin alone would resolve the older Kotlin Gradle plugin it depends
+# on, which the catalog's Kotlin version replaces there.
 cat > "$work/build/build.gradle.kts" <<'KTS'
-plugins { alias(libs.plugins.android.library) apply false }
+plugins {
+    alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+}
 KTS
 cat > "$work/build/consumer/build.gradle.kts" <<'KTS'
 plugins { alias(libs.plugins.android.library) }
