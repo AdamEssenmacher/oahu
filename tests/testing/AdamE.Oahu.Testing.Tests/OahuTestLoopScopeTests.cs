@@ -1,0 +1,356 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Testing.Tests;
+using Xunit;
+
+[assembly: ShelfRegistration]
+
+namespace AdamE.Oahu.Testing.Tests;
+
+/// <summary>
+/// Mounts whose view model is built with a scope: the scope holds what the view model adds, and closes last when the
+/// mount closes, or when creating the mount fails.
+/// </summary>
+public sealed class OahuTestLoopScopeTests
+{
+    [Fact]
+    public void A_parent_built_by_the_factory_closes_its_child_mounts_and_resources_when_its_mount_is_disposed()
+    {
+        using var test = new OahuTestLoop();
+        var children = new List<OahuMount>();
+        var owned = new Owned();
+
+        var parent = test.Mount<IChild>(scope =>
+        {
+            for (var index = 0; index < 3; index++)
+                children.Add(scope.Add(test.Mount<IChild>(new Child())));
+            scope.Add(owned);
+            return new Child();
+        });
+
+        Assert.All(children, child => Assert.Equal(OahuMountState.Open, child.State));
+        parent.Dispose();
+        Assert.Equal(OahuMountState.Closed, parent.State);
+        Assert.All(children, child => Assert.Equal(OahuMountState.Closed, child.State));
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_factory_that_throws_at_the_third_of_four_child_mounts_closes_the_two_it_made_and_its_exception_leaves()
+    {
+        using var test = new OahuTestLoop();
+        var children = new List<OahuMount>();
+        var broke = new FormatException("The third child broke.");
+
+        var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+        {
+            for (var index = 0; index < 4; index++)
+            {
+                if (index == 2)
+                    throw broke;
+                children.Add(scope.Add(test.Mount<IChild>(new Child())));
+            }
+            return new Child();
+        }));
+
+        Assert.Same(broke, thrown);
+        Assert.Equal(2, children.Count);
+        Assert.All(children, child => Assert.Equal(OahuMountState.Closed, child.State));
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_factory_that_returns_null_throws_and_closes_the_scope()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(owned);
+            return null!;
+        }));
+
+        Assert.Equal("The factory returned no view model.", thrown.Message);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    // The null check comes before the thread check, as for the view model of the other overload.
+    [Fact]
+    public void A_null_factory_throws_ArgumentNullException_also_on_another_thread()
+    {
+        using var test = new OahuTestLoop();
+
+        var here = Assert.Throws<ArgumentNullException>(() => test.Mount((Func<OahuScope, IChild>)null!));
+        var elsewhere = OnOtherThread(() => test.Mount((Func<OahuScope, IChild>)null!));
+
+        Assert.Equal("factory", here.ParamName);
+        Assert.Equal("factory", Assert.IsType<ArgumentNullException>(elsewhere).ParamName);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_factory_mount_on_another_thread_throws_calls_no_factory_and_raises_no_fault()
+    {
+        using var test = new OahuTestLoop();
+        var called = false;
+
+        var thrown = OnOtherThread(() => test.Mount<IChild>(_ =>
+        {
+            called = true;
+            return new Child();
+        }));
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("Mount must be called on the thread that created the test loop.", thrown.Message);
+        Assert.False(called);
+        Assert.Null(test.Loop.GetFirstFault());
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_factory_mount_after_the_end_throws_ObjectDisposedException_and_calls_no_factory()
+    {
+        using var test = new OahuTestLoop();
+        test.Finish();
+        var called = false;
+
+        Assert.Throws<ObjectDisposedException>(() => test.Mount<IChild>(_ =>
+        {
+            called = true;
+            return new Child();
+        }));
+
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void A_contract_with_no_registration_throws_after_the_factory_ran_and_closes_the_scope()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Mount<IUnregistered>(scope =>
+        {
+            scope.Add(owned);
+            return new Child();
+        }));
+
+        Assert.Equal($"No exporter is registered for contract '{typeof(IUnregistered)}'.", thrown.Message);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    // The loop has faulted, so it refuses to create the screen: the core never took the scope.
+    [Fact]
+    public void A_screen_the_core_refuses_to_create_closes_the_scope()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        OnOtherThread(() => source.Set(1));
+        var owned = new Owned();
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(owned);
+            return new Child();
+        }));
+
+        Assert.Equal(1, owned.Disposals);
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
+    // and the screen, which owns the scope, closes in teardown order, the scope last, before the exception leaves. What the scope throws then is one of the screen's teardown failures.
+    [Fact]
+    public void A_registration_that_fails_closes_the_scope_with_the_screen_and_reports_what_it_threw()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw new FormatException("The observer broke.");
+        }));
+        source.Set(1);
+        var child = new Child();
+        var broke = new ArgumentException("The scope's resource broke.");
+        var disposals = 0;
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(new Owned(() =>
+            {
+                disposals++;
+                throw broke;
+            }));
+            return child;
+        }));
+
+        Assert.Equal(1, disposals);
+        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()));
+        Assert.Same(broke, Assert.Single(failure.InnerExceptions));
+        Assert.IsType<FormatException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+    }
+
+    [Fact]
+    public void A_scope_resource_that_throws_after_the_factory_threw_is_a_failure_and_the_factorys_exception_leaves()
+    {
+        using var test = new OahuTestLoop();
+        var broke = new ArgumentException("The scope's resource broke.");
+        var factoryBroke = new FormatException("The factory broke.");
+
+        var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(new Owned(() => throw broke));
+            throw factoryBroke;
+        }));
+
+        Assert.Same(factoryBroke, thrown);
+        Assert.Same(broke, Assert.Single(test.TakeFailures()));
+        test.Finish();
+    }
+
+    [Fact]
+    public void Inside_a_native_call_a_failing_factory_leaves_its_child_mounts_closing_until_the_queued_work_runs()
+    {
+        using var test = new OahuTestLoop();
+        var broke = new FormatException("The factory broke.");
+        OahuMount? child = null;
+        Exception? thrown = null;
+        OahuMountState? inside = null;
+
+        test.RunAsNativeCall(() =>
+        {
+            thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+            {
+                child = scope.Add(test.Mount<IChild>(new Child()));
+                throw broke;
+            }));
+            inside = child!.State;
+        });
+
+        Assert.Same(broke, thrown);
+        Assert.Equal(OahuMountState.Closing, inside);
+        Assert.Equal(OahuMountState.Closed, child!.State);
+        test.Finish();
+    }
+
+    // The example in docs/loop.md, with Child as the book and IChild as its contract. The shelf retires a book early by
+    // disposing its mount, and its scope forgets it.
+    [Fact]
+    public void Opening_a_book_closes_the_one_before()
+    {
+        using var test = new OahuTestLoop();
+        var books = new List<OahuMount>();
+        Shelf? shelf = null;
+        var shelfMount = test.Mount<IShelf>(scope => shelf = new Shelf(scope, book =>
+        {
+            var mount = test.Mount<IChild>(book);
+            books.Add(mount);
+            return mount;
+        }));
+
+        test.RunAsNativeCall(() => shelf!.Open(new Child()));
+        var first = shelf!.OpenBook.Current;
+        test.RunAsNativeCall(() => shelf.Open(new Child()));
+
+        Assert.NotEqual(first, shelf.OpenBook.Current);
+        Assert.Equal([OahuMountState.Closed, OahuMountState.Open], books.Select(book => book.State));
+        shelfMount.Dispose();
+        Assert.Equal([OahuMountState.Closed, OahuMountState.Closed], books.Select(book => book.State));
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_child_built_with_its_own_scope_inside_the_parents_factory_closes_its_children_with_the_parent()
+    {
+        using var test = new OahuTestLoop();
+        var grandchildren = new List<OahuMount>();
+
+        var parent = test.Mount<IChild>(scope =>
+        {
+            scope.Add(test.Mount<IChild>(inner =>
+            {
+                grandchildren.Add(inner.Add(test.Mount<IChild>(new Child())));
+                grandchildren.Add(inner.Add(test.Mount<IChild>(new Child())));
+                return new Child();
+            }));
+            return new Child();
+        });
+
+        parent.Dispose();
+        Assert.All(grandchildren, grandchild => Assert.Equal(OahuMountState.Closed, grandchild.State));
+        test.Finish();
+    }
+
+    private static Exception? OnOtherThread(Action action)
+    {
+        Exception? thrown = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                thrown = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return thrown;
+    }
+
+    /// <summary>An observer that does what the test gives it.</summary>
+    private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
+    {
+        public void OnNext(T value) => then?.Invoke(value);
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
+}
+
+/// <summary>The contract of the shelf in docs/loop.md, which a hand-written exporter is registered for.</summary>
+internal interface IShelf;
+
+/// <summary>The view model of the example in docs/loop.md.</summary>
+internal sealed class Shelf(OahuScope scope, Func<Child, OahuMount> mountBook) : IShelf
+{
+    private OahuMount? _book;
+
+    public StateSource<long> OpenBook { get; } = new(0);
+
+    public void Open(Child book)
+    {
+        _book?.Dispose();
+        _book = scope.Add(mountBook(book));
+        OpenBook.Set(_book.Id);
+    }
+}
+
+/// <summary>The hand-written exporter of <see cref="IShelf"/>, which exposes nothing.</summary>
+internal sealed class ShelfExporter() : OahuExporter("ShelfViewModel", 0x5348454C46UL)
+{
+    protected override IDisposable? OpenStream(int stream) => null;
+
+    protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+    {
+    }
+}
+
+/// <summary>The registration <see cref="OahuExporter.Create{TContract}"/> finds for <see cref="IShelf"/>.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class ShelfRegistrationAttribute : OahuExporterRegistrationAttribute<IShelf>
+{
+    public override OahuExporter CreateExporter(IShelf viewModel) => new ShelfExporter();
+}

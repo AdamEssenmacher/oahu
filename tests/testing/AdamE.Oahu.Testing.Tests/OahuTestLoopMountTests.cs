@@ -296,7 +296,7 @@ public sealed class OahuTestLoopMountTests
     {
         using var test = new OahuTestLoop();
 
-        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>(null!));
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>((IChild)null!));
 
         Assert.Equal("viewModel", thrown.ParamName);
         test.Finish();
@@ -927,7 +927,7 @@ public sealed class OahuTestLoopMountTests
         Assert.Empty(test.TakeFailures());
     }
 
-    // The example in docs/loop.md, with Child as the book and IChild as its contract.
+    // A view model that holds its child's mount itself, with Child as the book and IChild as its contract.
     [Fact]
     public void Opening_a_book_closes_the_one_before()
     {
@@ -1000,7 +1000,7 @@ public sealed class OahuTestLoopMountTests
         return thrown;
     }
 
-    /// <summary>The view model of the example in docs/loop.md.</summary>
+    /// <summary>A view model that holds its child's mount itself and closes it as it is disposed.</summary>
     private sealed class Shelf(Func<Child, OahuMount> mountBook) : IDisposable
     {
         private OahuMount? _book;
