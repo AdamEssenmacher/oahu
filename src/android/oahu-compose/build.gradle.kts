@@ -89,6 +89,8 @@ kotlin {
 dependencies {
     api(project(":oahu-runtime"))
     api(libs.compose.runtime)
+    // OahuColor.toColor() returns its Color, so a screen that calls it names this library's type.
+    api(libs.compose.ui.graphics)
     implementation(libs.compose.runtime.saveable)
     implementation(libs.compose.ui)
     implementation(libs.lifecycle.runtime)
