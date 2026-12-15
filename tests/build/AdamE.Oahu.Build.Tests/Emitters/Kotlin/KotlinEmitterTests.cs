@@ -819,6 +819,82 @@ public sealed class KotlinEmitterTests
         }
     }
 
+    // The data classes a probe compiled at the JVM's limit on one constant, 65,535 bytes, and one byte past it, which
+    // failed: 244 fields of a record of a 200-character name and one of a record whose name is tuned, in a package of 64
+    // characters for the descriptor of copy$default, and, of lists of those records, in one of 47 for copy's signature.
+    public static TheoryData<bool, bool, int, string, string> Constants => new()
+    {
+        { false, false, 156, "copy$default", "descriptor" },
+        { false, false, 157, "copy$default", "descriptor" },
+        { true, false, 152, "copy$default", "descriptor" },
+        { true, false, 153, "copy$default", "descriptor" },
+        { false, true, 22, "copy", "signature" },
+        { false, true, 23, "copy", "signature" },
+        { true, true, 20, "copy", "signature" },
+        { true, true, 21, "copy", "signature" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Constants))]
+    public void A_data_class_whose_descriptor_or_signature_is_longer_than_one_constant_is_reported(bool @case, bool lists, int last, string method, string kind)
+    {
+        var package = "com." + new string('a', lists ? 43 : 60);
+        var wide = "R" + new string('e', 199);
+        var tuned = "Q" + new string('q', last - 1);
+        var fields = string.Join(", ", Enumerable.Range(0, 244).Select(index => $"F{index}: {Spelled(wide)}").Append($"G: {Spelled(tuned)}"));
+        var type = @case ? $"union {{C {{{fields}}}, D {{}}}}" : $"record {{{fields}}}";
+        var emitted = Run($"oahu 2 contract Wide\nstream 0 state S: T\ntype T = {type}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}", package);
+
+        var bytes = KotlinLimits.Constants(
+            package.Replace('.', '/') + (@case ? "/T$C" : "/T"),
+            package,
+            new Dictionary<string, NamedKind> { ["T"] = @case ? NamedKind.Union : NamedKind.Record, [wide] = NamedKind.Record, [tuned] = NamedKind.Record },
+            Fields()).MaxBy(constant => constant.Bytes);
+        Assert.Equal((method, kind), (bytes.Method, bytes.Kind));
+        if (bytes.Bytes == 65535)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Contains(emitted.Files, file => file.Path.Stem == "T");
+            return;
+        }
+
+        Assert.Equal(65536, bytes.Bytes);
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem is "T" or "Wide");
+        var refused = Assert.Single(emitted.Diagnostics);
+        Assert.Equal((KotlinRules.TooLarge, NativeSeverity.Error), (refused.Id, refused.Severity));
+        Assert.Equal(
+            $"[kotlin] contract App.IWideViewModel, type T{(@case ? ", C" : "")}: the data class of {(@case ? "case C of union T" : "record T")}, of " +
+            $"245 fields, has a {method} whose JVM {kind} is 65,536 bytes, more than the 65,535 of one constant of a class file; each " +
+            $"field of a record, union or enum spells its type's full name, package {package} included: move some fields into a " +
+            "record of their own, or shorten the package or the types' names",
+            refused.Message);
+
+        string Spelled(string name) => lists ? $"list<{name}>" : name;
+
+        EquatableArray<FieldModel> Fields()
+        {
+            var parsed = ContractSignature.Parse($"oahu 2 contract Wide\nstream 0 state S: T\ntype T = record {{{fields}}}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}").Model!;
+            return Assert.Single(parsed.Types, each => each.Name == "T").Fields;
+        }
+    }
+
+    // The constants a probe read from the compiled data class of a field of each kind, with each wildcard it has: a list's
+    // item that can have a subclass, a list, a union or an enum, is +, a record's data class is not.
+    [Fact]
+    public void A_data_class_s_constants_spell_each_kind_of_field_as_the_compiler_does()
+    {
+        var model = ContractSignature.Parse(
+            "oahu 2 contract Wide\nstream 0 state S: T\n" +
+            "type T = record {A: list<int>, B: list<int?>, C: list<string>, D: list<U>, E: list<list<R>>, F: list<E>, G: list<color>, " +
+            "H: list<instant>, I: list<duration>, J: list<R?>, K: list<list<int>>?, L: int?, M: R, N: list<bool>, O: list<long?>, P: list<double>, " +
+            "Q: U, S: list<list<U>>}\ntype U = union {X {}, Y {Z: int}}\ntype R = record {X: int}\ntype E = enum {One, Two}").Model!;
+        var kinds = model.Types.ToDictionary(type => type.Name, type => type.Kind, StringComparer.Ordinal);
+
+        Assert.Equal(
+            [("constructor", "descriptor", 280), ("copy", "descriptor", 288), ("copy$default", "descriptor", 316), ("constructor", "signature", 626), ("copy", "signature", 634)],
+            KotlinLimits.Constants("com/a/T", "com.a", kinds, Assert.Single(model.Types, type => type.Name == "T").Fields));
+    }
+
     // Each count KotlinLimits limits, at its limit and one past it. The limits are pinned here as numbers: a probe compiled
     // each, at its most expensive, once, and KotlinLimits' table says what failed and where.
     public static TheoryData<string, string, bool> Sizes => new()

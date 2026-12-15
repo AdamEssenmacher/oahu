@@ -77,8 +77,10 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   init and constructor there as declarations, and backticks never depend on which words it reads so.
         // - Fields are also written as value.field in codecs and passed by position, never by name; there, as where they
         //   are declared, only a hard keyword needs backticks, and a soft or modifier keyword or it is an identifier.
-        // - Beside the names, the data class of a record or a case has a JVM limit, OAHU403: its widest method,
-        //   copy$default, takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them.
+        // - Beside the names, the data class of a record or a case has two JVM limits: its widest method, copy$default,
+        //   takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them, OAHU403; and, when it
+        //   does, its methods' descriptors and signatures fit one constant of a class file each, as KotlinLimits.Constants
+        //   spells them, OAHU404, one diagnostic for the data class whichever is longest.
         // - A codec object: only its own read and write, and private helpers, never a contract's name, and a value's
         //   fields are read through it as value.field. So no scope.
         // - A model: its class, N.class, in the package, beside the types. Its Kotlin members, the properties of its
@@ -153,6 +155,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
+            // The kinds of the contract's types, which a data class's fields name, indexed once for all its types.
+            var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
             foreach (var type in contract.Stamp.Model.Types)
             {
                 if (seen.TryGetValue(type.Name, out var first) && first == type)
@@ -182,7 +186,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 // A type whose codec or members clash is not checked for its class files' names, so that a clash is
                 // one diagnostic, not also OAHU400 for the clashing cases.
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
-                declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
+                declared &= DeclareMembers(context, package, contract, type, jvm);
                 if (declared && ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case))))
                     types.Add((type, origin));
             }
@@ -417,15 +421,17 @@ internal sealed class KotlinEmitter : INativeEmitter
     }
 
     // The fields of a record, the cases of a union and the fields of each, and the members of an enum, each in the
-    // scope of what declares them, in the spelling generated code gives them.
-    private static bool DeclareMembers(EmitContext context, string qualified, SetContract contract, NamedTypeModel type)
+    // scope of what declares them, in the spelling generated code gives them. The JVM class given is the contract's, of
+    // no name, built once for its types: a record's or a case's data class takes its own name with it.
+    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type, JvmClass jvm)
     {
+        var qualified = $"{package}.{type.Name}";
         var declared = true;
         switch (type.Kind)
         {
             case NamedKind.Record:
                 declared &= DeclareFields(context, $"record {qualified}", contract, type.Name, [], type.Fields);
-                declared &= FitsTheJvm(context, $"record {type.Name}", new ModelRef(contract, type.Name), type.Fields);
+                declared &= FitsTheJvm(context, $"record {type.Name}", jvm with { Name = type.Name }, new ModelRef(contract, type.Name), type.Fields);
                 break;
             case NamedKind.Union:
                 var scope = $"union {qualified}";
@@ -441,7 +447,11 @@ internal sealed class KotlinEmitter : INativeEmitter
 
                     declared &= DeclareFields(context, $"case {qualified}.{@case.Name}", contract, type.Name, [@case.Name], @case.Fields);
                     declared &= FitsTheJvm(
-                        context, $"case {@case.Name} of union {type.Name}", new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)), @case.Fields);
+                        context,
+                        $"case {@case.Name} of union {type.Name}",
+                        jvm with { Name = $"{type.Name}${@case.Name}" },
+                        new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)),
+                        @case.Fields);
                 }
 
                 break;
@@ -456,13 +466,22 @@ internal sealed class KotlinEmitter : INativeEmitter
         return declared;
     }
 
-    // Whether the data class of a record or a case has no method of more parameter slots than the JVM loads; if it has,
-    // that is reported, and the type is not generated.
-    private static bool FitsTheJvm(EmitContext context, string what, ModelRef origin, EquatableArray<FieldModel> fields)
+    // A data class's name in the package, and the kinds of the types its fields may name.
+    private sealed record JvmClass(string Package, IReadOnlyDictionary<string, NamedKind> Kinds, string Name = "");
+
+    // Whether the data class of a record or a case has no method of more parameter slots than the JVM loads, OAHU403, and
+    // no descriptor or signature longer than one constant of a class file, OAHU404; if it has, that is reported, once,
+    // and the type is not generated.
+    private static bool FitsTheJvm(EmitContext context, string what, JvmClass jvm, ModelRef origin, EquatableArray<FieldModel> fields)
     {
         var slots = KotlinValueTypes.ParameterSlots(fields);
         if (slots <= KotlinValueTypes.MaxParameterSlots)
-            return true;
+        {
+            if (KotlinLimits.Problem(what, $"{jvm.Package.Replace('.', '/')}/{jvm.Name}", jvm.Package, jvm.Kinds, fields) is not { } tooLong)
+                return true;
+            context.Report(KotlinRules.TooLarge, origin, tooLong);
+            return false;
+        }
 
         context.Report(KotlinRules.TooManyParameterSlots, origin,
             string.Create(

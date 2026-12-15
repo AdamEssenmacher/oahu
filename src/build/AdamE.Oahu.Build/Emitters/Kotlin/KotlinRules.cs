@@ -38,8 +38,10 @@ internal static class KotlinRules
 
     /// <summary>
     /// A contract or a type has more of something than <see cref="KotlinLimits"/> lets the emitter generate: a model's
-    /// streams and members, an enum's entries, a union's cases or its cases' fields. Its class would pass a JVM limit
-    /// on a method's code or a class's constants, or come near it, and fail to compile. None of its files is written.
+    /// streams and members, an enum's entries, a union's cases or its cases' fields; or a record's or a case's data class
+    /// would have a method's descriptor or signature longer than one constant of a class file. Its class would pass a JVM
+    /// limit on a method's code, a class's constants or one constant's length, or come near it, and fail to compile. None
+    /// of its files is written.
     /// </summary>
     internal const string TooLarge = "OAHU404";
 }
