@@ -131,9 +131,9 @@ public sealed class KotlinConformanceSourcesTests
     /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
     /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
     /// </summary>
-    internal static readonly string Welcome = "oahu 1 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
+    internal static readonly string Welcome = "oahu 2 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
 
-    internal static readonly string Context = "oahu 1 contract Context\nstream 0 state Shown: int";
+    internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens" };
 
