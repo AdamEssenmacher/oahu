@@ -10,7 +10,7 @@ The Kotlin emitter's output for one contract whose names are each the longest th
 | A case of the union `L` | 247 | the case's class file, 255, `OAHU400` | the case's class file, 255 | `OAHU400` | `KotlinLongestNamesFixture.One_character_more_is_refused` |
 | A model | 186 | its screen provider's source file stem, 200, `OAHU232` | the provider's class file `NScreenProvider$createScreen$2.class`, 221; in the run's package, `N$Companion.class` and `N$_Editable.class`, 202 | `OAHU232` on the provider's file | `KotlinLongestNamesFixture.One_character_more_is_refused` |
 
-The model has a state of each type, an editable, a keyed list, events and a method, so it has each of its nested classes. The module compiles the files of the run's package. The screen provider needs Android and Compose, so it is not compiled here; its longest class file is 34 characters inside the limit.
+The model has a state of each type, an editable, a keyed list, events and a method, so it has each of its nested classes. The module compiles the files of the run's package. The fixture neither writes nor compiles the screen provider's file at its 200-character stem: `KotlinLongestNamesFixture.Each_name_at_its_limit_is_generated_and_each_class_file_name_fits` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
 
 The module's test checks three things:
 
