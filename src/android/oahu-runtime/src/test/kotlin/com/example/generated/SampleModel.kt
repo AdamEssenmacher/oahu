@@ -29,7 +29,7 @@ internal object TaskCodec {
 internal class Cell<T>(var value: T)
 
 // state Count: int (0) · editable Title: string (1, edit member 0) · event Saved: string (2) · keyed list Tasks (3)
-// method Rename(prefix: string) (member 1)
+// method Rename(prefix: string) (member 1), also awaited
 // Every stream opens in the constructor. If one fails to open, the connection closes and detaches the streams
 // already open before the exception leaves, so the model needs no cleanup of its own.
 public class SampleModel(port: OahuPort) {
@@ -52,6 +52,10 @@ public class SampleModel(port: OahuPort) {
 
     public fun rename(prefix: String) {
         _connection.call(1) { it.writeString(prefix) }
+    }
+
+    public suspend fun awaitRename(prefix: String) {
+        _connection.callAwaited(1) { it.writeString(prefix) }
     }
 
     public fun _close() {
