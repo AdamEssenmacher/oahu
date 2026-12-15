@@ -23,7 +23,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <OahuGradleModule Include="Screens" Package="com.adamessenmacher.oahu.gradlemoduleapp" />
+        <OahuGradleModule Include="Screens" Package="com.example.gradlemoduleapp" />
         <ProjectReference Include="../Contracts/GradleModuleApp.Contracts.csproj" />
         <PackageVersion Include="AdamE.Oahu.Android;AdamE.Oahu.Build" Version="$(OahuPackageVersion)" />
         <PackageReference Include="AdamE.Oahu.Android" />

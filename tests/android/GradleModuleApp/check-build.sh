@@ -53,10 +53,10 @@ mkdir -p "$2/logs"
 copy=$(cd "$2" && pwd)
 app=$copy/GradleModuleApp/App
 kotlin=$app/Screens/src/main/kotlin
-screens=$kotlin/com/adamessenmacher/oahu/gradlemoduleapp
+screens=$kotlin/com/example/gradlemoduleapp
 screen=$screens/CounterViewModelScreen.kt
-generated=$kotlin/generated/com/adamessenmacher/oahu/gradlemoduleapp
-types=Lcom/adamessenmacher/oahu/gradlemoduleapp
+generated=$kotlin/generated/com/example/gradlemoduleapp
+types=Lcom/example/gradlemoduleapp
 log=
 
 show_log() {

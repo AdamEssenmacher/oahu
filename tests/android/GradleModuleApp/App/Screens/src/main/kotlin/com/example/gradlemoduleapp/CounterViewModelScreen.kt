@@ -1,4 +1,4 @@
-package com.adamessenmacher.oahu.gradlemoduleapp
+package com.example.gradlemoduleapp
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier

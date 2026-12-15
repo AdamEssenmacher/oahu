@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.adamessenmacher.oahu.gradlemoduleapp"
+    namespace = "com.example.gradlemoduleapp"
     compileSdk = 37
 
     defaultConfig {
