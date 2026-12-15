@@ -85,6 +85,7 @@ kotlin {
 dependencies {
     api(project(":oahu-runtime"))
     api(libs.compose.runtime)
+    api(libs.compose.foundation)
     implementation(libs.compose.runtime.saveable)
     implementation(libs.compose.ui)
     implementation(libs.lifecycle.runtime)
@@ -92,7 +93,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.activity)
-    testImplementation(libs.compose.foundation)
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.compose.ui.test.manifest)
     testRuntimeOnly(libs.espresso.core)
