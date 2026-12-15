@@ -214,9 +214,14 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
      * never used again. It is registered as waiting before the port runs it. Where the code after the call runs depends
      * on whether it waited. When it did not, because the port answered that the work was already over or the call did
      * nothing, it returns without suspending, whatever the coroutine's dispatcher, and the code after it runs at once.
-     * When it waited, the code after it runs in a later turn of the main thread, posted with [Dispatchers.Main], never
-     * inside the sink call that completed it or the close that ended it. By then more may have been delivered, and the
-     * screen may have closed.
+     * When it waited, it is let go in a later turn of the main thread, posted with [Dispatchers.Main], never inside the
+     * sink call that completed it or the close that ended it. The coroutine's own dispatcher then decides where the code
+     * after it runs: on the main thread for [Dispatchers.Main] or an unconfined dispatcher, and on a worker for a worker
+     * dispatcher, even if the call began on the main thread, where its next call on this connection is a fault. By then
+     * more may have been delivered, and the screen may have closed.
+     *
+     * A port whose `runAwaited` throws ends the call without a wait: it leaves the table and the exception
+     * leaves this function. Its id stays used, so a later completion for it is a fault.
      *
      * Cancelling the coroutine while the call waits asks the port to cancel the call, with [OahuPort.cancel], once, in a
      * later turn of the main thread, posted as a resume is, never inside the cancel. No cancel is sent for a call that
@@ -242,7 +247,14 @@ public class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             if (isClosed) return
             waiters[call] = waiter
         }
-        val completed = host.runAwaited(member, call, argument)
+        val completed = try {
+            host.runAwaited(member, call, argument)
+        } catch (failure: Throwable) {
+            // The call never waits, and its id stays used: a later completion for it is a fault. A close or a fault
+            // inside the port's call has already taken it out of the table.
+            synchronized(waiters) { if (waiters[call] === waiter) waiters.remove(call) }
+            throw failure
+        }
         val waits = synchronized(waiters) {
             when {
                 completed -> {
