@@ -134,9 +134,9 @@ private class Placement(activity: Activity, id: Long) : LifecycleOwner, SavedSta
 
 private fun checkUiThread() = check(Looper.myLooper() === Looper.getMainLooper()) { "Create a screen on the Android UI thread." }
 
-// oahu 1 contract SmokeGreeting
+// oahu 2 contract SmokeGreeting
 // stream 0 state Greeting: string
-// member 0 method Hold()
+// member 0 method Hold() task
 public class SmokeGreetingModel(port: OahuPort) {
     private val _connection = OahuConnection(port)
     private val _greeting: MutableState<String> = run {
@@ -162,8 +162,8 @@ public class SmokeGreetingModel(port: OahuPort) {
 }
 
 public class SmokeGreetingScreenProvider : OahuScreenProvider {
-    // 0xe0f6c9de20263b99
-    override val contractHash: Long get() = -2236378209083573351L
+    // 0x6f4d388f269de187
+    override val contractHash: Long get() = 8020128698896081287L
 
     override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
         checkUiThread()
@@ -188,9 +188,9 @@ public class SmokeGreetingScreenProvider : OahuScreenProvider {
     }
 }
 
-// oahu 1 contract SmokeMismatch
+// oahu 2 contract SmokeMismatch
 // stream 0 state Count: int
-// The contract's hash is 0x5cf7426d4513cefa. This provider has another, so the host never asks it for a screen.
+// The contract's hash is 0xe26031dc6396f897. This provider has another, so the host never asks it for a screen.
 public class SmokeMismatchScreenProvider : OahuScreenProvider {
     override val contractHash: Long get() = 0x0123456789abcdefL
 
@@ -200,13 +200,13 @@ public class SmokeMismatchScreenProvider : OahuScreenProvider {
     }
 }
 
-// oahu 1 contract SmokeThrowing
+// oahu 2 contract SmokeThrowing
 // stream 0 state Count: int
 // A provider that throws after it subscribed, and leaves its stream open, against the rule that it closes the model
 // first. So only the host's disposal of the exporter can end the subscription the smoke app watches.
 public class SmokeThrowingScreenProvider : OahuScreenProvider {
-    // 0x7a9a87fd929719ee
-    override val contractHash: Long get() = 8834523142196500974L
+    // 0xae99de813e3570a9
+    override val contractHash: Long get() = -5865412392997523287L
 
     override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
         checkUiThread()
@@ -216,7 +216,7 @@ public class SmokeThrowingScreenProvider : OahuScreenProvider {
     }
 }
 
-// oahu 1 contract SmokeUnconstructed
+// oahu 2 contract SmokeUnconstructed
 // stream 0 state Count: int
 // A class of the provider's name that the host cannot create: it has no public no-argument constructor.
 public class SmokeUnconstructedScreenProvider private constructor(private val hash: Long) : OahuScreenProvider {
@@ -226,7 +226,7 @@ public class SmokeUnconstructedScreenProvider private constructor(private val ha
         error("The host created a provider with no public no-argument constructor.")
 }
 
-// oahu 1 contract SmokeConstructorThrows
+// oahu 2 contract SmokeConstructorThrows
 // stream 0 state Count: int
 // A provider whose public no-argument constructor throws, so the host never has one to read a hash from.
 public class SmokeConstructorThrowsScreenProvider : OahuScreenProvider {
@@ -242,13 +242,13 @@ public class SmokeConstructorThrowsScreenProvider : OahuScreenProvider {
     private fun refuse(): Unit = throw IllegalStateException("The smoke provider's constructor failed on purpose.")
 }
 
-// oahu 1 contract SmokeUnmountable
+// oahu 2 contract SmokeUnmountable
 // stream 0 state Count: int
 // A provider whose handle has no Compose content, so the registry refuses to mount it, and no view, so a container
 // cannot show it. It counts its close.
 public class SmokeUnmountableScreenProvider : OahuScreenProvider {
-    // 0x8cda30a4d5f61353
-    override val contractHash: Long get() = -8297265878954273965L
+    // 0x9b0a75b8ad142804
+    override val contractHash: Long get() = -7274872812025403388L
 
     override fun createScreen(context: Context, port: OahuPort): OahuScreenHandle {
         checkUiThread()
@@ -262,7 +262,7 @@ public class SmokeUnmountableScreenProvider : OahuScreenProvider {
     }
 }
 
-// oahu 1 contract SmokeStaticInitFails
+// oahu 2 contract SmokeStaticInitFails
 // stream 0 state Count: int
 // A provider whose static initialization throws, the first time the host creates one. The JVM then reports only that
 // the class could not be initialized, so the host must keep the first cause.

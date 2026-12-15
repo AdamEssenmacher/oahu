@@ -180,6 +180,28 @@ struct ModelPreviewTests {
         #expect(runs == [[ID(number: 4)]])
     }
 
+    // A method that returns a Task, awaited on a preview, returns once its handler has, with what the handler gave on
+    // the model: the preview port answers that the call has completed. Keyword names and a parameter named self are
+    // awaited as they are called.
+    @Test func anAwaitedMethodReturnsWhenItsHandlerHas() async {
+        var returned: [Preview?] = []
+        var closes = 0
+        let model = Hostile.preview(connection: "c") { preview in
+            preview.onReturn { preview, value in
+                returned.append(value)
+                preview.setConnection("returned")
+            }
+            preview.onClose { _ in closes += 1 }
+        }
+
+        await model.return(.header(key: "r", maybe: nil))
+        #expect(model.connection == "returned")
+        await model.close()
+
+        #expect(returned == [.header(key: "r", maybe: nil)])
+        #expect(closes == 1)
+    }
+
     // Once the model has closed its connection, the handle does nothing.
     @Test func aClosedModelIgnoresTheHandle() {
         var handle: Hostile.Preview?

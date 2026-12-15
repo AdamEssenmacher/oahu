@@ -63,7 +63,20 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 /// <summary>The view model behind the screen.</summary>
 internal sealed class CounterViewModel : ICounterViewModel
 {
-    public IOahuState<int> Count { get; } = new StateSource<int>(7);
+    private readonly StateSource<int> _count = new(7);
+
+    public IOahuState<int> Count => _count;
 
     public void Appeared() => AppDelegate.Exit(AppDelegate.PassLine);
+
+    public Task Refresh() => Task.CompletedTask;
+
+    // Watches its token, as a method does that should stop when the view that awaits it goes away. The run does not
+    // show that: the app exits as its screen appears, before the delay ends and before any view goes away. The method
+    // is here so that the build compiles the awaited call of a method that takes a token.
+    public async Task Load(CancellationToken cancellation)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellation);
+        _count.Set(8);
+    }
 }

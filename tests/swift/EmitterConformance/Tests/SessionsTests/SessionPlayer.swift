@@ -27,6 +27,15 @@ final class ScriptedPort: NSObject, OahuPort, @unchecked Sendable {
         MainActor.assumeIsolated { player?.portCall("call", member: member, bytes: argument) }
     }
 
+    // No recorded session runs a member awaited: the call is played as a plain run, which has then completed.
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        run(member, bytes: bytes, length: length)
+        return true
+    }
+
+    // Every call has completed when its run returns, so none is waiting to be cancelled.
+    func cancel(_ call: Int64) {}
+
     func reportFault(_ message: String) {
         MainActor.assumeIsolated { player?.faults.append(message) }
     }

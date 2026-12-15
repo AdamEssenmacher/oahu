@@ -16,6 +16,11 @@ struct ApplyLimitTests {
         func subscribe(_ stream: Int32) { if replays { sendInt(stream, 1) } }
         func unsubscribe(_ stream: Int32) {}
         func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { onRun(member) }
+        func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+            onRun(member)
+            return true
+        }
+        func cancel(_ call: Int64) {}
         func reportFault(_ message: String) { faults.append(message) }
 
         func sendInt(_ stream: Int32, _ value: Int32) {

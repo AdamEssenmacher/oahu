@@ -127,7 +127,7 @@ public sealed partial class ContractModelTests
     [Fact]
     public void The_vectors_can_be_generated_together()
     {
-        const string Starts = "oahu 1 contract ";
+        const string Starts = "oahu 2 contract ";
         var signatures = Directory.GetDirectories(VectorsDirectory)
             .Select(vector => File.ReadAllText(Path.Combine(vector, "signature.txt")).TrimEnd('\n').Split('\n'))
             .ToArray();
@@ -209,7 +209,6 @@ public sealed partial class ContractModelTests
 
     public static TheoryData<string, string, string> LeftOut => new()
     {
-        { "a method that returns a Task instead of void", "void Save();", "Task Save();" },
         { "a token", "Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);" },
         { "a record struct instead of a record class", "public sealed record Query(string Text);", "public readonly record struct Query(string Text);" },
         { "the namespace", "namespace Base;", "namespace Elsewhere.Entirely;" },
@@ -236,6 +235,8 @@ public sealed partial class ContractModelTests
         { "a stream's kind", "IOahuState<Person> Person", "IOahuEvents<Person> Person" },
         { "a stream's order", "IOahuState<Person> Person { get; }\nIOahuEditable<string> Title { get; }", "IOahuEditable<string> Title { get; }\nIOahuState<Person> Person { get; }" },
         { "a method's name", "void Delete();", "void Remove();" },
+        { "a method that returns a Task instead of void", "void Save();", "Task Save();" },
+        { "a method with a value that returns void instead of a Task", "Task Find(Query query);", "void Find(Query query);" },
         { "two methods' order", "void Save();\nvoid Delete();", "void Delete();\nvoid Save();" },
         { "an editable's place among the methods", "IOahuEditable<string> Title { get; }\nvoid Save();", "void Save();\nIOahuEditable<string> Title { get; }" },
         { "a parameter's name", "Task Find(Query query);", "Task Find(Query search);" },
@@ -633,7 +634,7 @@ public sealed partial class ContractModelTests
             public enum Mood { Calm }
             """;
         const string Signature = """
-            oahu 1 contract Screen
+            oahu 2 contract Screen
             stream 0 state Plain: Plain
             stream 1 state Row: Row
             stream 2 events Small: Small?
@@ -796,7 +797,7 @@ public sealed partial class ContractModelTests
         var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
             $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
-        var signature = new System.Text.StringBuilder($"oahu 1 contract Deep\nstream 0 state Top: {top}\n");
+        var signature = new System.Text.StringBuilder($"oahu 2 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -864,7 +865,7 @@ public sealed partial class ContractModelTests
     }
 
     [Fact]
-    public void The_model_keeps_what_the_CSharp_generator_needs_that_the_signature_leaves_out()
+    public void The_model_says_which_methods_return_a_Task_whatever_their_token()
     {
         var model = FromSource(Base.Replace("Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);",
             StringComparison.Ordinal));
@@ -875,6 +876,33 @@ public sealed partial class ContractModelTests
         Assert.False(save.ReturnsTask);
         var title = Assert.Single(model.Members, member => member.Kind == MemberKind.Edit);
         Assert.Equal(1, title.EditedStream);
+        Assert.False(title.ReturnsTask);
+    }
+
+    // A method of one name and one value is written with "task" after its parentheses when it returns a Task, and
+    // without when it returns void, so the two have other signatures and other hashes. The token is not written either
+    // way, and each signature is read back into a model that says what the method returns.
+    [Fact]
+    public void A_method_that_returns_a_Task_and_the_same_method_that_returns_void_have_other_signatures()
+    {
+        var task = FromSource(Base);
+        var token = FromSource(Base.Replace("Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);",
+            StringComparison.Ordinal));
+        var @void = FromSource(Base.Replace("Task Find(Query query);", "void Find(Query query);", StringComparison.Ordinal));
+
+        Assert.Contains("member 3 method Find(query: Query) task", task.Signature.Split('\n'));
+        Assert.Contains("member 3 method Find(query: Query)", @void.Signature.Split('\n'));
+        Assert.Equal(task.Signature.Replace(" task", "", StringComparison.Ordinal), @void.Signature);
+        Assert.NotEqual(task.Hash, @void.Hash);
+        Assert.Equal(task.Signature, token.Signature);
+        Assert.Equal(task.Hash, token.Hash);
+
+        var readTask = ContractSignature.Parse(task.Signature).Model!;
+        var readVoid = ContractSignature.Parse(@void.Signature).Model!;
+        Assert.True(Assert.Single(readTask.Members, member => member.Name == "Find").ReturnsTask);
+        Assert.False(Assert.Single(readVoid.Members, member => member.Name == "Find").ReturnsTask);
+        Assert.Equal(task.Signature, readTask.Signature);
+        Assert.Equal(@void.Signature, readVoid.Signature);
     }
 
     // Every fact of the model that is text, a number, a flag or a list of names, found by reflection from ContractModel,
@@ -925,8 +953,7 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
-                "MemberModel.ReturnsTask", "NamedTypeModel.IsValueType",
-                "NamedTypeModel.QualifiedName",
+                "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
                 .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
@@ -1115,27 +1142,27 @@ public sealed partial class ContractModelTests
     {
         {
             "System", "TimeSpan", """
-            oahu 1 contract Clock
+            oahu 2 contract Clock
             stream 0 state Lap: Lap
-            member 0 method Wait()
+            member 0 method Wait() task
             type Lap = record {Elapsed: TimeSpan, At: instant}
             type TimeSpan = record {Label: string}
             """
         },
         {
             "System", "DateTimeOffset", """
-            oahu 1 contract Clock
+            oahu 2 contract Clock
             stream 0 state Lap: Lap
-            member 0 method Wait()
+            member 0 method Wait() task
             type Lap = record {Elapsed: duration, At: DateTimeOffset}
             type DateTimeOffset = record {Label: string}
             """
         },
         {
             "System.Threading", "CancellationToken", """
-            oahu 1 contract Clock
+            oahu 2 contract Clock
             stream 0 state Lap: Lap
-            member 0 method Wait(until: CancellationToken)
+            member 0 method Wait(until: CancellationToken) task
             type Lap = record {Elapsed: duration, At: instant}
             type CancellationToken = record {Label: string}
             """
@@ -1224,7 +1251,7 @@ public sealed partial class ContractModelTests
             public readonly record struct Marker;
             """;
         const string signature = """
-            oahu 1 contract View
+            oahu 2 contract View
             stream 0 state Current: Marker
             type Marker = record {}
             """;
@@ -1262,7 +1289,7 @@ public sealed partial class ContractModelTests
             }
             """;
         const string signature = """
-            oahu 1 contract View
+            oahu 2 contract View
             stream 0 state Item: Item
             stream 1 state Shape: Shape
             type Item = record {Name: string, Count: int}
