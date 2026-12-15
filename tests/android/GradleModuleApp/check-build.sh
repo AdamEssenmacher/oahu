@@ -89,21 +89,38 @@ holds() {
 
 # The Android SDK's dexdump, of its newest build tools.
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
-dexdump=$(ls -d "$sdk"/build-tools/*/dexdump 2> /dev/null | sort -V | tail -n 1)
-[[ -x $dexdump ]] || { echo "check-build.sh: no dexdump in $sdk/build-tools; set ANDROID_HOME to the Android SDK." >&2; exit 2; }
+shopt -s nullglob
+dexdumps=("$sdk"/build-tools/*/dexdump)
+shopt -u nullglob
+if (( ${#dexdumps[@]} == 0 )); then
+    echo "check-build.sh: there is no dexdump in $sdk/build-tools; set ANDROID_HOME to the Android SDK." >&2
+    exit 2
+fi
+dexdump=$(printf '%s\n' "${dexdumps[@]}" | sort -V | tail -n 1)
 
-# Whether a DEX file of the APK of a configuration's build defines the class of the descriptor, as Lcom/example/A;. A
-# descriptor's text alone is also in each signature that names the class, so the class definitions are read.
-defines() {
-    local dex=$copy/dex
-    rm -rf "$dex"
+# The classes that the DEX files of the APK of a configuration's build define, one descriptor a line, as
+# Lcom/example/A;, read once after its build into a file that defines then searches. A descriptor's text alone is also
+# in each signature that names the class, so the class definitions are read. An APK with no DEX file, or one that
+# unzip or dexdump cannot read, fails the run, so no class is ever taken as absent from a file that was not read.
+read_classes() {
+    local dex=$copy/dex list=$copy/classes-$1.txt
+    rm -rf "$dex" "$list"
     mkdir -p "$dex"
-    unzip -q -o "$(apk "$1")" 'classes*.dex' -d "$dex"
-    local file
-    for file in "$dex"/classes*.dex; do
-        "$dexdump" "$file" | grep -cxF -- "  Class descriptor  : '$2'" > /dev/null && return 0
+    unzip -q -o "$(apk "$1")" 'classes*.dex' -d "$dex" || fail "Could not unzip the DEX files of the $1 APK."
+    shopt -s nullglob
+    local files=("$dex"/classes*.dex)
+    shopt -u nullglob
+    (( ${#files[@]} )) || fail "The $1 APK has no DEX file."
+    local file dump
+    for file in "${files[@]}"; do
+        dump=$("$dexdump" "$file") || fail "dexdump could not read $file of the $1 APK."
+        printf '%s\n' "$dump" | sed -n "s/^  Class descriptor  : '\(.*\)'\$/\1/p" >> "$list"
     done
-    return 1
+    [[ -s $list ]] || fail "dexdump listed no class in the $1 APK."
+}
+defines() {
+    [[ -f $copy/classes-$1.txt ]] || fail "The classes of the $1 APK were not read."
+    grep -qxF -- "$2" "$copy/classes-$1.txt"
 }
 
 # Makes the copy's sources the checkout's again, each changed file written now, so that the build sees it changed;
@@ -178,6 +195,7 @@ if grep -qF "$repository/src/" "$log"; then
     fail "The build from the packages used the checkout's sources."
 fi
 [[ -f $generated/CounterViewModel.kt ]] || fail 'The generator wrote no CounterViewModel.kt.'
+read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
 defines Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
 
@@ -186,6 +204,7 @@ build Debug || fail 'The build with nothing changed failed.'
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
 grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'
+read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
 
 step '3. A changed screen' screen
@@ -209,6 +228,7 @@ perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen"
 mv "$screen" "$screens/TallyViewModelScreen.kt"
 log=$copy/logs/rename-followed.log
 build Debug || fail 'The build after the screen followed the rename failed.'
+read_classes Debug
 defines Debug "$types/TallyViewModel;" || fail 'The APK has no class of the renamed model.'
 ! defines Debug "$types/CounterViewModel;" || fail "The APK still has the old model's class."
 sync_sources
@@ -243,6 +263,7 @@ sync_sources
 step '7. A Release build' release
 build Release || fail 'The Release build failed.'
 grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
+read_classes Release
 defines Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
 
 step '8. A module that compiles no Kotlin' no-kotlin
@@ -271,5 +292,6 @@ log=$copy/logs/clean-only.log
 log=$copy/logs/clean.log
 build Debug || fail 'The build after Clean failed.'
 ran_gradle || fail 'The build after Clean ran no Gradle.'
+read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK after Clean has no class of the module's screen."
 echo "check-build.sh: every step passed. The app is $(apk Debug)."
