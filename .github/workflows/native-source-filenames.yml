@@ -1,43 +1,43 @@
 name: Native source filenames
 
 on:
+  # These filters were widened when the Kotlin job's JAR probe became a Gradle build of the emitter's longest names, a
+  # heavier job with more inputs: they cover everything both jobs' results depend on. The Kotlin job's Gradle build configures every project of
+  # src/android; the build tool's tests reference src/build, src/analyzers and src/core; the Swift job builds the
+  # Swift emitter's output against src/swift's runtime and SwiftUI library.
   pull_request:
     # Converting back to draft lets concurrency cancel the active run.
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - '.github/workflows/native-source-filenames.yml'
-      - 'src/build/AdamE.Oahu.Build/**'
-      - 'tests/conformance/native-device-names/**'
-      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
-      - 'tests/build/AdamE.Oahu.Build.Tests/**'
-      - 'src/android/oahu-emitter-longest/**'
-      - 'src/android/oahu-runtime/**'
-      - 'src/android/gradle/**'
-      - 'src/android/*.kts'
-      - 'src/android/gradle.properties'
+      - 'src/android/**'
+      - 'src/build/**'
+      - 'src/analyzers/**'
+      - 'src/core/**'
+      - 'src/swift/**'
+      - 'tests/build/**'
+      - 'tests/conformance/**'
       - '.editorconfig'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'NuGet.config'
+      - 'Directory.*.props'
       - 'global.json'
+      - 'NuGet.config'
+      - '*.slnx'
   push:
     branches: [main]
     paths:
       - '.github/workflows/native-source-filenames.yml'
-      - 'src/build/AdamE.Oahu.Build/**'
-      - 'tests/conformance/native-device-names/**'
-      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
-      - 'tests/build/AdamE.Oahu.Build.Tests/**'
-      - 'src/android/oahu-emitter-longest/**'
-      - 'src/android/oahu-runtime/**'
-      - 'src/android/gradle/**'
-      - 'src/android/*.kts'
-      - 'src/android/gradle.properties'
+      - 'src/android/**'
+      - 'src/build/**'
+      - 'src/analyzers/**'
+      - 'src/core/**'
+      - 'src/swift/**'
+      - 'tests/build/**'
+      - 'tests/conformance/**'
       - '.editorconfig'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'NuGet.config'
+      - 'Directory.*.props'
       - 'global.json'
+      - 'NuGet.config'
+      - '*.slnx'
   workflow_dispatch:
 
 permissions:
