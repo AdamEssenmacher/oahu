@@ -3,6 +3,7 @@ using AdamE.Oahu.Testing.Tests;
 using Xunit;
 
 [assembly: ShelfRegistration]
+[assembly: DisposableChildRegistration]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -139,6 +140,46 @@ public sealed class OahuTestLoopScopeTests
 
         Assert.Equal($"No exporter is registered for contract '{typeof(IUnregistered)}'.", thrown.Message);
         Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    // The view model is the newest resource of its scope, so it is disposed first, before what it added while built.
+    [Fact]
+    public void A_disposable_view_model_the_factory_returns_is_disposed_once_first_when_its_mount_closes()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+        OahuMount? child = null;
+        DisposableChild? viewModel = null;
+
+        var parent = test.Mount<IDisposableChild>(scope =>
+        {
+            child = scope.Add(test.Mount<IChild>(new Child()));
+            scope.Add(new Owned(() => log.Add($"resource: child {child.State}")));
+            return viewModel = new DisposableChild(() => log.Add($"view model: child {child.State}"));
+        });
+
+        Assert.Empty(log);
+        parent.Dispose();
+        Assert.Equal(["view model: child Open", "resource: child Open"], log);
+        Assert.Equal(1, viewModel!.Disposals);
+        Assert.Equal(OahuMountState.Closed, child!.State);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_disposable_view_model_is_disposed_with_its_scope_when_its_exporter_is_not_created()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+
+        Assert.Throws<InvalidOperationException>(() => test.Mount<IUnregistered>(scope =>
+        {
+            scope.Add(new Owned(() => log.Add("resource")));
+            return new DisposableChild(() => log.Add("view model"));
+        }));
+
+        Assert.Equal(["view model", "resource"], log);
         test.Finish();
     }
 
@@ -455,4 +496,38 @@ internal sealed class ShelfExporter() : OahuExporter("ShelfViewModel", 0x5348454
 internal sealed class ShelfRegistrationAttribute : OahuExporterRegistrationAttribute<IShelf>
 {
     public override OahuExporter CreateExporter(IShelf viewModel) => new ShelfExporter();
+}
+
+/// <summary>The contract of a disposable child view model, which a hand-written exporter is registered for.</summary>
+internal interface IDisposableChild;
+
+/// <summary>A disposable child view model, which counts its disposals and runs what the test gives it.</summary>
+internal sealed class DisposableChild(Action disposing) : IDisposableChild, IUnregistered, IDisposable
+{
+    public int Disposals { get; private set; }
+
+    public void Dispose()
+    {
+        Disposals++;
+        disposing();
+    }
+}
+
+/// <summary>The hand-written exporter of <see cref="IDisposableChild"/>, which exposes nothing.</summary>
+internal sealed class DisposableChildExporter() : OahuExporter("DisposableChildViewModel", 0x4449535043UL)
+{
+    protected override IDisposable? OpenStream(int stream) => null;
+
+    protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+    {
+    }
+}
+
+/// <summary>
+/// The registration <see cref="OahuExporter.Create{TContract}"/> finds for <see cref="IDisposableChild"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class DisposableChildRegistrationAttribute : OahuExporterRegistrationAttribute<IDisposableChild>
+{
+    public override OahuExporter CreateExporter(IDisposableChild viewModel) => new DisposableChildExporter();
 }
