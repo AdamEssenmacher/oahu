@@ -170,14 +170,15 @@ public sealed class KotlinConformanceSourcesTests
     }
 
     // Every checked-in generated file uses every name it imports: an import the file does not write elsewhere is one a
-    // generated file asked for before it knew it would write it. A run that writes the folders checks nothing here: it
-    // may read a folder before another theory writes it again.
+    // generated file asked for before it knew it would write it. A run that writes the folders skips it: it may read a
+    // folder before another theory writes it again.
     [Theory]
     [MemberData(nameof(Folders))]
     public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
     {
-        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
-            return;
+        Assert.SkipWhen(
+            Environment.GetEnvironmentVariable(WriteVariable) == "1",
+            $"{WriteVariable}=1 writes the folders, so this run does not check their imports. Run the tests again without it.");
 
         var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
         Assert.True(Directory.Exists(folder), $"The folder {folder} is missing. Run the tests with {WriteVariable}=1 to write it.");
