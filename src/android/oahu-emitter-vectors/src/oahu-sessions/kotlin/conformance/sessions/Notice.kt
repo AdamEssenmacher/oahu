@@ -24,10 +24,7 @@ public sealed interface Notice {
 internal object NoticeCodec {
     fun read(reader: OahuReader): Notice = reader.nested {
         when (reader.readIndex(2)) {
-            0 -> Notice.Saved(
-                reader.readString(),
-                reader.readInt(),
-            )
+            0 -> readCase0(reader)
             else -> Notice.Lost
         }
     }
@@ -35,13 +32,21 @@ internal object NoticeCodec {
     fun write(writer: OahuWriter, value: Notice) {
         writer.nested {
             when (value) {
-                is Notice.Saved -> {
-                    writer.writeIndex(0, 2)
-                    writer.writeString(value.name)
-                    writer.writeInt(value.size)
-                }
+                is Notice.Saved -> writeCase0(writer, value)
                 is Notice.Lost -> writer.writeIndex(1, 2)
             }
         }
+    }
+
+    private fun readCase0(reader: OahuReader): Notice.Saved =
+        Notice.Saved(
+            reader.readString(),
+            reader.readInt(),
+        )
+
+    private fun writeCase0(writer: OahuWriter, value: Notice.Saved) {
+        writer.writeIndex(0, 2)
+        writer.writeString(value.name)
+        writer.writeInt(value.size)
     }
 }
