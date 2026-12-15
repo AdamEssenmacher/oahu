@@ -198,6 +198,67 @@ public sealed partial class AdapterGuideTests
         test.Finish();
     }
 
+    [Fact]
+    public void A_rename_on_a_tasks_own_screen_replaces_its_row_on_the_board()
+    {
+        using var test = new OahuTestLoop();
+        var board = new BoardViewModel();
+        var milk = board.Add("Milk");
+        var bread = board.Add("Bread");
+        var batches = new Recording<IReadOnlyList<ListOp<TaskRow>>>();
+        using var subscription = board.Tasks.Subscribe(batches);
+        using var check = OahuKeyedListCheck<TaskRow>.Attach(board.Tasks);
+
+        test.Run(() =>
+        {
+            bread.Rename(" Rye bread ");
+            milk.Starred.Set(true);
+
+            // The board's rows have the change at once, before the turn delivers it.
+            Assert.Equal([new TaskRow("t0", "Milk", true), new TaskRow("t1", "Rye bread", false)], board.Tasks.Items);
+        });
+
+        check.VerifyMatchesItems();
+        Assert.Equal(
+            [
+                new ListOp<TaskRow>.Replace(0, new TaskRow("t0", "Milk", true)),
+                new ListOp<TaskRow>.Replace(1, new TaskRow("t1", "Rye bread", false)),
+            ],
+            batches.Values[^1]);
+        Assert.Equal(2, batches.Values.Count);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_removed_task_is_no_longer_followed_and_a_moved_one_is_still_followed()
+    {
+        using var test = new OahuTestLoop();
+        var board = new BoardViewModel();
+        var milk = board.Add("Milk");
+        board.Add("Bread");
+        var eggs = board.Add("Eggs");
+        var batches = new Recording<IReadOnlyList<ListOp<TaskRow>>>();
+        using var subscription = board.Tasks.Subscribe(batches);
+        using var check = OahuKeyedListCheck<TaskRow>.Attach(board.Tasks);
+
+        test.Run(() =>
+        {
+            board.Remove(milk);
+            board.MoveToTop(eggs);
+        });
+        var delivered = batches.Values.Count;
+
+        // A change of the removed task reaches no row and delivers nothing; the moved one still replaces its row.
+        test.Run(() => milk.Rename("Oat milk"));
+        Assert.Equal(delivered, batches.Values.Count);
+        test.Run(() => eggs.Starred.Set(true));
+
+        check.VerifyMatchesItems();
+        Assert.Equal([new ListOp<TaskRow>.Replace(0, new TaskRow("t2", "Eggs", true))], batches.Values[^1]);
+        Assert.Equal([new TaskRow("t2", "Eggs", true), new TaskRow("t1", "Bread", false)], check.Rows);
+        test.Finish();
+    }
+
     private static void AssertAllIn(MatchCollection matches, string text)
     {
         var blocks = matches.Select(match => match.Groups[1].Value).ToList();
