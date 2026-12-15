@@ -21,7 +21,7 @@ internal object PaintCodec {
     fun read(reader: OahuReader): Paint = reader.nested {
         when (reader.readIndex(2)) {
             0 -> Paint.None
-            else -> Paint.Solid(reader.readColor())
+            else -> readCase1(reader)
         }
     }
 
@@ -29,11 +29,16 @@ internal object PaintCodec {
         writer.nested {
             when (value) {
                 is Paint.None -> writer.writeIndex(0, 2)
-                is Paint.Solid -> {
-                    writer.writeIndex(1, 2)
-                    writer.writeColor(value.fill)
-                }
+                is Paint.Solid -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase1(reader: OahuReader): Paint.Solid =
+        Paint.Solid(reader.readColor())
+
+    private fun writeCase1(writer: OahuWriter, value: Paint.Solid) {
+        writer.writeIndex(1, 2)
+        writer.writeColor(value.fill)
     }
 }

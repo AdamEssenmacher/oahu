@@ -32,6 +32,13 @@ internal class VectorPort : OahuPort {
         this.argument = ByteArray(argument.remaining()).also { argument.get(it) }
     }
 
+    override fun runAwaited(member: Int, call: Long, argument: ByteBuffer): Boolean {
+        run(member, argument)
+        return true
+    }
+
+    override fun cancel(call: Long) {}
+
     override fun reportFault(message: String) {
         fault = message
     }
