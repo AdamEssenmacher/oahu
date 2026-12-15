@@ -161,7 +161,10 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
         check(output.size() > before) { "A list item must occupy at least one byte." }
     }
 
-    /** Writes a batch. Operations that iterate more or fewer than their size are refused as [writeList] refuses a list. */
+    /**
+     * Writes a batch. A size of zero is refused with the reason `empty-batch` before any byte, whatever the operations
+     * iterate. Operations that iterate more or fewer than a size above zero are refused as [writeList] refuses a list.
+     */
     internal inline fun <T : Any> writeBatch(operations: List<ListOp<T>>, noinline key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = composite {
         val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
