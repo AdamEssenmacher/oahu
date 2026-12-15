@@ -228,7 +228,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        Rules.Values.Append(ExporterLookup.Rule).Append(AsyncVoidImplementations.Rule).OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
+        Rules.Values.Append(ExporterLookup.Rule).Append(AsyncVoidImplementations.Rule).Append(ContractsInGeneratingProject.Rule).OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -250,6 +250,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
 
             start.RegisterSymbolAction(new AsyncVoidImplementations(values).Check, SymbolKind.NamedType);
+            if (ContractsInGeneratingProject.Generates(start.Options.AnalyzerConfigOptionsProvider))
+                start.RegisterSymbolAction(symbolContext => ContractsInGeneratingProject.Check(values, symbolContext), SymbolKind.NamedType);
 
             var compilation = start.Compilation;
             var options = start.Options.AnalyzerConfigOptionsProvider;

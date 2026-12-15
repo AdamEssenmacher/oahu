@@ -54,5 +54,6 @@ OAHU050 | Contracts | Error | Every value of a contract member exceeds the maxim
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
 OAHU053 | Contracts | Error | A type or a namespace other than the generated exporter has a contract's exporter's full name.
 OAHU054 | Contracts | Error | A call through a contract's void method runs an async void method.
+OAHU055 | Contracts | Error | A project that generates native code declares a contract, which the generator does not read.
 OAHU100 | Hosting | Warning | Exporter lookup inferred an unregistered class instead of a contract interface.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
