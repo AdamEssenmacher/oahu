@@ -61,6 +61,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // Run the upstream signature checker directly so its Gradle reporting adapter is not required.

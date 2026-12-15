@@ -27,6 +27,17 @@ internal static unsafe class KotlinProbes
 
     internal static void RunNull(IOahuPort port) => Call(NullPort, "runNull", port);
 
+    /// <summary>Runs member 0 awaited with a null argument buffer, from Java, and returns the port's answer.</summary>
+    internal static bool RunAwaitedNull(IOahuPort port)
+    {
+        var method = NullPort.GetStaticMethod("runAwaitedNull", "(" + Port + ")Z");
+        var args = stackalloc JniArgumentValue[1];
+        args[0] = new JniArgumentValue(port.PeerReference);
+        var completed = JniEnvironment.StaticMethods.CallStaticBooleanMethod(NullPort.PeerReference, method, args);
+        GC.KeepAlive(port);
+        return completed;
+    }
+
     /// <summary>A Kotlin port that forwards to <paramref name="port"/>, through the binding's invoker.</summary>
     internal static IOahuPort ForwardingPort(IOahuPort port)
     {
@@ -36,6 +47,53 @@ internal static unsafe class KotlinProbes
         var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Bridge.PeerReference, method, args);
         GC.KeepAlive(port);
         return Java.Lang.Object.GetObject<IOahuPort>(result.Handle, JniHandleOwnership.TransferLocalRef)!;
+    }
+
+    /// <summary>Calls run awaited through the port and through a Kotlin connection, with <c>AwaitedProbe</c>.</summary>
+    internal static class Awaited
+    {
+        private static readonly JniType Probe = new("com/adamessenmacher/oahu/smoke/AwaitedProbe");
+
+        /// <summary>Connects a Kotlin sink that logs each message's stream and each completion's id.</summary>
+        internal static void ConnectRecording(IOahuPort port) => Call(Probe, "connectRecording", port);
+
+        /// <summary>Runs a member awaited with no argument through the port's JVM method, and returns its answer.</summary>
+        internal static bool RunRaw(IOahuPort port, int member, long call)
+        {
+            var method = Probe.GetStaticMethod("runRaw", "(" + Port + "IJ)Z");
+            var args = stackalloc JniArgumentValue[3];
+            args[0] = new JniArgumentValue(port.PeerReference);
+            args[1] = new JniArgumentValue(member);
+            args[2] = new JniArgumentValue(call);
+            var completed = JniEnvironment.StaticMethods.CallStaticBooleanMethod(Probe.PeerReference, method, args);
+            GC.KeepAlive(port);
+            return completed;
+        }
+
+        /// <summary>Opens a Kotlin connection on the port, with int stream 0.</summary>
+        internal static void Open(IOahuPort port) => Call(Probe, "open", port);
+
+        /// <summary>Runs a member awaited through the connection, in a coroutine on the main dispatcher.</summary>
+        internal static void Start(int member)
+        {
+            var method = Probe.GetStaticMethod("start", "(I)V");
+            var args = stackalloc JniArgumentValue[1];
+            args[0] = new JniArgumentValue(member);
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, method, args);
+        }
+
+        /// <summary>Closes the connection.</summary>
+        internal static void Close() =>
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, Probe.GetStaticMethod("close", "()V"));
+
+        /// <summary>The lines logged since the last call, which it clears.</summary>
+        internal static List<string> TakeLog()
+        {
+            var method = Probe.GetStaticMethod("takeLog", "()Ljava/lang/String;");
+            var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            var text = JniEnvironment.Strings.ToString(ref result, JniObjectReferenceOptions.CopyAndDispose) ?? "";
+            return text.Length == 0 ? [] : [.. text.Split('\n')];
+        }
     }
 
     /// <summary>What the test contracts' Kotlin screen providers did, from <c>SmokeProbe</c>.</summary>

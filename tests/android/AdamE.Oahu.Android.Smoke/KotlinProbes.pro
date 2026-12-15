@@ -3,3 +3,4 @@
 -keep class com.adamessenmacher.oahu.smoke.BridgeProbe { public static *; }
 -keep class com.adamessenmacher.oahu.smoke.NullPortProbe { public static *; }
 -keep class com.adamessenmacher.oahu.screens.SmokeProbe { public static *; }
+-keep class com.adamessenmacher.oahu.smoke.AwaitedProbe { public static *; }

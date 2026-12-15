@@ -192,6 +192,15 @@ public class OahuPreviewPort : OahuPort {
         throwIfFaulted() // The action may have caught a terminal fault from a nested call.
     }
 
+    /**
+     * Runs the member as [run] does and answers true: the preview never completes a call later, so a call the screen
+     * awaits returns once the member's handler has returned, and never waits.
+     */
+    override fun runAwaited(member: Int, call: Long, argument: ByteBuffer): Boolean {
+        run(member, argument)
+        return true
+    }
+
     private fun readAction(member: Int, bytes: ByteArray, read: (OahuReader) -> () -> Unit): () -> Unit {
         readingMember = member
         try {

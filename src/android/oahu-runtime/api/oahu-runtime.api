@@ -2,11 +2,13 @@ public abstract interface class com/adamessenmacher/oahu/abi/OahuPort {
 	public abstract fun connect (Lcom/adamessenmacher/oahu/abi/OahuSink;)V
 	public abstract fun reportFault (Ljava/lang/String;)V
 	public abstract fun run (ILjava/nio/ByteBuffer;)V
+	public abstract fun runAwaited (IJLjava/nio/ByteBuffer;)Z
 	public abstract fun subscribe (I)V
 	public abstract fun unsubscribe (I)V
 }
 
 public abstract interface class com/adamessenmacher/oahu/abi/OahuSink {
+	public abstract fun complete (J)V
 	public abstract fun receive (ILjava/nio/ByteBuffer;)V
 }
 
@@ -97,7 +99,10 @@ public final class com/adamessenmacher/oahu/runtime/OahuConnection : com/adamess
 	public final fun bindEdit (IILkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function1;
 	public final fun call (ILkotlin/jvm/functions/Function1;)V
 	public static synthetic fun call$default (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun callAwaited (ILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun callAwaited$default (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun close ()V
+	public fun complete (J)V
 	public final fun openSubscription (ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun openSubscription$default (Lcom/adamessenmacher/oahu/runtime/OahuConnection;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public fun receive (ILjava/nio/ByteBuffer;)V
@@ -139,6 +144,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuPreviewPort : com/adames
 	public final fun publish (ILkotlin/jvm/functions/Function1;)V
 	public fun reportFault (Ljava/lang/String;)V
 	public fun run (ILjava/nio/ByteBuffer;)V
+	public fun runAwaited (IJLjava/nio/ByteBuffer;)Z
 	public final fun setList (ILjava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public final fun setState (ILkotlin/jvm/functions/Function1;)V
 	public fun subscribe (I)V

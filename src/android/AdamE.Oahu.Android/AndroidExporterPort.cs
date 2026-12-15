@@ -86,6 +86,26 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         GC.KeepAlive(argument);
     }
 
+    /// <remarks>
+    /// Runs the member as <see cref="Run(int, ByteBuffer)"/> does, with the same argument path, with
+    /// <see cref="OahuExporter.RunAwaited"/>, and returns its answer: <see langword="true"/> when no completion follows,
+    /// <see langword="false"/> when the sink's <c>complete</c> follows with <paramref name="call"/>. An argument the
+    /// port reports as a fault runs nothing, and the port then returns <see langword="true"/>, as the core does for a
+    /// call that was a fault, since no completion follows it.
+    /// </remarks>
+    public bool RunAwaited(int member, long call, ByteBuffer argument)
+    {
+        if (argument is { PeerReference.IsValid: false })
+        {
+            Fail(new ObjectDisposedException(argument.GetType().FullName));
+            return true;
+        }
+
+        var completed = RunAwaited(member, call, argument?.PeerReference ?? default);
+        GC.KeepAlive(argument);
+        return completed;
+    }
+
     private static class ArgumentBuffer
     {
         internal static readonly JniType Type = new("java/nio/ByteBuffer");
@@ -94,7 +114,12 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         internal static readonly JniMethodInfo Duplicate = Type.GetInstanceMethod("duplicate", "()Ljava/nio/ByteBuffer;");
     }
 
-    internal unsafe void Run(int member, JniObjectReference argument)
+    internal void Run(int member, JniObjectReference argument) => RunMember(member, null, argument);
+
+    internal bool RunAwaited(int member, long call, JniObjectReference argument) => RunMember(member, call, argument);
+
+    // Runs a member for run, with no call id, or for runAwaited. True when no completion follows.
+    private unsafe bool RunMember(int member, long? call, JniObjectReference argument)
     {
         try
         {
@@ -102,22 +127,18 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
             {
                 Exporter.ReportFault(
                     $"Member {member.ToString(CultureInfo.InvariantCulture)} was run with a null argument buffer.");
-                return;
+                return true;
             }
 
             var length = JniEnvironment.InstanceMethods.CallIntMethod(argument, ArgumentBuffer.Remaining);
             if (length == 0)
-            {
-                Exporter.Run(member, []);
-                return;
-            }
+                return Dispatch(member, call, []);
 
             var address = JniEnvironment.IO.GetDirectBufferAddress(argument);
             if (address != IntPtr.Zero)
             {
                 var offset = JniEnvironment.InstanceMethods.CallIntMethod(argument, ArgumentBuffer.Position);
-                Exporter.Run(member, new ReadOnlySpan<byte>((byte*)address + offset, length));
-                return;
+                return Dispatch(member, call, new ReadOnlySpan<byte>((byte*)address + offset, length));
             }
 
             // The ABI accepts a heap buffer as well. Only advance our duplicate.
@@ -126,12 +147,21 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
                 ?? throw new InvalidOperationException("Could not duplicate the member buffer.");
             var bytes = new byte[length];
             view.Get(bytes);
-            Exporter.Run(member, bytes);
+            return Dispatch(member, call, bytes);
         }
         catch (Exception failure)
         {
             Fail(failure);
+            return true;
         }
+    }
+
+    private bool Dispatch(int member, long? call, ReadOnlySpan<byte> argument)
+    {
+        if (call is { } id)
+            return Exporter.RunAwaited(member, id, argument);
+        Exporter.Run(member, argument);
+        return true;
     }
 
     public void ReportFault(string message)
@@ -178,6 +208,7 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
         private static readonly JniType SinkType = new("com/adamessenmacher/oahu/abi/OahuSink");
         private static readonly JniMethodInfo ReceiveMethod =
             SinkType.GetInstanceMethod("receive", "(ILjava/nio/ByteBuffer;)V");
+        private static readonly JniMethodInfo CompleteMethod = SinkType.GetInstanceMethod("complete", "(J)V");
         private static readonly JniType BufferType = new("java/nio/ByteBuffer");
         private static readonly JniMethodInfo AsReadOnlyMethod =
             BufferType.GetInstanceMethod("asReadOnlyBuffer", "()Ljava/nio/ByteBuffer;");
@@ -209,10 +240,19 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
             }
         }
 
-        // The port runs every member with Run, never with RunAwaited, so the exporter has no completion to send: a call
-        // here is a broken seam, and what it throws the exporter reports as a fault.
-        public void Complete(long call) =>
-            throw new UnreachableException(
-                "The exporter sent the Android sink a completion, but the Android port runs no member awaited.");
+        // The Kotlin connection checks the id, and reports one that is not waiting as a fault through the port.
+        public unsafe void Complete(long call)
+        {
+            var arguments = stackalloc JniArgumentValue[1];
+            arguments[0] = new JniArgumentValue(call);
+            try
+            {
+                JniEnvironment.InstanceMethods.CallVoidMethod(target.PeerReference, CompleteMethod, arguments);
+            }
+            finally
+            {
+                GC.KeepAlive(target);
+            }
+        }
     }
 }
