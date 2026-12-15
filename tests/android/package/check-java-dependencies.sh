@@ -48,9 +48,9 @@ if not libraries:
 ui = [d.get("version") for d in spec.iter() if d.tag.endswith("dependency") and d.get("id") == "Xamarin.AndroidX.Compose.UI"]
 with open(f"{work}/facts.sh", "w") as facts:
     facts.write(f"version='{version}'\nui_package='{ui[0]}'\n")
-    for name in ("androidx.compose.ui:ui", "androidx.compose.runtime:runtime", "androidx.lifecycle:lifecycle-runtime",
-                 "androidx.savedstate:savedstate-compose", "org.jetbrains.kotlin:kotlin-stdlib",
-                 "org.jetbrains.kotlinx:kotlinx-coroutines-core"):
+    for name in ("androidx.compose.ui:ui", "androidx.compose.ui:ui-graphics", "androidx.compose.runtime:runtime",
+                 "androidx.lifecycle:lifecycle-runtime", "androidx.savedstate:savedstate-compose",
+                 "org.jetbrains.kotlin:kotlin-stdlib", "org.jetbrains.kotlinx:kotlinx-coroutines-core"):
         facts.write(f"brought_{re.sub('[^a-z]', '_', name.split(':')[1])}='{name}:{libraries[name]}'\n")
 PY
 # shellcheck source=/dev/null
@@ -142,8 +142,8 @@ build() {
 }
 
 direct="<PackageReference Include=\"AdamE.Oahu.Android\" Version=\"$version\" />"
-app brought "$direct" "$brought_ui" "$brought_runtime" "$brought_lifecycle_runtime" "$brought_savedstate_compose" \
-    "$brought_kotlinx_coroutines_core" "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
+app brought "$direct" "$brought_ui" "$brought_ui_graphics" "$brought_runtime" "$brought_lifecycle_runtime" \
+    "$brought_savedstate_compose" "$brought_kotlinx_coroutines_core" "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
 build brought
 
 app missing "$direct" "$brought_ui" "androidx.compose.foundation:foundation:$ui_version"

@@ -2,5 +2,6 @@ oahu-generated 2
 tool AdamE.Oahu.Build
 language kotlin
 file conformance/nested/Companion.kt
+file conformance/nested/OahuConnection.kt
 file conformance/nested/Preview.kt
 file conformance/nested/Shown.kt
