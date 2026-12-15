@@ -827,15 +827,22 @@ public sealed class OahuLoop : IDisposable
             ThrowReported(message);
     }
 
+    /// <summary>
+    /// Reports a fault, caused by <paramref name="cause"/>, with the stack trace of this call, and throws a second one,
+    /// marked as reported, to the caller: a broken rule found by code of Oahu's that the app's code called. Any thread.
+    /// </summary>
+    /// <exception cref="OahuFaultException">Always.</exception>
+    internal void ThrowFault(string message, Exception cause) => ThrowReported(message, cause);
+
     // Reports a fault with the stack trace of this call, and throws a second one, marked as reported, to the caller.
     // Never inlined, so the trace starts at this frame on every runtime and tier, as for RaiseTraced.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ThrowReported(string message)
+    private void ThrowReported(string message, Exception? cause = null)
     {
-        var reported = new OahuFaultException(message, Where());
+        var reported = new OahuFaultException(message, Where(), cause);
         RaiseFault(reported);
 
-        var thrown = new OahuFaultException(message);
+        var thrown = cause is null ? new OahuFaultException(message) : new OahuFaultException(message, cause);
         _reported.TryAdd(thrown, s_reportedMark);
         throw thrown;
     }

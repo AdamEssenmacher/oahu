@@ -19,7 +19,9 @@ import UIKit
 /// The buttons are borderless, so a tap leaves the field focused. `Read` writes what UIKit's focused field holds into
 /// the `state` label, `field=<text> caret=<offset or -> marked=<bool> title=<model's title>`, and every edit of the
 /// title proposed into the `proposals` label, `<count> [<first>|<second>|…]`, and the subtitle and the number of its
-/// proposals into the `subtitleState` label.
+/// proposals into the `subtitleState` label, and copies the app's trace of the title into the `trace` label (see
+/// `Trace`). The app shows, below the screen, the edits UIKit made to any text field (see `KeyLog`). Each wrapped
+/// title's binding, as `OahuSettled` is given it and as it gives it to the field, is traced.
 struct NoteScreen: View {
     @Bindable var model: Note
     let exporter: Exporter
@@ -35,12 +37,13 @@ struct NoteScreen: View {
 
     var body: some View {
         // The revisions are read so that a settled value that differs from the proposal draws the screen again.
-        let _ = model.titleRevision
+        let titleRevision = model.titleRevision
+        let _ = Trace.shared.record("body titleRevision=\(titleRevision)")
         let _ = model.notifyRevision
         let _ = model.subtitleRevision
         if form.contains("-search") {
             NavigationStack {
-                OahuSettled($model.title) { text in
+                OahuSettled(Trace.traced($model.title, "model", reads: false)) { text in
                     List {
                         TextField("Row", text: $rowText)
                             .autocorrectionDisabled()
@@ -49,14 +52,17 @@ struct NoteScreen: View {
                         controls
                     }
                     // Always shown: before iOS 18 the drawer hides the field until the list scrolls.
-                    .searchable(text: text, placement: .navigationBarDrawer(displayMode: .always))
+                    .searchable(
+                        text: Trace.traced(text, "field"), placement: .navigationBarDrawer(displayMode: .always))
                 }
                 .buttonStyle(.borderless)
                 .navigationTitle("Search")
             }
         } else if form.contains("-sheet") {
             Form {
-                OahuSettled($model.title) { titleField(text: $0) }
+                OahuSettled(Trace.traced($model.title, "model", reads: false)) {
+                    titleField(text: Trace.traced($0, "field"))
+                }
                 Button("Open") { showsSheet = true }.accessibilityIdentifier("open")
             }
             .sheet(isPresented: $showsSheet) {
@@ -76,12 +82,17 @@ struct NoteScreen: View {
                 if form.contains("-plain") {
                     titleField(text: $model.title)
                 } else if form.contains("-switch") {
-                    OahuSettled(editsSubtitle ? $model.subtitle : $model.title) { titleField(text: $0) }
+                    let traced = Trace.traced(
+                        editsSubtitle ? $model.subtitle : $model.title, editsSubtitle ? "subtitle" : "model",
+                        reads: false)
+                    OahuSettled(traced) {
+                        titleField(text: Trace.traced($0, "field"))
+                    }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
                 } else {
-                    OahuSettled($model.title) { text in
+                    OahuSettled(Trace.traced($model.title, "model", reads: false)) { text in
                         HStack {
-                            titleField(text: text)
+                            titleField(text: Trace.traced(text, "field"))
                             // Writes through the wrapper's binding by code, as an app's clear button would.
                             Button("Clear") { text.wrappedValue = "" }.accessibilityIdentifier("clear")
                         }
@@ -178,6 +189,9 @@ struct NoteScreen: View {
 
     private func read() {
         subtitleState = "subtitle=\(model.subtitle) proposals=\(exporter.subtitleProposals.count)"
+        // The proposals and the trace are copied first, so that they are current also when no field has focus.
+        proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
+        TraceSnapshot.shared.update()
         guard let field = FirstResponder.find() as? UITextInput,
             let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         else {
@@ -190,7 +204,6 @@ struct NoteScreen: View {
         state =
             "field=\(field.text(in: all) ?? "") caret=\(caret) marked=\(field.markedTextRange != nil) "
             + "title=\(model.title)"
-        proposals = "\(exporter.proposals.count) [\(exporter.proposals.joined(separator: "|"))]"
     }
 
     private func moveCaret(to offset: Int) {
@@ -207,6 +220,67 @@ struct NoteScreen: View {
     private func input(_ change: (UITextInput) -> Void) {
         guard let field = FirstResponder.find() as? UITextInput else { return }
         change(field)
+    }
+}
+
+/// Every edit UIKit made to a text field, from the field's own change notification, which UIKit posts for a key, a
+/// paste or a commit of marked text, and not for text put in the field by code, as SwiftUI does when it shows a
+/// settled value (measured on iOS 17.5, 18.6 and 27.2). So it tells a key that reached the field from one that
+/// never did, whatever the binding then made of it. The label is `<count> [<field's text after each>|…]`.
+///
+/// With `-stall <ms>`, recording the first edit also blocks the main thread for that long, as a slow machine may: the
+/// keys that follow then queue behind the wrapper's first release, which comes 50 ms after the first key. This is
+/// how the harness makes, on any machine, the order in which keys after a release reached the field without
+/// reaching the binding.
+@MainActor
+@Observable
+final class KeyLog {
+    static let shared = KeyLog()
+    private(set) var label = "0 []"
+    @ObservationIgnored private var texts: [String] = []
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private let stall: Int? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: "-stall").flatMap { index in
+            arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
+        }
+    }()
+
+    private init() {
+        for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+            observers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                    // UIKit posts these on the main thread, and with no queue the block runs there, as it is posted.
+                    // The field is read inside the isolated block: its text belongs to the main actor, and the
+                    // compiler of Xcode 26 refuses a read of it from this block, which is not isolated. The object
+                    // is not sendable, and it never leaves this thread.
+                    nonisolated(unsafe) let object = note.object
+                    MainActor.assumeIsolated {
+                        let text = (object as? UITextField)?.text ?? (object as? UITextView)?.text ?? "?"
+                        KeyLog.shared.record(text)
+                    }
+                })
+        }
+    }
+
+    private func record(_ text: String) {
+        texts.append(text)
+        Trace.shared.record("UIKit edit \(Trace.quoted(text))")
+        if texts.count == 1, let stall {
+            Trace.shared.record("stall \(stall) ms")
+            Thread.sleep(forTimeInterval: Double(stall) / 1000)
+        }
+        label = "\(texts.count) [\(texts.joined(separator: "|"))]"
+    }
+}
+
+/// Shows the `KeyLog` as it changes, in a view of its own, so that an edit draws only this label again and not the
+/// screen under test. The app puts it in a safe-area inset below the mounted screen, outside the screen's lazy rows,
+/// so it exists on any simulator without scrolling, and the screen is laid out above it rather than under it.
+struct KeyLogLabel: View {
+    var body: some View {
+        Text(verbatim: KeyLog.shared.label).accessibilityIdentifier("keys")
+            .overlay(alignment: .topLeading) { TraceLabel() }
     }
 }
 

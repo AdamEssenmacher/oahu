@@ -636,21 +636,23 @@ struct CodecMisuseTests {
 
     @Test func aReaderDroppedInsideAValueStopsTheProcess() async {
         // Nothing is thrown out of the test, so only the drop can end it with a failure.
-        await #expect(processExitsWith: .failure) {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             var reader = OahuReader([1])
             try? reader.nested { reader throws(OahuFormatError) in reader = OahuReader([1]) }
         }
+        expectStop(result, "A reader was dropped inside a record or union value.")
     }
 
     @Test func aWriterDroppedInsideAValueStopsTheProcess() async {
         // The other call's encode drops the writer swapped in from inside a value.
-        await #expect(processExitsWith: .failure) {
+        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 try writer.nested { writer throws(OahuWriteError) in
                     _ = try? OahuWriter.encode { other throws(OahuWriteError) in swap(&writer, &other) }
                 }
             }
         }
+        expectStop(result, "A writer was dropped inside a record or union value.")
     }
 
     // An error thrown inside values sets each depth back as it passes, so the reader or writer it leaves is dropped

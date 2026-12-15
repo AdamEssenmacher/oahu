@@ -15,10 +15,10 @@ namespace AdamE.Oahu.Build.Tests;
 /// </summary>
 public sealed class EmitContextTests
 {
-    internal const string Board = "oahu 1 contract Board\nstream 0 state Title: string";
+    internal const string Board = "oahu 2 contract Board\nstream 0 state Title: string";
 
     internal const string Clock = """
-        oahu 1 contract Clock
+        oahu 2 contract Clock
         stream 0 state Now: Time
         type Time = record {Hour: int, Zone: Zone}
         type Zone = enum {Utc, Local}
@@ -275,7 +275,7 @@ public sealed class EmitContextTests
 
     // A contract with a stream, an edit, a method with and without a value, and a record, an enum and a union.
     private const string Rich = """
-        oahu 1 contract Clock
+        oahu 2 contract Clock
         stream 0 state Now: Time
         stream 1 editable Title: string
         stream 2 state Pet: Pet

@@ -57,6 +57,20 @@ final class SettledText {
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
     @ObservationIgnored private var captured: (any SettledInput)?
+    /// For each input whose text a set in the current main-queue turn was, the view that set: the one thing views
+    /// share, so that a report of the input in that turn is known to be that view's. An entry is removed at the next
+    /// turn, and one whose view is gone counts for nothing.
+    private static var setsThisTurn: [ObjectIdentifier: Setter] = [:]
+
+    private struct Setter {
+        weak var view: SettledText?
+    }
+
+    /// Stops watching the view's field for a change of its text that SwiftUI did not set.
+    @ObservationIgnored private var stopWatchingField: (@MainActor () -> Void)?
+    /// The binding a change of the field that SwiftUI did not set is proposed to: how to read the model's value, and
+    /// how to propose a text. The view gives it at each evaluation of its body, so it is the binding it shows.
+    @ObservationIgnored var binding: (read: @MainActor () -> String, propose: @MainActor (String) -> Void)?
     /// The focused input at the last set, when its text was the text set, until it confirms the set came from it by
     /// reporting its own text change in the same main-queue turn; with the means to stop watching it.
     @ObservationIgnored private var candidate: (input: any SettledInput, stop: @MainActor () -> Void)?
@@ -85,7 +99,7 @@ final class SettledText {
     private func field() -> (text: String, composing: Bool)? {
         guard let captured else { return nil }
         guard captured.isFocused else {
-            self.captured = nil
+            forgetField()
             return nil
         }
         return (captured.text, captured.composing)
@@ -129,6 +143,11 @@ final class SettledText {
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
         watchForTheTextChange(of: typed)
+        edit(typed, read: model, propose: propose)
+    }
+
+    /// Runs an edit of the field to `typed`, set by SwiftUI or reported by the field alone.
+    private func edit(_ typed: String, read model: () -> String, propose: (String) -> Void) {
         released = 0
         if typed != proposal {
             propose(typed)
@@ -153,7 +172,7 @@ final class SettledText {
         held = nil
         proposal = nil
         model = nil
-        captured = nil
+        forgetField()
         candidate?.stop()
         candidate = nil
     }
@@ -168,6 +187,12 @@ final class SettledText {
     /// check runs.
     private func watchForTheTextChange(of typed: String) {
         guard let input = focusedInput(), input.text == typed else { return }
+        if let identity = input.identity {
+            Self.setsThisTurn[identity] = Setter(view: self)
+            nextTurn { [weak self] in
+                if Self.setsThisTurn[identity]?.view === self { Self.setsThisTurn[identity] = nil }
+            }
+        }
         // SwiftUI sets the binding twice for one edit, and each set wraps the first responder anew: the same
         // responder is already being watched.
         if let candidate, let identity = input.identity, candidate.input.identity == identity { return }
@@ -176,7 +201,7 @@ final class SettledText {
             guard let self, let input, let candidate = self.candidate, candidate.input === input else { return }
             candidate.stop()
             self.candidate = nil
-            captured = input
+            take(input)
         }
         candidate = (input, stop)
         nextTurn { [weak self, weak input] in
@@ -184,6 +209,45 @@ final class SettledText {
             candidate.stop()
             self.candidate = nil
         }
+    }
+
+    /// Makes `input` the view's field, and watches it for a change of its text that SwiftUI does not set. The same
+    /// input taken again is already watched.
+    private func take(_ input: any SettledInput) {
+        if let captured, let identity = input.identity, captured.identity == identity { return }
+        forgetField()
+        captured = input
+        stopWatchingField = input.watchTextChange { [weak self] in self?.fieldChanged() }
+    }
+
+    private func forgetField() {
+        stopWatchingField?()
+        stopWatchingField = nil
+        captured = nil
+    }
+
+    /// The view's field reported a change of its text; what that means is stated in the view's type comment.
+    private func fieldChanged() {
+        guard let identity = captured?.identity, let field = field() else { return }
+        if let setter = Self.setsThisTurn[identity]?.view, setter !== self {
+            // Another view's set in this turn took the field: the change is that view's, and the field no longer this
+            // one's. After this view's own set, a report of the text set is the last proposal, checked below.
+            forgetField()
+            return
+        }
+        guard let binding, field.text != proposal else { return }
+        if field.text == binding.read() {
+            // The field is back at the model's value: the last proposal is not shown, and a held text is retired, with
+            // SwiftUI told to read the model's value in its place.
+            proposal = nil
+            if held != nil {
+                held = nil
+                revision &+= 1
+            }
+            return
+        }
+        edit(field.text, read: binding.read, propose: binding.propose)
+        revision &+= 1
     }
 
     /// Holds for `hold` from now, in place of any check still due.

@@ -22,40 +22,89 @@
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
-    <!-- The Swift the port and container checks drive: the Swift runtime, Oahu's SwiftUI library and the fixture with
-         its screen providers, as three frameworks for the simulator and for devices, as an app has them. They are
-         built with swiftc, as the Android smoke app builds its Kotlin with Gradle, whenever a source of either package,
-         a package manifest, the fixture or its script changed, or a source was added, removed or renamed. -->
+    <!-- The Swift the port, container and mount checks drive: the Swift runtime and Oahu's SwiftUI library as the
+         AdamE.Oahu.iOS package ships them, the XCFrameworks build-xcframeworks.sh builds, and the fixture with its
+         screen providers, a framework built against them with swiftc, as the Android smoke app builds its Kotlin with
+         Gradle. OahuSwiftRuntimeFolder names a folder that holds the runtime's XCFrameworks, as CI's iOS job gives the
+         one it built; without it, the build makes them under obj/fixture/runtime.
+
+         When each output is current, which the targets below follow:
+         - The runtime's XCFrameworks, only when the build makes them: runtime.stamp exists, is newer than every source
+           and Package.swift of both packages, build-xcframeworks.sh and the list of those paths, and both frameworks'
+           Info.plist exist. A supplied folder is never built; the build fails if it lacks either framework.
+         - The fixture: fixture.stamp exists, is newer than the fixture's sources, build-fixture.sh, every file of the
+           runtime's two frameworks and the list of the fixture's inputs, which names the runtime's folder, and
+           OahuSmokeFixture.xcframework/Info.plist exists. So a switch to another runtime folder, and back, rebuilds it.
+         Each stamp is deleted before its script runs and written only after it succeeds, since both scripts write their
+         frameworks before they finish checking them; and it is deleted when a framework it vouches for is missing. -->
     <PropertyGroup>
         <SmokeFixtureDir>$(BaseIntermediateOutputPath)fixture/</SmokeFixtureDir>
         <SmokeFixtureManifest>$(SmokeFixtureDir)inputs.txt</SmokeFixtureManifest>
+        <SmokeBuildsRuntime Condition="'$(OahuSwiftRuntimeFolder)' == ''">true</SmokeBuildsRuntime>
+        <SmokeRuntimeDir Condition="'$(SmokeBuildsRuntime)' == 'true'">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(SmokeFixtureDir)', 'runtime'))</SmokeRuntimeDir>
+        <SmokeRuntimeDir Condition="'$(SmokeBuildsRuntime)' != 'true'">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</SmokeRuntimeDir>
+        <SmokeRuntimeManifest>$(SmokeFixtureDir)runtime-inputs.txt</SmokeRuntimeManifest>
     </PropertyGroup>
 
     <ItemGroup>
-        <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Sources/OahuRuntime/*.swift" />
-        <SmokeFixtureInput Include="../../../src/swift/OahuRuntime/Package.swift" />
-        <SmokeFixtureInput Include="../../../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/*.swift" />
-        <SmokeFixtureInput Include="../../../src/swift/OahuSwiftUI/Package.swift" />
+        <SmokeRuntimeInput Include="../../../src/swift/OahuRuntime/Sources/OahuRuntime/*.swift" />
+        <SmokeRuntimeInput Include="../../../src/swift/OahuRuntime/Package.swift" />
+        <SmokeRuntimeInput Include="../../../src/swift/OahuSwiftUI/Sources/OahuSwiftUI/*.swift" />
+        <SmokeRuntimeInput Include="../../../src/swift/OahuSwiftUI/Package.swift" />
+        <SmokeRuntimeInput Include="../../../src/swift/build-xcframeworks.sh" />
         <SmokeFixtureInput Include="Fixture/*.swift;Fixture/build-fixture.sh" />
-        <NativeReference Include="$(SmokeFixtureDir)OahuRuntime.xcframework" Kind="Framework" />
-        <NativeReference Include="$(SmokeFixtureDir)OahuSwiftUI.xcframework" Kind="Framework" />
+        <NativeReference Include="$(SmokeRuntimeDir)OahuRuntime.xcframework" Kind="Framework" />
+        <NativeReference Include="$(SmokeRuntimeDir)OahuSwiftUI.xcframework" Kind="Framework" />
         <NativeReference Include="$(SmokeFixtureDir)OahuSmokeFixture.xcframework" Kind="Framework" />
     </ItemGroup>
 
-    <!-- The inputs' paths, sorted, in a file rewritten only when the list changes: a removed or renamed source leaves
-         the glob, and an added one may be older than the framework, so the dates of the files alone miss them. -->
-    <Target Name="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- A list of paths, sorted, in a file rewritten only when the list changes: a removed or renamed source leaves the
+         glob, and an added one may be older than the framework, so the dates of the files alone miss them. -->
+    <Target Name="WriteSmokeManifests" Condition="'$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <_SmokeManifest Include="$(SmokeRuntimeManifest)" Lines="@(SmokeRuntimeInput)" Condition="'$(SmokeBuildsRuntime)' == 'true'" />
+            <_SmokeManifest Include="$(SmokeFixtureManifest)" Lines="@(SmokeFixtureInput);runtime: $(SmokeRuntimeDir)" />
+        </ItemGroup>
         <MakeDir Directories="$(SmokeFixtureDir)" />
-        <WriteLinesToFile File="$(SmokeFixtureDir)inputs.unsorted" Lines="@(SmokeFixtureInput)" Overwrite="true" />
-        <Exec Command="LC_ALL=C sort inputs.unsorted &gt; inputs.sorted" WorkingDirectory="$(SmokeFixtureDir)" />
-        <ReadLinesFromFile File="$(SmokeFixtureDir)inputs.sorted">
+        <WriteLinesToFile File="%(_SmokeManifest.Identity).unsorted" Lines="%(_SmokeManifest.Lines)" Overwrite="true" />
+        <Exec Command="LC_ALL=C sort &quot;%(_SmokeManifest.Identity).unsorted&quot; &gt; &quot;%(_SmokeManifest.Identity).sorted&quot;" />
+        <ReadLinesFromFile File="$(SmokeRuntimeManifest).sorted" Condition="'$(SmokeBuildsRuntime)' == 'true'">
+            <Output TaskParameter="Lines" ItemName="_SmokeRuntimeSortedInput" />
+        </ReadLinesFromFile>
+        <ReadLinesFromFile File="$(SmokeFixtureManifest).sorted">
             <Output TaskParameter="Lines" ItemName="_SmokeFixtureSortedInput" />
         </ReadLinesFromFile>
+        <WriteLinesToFile File="$(SmokeRuntimeManifest)" Lines="@(_SmokeRuntimeSortedInput)" Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(SmokeBuildsRuntime)' == 'true'" />
         <WriteLinesToFile File="$(SmokeFixtureManifest)" Lines="@(_SmokeFixtureSortedInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteSmokeFixtureManifest" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput);$(SmokeFixtureManifest)" Outputs="$(SmokeFixtureDir)OahuRuntime.xcframework/Info.plist;$(SmokeFixtureDir)OahuSwiftUI.xcframework/Info.plist;$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist">
-        <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeFixtureDir)&quot;" />
-        <Touch Files="$(SmokeFixtureDir)OahuRuntime.xcframework/Info.plist;$(SmokeFixtureDir)OahuSwiftUI.xcframework/Info.plist;$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist" />
+    <!-- A stamp vouches only for frameworks that are still there. -->
+    <Target Name="CheckSmokeStamps" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Delete Files="$(SmokeFixtureDir)runtime.stamp"
+                Condition="'$(SmokeBuildsRuntime)' == 'true' and (!Exists('$(SmokeRuntimeDir)OahuRuntime.xcframework/Info.plist') or !Exists('$(SmokeRuntimeDir)OahuSwiftUI.xcframework/Info.plist'))" />
+        <Delete Files="$(SmokeFixtureDir)fixture.stamp" Condition="!Exists('$(SmokeFixtureDir)OahuSmokeFixture.xcframework/Info.plist')" />
+    </Target>
+
+    <!-- The runtime's XCFrameworks, built here when no folder was given. -->
+    <Target Name="BuildSmokeRuntime" Condition="'$(DesignTimeBuild)' != 'true' and '$(SmokeBuildsRuntime)' == 'true'" Inputs="@(SmokeRuntimeInput);$(SmokeRuntimeManifest)" Outputs="$(SmokeFixtureDir)runtime.stamp">
+        <Delete Files="$(SmokeFixtureDir)runtime.stamp" />
+        <Exec Command="bash ../../../src/swift/build-xcframeworks.sh &quot;$(SmokeRuntimeDir)&quot;" />
+        <Touch Files="$(SmokeFixtureDir)runtime.stamp" AlwaysCreate="true" />
+    </Target>
+
+    <!-- The manifests and the stamps' check are listed here, not only under BuildSmokeRuntime: MSBuild skips the
+         dependencies of a target whose condition is false, as BuildSmokeRuntime's is when a folder is supplied. -->
+    <Target Name="CollectSmokeRuntimeFiles" DependsOnTargets="WriteSmokeManifests;CheckSmokeStamps;BuildSmokeRuntime" Condition="'$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <_SmokeRuntimeBuilt Include="$(SmokeRuntimeDir)OahuRuntime.xcframework/**;$(SmokeRuntimeDir)OahuSwiftUI.xcframework/**" />
+        </ItemGroup>
+        <Error Condition="'$(SmokeBuildsRuntime)' != 'true' and (!Exists('$(SmokeRuntimeDir)OahuRuntime.xcframework/Info.plist') or !Exists('$(SmokeRuntimeDir)OahuSwiftUI.xcframework/Info.plist'))"
+               Text="The OahuSwiftRuntimeFolder $(SmokeRuntimeDir) does not hold both OahuRuntime.xcframework and OahuSwiftUI.xcframework. Build them with src/swift/build-xcframeworks.sh, or leave the property unset for the build to make them." />
+    </Target>
+
+    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" DependsOnTargets="CollectSmokeRuntimeFiles" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(SmokeFixtureInput);$(SmokeFixtureManifest);@(_SmokeRuntimeBuilt)" Outputs="$(SmokeFixtureDir)fixture.stamp">
+        <Delete Files="$(SmokeFixtureDir)fixture.stamp" />
+        <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeRuntimeDir)&quot; &quot;$(SmokeFixtureDir)&quot;" />
+        <Touch Files="$(SmokeFixtureDir)fixture.stamp" AlwaysCreate="true" />
     </Target>
 </Project>

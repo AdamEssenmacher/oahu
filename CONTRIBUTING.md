@@ -21,7 +21,7 @@ Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tes
 
 The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the third line sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
 
-CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the Swift steps, such as `Test Swift runtime with the debug build` and `Test Swift runtime`, when the pull request changes `src/swift/`, `tests/swift/`, `tests/conformance/` or the CI workflow; they always run on `main` and when the workflow is started by hand. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
+CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the Swift steps, such as `Test Swift runtime with the debug build`, `Test Swift runtime` and `Test the Swift emitter's output`, when the pull request changes `src/swift/`, `tests/swift/`, `tests/conformance/` or the CI workflow; they always run on `main` and when the workflow is started by hand. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
 ### Exporter registration after publishing
 
@@ -59,9 +59,32 @@ swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as
 swift test --package-path src/swift/OahuSwiftUI
 swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 swift run --package-path tests/swift/OneRuntime
+swift test --package-path tests/swift/EmitterConformance -Xswiftc -warnings-as-errors
 ```
 
-The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The last command builds a small app that links both libraries and checks that it has one runtime.
+The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The fifth command builds a small app that links both libraries and checks that it has one runtime.
+
+The last command compiles the Swift emitter's output with warnings as errors and runs the [wire vectors](tests/conformance/wire-format/vectors.json) through the generated codecs, with a client of a module whose names hide the standard library's, plays generated models of hostile names on a preview port, and plays the [recorded sessions](tests/conformance/sessions) through the generated model of their contract on a test port, as their README says a player checks them. That output is checked in, under the `Generated` folders of the [conformance package](tests/swift/EmitterConformance), which the build tool owns: do not edit them. The build tool's test `SwiftConformanceSourcesTests` fails, on every system, when they are not what the emitter writes. After changing the Swift emitter, write them again from the repository root, review the change to the generated Swift, and commit it with the emitter's:
+
+```sh
+OAHU_WRITE_SWIFT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- --filter-class AdamE.Oahu.Build.Tests.Emitters.Swift.SwiftConformanceSourcesTests
+```
+
+The test refuses to write when the `CI` environment variable is set, as it is in CI, so a run there can only check the folders. In PowerShell, set `$env:OAHU_WRITE_SWIFT_VECTORS = "1"` first and remove it afterwards.
+
+The [recorded sessions](tests/conformance/sessions) are written the same way, by the test `SessionTests` of the generated code's tests, which drives the C# exporter of their contract. It fails when a file is not what it records. After a change to the exporter, the core or the sessions' script, write them again, review the change, and commit it with the change:
+
+```sh
+OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
+```
+
+To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package will ship them, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
+
+```sh
+bash src/swift/build-xcframeworks.sh artifacts/xcframeworks
+```
+
+It checks what it built, and fails naming what is wrong: a missing or unexpected slice or architecture (each framework has device arm64 and simulator arm64 and x86_64), a slice without a module interface, a SwiftUI framework that does not load the runtime framework or holds a copy of it in any architecture, a file that names the checkout or a home folder, dSYMs included, or a client that does not compile against the interfaces alone. The build writes the checkout into the debug information as `/oahu`; the dSYMs still name the build's work folder, a new folder under the temporary folder, so a temporary folder inside the home folder fails the check.
 
 The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed run as the iOS job does, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), which `tests/swift/TextEditing/` starts as well. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
@@ -85,7 +108,7 @@ The wrapper downloads Gradle on the first run. The `Build and test the Kotlin ru
 
 The build also compares the runtime's public surface with the dump checked in at `src/android/oahu-runtime/api/oahu-runtime.api`, and fails on any difference. After a reviewed change to the surface, run `./src/android/gradlew -p src/android :oahu-runtime:updateKotlinAbi` and commit the new dump. The build then compiles a model written as generated code against the runtime JAR, as another module would: with its `OahuGeneratedApi` opt-in it must compile, and without it it must fail with the opt-in error alone. The Compose library's surface is not pinned, because the Kotlin Gradle plugin's ABI validation does not see the Kotlin that the Android Gradle plugin compiles.
 
-The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects. Robolectric runs offline: Gradle resolves its Android framework jar for each SDK the tests name in `@Config`, and copies them to `oahu-compose/build/robolectric/android-all`. Their versions in the catalog must be the ones the catalog's Robolectric version names for those SDKs, so update them together; a test on an SDK whose jar is missing fails with `Unable to locate dependency` and lists the jars it found.
+The binding project's build runs Gradle to publish both projects (see [Check the package](tests/android/README.md#check-the-package)), so it needs what the Compose library needs. The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects. Robolectric runs offline: Gradle resolves its Android framework jar for each SDK the tests name in `@Config`, and copies them to `oahu-compose/build/robolectric/android-all`. Their versions in the catalog must be the ones the catalog's Robolectric version names for those SDKs, so update them together; a test on an SDK whose jar is missing fails with `Unable to locate dependency` and lists the jars it found.
 
 ```sh
 ./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest

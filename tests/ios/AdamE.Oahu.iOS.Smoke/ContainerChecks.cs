@@ -43,7 +43,7 @@ internal interface ISmokeInherited
     IOahuState<int> Count { get; }
 }
 
-/// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(TContract, IDisposable)"/>.</summary>
+/// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(TContract, IDisposable)"/>, and what they share with the mount checks.</summary>
 /// <remarks>
 /// They use the process's loop, so they run after the checks that create it. Each view model and its <c>owned</c>
 /// write what happens to them to one log, so its order is the order of the teardown.
@@ -88,8 +88,10 @@ internal static partial class ContainerChecks
     // A screen found by name returns its hosting controller, with the model connected through the exporter's port; a
     // member call reaches the view model; and disposing closes the native screen, releases the port and the handle,
     // disposes the exporter, then owned, once each. The host lets go of the provider once the screen is created.
-    // Hold is still running at the close: the exporter's dispose, after the port released the sink, cancels it, and its
-    // cancellation sets a last greeting, which must reach no sink, nor fault.
+    // Hold, run awaited, is still running at the close: the exporter's dispose, after the port released the sink,
+    // cancels it, and its cancellation sets a last greeting, which must reach no sink, nor fault. No completion is sent
+    // once the close has begun, so what returns the awaited call is the Swift connection's close, which the handle's
+    // close runs before the host releases the port.
     private static async Task VerifyContainerAsync(List<(Exception Failure, bool OnMain)> failures)
     {
         Screens.Reset();
@@ -126,8 +128,15 @@ internal static partial class ContainerChecks
             if (Screens.Greeting() != "Changed")
                 throw new InvalidOperationException("A later greeting did not reach the model.");
 
-            Screens.Hold();
+            // The awaited call runs Hold from a task, in a later turn.
+            Screens.HoldAwaited();
+            deadline = DateTime.UtcNow + Timeout;
+            while (log.Count < 2 && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
             ExpectLog(log, "subscribe|hold", "before the close");
+            await Task.Delay(100);
+            if (Screens.HoldReturnCount() != 0)
+                throw new InvalidOperationException("The awaited Hold returned while its Task was running.");
 
             using (new NSAutoreleasePool())
                 container.Dispose();
@@ -145,6 +154,8 @@ internal static partial class ContainerChecks
             await Task.Delay(100);
             if (Screens.Greeting() != "Changed" || failures.Count != failuresBefore)
                 throw new InvalidOperationException("Something reached the closed screen, or failed: " + Screens.Greeting());
+            if (Screens.HoldReturnCount() != 1)
+                throw new InvalidOperationException("The close did not return the awaited Hold once: " + Screens.HoldReturnCount());
 
             container.Dispose();
             ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after a second dispose");
@@ -221,7 +232,7 @@ internal static partial class ContainerChecks
         // The core's message starts with the hashes; what it then advises is the core's to word.
         if (failure is not InvalidOperationException ||
             !failure.Message.StartsWith(
-                "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef. ",
+                "Contract SmokeMismatch has exporter hash e26031dc6396f897 and screen provider hash 0123456789abcdef. ",
                 StringComparison.Ordinal))
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
         if (Screens.MismatchCreateCount() != 0 || Screens.LastPort() is not null)
@@ -245,19 +256,19 @@ internal static partial class ContainerChecks
         ExpectLog(log, "owned", "after owned threw");
     }
 
-    private static void ExpectNoLiveProvider(string when)
+    internal static void ExpectNoLiveProvider(string when)
     {
         if (Screens.LiveProviderCount() != 0)
             throw new InvalidOperationException($"The host kept {Screens.LiveProviderCount()} provider(s) {when}.");
     }
 
-    private static void ExpectLog(List<string> log, string expected, string when)
+    internal static void ExpectLog(List<string> log, string expected, string when)
     {
         if (string.Join('|', log) != expected)
             throw new InvalidOperationException($"Expected {expected} {when}, saw {string.Join('|', log)}.");
     }
 
-    private static Exception? Catch(Action call)
+    internal static Exception? Catch(Action call)
     {
         try
         {
@@ -270,14 +281,14 @@ internal static partial class ContainerChecks
         }
     }
 
-    private static void Expect<TException>(Action call, string what)
+    internal static void Expect<TException>(Action call, string what)
         where TException : Exception
     {
         if (Catch(call) is not TException)
             throw new InvalidOperationException("The call did not throw " + typeof(TException).Name + " for " + what + ".");
     }
 
-    private sealed class GreetingModel : ISmokeGreeting
+    internal sealed class GreetingModel : ISmokeGreeting
     {
         private readonly List<string> _log;
 
@@ -292,9 +303,13 @@ internal static partial class ContainerChecks
 
         public IOahuState<string> Greeting { get; }
 
+        /// <summary>Runs inside Hold, so inside the native call that made it, if set. It must not throw.</summary>
+        internal Action? OnHold { get; set; }
+
         public Task Hold(CancellationToken cancellation)
         {
             _log.Add("hold");
+            OnHold?.Invoke();
             var held = new TaskCompletionSource();
             cancellation.Register(() =>
             {
@@ -306,7 +321,7 @@ internal static partial class ContainerChecks
         }
     }
 
-    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeMissing, ISmokeNotProvider, ISmokeInherited
+    internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeMissing, ISmokeNotProvider, ISmokeInherited
     {
         public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
     }
@@ -333,7 +348,7 @@ internal static partial class ContainerChecks
         public void Dispose() => end();
     }
 
-    private sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
+    internal sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
     {
         public void Dispose()
         {
@@ -344,7 +359,7 @@ internal static partial class ContainerChecks
     }
 
     /// <summary>The Swift class <c>OAHUSmokeScreens</c>, which records what the providers did.</summary>
-    private static partial class Screens
+    internal static partial class Screens
     {
         private const string ObjC = "/usr/lib/libobjc.dylib";
 
@@ -353,6 +368,10 @@ internal static partial class ContainerChecks
         internal static string? Greeting() => NSString.FromHandle(Send(ScreensClass, Selector.GetHandle("greeting")));
 
         internal static void Hold() => Send(ScreensClass, Selector.GetHandle("hold"));
+
+        internal static void HoldAwaited() => Send(ScreensClass, Selector.GetHandle("holdAwaited"));
+
+        internal static nint HoldReturnCount() => SendReturnInt(ScreensClass, Selector.GetHandle("holdReturnCount"));
 
         internal static nint CloseCount() => SendReturnInt(ScreensClass, Selector.GetHandle("closeCount"));
 
@@ -376,6 +395,16 @@ internal static partial class ContainerChecks
 
         internal static void Reset() => Send(ScreensClass, Selector.GetHandle("reset"));
 
+        internal static string? Shown() => NSString.FromHandle(Send(ScreensClass, Selector.GetHandle("shownGreeting")));
+
+        internal static nint PlacementCount() => SendReturnInt(ScreensClass, Selector.GetHandle("placementCount"));
+
+        internal static bool Resolves(long id) => SendInt64ReturnBool(ScreensClass, Selector.GetHandle("resolves:"), id) != 0;
+
+        internal static bool Place(long id) => SendInt64ReturnBool(ScreensClass, Selector.GetHandle("place:"), id) != 0;
+
+        internal static void Unplace() => Send(ScreensClass, Selector.GetHandle("unplace"));
+
         [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
         private static partial IntPtr Send(IntPtr receiver, IntPtr selector);
 
@@ -384,5 +413,8 @@ internal static partial class ContainerChecks
 
         [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
         private static partial byte SendReturnBool(IntPtr receiver, IntPtr selector);
+
+        [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+        private static partial byte SendInt64ReturnBool(IntPtr receiver, IntPtr selector, long value);
     }
 }

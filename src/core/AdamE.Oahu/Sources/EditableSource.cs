@@ -25,7 +25,7 @@ namespace AdamE.Oahu;
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
-public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterSource<T>
+public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterSource<T>, IOahuBuiltInEditable
 {
     private const string NoLoopMessage =
         "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
@@ -82,6 +82,10 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
     }
 
     internal Hosting.OahuLoop BindForEdit() => _state.Bind(NoLoopMessage);
+
+    Hosting.OahuLoop IOahuBuiltInEditable.BindForEdit() => BindForEdit();
+
+    string IOahuBuiltInEditable.Kind => "an editable source";
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous

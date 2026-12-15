@@ -1,0 +1,10 @@
+<Project>
+    <!--
+        The Oahu runtime's two XCFrameworks, OahuRuntime.xcframework and OahuSwiftUI.xcframework, in this package's
+        xcframeworks folder. AdamE.Oahu.Build's targets build the app's Swift package with them and embed them in the
+        app. An app that sets OahuSwiftRuntimeFolder itself builds with its own.
+    -->
+    <PropertyGroup>
+        <OahuSwiftRuntimeFolder Condition="'$(OahuSwiftRuntimeFolder)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'xcframeworks'))</OahuSwiftRuntimeFolder>
+    </PropertyGroup>
+</Project>
