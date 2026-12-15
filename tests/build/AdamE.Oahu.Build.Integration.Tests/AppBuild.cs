@@ -92,6 +92,21 @@ internal sealed class AppBuild : IDisposable
             _ => $""" Condition="'$(TargetFramework)' == '{targetsIn}'" """,
         };
         var library = targetFrameworks is null ? "" : $""" Condition="'$(TargetFramework)' == '{Framework}'" """;
+        // A test of the targets alone sets the app's platform as a global property, -p:TargetPlatformIdentifier=android,
+        // for a project of no platform's framework. With that, the SDK imports the Android workload, and a build that
+        // resolves references, as generation does, fails with NETSDK1147 where none is installed, as in CI's build job.
+        // So the workload's resolver is off for it, and the platform taken as supported, with a version for restore: the
+        // targets run with no Android SDK on every machine. The contracts library builds for no platform. An app of a
+        // platform's framework, as net11.0-android, is untouched.
+        File.WriteAllText(Path.Combine(Root, "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+                <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+                <TargetPlatformSupported>true</TargetPlatformSupported>
+                <TargetPlatformVersion>1.0</TargetPlatformVersion>
+              </PropertyGroup>
+            </Project>
+            """);
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}"{inFramework}/>
@@ -102,7 +117,7 @@ internal sealed class AppBuild : IDisposable
                 {appProperties}
               </PropertyGroup>
               <ItemGroup>
-                <ProjectReference Include="../Contracts/Contracts.csproj"{library}/>
+                <ProjectReference Include="../Contracts/Contracts.csproj" GlobalPropertiesToRemove="TargetPlatformIdentifier"{library}/>
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
