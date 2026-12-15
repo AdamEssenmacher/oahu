@@ -548,4 +548,245 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), first.proposals)
         assertEquals(listOf(""), second.proposals)
     }
+    // Two events in one turn, before the effect runs between them: a key (K), a change the model makes (M), a write
+    // past the input transformation by the app (W) or by undo (U), and a switch to another model (S).
+
+    @Test
+    fun aKeyThenAModelChangeInOneTurnShowsTheModelsValue() {
+        val model = Model("ab")
+        show(model)
+        select(2)
+        ui.runOnIdle {
+            input.commitText("c", 1)
+            model.change("ab")
+        }
+        assertShows("ab", TextRange(2))
+        assertEquals("ab", model.text)
+        assertEquals(listOf("abc"), model.proposals)
+    }
+
+    @Test
+    fun aKeyThenAClearInOneTurnProposesTheClear() {
+        val model = Model("ab")
+        show(model)
+        select(2)
+        ui.runOnIdle {
+            input.commitText("c", 1)
+            field.state.clearText()
+        }
+        assertShows("", TextRange(0))
+        assertEquals("", model.text)
+        assertEquals(listOf("abc", ""), model.proposals)
+    }
+
+    @Test
+    fun aKeyThenAnotherKeyInOneTurnProposesEachOnce() {
+        val model = Model("", upper)
+        show(model)
+        ui.runOnIdle {
+            input.commitText("a", 1)
+            input.commitText("b", 1)
+        }
+        assertShows("AB", TextRange(2))
+        assertEquals(listOf("a", "Ab"), model.proposals)
+    }
+
+    @Test
+    fun aClearThenAKeyInOneTurnProposesTheKeyOnTheClearedText() {
+        val model = Model("ab")
+        show(model)
+        ui.runOnIdle {
+            field.state.clearText()
+            input.commitText("x", 1)
+        }
+        assertShows("x", TextRange(1))
+        assertEquals("x", model.text)
+        assertEquals(listOf("x"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyInOneTurnProposesTheKeyOnTheTextShown() {
+        val model = Model("ab")
+        show(model)
+        select(2)
+        ui.runOnIdle {
+            model.change("zz")
+            input.commitText("c", 1)
+        }
+        assertShows("abc", TextRange(3))
+        assertEquals("abc", model.text)
+        assertEquals(listOf("abc"), model.proposals)
+    }
+
+    @Test
+    fun aClearThenAModelChangeInOneTurnShowsTheModelsValue() {
+        val model = Model("ab")
+        show(model)
+        ui.runOnIdle {
+            field.state.clearText()
+            model.change("zz")
+        }
+        assertShows("zz", TextRange(0))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAClearInOneTurnShowsTheModelsValue() {
+        val model = Model("ab")
+        show(model)
+        ui.runOnIdle {
+            model.change("zz")
+            field.state.clearText()
+        }
+        assertShows("zz", TextRange(0))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun anAppWriteThenAnotherInOneTurnProposesTheLastOnce() {
+        val model = Model("ab")
+        show(model)
+        ui.runOnIdle {
+            field.state.clearText()
+            field.state.edit { append("x") }
+        }
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("x"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun anUndoThenAKeyInOneTurnProposesTheKeyOnTheUndoneText() {
+        val model = Model("")
+        show(model)
+        type("a", "b")
+        ui.runOnIdle {
+            field.state.undoState.undo()
+            input.commitText("x", 1)
+        }
+        assertShows("x", TextRange(1))
+        assertEquals("x", model.text)
+        assertEquals(listOf("a", "ab", "x"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aKeyThenAnUndoInOneTurnProposesTheUndoneText() {
+        val model = Model("")
+        show(model)
+        type("a")
+        ui.runOnIdle {
+            input.commitText("b", 1)
+            field.state.undoState.undo()
+        }
+        assertShows("", TextRange(0))
+        assertEquals("", model.text)
+        assertEquals(listOf("a", "ab", ""), model.proposals)
+    }
+
+    /** The key arrives before the composition that gives the field the new property, so the old model takes it. */
+    @Test
+    fun aSwitchThenAKeyInOneTurnGivesTheKeyToTheOldModelAndShowsTheNewOne() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        ui.runOnIdle {
+            model = second
+            input.commitText("!", 1)
+        }
+        assertShows("second", TextRange(6))
+        assertEquals(listOf("first!"), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    @Test
+    fun aSwitchThenTheNewModelsChangeInOneTurnShowsTheChange() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        ui.runOnIdle {
+            model = second
+            second.change("changed")
+        }
+        assertShows("changed", TextRange(7))
+        assertEquals(emptyList<String>(), first.proposals)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterASwitchBringsBackNothingOfTheOldModel() {
+        val first = Model("first")
+        val second = Model("second")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        type("!")
+        ui.runOnIdle { model = second }
+        assertShows("second", TextRange(6))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            field.state.undoState.undo()
+        }
+        assertShows("second", TextRange(6))
+        assertEquals(emptyList<String>(), second.proposals)
+        type("?")
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("second", TextRange(6))
+        assertEquals(listOf("second?", "second"), second.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterASwitchToAModelWithTheSameTextBringsBackNothingOfTheOldModel() {
+        val first = Model("a")
+        val second = Model("ab")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            field = rememberOahuTextFieldState(model::text)
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        type("b")
+        assertShows("ab", TextRange(2))
+        ui.runOnIdle { model = second }
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            field.state.undoState.undo()
+        }
+        assertShows("ab", TextRange(2))
+        assertEquals("ab", second.text)
+        assertEquals(emptyList<String>(), second.proposals)
+    }
+
+    /** The two-function form tells a model only by its value, so a model with the same text keeps the history. */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun functionsOfAModelWithTheSameTextKeepTheHistory() {
+        val first = Model("a")
+        val second = Model("ab")
+        var model by mutableStateOf(first)
+        ui.setContent {
+            val current = model
+            field = rememberOahuTextFieldState({ current.text }, { current.text = it })
+            BasicTextField(field.state, Modifier.testTag("field"), inputTransformation = field.inputTransformation)
+        }
+        focus()
+        type("b")
+        ui.runOnIdle { model = second }
+        ui.runOnIdle { assertEquals(true, field.state.undoState.canUndo) }
+    }
 }

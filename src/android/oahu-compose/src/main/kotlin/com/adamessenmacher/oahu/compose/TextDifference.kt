@@ -32,21 +32,25 @@ internal object TextDifference {
      * keeps its distance from the end, and one strictly inside the part of [x] that differs goes to the end of the part
      * of [y] that replaces it. The prefix wins where both hold, so text added exactly at the offset comes after it.
      */
-    fun map(offset: Int, x: List<String>, y: List<String>): Int {
-        val (prefix, suffix) = affixes(x, y)
+    fun map(offset: Int, x: List<String>, y: List<String>): Int = map(offset, affixes(x, y), x.size, y.size)
+
+    /** [map] with the [affixes] of texts of [xSize] and [ySize] units already found. */
+    private fun map(offset: Int, affixes: Affixes, xSize: Int, ySize: Int): Int {
+        val (prefix, suffix) = affixes
         if (offset <= prefix) return offset
-        if (offset >= x.size - suffix) return y.size - (x.size - offset)
-        return y.size - suffix
+        if (offset >= xSize - suffix) return ySize - (xSize - offset)
+        return ySize - suffix
     }
 
     /**
      * Where [selection] of [x] is in [y], in UTF-16 offsets as a text field counts them: each end is turned into units,
-     * mapped by [map] and turned back, and an end that would come before the start is put at the start. A reversed
-     * selection, whose start is after its end, stays reversed.
+     * mapped by [map] through affixes found once, and turned back, and an end that would come before the start is put
+     * at the start. A reversed selection, whose start is after its end, stays reversed.
      */
     fun map(selection: TextRange, x: List<String>, y: List<String>): TextRange {
-        val start = map(units(selection.min, x), x, y)
-        val end = maxOf(start, map(units(selection.max, x), x, y))
+        val affixes = affixes(x, y)
+        val start = map(units(selection.min, x), affixes, x.size, y.size)
+        val end = maxOf(start, map(units(selection.max, x), affixes, x.size, y.size))
         val mapped = TextRange(utf16(start, y), utf16(end, y))
         return if (selection.reversed) TextRange(mapped.end, mapped.start) else mapped
     }
