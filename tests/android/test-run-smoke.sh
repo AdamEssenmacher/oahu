@@ -6,20 +6,21 @@ test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 export PATH="$test_dir:$PATH"
 export POLL_COUNT_FILE="$test_dir/polls"
-export CLEAR_COUNT_FILE="$test_dir/clears"
+export MARK_COUNT_FILE="$test_dir/marks"
+export MARK_FILE="$test_dir/mark"
 export STARTED_FILE="$test_dir/started"
 export LAUNCH_FILE="$test_dir/launched"
 export REPORTED_FILE="$test_dir/reported"
 
-# The runner's scan of the cleared log fails, as awk does on an error, in the scan_error cases. Every other awk call
+# The runner's scan of the log from its starting point fails, as awk does on an error, in the scan_error cases. Every other awk call
 # runs the real awk.
 REAL_AWK=$(command -v awk)
 export REAL_AWK
 cat > "$test_dir/awk" <<'AWK'
 #!/usr/bin/env bash
 if [[ $* == *entry_tag* ]]; then
-    read -r clears < "$CLEAR_COUNT_FILE"
-    case "$SMOKE_CASE:$clears" in
+    read -r marks < "$MARK_COUNT_FILE"
+    case "$SMOKE_CASE:$marks" in
         scan_error:*|scan_error_once:1)
             cat > /dev/null
             echo 'awk: simulated error' >&2
@@ -37,26 +38,60 @@ set -euo pipefail
 
 read -r polls < "$POLL_COUNT_FILE"
 read -r started < "$STARTED_FILE"
+read -r marks < "$MARK_COUNT_FILE"
+# The runner's marker, which sets its starting point in the logs. The device stamps the n-th marker 1500.00n.
+if [[ $* == 'shell log -t OahuSmokeStart '* && $# == 5 ]]; then
+    echo "$((marks + 1))" > "$MARK_COUNT_FILE"
+    case "$SMOKE_CASE:$marks" in
+        busy_log:0|busy_log:1)
+            echo 'log: failed to write' >&2
+            exit 1
+            ;;
+    esac
+    printf '%s\n' "$5" > "$MARK_FILE"
+    exit 0
+fi
+read -r mark < "$MARK_FILE" || mark=
+# A read from a time, as logcat -t gives it, which must be "seconds.milliseconds": a bare number would be a count.
+since=
+rest=()
+while (( $# )); do
+    if [[ $1 == -t ]]; then
+        if ! [[ ${2-} =~ ^[0-9]+\.[0-9]{3}$ ]]; then
+            echo "Not a time for logcat -t: ${2-}" >&2
+            exit 2
+        fi
+        since=$2
+        shift 2
+    else
+        rest+=("$1")
+        shift
+    fi
+done
+set -- ${rest[@]+"${rest[@]}"}
+# Whether an entry stamped at the given time is in the read. Every read holds an earlier run of the app, stamped 1000,
+# before the runner's starting point, and this run, stamped 2000, after it, so a read from no time, or from a time
+# before the marker, finds the earlier run's entries, and a case that sees them fails.
+in_read() { [[ -z $since ]] || "$REAL_AWK" -v since="$since" -v at="$1" 'BEGIN { exit !(since + 0 <= at + 0) }'; }
 # Only the app the runner was asked for answers, so a call that names another fails the case.
 case "$*" in
     "install -r $EXPECT_APK"|"shell am force-stop $EXPECT_PACKAGE")
         ;;
-    'logcat -b main -b events -c')
-        read -r clears < "$CLEAR_COUNT_FILE"
-        echo "$((clears + 1))" > "$CLEAR_COUNT_FILE"
-        case "$SMOKE_CASE:$clears" in
-            busy_log:0|busy_log:1|uncleared_log:*)
-                echo "failed to clear the 'main' log" >&2
-                exit 1
-                ;;
-        esac
+    # The marker read, which gives the runner the marker's time. An earlier run's marker is also in it.
+    'logcat -b main -d -v epoch -s OahuSmokeStart:I')
+        echo '         1000.000  2515  2515 I OahuSmokeStart: 0123456789abcdef-1'
+        [[ $SMOKE_CASE == mark_not_read ]] || printf '         1500.%03d  2516  2516 I OahuSmokeStart: %s\n' "$marks" "$mark"
         ;;
-    # The read that checks the clear. In these cases the first clear answers success and leaves one kind of entry an
-    # earlier run leaves, and in stale_log and scan_error every clear does. Each such case launches only after a
-    # second clear, below, so a runner that misses the entry fails it.
-    'logcat -b main -b events -d -v tag')
-        read -r clears < "$CLEAR_COUNT_FILE"
-        case "$SMOKE_CASE:$clears" in
+    # The read that checks the starting point. In these cases the first point is stamped before one kind of entry an
+    # earlier run left, as after the clock stepped back, and in stale_log and scan_error every point is. Each such
+    # case launches only after a second point, below, so a runner that misses the entry fails it.
+    'logcat -b main -b events -b crash -d -v tag')
+        if in_read 1000; then
+            echo "I/$EXPECT_TAG: PASS"
+            echo "I/am_proc_bound: [0,77,$EXPECT_PACKAGE]"
+        fi
+        echo "I/OahuSmokeStart: $mark"
+        case "$SMOKE_CASE:$marks" in
             # An entry under the app's tag.
             stale_first_clear:1|ends_other_line:1|stale_log:*|scan_error:*) echo "I/$EXPECT_TAG: PASS" ;;
             # The runtime's line, under another tag.
@@ -74,10 +109,9 @@ case "$*" in
         ;;
     "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY${EXPECT_START_ARGS:+ $EXPECT_START_ARGS}")
         perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
-        read -r clears < "$CLEAR_COUNT_FILE"
-        case "$SMOKE_CASE:$clears" in
+        case "$SMOKE_CASE:$marks" in
             stale_first_clear:1|ends_other_line:1|ends_expected:1|ends_backslash:1|registration:1|ends_bound:1|scan_error_once:1|stale_kill:1|stale_component:1)
-                echo 'Error: launched before the clear removed the earlier run'"'"'s entry.' >&2
+                echo 'Error: launched from a starting point stamped before the earlier run'"'"'s entry.' >&2
                 exit 0
                 ;;
         esac
@@ -108,6 +142,10 @@ case "$*" in
         # lifecycle callbacks, a tag outside the activity manager's that names the package, and a line that is not an
         # entry. logcat pads a tag shorter than eight characters with spaces, as in "am_kill (".
         echo '--------- beginning of events'
+        if in_read 1000; then
+            echo "12-12 09:00:00.000 I/am_proc_bound(  600): [0,77,$EXPECT_PACKAGE]"
+            echo "12-12 09:00:00.100 I/am_kill (  600): [0,77,$EXPECT_PACKAGE,0,earlier run]"
+        fi
         echo '12-12 10:00:00.100 I/am_kill (  600): [0,999,com.example.other,900,empty #17]'
         echo "12-12 10:00:00.150 I/am_proc_start(  600): [0,1301,10074,$EXPECT_PACKAGE.other,activity,$EXPECT_PACKAGE.other/.Main]"
         echo "12-12 10:00:00.200 I/am_on_resume_called( 1234): [0,$EXPECT_PACKAGE.ProbeActivity,RESUME_ACTIVITY]"
@@ -190,18 +228,23 @@ case "$*" in
             pidof_stalls:0) exec sleep 20 ;;
             # Named at the first sample, gone at the next.
             # pidof always names the process in ends_bound, so only the event and /proc path can see it end.
-            ends_expected:0|ends_backslash:0|ends_other_line:0|ends_reports:*|ends_never:*|ends_bound:*) echo 1234 ;;
-            ends_expected:*|ends_backslash:*|ends_other_line:*|ends_never_started:*) echo gone ;;
+            ends_expected:0|ends_lost_marker:0|ends_backslash:0|ends_other_line:0|ends_reports:*|ends_never:*|ends_bound:*) echo 1234 ;;
+            ends_expected:*|ends_lost_marker:*|ends_backslash:*|ends_other_line:*|ends_never_started:*) echo gone ;;
             delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*|bound_read_fails:*|events_unavailable:1|liveness_fails:*|liveness_stalls:*) echo gone ;;
             *) echo 1234 ;;
         esac
         ;;
-    "logcat -b main -d -v raw -s $EXPECT_TAG:I")
+    "logcat -b main -d -v raw -s $EXPECT_TAG:I OahuSmokeStart:I")
         echo "$((polls + 1))" > "$POLL_COUNT_FILE"
+        # The earlier run's result, and the marker, unless the log has wrapped and dropped it.
+        if in_read 1000; then
+            if [[ $SMOKE_CASE == uncleared_log ]]; then echo 'FAIL from an earlier run'; else echo PASS; fi
+        fi
+        [[ $SMOKE_CASE == lost_marker ]] || printf '%s\n' "$mark"
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0|stale_kill:0|stale_component:0) echo PASS ;;
-            # An old PASS that the failed clear, or the clear whose scan failed, left in the log.
-            uncleared_log:*|scan_error:*) echo PASS ;;
+            delayed_start:1|uncleared_log:1|lost_marker:*|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|stale_first_clear:0|scan_error_once:0|stale_kill:0|stale_component:0) echo PASS ;;
+            # An old PASS after a starting point whose scan failed.
+            scan_error:*) echo PASS ;;
             # Only an entry that is exactly PASS counts.
             no_result:*) echo PASSED ;;
             late_result:1) exit 1 ;;
@@ -228,13 +271,18 @@ case "$*" in
         ;;
     # The whole main log, read only to find the line the runtime logs as the process ends.
     'logcat -b main -d -v raw')
+        if in_read 1000 && [[ -n $EXPECT_END_LINE ]]; then
+            echo "$EXPECT_END_LINE"
+        fi
+        [[ $SMOKE_CASE == ends_lost_marker ]] || printf '%s\n' "$mark"
         echo 'Process terminated.'
-        if [[ $SMOKE_CASE == ends_expected || $SMOKE_CASE == ends_backslash || $SMOKE_CASE == ends_bound ]]; then
+        if [[ $SMOKE_CASE == ends_expected || $SMOKE_CASE == ends_lost_marker || $SMOKE_CASE == ends_backslash || $SMOKE_CASE == ends_bound ]]; then
             echo "$EXPECT_END_LINE"
             echo '   at System.Environment.FailFast(System.String)'
         fi
         ;;
     'logcat -b main -d')
+        if in_read 1000; then echo 'earlier run diagnostics'; fi
         echo 'main diagnostics'
         if [[ $SMOKE_CASE == stalled_diagnostics ]]; then
             exec sleep 20
@@ -242,6 +290,7 @@ case "$*" in
         ;;
     'logcat -b crash -d')
         touch "$REPORTED_FILE"
+        if in_read 1000; then echo 'earlier run crash'; fi
         echo 'crash diagnostics'
         ;;
     *)
@@ -268,7 +317,8 @@ check() {
         app=("${runner_args[@]}")
     fi
     echo 0 > "$POLL_COUNT_FILE"
-    echo 0 > "$CLEAR_COUNT_FILE"
+    echo 0 > "$MARK_COUNT_FILE"
+    : > "$MARK_FILE"
     echo 0 > "$STARTED_FILE"
     rm -f "$REPORTED_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
@@ -308,6 +358,8 @@ check() {
     elif [[ $output == *'activity manager'* ]]; then
         events_error='printed the activity manager events without a failure report'
     fi
+    # An earlier run's entry, from before the starting point, is never in the output.
+    [[ $output != *'earlier run'* && $output != *'[0,77,'* ]] || events_error='printed an entry from before the starting point'
     if [[ -n $events_error ]]; then
         printf '%s %s\n%s\n' "$scenario" "$events_error" "$output" >&2
         exit 1
@@ -325,19 +377,29 @@ check() {
 check delayed_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The process first appears after more than five seconds.
 check slow_start 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The marker's write fails twice, and the third starting point counts.
 check busy_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
-check uncleared_log 1 'Could not clear the main and event logs before launch.'
-# A clear that answers success and leaves an earlier run's PASS is repeated.
+# Every read holds an earlier run of the app before the starting point, here its FAIL, its process start and its kill,
+# and its crash log. The run passes on this run's PASS, and its output shows none of them.
+check uncleared_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The app logs nothing in this run: the earlier run's PASS before the starting point must not pass it.
+SMOKE_TIMEOUT_SECONDS=3 check stale_pass 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.' \
+    'main diagnostics' 'crash diagnostics'
+# The main log has wrapped and dropped the marker, so this run's PASS is not taken: what is left may be partial.
+check lost_marker 1 'The main log no longer holds the marker set before the launch' 'main diagnostics' 'crash diagnostics'
+# The marker's own read never shows it, so no starting point is set.
+check mark_not_read 1 'Could not set a starting point in the logs before launch.'
+# A starting point stamped before an earlier run's PASS, as after the clock stepped back, is set again.
 check stale_first_clear 0 'com.adamessenmacher.oahu.jnismoke passed.'
-# A clear that answers success and leaves an earlier run's activity manager entry for the app is repeated, so a failure
-# report gives only this run's.
+# A starting point stamped before an earlier run's activity manager entry for the app is set again, so a failure report
+# gives only this run's.
 check stale_kill 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check stale_component 0 'com.adamessenmacher.oahu.jnismoke passed.'
-# Every clear answers success and leaves the earlier run's PASS.
-check stale_log 1 'Could not clear the main and event logs before launch.'
-# The scan of the cleared log fails every time, with an earlier run's PASS in the log: the run must not pass on it.
-check scan_error 1 'Could not clear the main and event logs before launch.'
-# A scan that fails once is repeated after another clear.
+# Every starting point is stamped before the earlier run's PASS.
+check stale_log 1 'Could not set a starting point in the logs before launch.'
+# The scan from the starting point fails every time, with an earlier run's PASS in it: the run must not pass on it.
+check scan_error 1 'Could not set a starting point in the logs before launch.'
+# A scan that fails once is repeated from a new starting point.
 check scan_error_once 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check failed_process_check 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check late_result 0 'com.adamessenmacher.oahu.jnismoke passed.'
@@ -413,6 +475,8 @@ runner_option=(--ends-the-process)
 runner_args=("${smoke_app[@]}" "$end_line" --es oahu_mode foreign-run)
 start_args='--es oahu_mode foreign-run'
 check ends_expected 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# The read of the whole main log after the process ended no longer holds the marker.
+check ends_lost_marker 1 'The main log no longer holds the marker set before the launch' 'main diagnostics'
 # Another crash, whose line is not the expected one.
 check ends_other_line 1 "The process of com.adamessenmacher.oahu.jnismoke exited without logging $end_line." 'main diagnostics'
 check ends_reports 1 'com.adamessenmacher.oahu.jnismoke logged under OahuJniSmoke instead of ending the process.'
@@ -423,7 +487,7 @@ SMOKE_TIMEOUT_SECONDS=3 check ends_never 1 "com.adamessenmacher.oahu.jnismoke di
 # Never seen.
 SMOKE_TIMEOUT_SECONDS=3 check ends_never_started 1 \
     "com.adamessenmacher.oahu.jnismoke did not end the process with $end_line within 3 seconds."
-# A line with backslashes, which must reach the scan of the cleared log unchanged.
+# A line with backslashes, which must reach the scan from the starting point unchanged.
 backslash_line='Ended in C:\temp\new with \n'
 runner_args=("${smoke_app[@]}" "$backslash_line" --es oahu_mode foreign-run)
 check ends_backslash 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'

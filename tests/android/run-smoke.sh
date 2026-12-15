@@ -52,13 +52,16 @@ names_package_awk='
         return 0
     }'
 
-# Clearing the logs just after boot can fail while logd is busy, so retry it. A clear can also answer success and leave
-# the entries: on API 28 one issued within about three seconds of an earlier run did. So a clear counts only once a read
-# after it finds none of what an earlier run of this app leaves: an entry under its tag, an activity manager entry that
-# names its package, such as a process start or kill, or, with --ends-the-process, the pass line under any tag. An
-# uncleared main log could hold an old PASS, an uncleared event log an old process's start, and either would put an
-# earlier run's entries in a failure report, so the run stops if every attempt fails, a scan that fails included.
+# The script reads no entry logged before a starting point it sets just before the launch: a marker line with a random
+# ID, which it writes to the main log. The device's logger stamps every entry, the marker included, with one clock, so
+# the marker's own time bounds each read of the main, event and crash logs, and entries of an earlier run of the app
+# are left out without clearing the logs, which on API 28 can answer success and leave the entries. The clock can step
+# back just after boot, which would stamp the marker before an earlier run's entries, so the point counts only once a
+# read from it finds none of what an earlier run of this app leaves: an entry under its tag, an activity manager entry
+# that names its package, such as a process start or kill, or, with --ends-the-process, the pass line under any tag.
+# A new point is set after a second, up to ten times, as after a failed write or read, and the run stops if none counts.
 # The values reach awk through the environment, as awk -v would rewrite backslash escapes in them.
+mark_tag=OahuSmokeStart
 log_is_clear() {
     # Each line is "P/tag: message", the tag padded with spaces. Status 0 only for a scan that read every line and
     # found nothing stale: 1 for a stale entry, and awk's own status for an error.
@@ -75,17 +78,28 @@ log_is_clear() {
         }
         END { exit stale ? 1 : 0 }'
 }
-cleared=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if run_adb 10 logcat -b main -b events -c && entries=$(run_adb 10 logcat -b main -b events -d -v tag) &&
+# The marker's time, as "seconds.milliseconds" since the epoch, which logcat -t reads as a time and not as a count.
+mark_time() {
+    SMOKE_MARK=$mark SMOKE_MARK_TAG=$mark_tag awk '
+        $5 == ENVIRON["SMOKE_MARK_TAG"] ":" && $6 == ENVIRON["SMOKE_MARK"] && NF == 6 && $1 ~ /^[0-9]+\.[0-9][0-9][0-9]$/ {
+            print $1
+            exit
+        }'
+}
+since=
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    mark=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')-$attempt
+    if run_adb 10 shell log -t "$mark_tag" "$mark" &&
+        marks=$(run_adb 10 logcat -b main -d -v epoch -s "$mark_tag:I") && since=$(mark_time <<< "$marks") &&
+        [[ -n $since ]] && entries=$(run_adb 10 logcat -b main -b events -b crash -d -v tag -t "$since") &&
         log_is_clear <<< "$entries"; then
-        cleared=1
         break
     fi
+    since=
     sleep 1
 done
-if [[ -z $cleared ]]; then
-    echo 'Could not clear the main and event logs before launch.' >&2
+if [[ -z $since ]]; then
+    echo 'Could not set a starting point in the logs before launch.' >&2
     exit 1
 fi
 
@@ -102,11 +116,11 @@ printf '%s\n' "$launch"
 # The activity manager's event-log entries that name the package, in the order logged, with their times: among them
 # each process's start (am_proc_start, am_proc_bound), its end and the reason (am_kill, am_proc_died, am_crash, am_anr)
 # and each relaunch of the activity (am_restart_activity). The app's own lifecycle callbacks, am_on_*, are left out.
-# The arguments are the command that makes the adb call with its time bound. The clear before the launch left no entry
-# that names the package, so the entries are this run's.
+# The arguments are the command that makes the adb call with its time bound. The read starts at the starting point, so
+# the entries are this run's.
 app_events() {
     local entries
-    entries=$("$@" logcat -b events -d -v time) || return
+    entries=$("$@" logcat -b events -d -v time -t "$since") || return
     # Each line is "MM-DD HH:MM:SS.mmm P/tag( PID): message", a tag shorter than eight characters padded with spaces.
     SMOKE_PACKAGE=$package awk "$names_package_awk"'
         {
@@ -126,8 +140,8 @@ app_events() {
 report_logs() {
     # The runtime's own message is in the main log, the signal in the crash log, and why the system ended or started a
     # process in the activity manager's events. A failed read prints nothing more, and the run still fails as reported.
-    run_adb 3 logcat -b main -d >&2 || true
-    run_adb 3 logcat -b crash -d >&2 || true
+    run_adb 3 logcat -b main -d -t "$since" >&2 || true
+    run_adb 3 logcat -b crash -d -t "$since" >&2 || true
     local events
     if events=$(app_events run_adb 3); then
         if [[ -n $events ]]; then
@@ -158,6 +172,19 @@ poll_optional() {
     local remaining=$((deadline - SECONDS - main_read_reserve))
     (( remaining > 0 )) || return 1
     run_adb "$((remaining < 5 ? remaining : 5))" "$@"
+}
+
+# A read of the main log from the starting point, which holds the marker unless the log has since wrapped and dropped
+# it, and entries of this run with it. Prints the lines other than the marker. Status 1 for a failed read, and 2 for a
+# read that no longer holds the marker, which ends the run as a failure, whatever the rest of the read holds.
+main_log() {
+    local read
+    read=$(poll_adb logcat -b main -d -v raw -t "$since" "$@") || return 1
+    if ! grep -qFx -e "$mark" <<< "$read"; then
+        echo "The main log no longer holds the marker set before the launch, so it has wrapped and lost entries of this run." >&2
+        return 2
+    fi
+    grep -vFx -e "$mark" <<< "$read" || true
 }
 
 report_result() {
@@ -221,12 +248,24 @@ while (( SECONDS < deadline )); do
         fi
     fi
     # A failed read is retried until the deadline instead of ending the script.
-    if messages=$(poll_adb logcat -b main -d -v raw -s "$tag:I"); then
+    status=0
+    messages=$(main_log -s "$tag:I" "$mark_tag:I") || status=$?
+    if (( status == 2 )); then
+        report_logs
+        exit 1
+    fi
+    if (( status == 0 )); then
         report_result "$messages"
         if [[ -n $exited && -n $ends_the_process ]]; then
             # The runtime logs its line before the process ends, so it is in a read that follows the evidence. A
             # failed read is retried in the next poll, which finds the process gone again.
-            if all=$(poll_adb logcat -b main -d -v raw); then
+            status=0
+            all=$(main_log) || status=$?
+            if (( status == 2 )); then
+                report_logs
+                exit 1
+            fi
+            if (( status == 0 )); then
                 if grep -qFx -e "$pass_line" <<< "$all"; then
                     echo "$package ended the process with the expected line."
                     exit 0
