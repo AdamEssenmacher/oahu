@@ -94,7 +94,8 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Recording and playing back sessions
 - Localization and culture
 - Previews generated from C# fixtures
-- Text fields inside keyed-list rows, and a text field that handles input methods
+- Text fields inside keyed-list rows
+- Compose text fields: a binding that shows the settled value as the user types and keeps the caret in place
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications

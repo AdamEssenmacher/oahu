@@ -423,6 +423,30 @@ For container saved state, set `handle.view.id` to a distinct resource ID for ea
 
 The host unregisters a mount and then closes the handle. Closing also drops a still-registered mount. Close is terminal as soon as it starts. It attempts each cleanup step and invokes the provider's close action once, including when that action reenters or throws. The first failure reaches the caller with any later failures attached as suppressed exceptions. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
 
+#### Text fields in Compose
+
+A Compose text field bound to an editable uses the Compose library's [`rememberOahuTextFieldState`](../src/android/oahu-compose/src/main/kotlin/com/adamessenmacher/oahu/compose/OahuTextFieldState.kt). Pass it the editable's property, or a function that reads the value and one that proposes a text, and give the field both parts of what it returns:
+
+```kotlin
+val name = rememberOahuTextFieldState(model::name)
+OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation, label = { Text("Name") })
+```
+
+An app uses the state-based fields, those that take a `TextFieldState`, such as `BasicTextField`, `TextField` and `OutlinedTextField` with `state`. The fields that take a value and an `onValueChange` callback are not supported: the callback runs after the field has applied the edit, so such a field shows the typed text until the next composition gives it the settled one.
+
+On Android a proposal settles before the setter returns, on the UI thread, and a refused one writes nothing. The binding relies on that, and keeps these promises:
+
+1. Each edit the user makes is proposed as it is made, during a composition too, once for each edit: the same text typed again is proposed again. An edit that changes only the selection or the composition proposes nothing.
+2. An edit the model settles as typed leaves the text, the caret and the composition as they are.
+3. An edit the model changes or refuses is replaced by the settled value in the same edit, so the field never shows the text the user typed. The caret keeps its place in the text around it.
+4. A change the model makes on its own is shown at once, with the same caret rule, whether the field has focus or not.
+
+The caret rule compares the two texts in graphemes, the characters a user sees, so no offset splits an emoji or a letter with its combining mark. With the common prefix and the common suffix that does not overlap it, an offset in the prefix stays where it is, one in the suffix keeps its distance from the end, and one inside the part that changed goes to the end of the part that replaced it. The prefix wins a tie, so text the model adds at the caret comes after it: "5" with the caret after it, settled as "5.00", keeps the caret after the "5". Each end of a selection is mapped on its own.
+
+The binding rewrites a composition the model changed, which ends it, as Compose's own input transformations do, a length limit for example, and the keyboard starts again from the field's text. SwiftUI differs: a SwiftUI field does not take a value set while it has focus, and a value pushed into its marked text ends the composition the keyboard is still building, so [`OahuSettled`](#text-fields-in-swiftui) shows a settled value 50 ms after the last keystroke and keeps it out of a composition. A Compose input transformation runs inside the edit, before the field or the keyboard sees the text, so the binding needs no hold and no timer.
+
+The binding keeps no copy of its own. Its state is remembered, not saved, so when a screen is created again the field shows the model's value, with the caret at its end. The latest functions it is given are used, so a field passed another model's property shows that model's value. A proposal that throws is not caught: the exception reaches the keyboard's call, as one thrown by any input transformation does. Undo, from a hardware keyboard's shortcut or from `state.undoState`, restores an earlier text of the field without proposing it, as Compose does not run input transformations for undo: the field shows that text, which the model has not settled on, until the next edit proposes the text the user then sees.
+
 ## The native code generator
 
 The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Before it writes any folder, the generator rehearses each language's write, up to its first change on the disk. The rehearsal looks at every path the write will make, write or rename through, and refuses one that what is on the disk would fail, such as a folder above the output that is a file, or a folder where a file is to be staged. Any error, of a contract, an emitter or a rehearsal, in any language, and no folder is touched; warnings do not stop a run. A write can still fail as it is written, such as on a locked file or a full disk, which no rehearsal can see. It reports the error and goes on with the rest, and the next run repairs what was written.
