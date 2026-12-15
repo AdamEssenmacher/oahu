@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Builds throwaway Android apps that reference only AdamE.Oahu.Android and add a screens AAR with a POM, as an app with
+# its own Gradle module does, and checks the SDK's Java dependency check on that POM:
+# - brought: the POM names the package's Kotlin modules and libraries it brings, at the versions it brings and one
+#   older, and the app builds with no other reference;
+# - missing: the POM also names a library the package does not bring, which is the check's error for that library;
+# - newer: the POM names a library the package brings at a newer version, which is the check's error too;
+# - central: the app uses central package management and references a package the package brings itself, which the
+#   check reads from that reference, and the app builds.
+# PACKAGES is a folder with the AdamE.Oahu.Android and AdamE.Oahu packages of one version. Needs the Android workload
+# and Python 3; packages the folder does not hold come from nuget.org. The JDK is the one JavaSdkDirectory, an
+# environment variable MSBuild reads as a property, or the SDK finds.
+usage='Usage: check-java-dependencies.sh PACKAGES'
+if (( $# != 1 )) || [[ ! -d $1 ]]; then
+    echo "$usage" >&2
+    exit 2
+fi
+packages=$(cd "$1" && pwd)
+shopt -s nullglob
+android=("$packages"/AdamE.Oahu.Android.*.nupkg)
+shopt -u nullglob
+if (( ${#android[@]} != 1 )); then
+    echo "$packages must hold one AdamE.Oahu.Android package." >&2
+    exit 2
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The package's version, the libraries its props list and the version its nuspec gives Compose UI.
+python3 - "${android[0]}" "$work" <<'PY'
+import re, sys, zipfile
+from xml.etree import ElementTree
+package, work = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(package) as archive:
+    props = archive.read("buildTransitive/AdamE.Oahu.Android.props").decode()
+    (nuspec,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
+    spec = ElementTree.fromstring(archive.read(nuspec))
+version = re.search(r"<OahuAndroidVersion>([^<]*)</OahuAndroidVersion>", props).group(1)
+libraries = dict(re.findall(r'<_OahuAndroidJavaDependency Include="([^"]+):([^":]+)"', props))
+if not libraries:
+    sys.exit(f"{package}'s props list no Java libraries.")
+ui = [d.get("version") for d in spec.iter() if d.tag.endswith("dependency") and d.get("id") == "Xamarin.AndroidX.Compose.UI"]
+with open(f"{work}/facts.sh", "w") as facts:
+    facts.write(f"version='{version}'\nui_package='{ui[0]}'\n")
+    for name in ("androidx.compose.ui:ui", "androidx.compose.runtime:runtime", "androidx.lifecycle:lifecycle-runtime",
+                 "androidx.savedstate:savedstate-compose", "org.jetbrains.kotlin:kotlin-stdlib",
+                 "org.jetbrains.kotlinx:kotlinx-coroutines-core"):
+        facts.write(f"brought_{re.sub('[^a-z]', '_', name.split(':')[1])}='{name}:{libraries[name]}'\n")
+PY
+# shellcheck source=/dev/null
+source "$work/facts.sh"
+echo "AdamE.Oahu.Android $version brings $brought_ui, $brought_kotlin_stdlib and the others."
+
+# A newer version of Compose UI than the package brings: its minor version and one.
+ui_version=${brought_ui##*:}
+newer_ui="androidx.compose.ui:ui:${ui_version%%.*}.$(( $(cut -d. -f2 <<< "$ui_version") + 1 )).0"
+
+cat > "$work/NuGet.config" <<XML
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="oahu" value="$packages" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+XML
+# The packages restore into the work folder, so that a package of this version from an earlier run is not reused.
+export NUGET_PACKAGES="$work/nuget"
+
+# An app with the screens AAR and a POM that depends on oahu-compose and on each library given.
+app() {
+    local name=$1 references=$2
+    shift 2
+    mkdir -p "$work/$name"
+    {
+        echo '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+        echo '<groupId>com.example</groupId><artifactId>screens</artifactId><version>1.0</version><dependencies>'
+        for library in "com.adamessenmacher.oahu:oahu-compose:$version" "com.adamessenmacher.oahu:oahu-runtime:$version" "$@"; do
+            IFS=: read -r group artifact library_version <<< "$library"
+            echo "<dependency><groupId>$group</groupId><artifactId>$artifact</artifactId><version>$library_version</version><scope>runtime</scope></dependency>"
+        done
+        echo '</dependencies></project>'
+    } > "$work/$name/screens.pom"
+    python3 - "$work/$name/screens.aar" <<'PY'
+import io, sys, zipfile
+classes = io.BytesIO()
+with zipfile.ZipFile(classes, "w") as jar:
+    jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+with zipfile.ZipFile(sys.argv[1], "w") as aar:
+    aar.writestr("AndroidManifest.xml", '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.screens" />')
+    aar.writestr("classes.jar", classes.getvalue())
+PY
+    cat > "$work/$name/App.csproj" <<XML
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <ApplicationId>com.example.app</ApplicationId>
+  </PropertyGroup>
+  <ItemGroup>
+    $references
+    <AndroidLibrary Include="screens.aar" Bind="false" JavaArtifact="com.example:screens:1.0" Manifest="screens.pom" />
+  </ItemGroup>
+</Project>
+XML
+    echo 'internal static class Program { private static void Main() { } }' > "$work/$name/Program.cs"
+}
+
+status=0
+fail() {
+    echo "::error::$1"
+    status=1
+}
+
+# Builds an app, and checks that it built or failed with exactly the Java dependency errors given, one line each.
+build() {
+    local name=$1
+    shift
+    local log="$work/$name/build.log" expected actual
+    if dotnet build "$work/$name/App.csproj" -nologo -clp:NoSummary > "$log" 2>&1; then
+        actual=
+    else
+        actual=$(grep -oE 'error (XA424[0-9]|XAJDV[0-9]+|MSB4018)[^[]*' "$log" | sed 's/ *$//' | sort -u || true)
+        [[ -n $actual ]] || actual="failed: $(grep -E ' error ' "$log" | head -5)"
+    fi
+    expected=$(printf '%s\n' "$@" | sed '/^$/d' | sort -u)
+    if [[ $actual == "$expected" ]]; then
+        echo "$name: ${expected:-built}"
+    else
+        cat "$log"
+        fail "$name: expected ${expected:-a build}, got ${actual:-a build}."
+    fi
+}
+
+direct="<PackageReference Include=\"AdamE.Oahu.Android\" Version=\"$version\" />"
+app brought "$direct" "$brought_ui" "$brought_runtime" "$brought_lifecycle_runtime" "$brought_savedstate_compose" \
+    "$brought_kotlinx_coroutines_core" "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
+build brought
+
+app missing "$direct" "$brought_ui" "androidx.compose.foundation:foundation:$ui_version"
+build missing "error XA4242: Java dependency 'androidx.compose.foundation:foundation:$ui_version' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.Foundation' that could fulfill this dependency."
+
+app newer "$direct" "$newer_ui" "$brought_runtime"
+build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
+
+app central '<PackageReference Include="AdamE.Oahu.Android" /><PackageReference Include="Xamarin.AndroidX.Compose.UI" />' \
+    "$brought_ui" "$brought_kotlin_stdlib"
+cat > "$work/central/Directory.Packages.props" <<XML
+<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="AdamE.Oahu.Android" Version="$version" />
+    <PackageVersion Include="Xamarin.AndroidX.Compose.UI" Version="$ui_package" />
+  </ItemGroup>
+</Project>
+XML
+build central
+
+exit $status

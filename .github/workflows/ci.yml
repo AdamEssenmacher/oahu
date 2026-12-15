@@ -269,6 +269,15 @@ jobs:
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/android/package/check-maven-consumer.sh "$RUNNER_TEMP"/android-package/AdamE.Oahu.Android.*.nupkg
 
+      # Apps that reference only the package and add a screens AAR with a POM: the SDK's Java dependency check accepts
+      # what the package brings and still refuses what it does not, or a newer version, with central package
+      # management too. The core package, which the Android one depends on, is packed beside it.
+      - name: Check the Java dependencies an app gets from the package
+        if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
+        run: |
+          dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/android-package"
+          JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" bash tests/android/package/check-java-dependencies.sh "$RUNNER_TEMP/android-package"
+
       - name: Enable KVM for the emulator
         if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm

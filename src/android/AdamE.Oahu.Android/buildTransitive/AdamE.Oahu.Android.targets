@@ -1,0 +1,59 @@
+<Project>
+    <!--
+        The Android SDK's Java dependency check reads the POM of each AndroidLibrary that names one in its Manifest, as an
+        app's own screens AAR does, and requires each library the POM depends on to come from the project: an
+        AndroidLibrary's JavaArtifact, a PackageReference of the project itself, or an AndroidIgnoredJavaDependency. The
+        libraries this package brings, its Kotlin modules and every Java library of the packages it depends on, arrive
+        through it and are none of those, so this tells the check of them, as AndroidIgnoredJavaDependency items.
+
+        Each item names a library at the version the package was packed with, the lowest the app can have, and the check
+        accepts it for a POM that asks for that version or an older one: a bare version in a POM is the lowest it
+        accepts, and a range must contain the version. A POM that asks for a newer one is still the check's error, as is
+        one that names a library the package does not bring. The props written at pack time list them, as
+        _OahuAndroidJavaDependency items with their group and artifact and the package that brings each.
+
+        The check keeps every library it is told of in one table by group and artifact, and fails on one it is told of
+        twice. So a library the project names itself is left to the project: one of a package it references, which the
+        check reads from that package at the project's version, and one an AndroidLibrary, a PackageReference or a
+        ProjectReference names in its JavaArtifact, or an AndroidIgnoredJavaDependency names.
+
+        It runs right after AndroidPrepareForBuild, the last public target before the check, so the items exist when it
+        reads them, and sees the items any target before it added.
+    -->
+    <Target Name="_OahuAndroidJavaDependencies" AfterTargets="AndroidPrepareForBuild"
+            DependsOnTargets="_OahuAndroidCentralPackageVersions"
+            Condition="'$(TargetPlatformIdentifier)' == 'android' and '@(_OahuAndroidJavaDependency)' != ''">
+        <PropertyGroup>
+            <!-- Each a list with a ; before and after every entry, so that an entry is found whole. -->
+            <_OahuAndroidNamedPackages>;@(PackageReference);</_OahuAndroidNamedPackages>
+            <_OahuAndroidNamedPackages>$(_OahuAndroidNamedPackages.ToLowerInvariant())</_OahuAndroidNamedPackages>
+            <_OahuAndroidNamedArtifacts>;@(AndroidLibrary->'%(JavaArtifact)');@(PackageReference->'%(JavaArtifact)');@(ProjectReference->'%(JavaArtifact)');@(AndroidIgnoredJavaDependency);</_OahuAndroidNamedArtifacts>
+            <!-- The check splits a JavaArtifact at a ; , space, tab or line break. -->
+            <_OahuAndroidNamedArtifacts>$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuAndroidNamedArtifacts)', '[;, &#9;&#10;&#13;]+', ';'))</_OahuAndroidNamedArtifacts>
+        </PropertyGroup>
+        <ItemGroup>
+            <AndroidIgnoredJavaDependency Include="@(_OahuAndroidJavaDependency)"
+                                          Condition="!$(_OahuAndroidNamedArtifacts.Contains(';%(Artifact):')) and !('%(Package)' != '' and $(_OahuAndroidNamedPackages.Contains(';%(Package);')))" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        With central package management a PackageReference has no Version, and the check of SDK 37.2 fails on each one
+        with XAJDV7004, as it looks the package up by that version. So each one without a Version gets the version
+        central package management gives it, its VersionOverride or its PackageVersion's, before the check, when that is
+        one version and not a range, which the check cannot read either. Restore has already read the references, so
+        nothing else of the build reads the metadata.
+    -->
+    <Target Name="_OahuAndroidCentralPackageVersions" Outputs="%(PackageReference.Identity)"
+            Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(ManagePackageVersionsCentrally)' == 'true'">
+        <PropertyGroup>
+            <_OahuAndroidPackageId>%(PackageReference.Identity)</_OahuAndroidPackageId>
+            <_OahuAndroidPackageVersion>%(PackageReference.VersionOverride)</_OahuAndroidPackageVersion>
+            <_OahuAndroidPackageVersion Condition="'$(_OahuAndroidPackageVersion)' == ''">@(PackageVersion->WithMetadataValue('Identity', '$(_OahuAndroidPackageId)')->'%(Version)')</_OahuAndroidPackageVersion>
+        </PropertyGroup>
+        <ItemGroup>
+            <PackageReference Version="$(_OahuAndroidPackageVersion)"
+                              Condition="'%(PackageReference.Version)' == '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuAndroidPackageVersion)', '^[0-9]+([.][0-9]+){0,3}(-[0-9A-Za-z.-]+)?$'))" />
+        </ItemGroup>
+    </Target>
+</Project>
