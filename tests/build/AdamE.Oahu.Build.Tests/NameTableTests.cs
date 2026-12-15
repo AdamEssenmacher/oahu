@@ -32,7 +32,7 @@ public sealed class NameTableTests
     [Fact]
     public void A_name_the_scope_reserves_is_reported_on_its_origin()
     {
-        var emitted = Run(new FakeEmitter(), Set(("App.IOahuViewModel", "oahu 1 contract Oahu\nstream 0 state Title: string")));
+        var emitted = Run(new FakeEmitter(), Set(("App.IOahuViewModel", "oahu 2 contract Oahu\nstream 0 state Title: string")));
 
         Assert.Equal(
             [new NativeDiagnostic(EmitRules.ReservedName, NativeSeverity.Error, "[swift] contract App.IOahuViewModel: the generated name Oahu is reserved in module App", HandPath)],
@@ -62,12 +62,41 @@ public sealed class NameTableTests
             emitted.Diagnostics);
     }
 
+    // A name declared with what it is says so, as the later name and as the first: the subject is that name, and the first
+    // name is said to be that one. A name declared without, as above, keeps the generated name's words.
+    [Fact]
+    public void A_name_declared_with_what_it_is_says_so_in_a_clash()
+    {
+        var emitted = Run(
+            new DelegateEmitter(context =>
+            {
+                var clock = context.Contracts.Contracts[0];
+                context.Names.Open("module App", ["Oahu"], ignoreCase: false);
+                context.Names.Declare("module App", "ClockScreen", new ModelRef(clock, "Time"));
+                context.Names.Declare("module App", "ClockScreen", new ModelRef(clock), "the screen the app writes for contract Clock");
+                context.Names.Declare("module App", "ClockFace", new ModelRef(clock), "the face of contract Clock");
+                context.Names.Declare("module App", "ClockFace", new ModelRef(clock, "Time"));
+                context.Names.Declare("module App", "Oahu", new ModelRef(clock), "the face of contract Oahu");
+            }),
+            Set(("App.IClockViewModel", Clock)));
+
+        Assert.Equal(
+            [
+                "[swift] contract App.IClockViewModel: the name ClockScreen of the screen the app writes for contract Clock is, in module App, " +
+                "the name ClockScreen too, generated for contract App.IClockViewModel, type Time",
+                "[swift] contract App.IClockViewModel, type Time: the generated name ClockFace is, in module App, the name ClockFace too, " +
+                "the name of the face of contract Clock, generated for contract App.IClockViewModel",
+                "[swift] contract App.IClockViewModel: the name Oahu of the face of contract Oahu is reserved in module App",
+            ],
+            emitted.Diagnostics.Select(diagnostic => diagnostic.Message));
+    }
+
     // Two contracts that use one type, by one signature line, share it: the set takes them, and the fake declares the
     // type once, as an emitter declares each thing it generates once in each scope.
     [Fact]
     public void A_type_two_contracts_share_is_declared_once()
     {
-        var alarm = "oahu 1 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Hour: int, Zone: Zone}\ntype Zone = enum {Utc, Local}";
+        var alarm = "oahu 2 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Hour: int, Zone: Zone}\ntype Zone = enum {Utc, Local}";
 
         var emitted = Run(new FakeEmitter(), Set(("App.IAlarmViewModel", alarm), ("App.IClockViewModel", Clock)));
 
@@ -89,9 +118,9 @@ public sealed class NameTableTests
                 }
             }),
             Set(
-                ("App.IAlphaViewModel", "oahu 1 contract Alpha\nstream 0 state URLString: string"),
-                ("App.IBetaViewModel", "oahu 1 contract Beta\nstream 0 state UrlString: string"),
-                ("App.IGammaViewModel", "oahu 1 contract Gamma\nstream 0 state Init: string")));
+                ("App.IAlphaViewModel", "oahu 2 contract Alpha\nstream 0 state URLString: string"),
+                ("App.IBetaViewModel", "oahu 2 contract Beta\nstream 0 state UrlString: string"),
+                ("App.IGammaViewModel", "oahu 2 contract Gamma\nstream 0 state Init: string")));
 
         Assert.Equal(
             [

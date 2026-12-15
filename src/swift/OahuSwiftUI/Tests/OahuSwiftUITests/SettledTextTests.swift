@@ -12,6 +12,8 @@ struct SettledTextTests {
         var composing = false
         /// How many times something started watching this input's text changes.
         private(set) var watches = 0
+        /// How many watch this input's text changes now.
+        var watching: Int { watchers.count }
 
         private var watchers: [Int: @MainActor () -> Void] = [:]
         private var next = 0
@@ -82,6 +84,7 @@ struct SettledTextTests {
             }
             settled.focusedInput = { [unowned self] in focused.map(FakeWrapper.init) }
             settled.nextTurn = { [unowned self] body in turnEnd.append(body) }
+            settled.binding = (read: { [unowned self] in value }, propose: { [unowned self] in propose($0) })
         }
 
         /// The input with focus.
@@ -101,6 +104,12 @@ struct SettledTextTests {
             endTurn()
         }
 
+        /// As `type`, without the end of the main-queue turn.
+        func typeWithoutEndingTheTurn(_ text: String) {
+            set(text)
+            if let focused, focused.text == text { focused.reportChange() }
+        }
+
         /// Code sets the binding, as a Clear button does: no input reports a change.
         func setFromCode(_ text: String) {
             set(text)
@@ -108,10 +117,20 @@ struct SettledTextTests {
         }
 
         private func set(_ text: String) {
-            settled.set(text, read: { value }) { proposed in
-                proposals.append(proposed)
-                value = answer(proposed)
-            }
+            settled.set(text, read: { value }, propose: propose)
+        }
+
+        private func propose(_ text: String) {
+            proposals.append(text)
+            value = answer(text)
+        }
+
+        /// UIKit changes the field's text to `text` and reports it, and SwiftUI sets nothing, as for a key that comes
+        /// while SwiftUI is about to give the field a value it read.
+        func typeUnset(_ text: String) {
+            fieldText = text
+            input.reportChange()
+            endTurn()
         }
 
         private func endTurn() {
@@ -515,6 +534,183 @@ struct SettledTextTests {
         harness.advance(milliseconds: 100)
         #expect(harness.shown == "ABC")
         #expect(harness.proposals == ["a", "Ab", "ABc"])
+    }
+
+    // Keys that UIKit puts in the field after a release, while SwiftUI has read the settled value and not yet given
+    // it to the field, are not set: the field's report of each is proposed and held as a set would be, and SwiftUI is
+    // told to read again, so it gives the field the held text rather than the value it read.
+    @available(macOS 14, *)
+    @Test func aChangeTheFieldReportsWithoutASetIsProposedAndHeld() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "A")
+        let revision = harness.settled.revision
+        harness.typeUnset("ab")
+        harness.typeUnset("abc")
+        #expect(harness.proposals == ["a", "ab", "abc"])
+        #expect(harness.settled.revision != revision)
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ABC")
+    }
+
+    // raf:5162507738, raf:d2fe525dc9: SwiftUI sets "ab", and before the main-queue turn ends the field reports "abc",
+    // with no set. That this view set in the turn does not make the second report the set's: its text is not what was
+    // set, so it is proposed.
+    @available(macOS 14, *)
+    @Test func aReportAfterThisViewsSetInTheSameTurnIsProposed() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.fieldText = "ab"
+        harness.typeWithoutEndingTheTurn("ab")
+        harness.typeUnset("abc")
+        #expect(harness.proposals == ["a", "ab", "abc"])
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ABC")
+    }
+
+    // raf:fe95142db4: a field that view A took is reused, still focused, for view B, as a list does with its cells. B's
+    // set takes it, and its report in the same turn is B's: A forgets the field before acting on it, so A's model is
+    // not edited, and a later report goes to B alone.
+    @available(macOS 14, *)
+    @Test func aFieldReusedForAnotherViewReportsToThatViewAlone() {
+        let a = Harness()
+        a.fieldText = "first"
+        a.keystroke("first")
+        #expect(a.input.watching == 1)
+        let b = Harness()
+        b.other = a.input
+        a.input.text = "second"
+        b.keystroke("second")
+        #expect(a.value == "first")
+        #expect(a.proposals == ["first"])
+        #expect(b.proposals == ["second"])
+        #expect(a.input.watching == 1)
+        a.input.text = "second!"
+        a.input.reportChange()
+        #expect(a.proposals == ["first"])
+        #expect(b.proposals == ["second", "second!"])
+    }
+
+    // raf:1fb4077e0d: with a one-character limit, "ab" settles to "a". After the release the field reports "abc", then
+    // "ab" and "a", none of them set: the last is the model's value, so what was held is retired and nothing is
+    // proposed; the field is given "a", and typing "ab" again is a new edit.
+    @available(macOS 14, *)
+    @Test func aReportBackToTheModelsValueRetiresWhatWasHeld() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(1)) }
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "a")
+        harness.typeUnset("abc")
+        harness.typeUnset("ab")
+        harness.typeUnset("a")
+        #expect(harness.proposals == ["ab", "abc", "ab"])
+        #expect(harness.settled.held == nil)
+        #expect(harness.shown == "a")
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        #expect(harness.proposals == ["ab", "abc", "ab", "ab"])
+    }
+
+    // A change SwiftUI set is proposed by the set alone: the field's report of it, which follows, is not proposed
+    // again, and does not have SwiftUI read the binding again.
+    @available(macOS 14, *)
+    @Test func aChangeSwiftUISetIsProposedOnce() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        let revision = harness.settled.revision
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        #expect(harness.proposals == ["a", "ab"])
+        #expect(harness.settled.revision == revision)
+    }
+
+    // A report of the model's value is not an edit: were SwiftUI's write of the settled value reported, it would not be
+    // proposed.
+    @available(macOS 14, *)
+    @Test func aReportOfTheModelsValueIsNotProposed() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.advance(milliseconds: 50)
+        let revision = harness.settled.revision
+        harness.typeUnset("A")
+        #expect(harness.proposals == ["a"])
+        #expect(harness.settled.revision == revision)
+        #expect(harness.shown == "A")
+    }
+
+    // A commit of the text as last marked sets nothing and is reported: that text was proposed when it was set, and is
+    // not proposed again.
+    @available(macOS 14, *)
+    @Test func aCommitThatSetsNothingIsNotProposedAgain() {
+        let harness = Harness()
+        harness.composing = "aにほん"
+        harness.type("aにほん")
+        harness.composing = nil
+        harness.typeUnset("aにほん")
+        #expect(harness.proposals == ["aにほん"])
+    }
+
+    // While the field composes, a change it reports that SwiftUI did not set is proposed, as a set while composing is,
+    // and the field keeps its own text.
+    @available(macOS 14, *)
+    @Test func aChangeReportedWhileComposingIsProposedAndTheFieldKeepsItsText() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(2)) }
+        harness.composing = "aに"
+        harness.type("aに")
+        harness.composing = "aにほ"
+        harness.input.reportChange()
+        #expect(harness.proposals == ["aに", "aにほ"])
+        #expect(harness.shown == "aにほ")
+    }
+
+    // The field is watched once, however often it sets the binding, and no longer once the view is reset or the field
+    // loses focus; a change reported after that is not proposed.
+    @available(macOS 14, *)
+    @Test func theFieldIsWatchedUntilResetOrUntilItLosesFocus() {
+        let harness = Harness()
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        harness.fieldText = "ab"
+        harness.keystroke("ab")
+        #expect(harness.input.watching == 1)
+        harness.settled.reset()
+        #expect(harness.input.watching == 0)
+        harness.typeUnset("abc")
+        #expect(harness.proposals == ["a", "ab"])
+
+        harness.fieldText = "abcd"
+        harness.keystroke("abcd")
+        #expect(harness.input.watching == 1)
+        harness.fieldText = nil
+        #expect(harness.shown == "abcd")
+        #expect(harness.input.watching == 0)
+    }
+
+    // The view is given another binding: a change the field reports without a set goes to that binding.
+    @available(macOS 14, *)
+    @Test func aChangeReportedWithoutASetGoesToTheBindingTheViewShows() {
+        let harness = Harness()
+        harness.fieldText = "a"
+        harness.keystroke("a")
+        var other: [String] = []
+        harness.settled.binding = (read: { "" }, propose: { other.append($0) })
+        harness.typeUnset("ab")
+        #expect(other == ["ab"])
+        #expect(harness.proposals == ["a"])
     }
 
     @available(macOS 14, *)

@@ -147,7 +147,7 @@ internal static class MountChecks
 
         var mismatch = Fail<ISmokeMismatch>();
         if (mismatch.Failure is not InvalidOperationException ||
-            mismatch.Failure.Message != "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef. " +
+            mismatch.Failure.Message != "Contract SmokeMismatch has exporter hash e26031dc6396f897 and screen provider hash 0123456789abcdef. " +
             "Create a new exporter to try another provider.")
             throw new InvalidOperationException("A mount with a hash mismatch did not throw the core's exception.", mismatch.Failure);
         if (KotlinProbes.Screens.MismatchCreates() != 0)

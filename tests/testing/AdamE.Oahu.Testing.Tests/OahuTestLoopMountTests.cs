@@ -1053,6 +1053,8 @@ public sealed class OahuTestLoopMountTests
         public void Receive(int stream, ReadOnlySpan<byte> message)
         {
         }
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 
     /// <summary>An observer that records each value, then does what the test gives it.</summary>

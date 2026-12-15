@@ -84,12 +84,39 @@ import SwiftUI
 ///   from one. Focused again, the field is the view's again only once it sets the binding.
 /// - The view leaves the hierarchy: it forgets its field with the rest of its state.
 /// - SwiftUI reuses a field for another wrapped view, as a list does with its cells: a field that lost focus on the
-///   way is forgotten already, and the next set from it makes it the new view's field. Only a field reused while it
-///   keeps focus, and before the view looked at it, is still counted by the earlier view: it then waits for a
-///   composition there, or gives it its own text for 50 ms at a release, at most three times; nothing is lost, and
-///   each view ends showing its model's value.
+///   way is forgotten already, and the next set from it makes it the new view's field. A field reused while it keeps
+///   focus is still counted by the earlier view until an edit of it sets the new view's binding, when the earlier
+///   view forgets it (see the reports below); until then the earlier view waits for a composition there, or gives it
+///   its own text for 50 ms at a release, at most three times, and each view ends showing its model's value. One
+///   case remains: when the first change of the reused field is one SwiftUI did not set (see the reports below), no
+///   set in that turn names the new view, so the earlier view takes the change as its own and proposes the new
+///   view's text to its own model. It needs both a field reused while it keeps focus and its first change there
+///   coming unset.
 /// - A view whose field has never set its binding has no field and holds nothing back: a change from the view model
 ///   shows at once.
+///
+/// The field's reports. Keys that reach the field just after a release, while SwiftUI has read the settled value and
+/// not yet given it to the field, are not set, and SwiftUI's later write of the settled value replaced them (measured
+/// on iOS 27.2 with the main thread kept busy after the first key). So a view also watches its field's reports:
+/// - Who watches: the view whose field it is, from when it takes the field until it forgets it, at reset, when the
+///   field loses focus or is freed, or when another view's set takes it. Each set that comes from a field's own text
+///   notes, for the rest of the main-queue turn, which view it was; views share nothing else. The watching view may
+///   get a report before a new view's candidate is confirmed by it, so it looks at that note: a report in a turn in
+///   which another view set from its field is that view's, and the watching view forgets the field there, without
+///   acting on it.
+/// - Any other report, in a turn with no set from the field or after this view's own set, is compared with the
+///   view's state; a turn can hold a set and then a later key that SwiftUI did not set:
+///   - its text is the last proposal: it reports the text a set of this turn proposed, or the field shows what was
+///     proposed; nothing is done;
+///   - its text is the model's value: the field is back at that value; the last proposal ends, and a held text is
+///     retired, with SwiftUI told to read again, so the field is not given back what the user deleted; nothing is
+///     proposed, so a write of the model's value, were it reported, is never taken for an edit;
+///   - otherwise: it is a change SwiftUI did not set, an edit all the same, proposed and held as a set's text would
+///     be, and SwiftUI is told to read again, so it gives the field the held text in place of the value it read.
+/// - A set after such a report is any set: a set of the last proposal is dropped, any other is proposed. In seven
+///   traces of the text-editing harness, title field and search field, with the main thread kept busy for 45 to 120
+///   ms after the first key on iOS 27.2, no set followed a report that SwiftUI did not set, so no other record of
+///   reported texts is kept.
 /// On macOS, where there is no UIKit, the view has no field: nothing composes, and a hold ends by its timer.
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
@@ -105,13 +132,19 @@ public struct OahuSettled<Content: View>: View {
 
     public var body: some View {
         let settled = settled
+        content(shown())
+            .onDisappear { settled.reset() }
+    }
+
+    /// The binding the control is given, after telling the view's state which binding it shows.
+    private func shown() -> Binding<String> {
+        let settled = settled
         let text = text
-        let shown = Binding<String>(
+        settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
+        return Binding<String>(
             get: { settled.read(text.wrappedValue) },
             set: { typed in
                 settled.set(typed, read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
             })
-        content(shown)
-            .onDisappear { settled.reset() }
     }
 }

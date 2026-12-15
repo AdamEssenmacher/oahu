@@ -6,7 +6,9 @@ namespace AdamE.Oahu.Build;
 /// </summary>
 internal static class NativeRules
 {
-    /// <summary>An assembly registers no contract. A warning.</summary>
+    /// <summary>
+    /// An assembly registers no contract; or, when a run is given only references, none of them does. A warning.
+    /// </summary>
     internal const string NoContracts = "OAHU200";
 
     /// <summary>A contract's registration has no signature, as one built with an older AdamE.Oahu has not.</summary>
@@ -21,7 +23,7 @@ internal static class NativeRules
     /// <summary>
     /// An output folder the generator will not own: one that holds files and no marker of its own, or another
     /// language's marker, or a marker of a format it does not read, or that a rail keeps it from, as the file system's
-    /// root is.
+    /// root is, or a path through a link the tool cannot follow, to the folder or to an input assembly.
     /// </summary>
     internal const string FolderRefused = "OAHU204";
 
@@ -71,4 +73,59 @@ internal static class NativeRules
 
     /// <summary>The run was cancelled, as by Ctrl+C. What it had begun to write, the next run repairs.</summary>
     internal const string Cancelled = "OAHU214";
+
+    /// <summary>
+    /// The build targets' own: the generator reported errors, which stops the build before the compiler; or it exited with
+    /// none of its own, as when the host cannot run it; or it is not where the targets look for it.
+    /// </summary>
+    internal const string BuildStopped = "OAHU215";
+
+    /// <summary>
+    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>, or an app
+    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>.
+    /// </summary>
+    internal const string LanguageInvalid = "OAHU216";
+
+    /// <summary>The build targets' own: <c>OahuCheckNative</c> found generated files that a build would change.</summary>
+    internal const string NotCurrent = "OAHU217";
+
+    /// <summary>
+    /// The Swift build's own: the project declares a Swift package and is not built for one runtime identifier, nor
+    /// is it an app's outer build that the SDK builds once for each of several: it has none, or is a library with
+    /// several, which the SDK never builds one by one. So there is none to build the package for.
+    /// </summary>
+    internal const string NoRuntimeIdentifier = "OAHU218";
+
+    /// <summary>The Swift build's own: the build is not on macOS, so it builds no Swift. A warning.</summary>
+    internal const string NotOnMacOS = "OAHU219";
+
+    /// <summary>
+    /// The Swift build's own: <c>OahuSwiftRuntimeFolder</c> is not set, or does not hold both of the runtime's
+    /// XCFrameworks.
+    /// </summary>
+    internal const string NoSwiftRuntime = "OAHU220";
+
+    /// <summary>The Swift build's own: the app supports an iOS before 17, which the runtime does not.</summary>
+    internal const string IosTooOld = "OAHU221";
+
+    /// <summary>The Swift build's own: the build's runtime identifier is not one the Swift package is built for.</summary>
+    internal const string NoSwiftDestination = "OAHU222";
+
+    /// <summary>
+    /// The Swift build's own: xcodebuild could not build the Swift package. Each Swift error is the build's error at its
+    /// file and line, without an ID; this one names the log.
+    /// </summary>
+    internal const string SwiftBuildFailed = "OAHU223";
+
+    /// <summary>
+    /// The Swift build's own: <c>OahuBuildSwiftPackage</c> ran after the SDK read the app's native references, so the
+    /// app would not embed its frameworks.
+    /// </summary>
+    internal const string NativeReferencesRead = "OAHU224";
+
+    /// <summary>
+    /// The build targets' own: two target frameworks' builds of one project generate into the same folder, and they can
+    /// run at the same time.
+    /// </summary>
+    internal const string LanguageInEachFramework = "OAHU225";
 }

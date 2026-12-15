@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    `maven-publish`
 }
 
 // A .NET build names a directory that only its own Gradle command writes, so the classes, resources and JARs it takes
@@ -293,6 +294,27 @@ tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
 }
 
+// The runtime as a Maven module, which the .NET package carries in its maven/ folder. The .NET build passes the package
+// version and publishes into its run's own directory; a Gradle run of its own publishes 0.0.0-local under build/maven.
+// The version is the publication's only, so the jar tasks keep their unversioned names.
+group = "com.adamessenmacher.oahu"
+publishing {
+    publications {
+        create<MavenPublication>("oahu") {
+            from(components["java"])
+            artifactId = "oahu-runtime"
+            version = providers.gradleProperty("oahuVersion").getOrElse("0.0.0-local")
+        }
+    }
+    repositories {
+        maven {
+            name = "oahu"
+            url = uri(providers.gradleProperty("oahuBuildDirectory").map { file(it).resolve("maven") }
+                .getOrElse(rootProject.layout.buildDirectory.dir("maven").get().asFile))
+        }
+    }
+}
+
 // .NET reads these signatures to generate JNI bindings. Devices receive the complete runtime jar.
 tasks.register<Jar>("jniAbiJar") {
     archiveClassifier.set("abi")
@@ -310,7 +332,8 @@ tasks.register<Jar>("jniSmokeJar") {
  * Compiles code written as generated code against the runtime as a Gradle consumer of its API sees it: a sample model
  * and its test. Once as written, which must succeed, and once with every `@file:OptIn(OahuGeneratedApi::class)` line
  * taken out, which must fail with only the opt-in error, at each marked name the files use. So a hand-written screen
- * that calls the connection, the codecs, the list operations or the preview port's codec members cannot compile.
+ * that calls the connection, the codecs or the preview port's codec members cannot compile. The list operations are not
+ * marked, so a preview can use them.
  */
 abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Classpath abstract val compiler: ConfigurableFileCollection
@@ -409,7 +432,7 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
     markedNames.set(
         listOf(
             "OahuConnection", "openSubscription", "bindEdit", "call", "subscribeEvents", "subscribeKeyedList",
-            "OahuReader", "OahuWriter", "ListOp", "setState", "setList", "publish", "onMethod", "onEdit",
+            "OahuReader", "OahuWriter", "setState", "setList", "publish", "onMethod", "onEdit",
         )
     )
     workDirectory.set(layout.buildDirectory.dir("verification/generatedApiOptInCheck"))

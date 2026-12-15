@@ -188,8 +188,10 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <c>.git</c>, a folder that holds an input assembly, a folder that is itself a link, and a folder inside or around
 /// another owned folder, of any language. An input assembly is in the folder when its path, as given, with its folder
 /// resolved, or wholly resolved, is in the folder resolved; a path is resolved as <c>realpath</c> does, part by part,
-/// every link followed, a part not there yet kept as given, and letter case is ignored. An owned folder around it is
-/// looked for along the path as given and as resolved. The rails are a courtesy, and best effort: they compare paths,
+/// every link followed, a part not there yet kept as given, and letter case is ignored. A folder, or an input assembly,
+/// whose path goes through a link the walk cannot follow, one whose target cannot be read or one past the most links
+/// a walk follows, cannot be compared, and the folder is refused; a link that leads to no folder is refused for that
+/// alone. An owned folder around it is looked for along the path as given and as resolved. The rails are a courtesy, and best effort: they compare paths,
 /// and two spellings of one folder that the file system takes as one, as Unicode forms on macOS, can pass them. That
 /// deletes nothing, as safety rests on the marker: what it does not say the tool wrote, the tool does not delete.
 /// </para>
@@ -593,14 +595,23 @@ internal static class OwnedFolder
     }
 
     // The reason the tool refuses the folder before looking into it, or null. The folder is given as the run names it
-    // and as the file system resolves it, and each "is it, or is it in it" is told of resolved paths.
-    private static string? Rail(string full, string resolved, IEnumerable<string> inputs)
+    // and as the file system resolves it, and each "is it, or is it in it" is told of resolved paths. Each link is read
+    // as ReadLink reads it, the walk's own reading. In order: the root of a file system; the folder itself a link, one
+    // whose target cannot be read refused for that, both with a folder of its own for advice; a file; the nearest folder
+    // above it that is there, when it is not, a file, a link that leads to no folder, or a link whose target cannot be
+    // read; a link the walk could not follow on the folder's path, as nothing about it can be told; an owned folder
+    // around it; an input assembly in it, or one whose path goes through a link the walk could not follow; .git.
+    private static string? Rail(string full, Resolution resolution, IEnumerable<string> inputs)
     {
+        var resolved = resolution.Path;
         var root = Path.GetPathRoot(resolved);
         if (root is not null && Same(Path.TrimEndingDirectorySeparator(root), resolved))
             return $"The output folder {full} is the root of a file system, which the tool would own whole. Give the output a folder of its own.";
 
-        if (new DirectoryInfo(full).LinkTarget is not null)
+        var folderState = ReadLink(full).State;
+        if (folderState == LinkState.Unreadable)
+            return $"The output folder {full} is a link whose target the tool cannot read. Give the output a folder of its own.";
+        if (folderState == LinkState.Link)
             return $"The output folder {full} is a link, which the tool does not follow. Give the output a folder of its own.";
         if (File.Exists(full))
             return $"The output folder {full} is a file. Give the output a folder of its own.";
@@ -611,7 +622,10 @@ internal static class OwnedFolder
         // where it leads is asked of the file system, by listing through it, as the folders are made through it.
         for (var above = Directory.Exists(full) ? null : Path.GetDirectoryName(full); above is not null; above = Path.GetDirectoryName(above))
         {
-            var link = new FileInfo(above).LinkTarget is not null;
+            var state = ReadLink(above).State;
+            if (state == LinkState.Unreadable)
+                return CannotBeChecked(full, above, UnfollowedCause.TargetUnreadable);
+            var link = state == LinkState.Link;
             if (link ? !LeadsToFolder(above) : !Directory.Exists(above) && File.Exists(above))
             {
                 return $"The output folder {full} cannot be made: {above} is {(link ? "a link that leads to no folder" : "a file")}, " +
@@ -621,6 +635,9 @@ internal static class OwnedFolder
             if (link || Directory.Exists(above))
                 break;
         }
+
+        if (resolution.Unfollowed is { } through)
+            return CannotBeChecked(full, through, resolution.Cause);
 
         // The folders around it as resolved are the ones it is in; those as named are looked at first, for the message.
         var parents = new[] { full, resolved }.SelectMany(path => Ancestors(new DirectoryInfo(path)));
@@ -647,8 +664,17 @@ internal static class OwnedFolder
 
             // The input's own entry, its folder resolved and not itself, may be in the folder when it is a link that
             // leads out of it; what it leads to may be in the folder when the input is a link that leads in.
-            var entry = Path.GetDirectoryName(path) is { } parent ? Path.Join(Resolve(parent), Path.GetFileName(path)) : path;
-            if (Within(resolved, entry) || Within(resolved, Resolve(path)))
+            var folder = Path.GetDirectoryName(path) is { } parent ? Resolve(parent) : null;
+            var itself = Resolve(path);
+            if (new[] { folder, itself }.FirstOrDefault(each => each?.Unfollowed is not null) is { } unfollowed)
+            {
+                return $"The output folder {full} cannot be checked against the input assembly {path}: " +
+                    $"{Unfollowable(unfollowed.Unfollowed!, unfollowed.Cause)}. " +
+                    "Name the input assembly by a path without that link.";
+            }
+
+            var entry = folder is not null ? Path.Join(folder.Path, Path.GetFileName(path)) : path;
+            if (Within(resolved, entry) || Within(resolved, itself.Path))
                 return $"The output folder {full} holds the input assembly {path}. Give the output a folder of its own.";
         }
 
@@ -657,6 +683,21 @@ internal static class OwnedFolder
 
         return null;
     }
+
+    // The refusal of a folder whose path goes through a link the walk cannot follow: the folder named by a path without
+    // that link is one the walk can check. The folder itself a link is refused before this, its target read or not, as
+    // one the tool does not follow, with a folder of its own for advice; so the link here, past the most links or with a
+    // target the tool cannot read, is always one above the folder or one the walk reaches through it.
+    private static string CannotBeChecked(string full, string link, UnfollowedCause cause) =>
+        $"The output folder {full} cannot be checked: {Unfollowable(link, cause)}. Name the folder by a path without that link.";
+
+    // Why the walk could not follow a link, as a message says it.
+    private static string Unfollowable(string link, UnfollowedCause cause) => cause switch
+    {
+        UnfollowedCause.PastMostLinks => $"{link} is a link past the {MostLinks} links the tool follows in one path",
+        UnfollowedCause.TargetUnreadable => $"{link} is a link whose target the tool cannot read",
+        _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, "A cause the tool does not name."),
+    };
 
     // Whether the link leads, as the file system follows it, to a folder that is there: the folder is listed through the
     // link, which every system follows as it follows it to make a folder in it, a ".." in a target included, which a
@@ -1324,6 +1365,8 @@ internal static class OwnedFolder
             foreach (var info in infos)
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
+                // Whether an entry in the folder is a link, not where it leads: no walk, so not ReadLink's; a failure is the
+                // listing's, OAHU206.
                 var kind = (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null
                     ? EntryKind.Link
                     : info is DirectoryInfo ? EntryKind.Folder : EntryKind.File;
@@ -1348,21 +1391,51 @@ internal static class OwnedFolder
             yield return parent;
     }
 
-    // Whether two resolved paths are one, letter case ignored.
+    // Whether two resolved paths are one, letter case ignored, each read in the form it is compared in.
     private static bool Same(string one, string other) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(one), Path.TrimEndingDirectorySeparator(other), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Path.TrimEndingDirectorySeparator(Compared(one)), Path.TrimEndingDirectorySeparator(Compared(other)), StringComparison.OrdinalIgnoreCase);
 
-    // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored.
+    // Whether the resolved path is the resolved folder, which is not a root, or in it, letter case ignored, each read in
+    // the form it is compared in.
     internal static bool Within(string folder, string path) =>
-        Same(folder, path) || path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        Same(folder, path) ||
+        Compared(path).StartsWith(Path.TrimEndingDirectorySeparator(Compared(folder)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    // The full path as the file system resolves it, as realpath does: part by part from the root, each part that is a
-    // link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder before it. From the
-    // first part that is not there, the rest is kept as given. Links that lead in a circle are given up after a number of
-    // them, the rest kept as given.
-    internal static string Resolve(string path)
+    // The form a resolved path is compared in: on Windows as WindowsCompared gives it, elsewhere the path itself.
+    private static string Compared(string path) => OperatingSystem.IsWindows() ? WindowsCompared(path) : path;
+
+    // The form a resolved Windows path is compared in, and never opened or shown, part (b) of the model above
+    // FollowOnWindows: one folder has one form whether it is
+    // named with the \\?\ or \\.\ prefix or without it (#741, #742). A prefixed path on a drive or a share is read with
+    // the root a path without the prefix has, C:\ or \\server\share\, and the same parts, as given: a part the prefix
+    // keeps, as "Out." or "Out ", stays apart from "Out", as it is another folder, and a path without the prefix has
+    // already lost such an ending to Path.GetFullPath. Any other prefixed path, as \\?\Volume{guid}\a, keeps the \\?\
+    // prefix, the one both prefixes name; one with a "/" after the prefix, which the prefix does not read as a separator,
+    // is kept as given; a path without a prefix is kept as given.
+    internal static string WindowsCompared(string path)
     {
-        const int MostLinks = 40;
+        if (!path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return path;
+        var after = path[4..];
+        if (after.Contains('/', StringComparison.Ordinal))
+            return path;
+        if (after.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + after[4..];
+        if (after.Length >= 3 && char.IsAsciiLetter(after[0]) && after[1] == ':' && after[2] == '\\')
+            return after;
+        return @"\\?\" + after;
+    }
+
+    // The most links one walk follows; Linux follows 40 in one path, macOS 32, Windows 63.
+    private const int MostLinks = 40;
+
+    // The full path as the file system resolves it, as realpath does: part by part from the root, each part read as
+    // ReadPart reads it, a link replaced by what it leads to, itself resolved, and a ".." taken from the resolved folder
+    // before it; on Windows as part (a) of the model above FollowOnWindows says. From the first part that is not there,
+    // the rest is kept as given. At a link the walk cannot follow, the rest is kept as given too, and the resolution
+    // names that link: a path through it cannot be compared, and the folder's rails refuse it.
+    internal static Resolution Resolve(string path)
+    {
         var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
         var current = Path.GetPathRoot(path)!;
         var rest = new LinkedList<string>(path[current.Length..].Split(separators, StringSplitOptions.RemoveEmptyEntries));
@@ -1380,46 +1453,379 @@ internal static class OwnedFolder
             }
 
             var next = Path.Join(current, name);
-            string? target;
-            try
-            {
-                target = links < MostLinks ? new FileInfo(next).LinkTarget : null;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            {
-                target = null;
-            }
-
-            if (target is null)
+            var reading = ReadPart(current, next, links);
+            if (reading.Kind == PartKind.Unfollowed)
+                return new Resolution(Path.Join([next, .. rest]), next, reading.Cause);
+            if (reading.Kind == PartKind.NotLink)
             {
                 if (!Path.Exists(next))
-                    return Path.Join([next, .. rest]);
+                    return new Resolution(Path.Join([next, .. rest]), null);
                 current = next;
                 continue;
             }
 
             links++;
-            // A Windows junction names its target with the \\?\ prefix, which the rest of the path is not given with.
-            if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && !target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
-                target = target[4..];
-            // A target that is not fully qualified is from the link's folder, or, starting at a separator, from its root.
-            if (Path.IsPathFullyQualified(target))
-            {
-                current = Path.GetPathRoot(target)!;
-                target = target[current.Length..];
-            }
-            else if (Path.IsPathRooted(target))
-            {
-                current = Path.GetPathRoot(current)!;
-            }
-
-            foreach (var part in target.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse())
+            current = reading.Root;
+            foreach (var part in reading.Parts.Reverse())
                 rest.AddFirst(part);
         }
 
-        return current;
+        return new Resolution(current, null);
     }
 
+    // What one part of a path is to the walk, given the folder before it as resolved, the part's path from there, and the
+    // links followed so far, read once, by ReadLink: not a link; a link, and the root and parts it leads to; or a link
+    // the walk cannot follow, for one of two causes. Its target cannot be read: .NET cannot read it, or, on Windows, its
+    // text is one the tool does not read and the file system names no end for it, as ReadOnWindows asks; to the user
+    // both are a target the tool cannot read, named so. Or it is past the most links a walk follows, as in a circle. A
+    // target that cannot be read is told as such wherever it is met, past the most links too.
+    internal static PartReading ReadPart(string folder, string part, int links)
+    {
+        var (state, target) = ReadLink(part);
+        if (state == LinkState.NotLink)
+            return PartReading.NotLink;
+        if (state == LinkState.Unreadable)
+            return PartReading.Unfollowed(UnfollowedCause.TargetUnreadable);
+        if (links >= MostLinks)
+            return PartReading.Unfollowed(UnfollowedCause.PastMostLinks);
+        if (OperatingSystem.IsWindows())
+            return ReadOnWindows(folder, part, target!, () => FinalPath(part), name => Directory.Exists($@"\\?\{name}\"));
+
+        // A target from the root starts at a separator; any other is from the link's folder.
+        return PartReading.Followed(target!.StartsWith('/') ? "/" : folder, [.. target.Split('/', StringSplitOptions.RemoveEmptyEntries)]);
+    }
+
+    // A test's own reading of a link's target in place of LinkTarget, for the flow it runs in; null, the file system's.
+    internal static readonly AsyncLocal<Func<string, string?>?> LinkTargetReader = new();
+
+    // The one reading of whether a path is a link and of its target, which the walk and the rails both use: LinkTarget,
+    // or the test's reader. A path whose target cannot be read is a link whose target cannot be read when its attributes
+    // say it is a link, and else no link, as on main: a part that cannot be looked at at all is then not there, or a
+    // folder the file system lets the run through.
+    private static (LinkState State, string? Target) ReadLink(string path)
+    {
+        try
+        {
+            var target = LinkTargetReader.Value is { } read ? read(path) : new FileInfo(path).LinkTarget;
+            return target is null ? (LinkState.NotLink, null) : (LinkState.Link, target);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return (IsLink(path) ? LinkState.Unreadable : LinkState.NotLink, null);
+        }
+    }
+
+    // What a Windows link is to the walk, given its folder as resolved, the link, its target as LinkTarget gives it, and
+    // how to ask the file system where the link finally leads and whether a volume is there: a target that reads as
+    // Volume{guid}\a in ReadVolumeTarget's order; any other in FollowOnWindows' reading of its text, and, for a text it
+    // does not read, where the file system says the link finally leads, as FinalTarget takes it. A link none of these
+    // follows is one the walk cannot follow.
+    internal static PartReading ReadOnWindows(string folder, string link, string target, Func<string?> final, Func<string, bool> volumeThere)
+    {
+        var followed = VolumeName(target) is { } name
+            ? ReadVolumeTarget(folder, link, target, final(), volumeThere(name))
+            : FollowOnWindows(folder, target) ?? (final() is { } path ? FinalTarget(link, path) : null);
+        return followed is { } found ? PartReading.Followed(found.Root, found.Parts) : PartReading.Unfollowed(UnfollowedCause.TargetUnreadable);
+    }
+
+    // Whether the path is a link, as its attributes say, which can be read where its target cannot; false when they
+    // cannot be read either.
+    private static bool IsLink(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    // How the tool reads a path's links, on Windows above all, in three parts kept apart (#738, #741, #742, #797, #804).
+    //
+    // (a) Resolve's walk, which gives the path that is opened and shown. It starts at the path's root as given and keeps
+    // each part as given: it trims, expands or changes the case of none, so a part "Out." stays "Out." and a short name
+    // stays short. The roots it walks under, as WindowsShape reads them, are C:\; \\?\C:\ and \\.\C:\, a drive with a
+    // prefix; \\server\share\ and \\?\UNC\server\share\ or \\.\UNC\server\share\, a share; and \\?\Volume{guid}\ or
+    // \\.\Volume{guid}\, a volume named by its GUID. Each part is read once, by ReadLink, the one reader of links, which
+    // the rails use too, and ReadPart makes it one of three things: no link; a link that is followed; or a link the walk
+    // cannot follow, with its cause, a target that cannot be read or a link past the most links a walk follows. A
+    // followed link's target is read from its text, as LinkTarget gives it and FollowOnWindows reads it, below: a target
+    // that stays on the link's root keeps that root as the folder has it, prefix included, and a target with a root of
+    // its own gives that root, as C:\ or \\server\share\. Two kinds of target are read from where the file system says
+    // the link finally leads instead, FinalPath, which names each part by its long name and is taken only when the file
+    // system reaches something through the link: a target that reads Volume{guid}\a, in the order ReadVolumeTarget gives,
+    // and a target whose text FollowOnWindows does not read; one that has no such end is a target that cannot be read.
+    // The path given is made full by Path.GetFullPath before the walk, which also gives each part that is there by its
+    // long name when the path has no prefix, and trims a trailing dot or space (measured on Windows 11); a part in a path
+    // with a prefix, or in a link's stored target, keeps a short 8.3 name as given.
+    //
+    // (b) The comparison form, which Same and Within compare and nothing opens: WindowsCompared reads a \\?\ or \\.\ path
+    // on a drive or a share with the root it has without the prefix, and any other prefixed path with \\?\, its parts
+    // as given; letter case is ignored. So one folder named with a prefix and without one is one folder, and a part the
+    // prefix keeps, as "Out.", is another folder than "Out", which a path without the prefix has already become.
+    //
+    // (c) The refusals. A folder whose path goes through a link the walk cannot follow is compared with no other, and Rail
+    // refuses it once, in this order: the folder itself a link, one whose target cannot be read named for that; the
+    // nearest folder above it that is there, when it is not, a link that leads to no folder, as the file system lists
+    // through it, or one whose target cannot be read; then the link the walk could not follow, with its cause. So a link
+    // that leads nowhere, one Windows does not follow included, is refused for that alone. An input assembly whose path
+    // goes through such a link refuses the folder it is checked against.
+    //
+    // FollowOnWindows gives the root a link's target is followed from and the parts to follow from it, given the link's
+    // folder as resolved, or null for a target whose text it does not read. The target's shape, as WindowsShape reads it,
+    // decides (reviews raf:b68944fe63, raf:8ae0b7c1a2, raf:8297a174d4); a relative target or one from the root is
+    // followed under each root of the walk, the volume's included. "Measured" is a link made on Windows 11 by .NET and
+    // by mklink, a file written through it; LinkTarget is what .NET gives for the link, which is what this reads.
+    //
+    //   Target as made         LinkTarget gives        Shape          Root of the result   Parts                 Known
+    //   a\b, with . and ..     as made                 Relative       the folder's, as     the folder's, then    measured
+    //                                                                 given                the target's, . and
+    //                                                                                      .. as text (2)
+    //   \a                     as made                 RootRelative   the folder's, as     the target's, . and   measured
+    //                                                                 given                .. as text (2)
+    //   a/b, /a (any "/")      as made                 (looked at     none: Windows does not follow it           measured
+    //                                                  first)
+    //   C:a                    made full by .NET and   DriveRelative  none                                       assumed (1)
+    //                          mklink: C:\cwd\a
+    //   C:\a, C:/a, \\.\C:\a   C:\a, made full as      DriveAbsolute  C:\                  the target's; a ".."  measured
+    //                          text by .NET, mklink                                        taken where the part
+    //                                                                                      before it leads
+    //   \\?\C:\a               C:\a, ".." kept         DriveAbsolute  C:\                  as for C:\a           measured
+    //   \\server\share\a,      made full as text       Unc            \\server\share\      the target's          measured
+    //   //server/share/a                                                                                         (\\localhost\C$)
+    //   \\?\UNC\server\share\a \\server\share\a, ".."  Unc            none when a part is "." or "..": Windows   measured
+    //                          kept                                   does not follow it; else as \\server\share\a
+    //   \??\C:\a               as made                 Other          none: Windows does not follow it           measured
+    //   \\?\Volume{guid}\a     Volume{guid}\a, as a    Relative       not read here: ReadVolumeTarget            measured
+    //                          relative link to a                     reads it (#738)
+    //                          folder of that name
+    //   stored as \\.\C:\a,    as stored, if ever      any            none: .NET and mklink store \??\, and      assumed
+    //   \\?\Volume{guid}\a                                            these are not what Windows follows
+    //   \\server, \\.\a,       as made, if ever        Other          none                                       assumed
+    //   other \\?\ forms
+    //
+    // (1) .NET and mklink make a drive-relative target full from the current folder when they make the link; one stored
+    //     as C:a needs the reparse point written by hand, and is not followed here.
+    // (2) A part keeps a trailing dot or space and a device name, as Windows keeps them; a ".." above the root stays at
+    //     the root, where Windows refuses the link.
+    internal static (string Root, ImmutableArray<string> Parts)? FollowOnWindows(string folder, string target)
+    {
+        if (target.Contains('/', StringComparison.Ordinal) || target.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return null;
+        var link = WindowsShape(target);
+        var from = WindowsShape(folder);
+        var fromFolder = from.Kind is WindowsPathKind.DriveAbsolute or WindowsPathKind.Unc or WindowsPathKind.Volume;
+        return link.Kind switch
+        {
+            WindowsPathKind.Relative when fromFolder => (from.Given, TextCollapse(from.Parts.Concat(link.Parts))),
+            WindowsPathKind.RootRelative when fromFolder => (from.Given, TextCollapse(link.Parts)),
+            WindowsPathKind.DriveAbsolute => (link.Root, link.Parts),
+            WindowsPathKind.Unc when !link.Parts.Any(part => part is "." or "..") => (link.Root, link.Parts),
+            WindowsPathKind.Relative or WindowsPathKind.RootRelative or WindowsPathKind.DriveRelative or WindowsPathKind.Unc
+                or WindowsPathKind.Volume or WindowsPathKind.Other => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(target), link.Kind, "A shape of a Windows path that is not read."),
+        };
+    }
+
+    // Where the file system says the link finally leads, or null, taken only when the file system reaches something
+    // through the link (#804). ResolveLinkTarget(returnFinalTarget: true) opens the link and asks Windows for the path of
+    // what it opened; when it cannot open it, .NET follows each target's text instead, and makes the last one full from
+    // the current folder, a path Windows itself never reaches through the link (measured on Windows 11: a link to
+    // \\?\UNC\localhost\C$\p\a\..\b, which Windows does not follow, gives \\localhost\C$\p\b; a junction to a volume
+    // path not there yet gives a path under the current folder). The file system reaches something through the link
+    // when it lists a folder through it, or reaches a file through it, as OpensAsFile asks, read or not (#805).
+    private static string? FinalPath(string link)
+    {
+        if (!LeadsToFolder(link) && !OpensAsFile(link))
+            return null;
+        try
+        {
+            return new DirectoryInfo(link).ResolveLinkTarget(returnFinalTarget: true)?.FullName is { } final && Path.Exists(final) ? final : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    // Whether the file system reaches a file through the link, asked without needing to read it (#805). A link made as a
+    // folder's is opened as a file only with a flag .NET does not give, so the open is refused for want of access whether
+    // it leads to a folder, a file or nothing (measured on Windows 11): where it leads is LeadsToFolder's to tell alone.
+    // A link made as a file's is opened for reading, and what the open says is read as FileReached reads it.
+    private static bool OpensAsFile(string link)
+    {
+        try
+        {
+            if (File.GetAttributes(link).HasFlag(FileAttributes.Directory))
+                return false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var handle = File.OpenHandle(link, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return FileReached(null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return FileReached(exception);
+        }
+    }
+
+    // Whether opening a file through a link made as a file's reached one, given how the open failed, null for an open
+    // that did not fail; measured on Windows 11 through a file link, but for the lock violation and a circle:
+    //   failure                                    what is through the link         reached
+    //   none                                       a file, opened                   yes
+    //   IOException, HResult 0x80070020 or         a file another handle holds      yes
+    //   0x80070021, a sharing or lock violation    with no reading shared
+    //   UnauthorizedAccessException or             a file that denies reading, or   yes
+    //   SecurityException                          a folder, as LeadsToFolder
+    //                                              takes one it cannot list
+    //   FileNotFoundException or                   nothing, or no folder for it     no
+    //   DirectoryNotFoundException
+    //   any other IOException                      nothing Windows reaches: a       no
+    //                                              path it does not take
+    //                                              (0x800700A1, 0x8007007B), or
+    //                                              links in a circle
+    internal static bool FileReached(Exception? failure) => failure switch
+    {
+        null => true,
+        FileNotFoundException or DirectoryNotFoundException => false,
+        IOException io => io.HResult is SharingViolation or LockViolation,
+        UnauthorizedAccessException or System.Security.SecurityException => true,
+        _ => false,
+    };
+
+    // The HResults of ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION, as .NET gives them on an IOException.
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
+
+    // Where a link whose target reads Volume{guid}\a leads (#738). The text cannot say what the link is: .NET cuts the \??\
+    // from the target of a junction, a volume's mount folder or a full symbolic link, so one to \\?\Volume{guid}\a reads
+    // as a relative symbolic link to a folder named Volume{guid} does (measured on Windows 11), and .NET gives no link's
+    // kind, its reparse tag, to tell them apart. So it is read in this order (raf:ad47c14670):
+    //   1. Where the file system says the link finally leads, given as final when it is there, and taken as FinalTarget
+    //      takes it: it is the answer for a junction, a full link or a relative one alike, a relative link to a folder
+    //      named Volume{guid} included.
+    //   2. Failing that, the volume path, \\?\Volume{guid}\a, when the volume is there: a relative link whose target is
+    //      there would have had an answer in 1, as would a link to a volume with a drive letter, so this is a volume
+    //      with no drive letter, or a volume mounted on the link itself, or a folder not there yet, or a link that leads
+    //      nowhere. Through a link that leads nowhere no output can be made, and the folder's rails refuse it whatever
+    //      is read here.
+    //   3. Failing that, the target read as relative, the only reading left, which FollowOnWindows gives.
+    // A null, which only 3 can give, is a link the walk cannot follow.
+    internal static (string Root, ImmutableArray<string> Parts)? ReadVolumeTarget(string folder, string link, string target, string? final, bool volumeThere)
+    {
+        if (final is not null && FinalTarget(link, final) is { } found)
+            return found;
+        var name = VolumeName(target)!;
+        return volumeThere
+            ? ($@"\\?\{name}\", [.. target[name.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)])
+            : FollowOnWindows(folder, target);
+    }
+
+    // The root and parts of the path the file system names for where a link finally leads, a link to a volume path or
+    // one whose target's text the tool does not read, given the link, or null when that path is not one to follow: one that is not on a drive or a share, or the link itself, which
+    // the file system names for a volume mounted on a folder and with no drive letter; following it would read the same
+    // link again (raf:28d02f6084). The path is taken whole, each part by its long name, as Path.GetFullPath gives a path
+    // without a prefix that is there (measured on Windows 11); its parts are walked again, each link in them followed.
+    internal static (string Root, ImmutableArray<string> Parts)? FinalTarget(string link, string final)
+    {
+        var shape = WindowsShape(final);
+        if (shape.Kind is not (WindowsPathKind.DriveAbsolute or WindowsPathKind.Unc))
+            return null;
+        return string.Equals(WindowsCompared(final).TrimEnd('\\'), WindowsCompared(link).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+            ? null
+            : (shape.Root, shape.Parts);
+    }
+
+    // The first part of a link's target as LinkTarget gives it when that part names a volume by its GUID, as
+    // Volume{9dfe258a-8f1d-46db-a680-b9e8d6dbf73d} does, or null.
+    internal static string? VolumeName(string target)
+    {
+        var end = target.IndexOf('\\', StringComparison.Ordinal);
+        var name = end < 0 ? target : target[..end];
+        return name.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase) && name.EndsWith('}') &&
+            Guid.TryParseExact(name["Volume{".Length..^1], "D", out _)
+                ? name
+                : null;
+    }
+
+    // The shape of a Windows path, its root, as C:\, \\server\share\ or \\?\Volume{guid}\, the root as given, with a
+    // \\?\, \\.\, \\?\UNC\ or \\.\UNC\ prefix it has, and its parts after the root, either separator parting them.
+    // Every string has one shape: the cases are tried in order, the prefixed forms first, and what is left is relative.
+    internal static (WindowsPathKind Kind, string Root, string Given, ImmutableArray<string> Parts) WindowsShape(string path)
+    {
+        if (path.StartsWith(@"\??\", StringComparison.Ordinal))
+            return (WindowsPathKind.Other, "", "", []);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            var after = path[4..];
+            if (after.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+                return Unc(Split(after[4..]), path[..8]);
+            if (IsDrive(after) && after.Length >= 3 && after[2] == '\\')
+                return (WindowsPathKind.DriveAbsolute, after[..2] + @"\", path[..7], Split(after[3..]));
+            return VolumeName(after) is { } volume && after.Length > volume.Length && after[volume.Length] == '\\'
+                ? (WindowsPathKind.Volume, $@"\\?\{volume}\", path[..(4 + volume.Length + 1)], Split(after[(volume.Length + 1)..]))
+                : (WindowsPathKind.Other, "", "", []);
+        }
+
+        if (path.Length >= 2 && IsSeparator(path[0]) && IsSeparator(path[1]))
+        {
+            // \\.\ and \\?\ with a forward slash name a device, not a share.
+            return path.Length >= 3 && path[2] is '.' or '?' && (path.Length == 3 || IsSeparator(path[3]))
+                ? (WindowsPathKind.Other, "", "", [])
+                : Unc(Split(path[2..]), @"\\");
+        }
+
+        if (path.Length >= 1 && IsSeparator(path[0]))
+            return (WindowsPathKind.RootRelative, "", "", Split(path));
+        if (IsDrive(path))
+        {
+            return path.Length >= 3 && IsSeparator(path[2])
+                ? (WindowsPathKind.DriveAbsolute, path[..2] + @"\", path[..2] + @"\", Split(path[3..]))
+                : (WindowsPathKind.DriveRelative, "", "", []);
+        }
+
+        return (WindowsPathKind.Relative, "", "", Split(path));
+
+        static bool IsSeparator(char character) => character is '\\' or '/';
+
+        static bool IsDrive(string path) => path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':';
+
+        static ImmutableArray<string> Split(string path) => [.. path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)];
+
+        // A share is named by a server and a share; a path with less names none.
+        static (WindowsPathKind, string, string, ImmutableArray<string>) Unc(ImmutableArray<string> parts, string prefix) =>
+            parts.Length >= 2
+                ? (WindowsPathKind.Unc, $@"\\{parts[0]}\{parts[1]}\", $@"{prefix}{parts[0]}\{parts[1]}\", parts[2..])
+                : (WindowsPathKind.Other, "", "", []);
+    }
+
+    // The parts with each "." dropped and each ".." taking the part before it, as text; one with none before it is dropped.
+    internal static ImmutableArray<string> TextCollapse(IEnumerable<string> parts)
+    {
+        var kept = new List<string>();
+        foreach (var part in parts)
+        {
+            if (part == "..")
+            {
+                if (kept.Count > 0)
+                    kept.RemoveAt(kept.Count - 1);
+            }
+            else if (part != ".")
+            {
+                kept.Add(part);
+            }
+        }
+
+        return [.. kept];
+    }
 
     private static FolderResult Refused(ImmutableArray<NativeDiagnostic>.Builder diagnostics, string message)
     {
@@ -1435,6 +1841,57 @@ internal static class OwnedFolder
     private sealed record Planned(string Path, byte[] Bytes, string Hash);
 
     private sealed record Entry(string Path, EntryKind Kind, bool IsFolder);
+
+    // A path as Resolve resolves it, and the link the walk could not follow, after which the path is kept as given, or
+    // null, with why it could not.
+    internal sealed record Resolution(string Path, string? Unfollowed, UnfollowedCause Cause = UnfollowedCause.None);
+
+    // What one part of a path is to the walk, as ReadPart reads it: a kind; for a link that is followed, the root and
+    // parts it leads to; for one that is not, why.
+    internal readonly record struct PartReading(PartKind Kind, string Root, ImmutableArray<string> Parts, UnfollowedCause Cause)
+    {
+        internal static PartReading NotLink => new(PartKind.NotLink, "", [], UnfollowedCause.None);
+
+        internal static PartReading Unfollowed(UnfollowedCause cause) => new(PartKind.Unfollowed, "", [], cause);
+
+        internal static PartReading Followed(string root, ImmutableArray<string> parts) => new(PartKind.Followed, root, parts, UnfollowedCause.None);
+    }
+
+    // Why the walk cannot follow a link.
+    internal enum UnfollowedCause
+    {
+        None,
+        TargetUnreadable,
+        PastMostLinks,
+    }
+
+    // What ReadLink finds a path to be.
+    private enum LinkState
+    {
+        NotLink,
+        Link,
+        Unreadable,
+    }
+
+    // The three things one part of a path can be to the walk.
+    internal enum PartKind
+    {
+        NotLink,
+        Followed,
+        Unfollowed,
+    }
+
+    // The shapes of a Windows path that FollowOnWindows tells apart.
+    internal enum WindowsPathKind
+    {
+        Relative,
+        RootRelative,
+        DriveRelative,
+        DriveAbsolute,
+        Unc,
+        Volume,
+        Other,
+    }
 
     private enum EntryKind
     {

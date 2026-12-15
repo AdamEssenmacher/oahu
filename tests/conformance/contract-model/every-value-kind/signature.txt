@@ -1,4 +1,4 @@
-oahu 1 contract KindsViewModel
+oahu 2 contract KindsViewModel
 stream 0 state All: Everything
 stream 1 events Pinged: unit
 stream 2 state Origin: Point?

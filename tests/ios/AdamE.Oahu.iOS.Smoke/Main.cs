@@ -21,7 +21,8 @@ public sealed class AppDelegate : UIApplicationDelegate
         return true;
     }
 
-    // Apps built with the iOS 27 SDK must adopt the scene life cycle, or they do not launch. The scene shows nothing.
+    // Apps built with the iOS 27 SDK must adopt the scene life cycle, or they do not launch. The scene
+    // shows nothing of its own; the mount checks put each placement in a window on it.
     public override UISceneConfiguration GetConfiguration(
         UIApplication application, UISceneSession connectingSceneSession, UISceneConnectionOptions options) =>
         new("Default", connectingSceneSession.Role) { DelegateType = typeof(SceneDelegate) };
@@ -57,7 +58,7 @@ public sealed class AppDelegate : UIApplicationDelegate
     }
 }
 
-/// <summary>The delegate of the app's one scene, which shows nothing.</summary>
+/// <summary>The delegate of the app's one scene, which shows only the mount checks' placement windows.</summary>
 [Register("SceneDelegate")]
 public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 {

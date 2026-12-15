@@ -1,12 +1,13 @@
 import Foundation
 import ObjectiveC
-@testable import OahuRuntime
+@_spi(OahuTesting) import OahuRuntime
 import OahuSwiftUI
 import SwiftUI
 
 // A test-only fixture for the iOS host's smoke app. It is a framework of its own over the Swift runtime and Oahu's
-// SwiftUI library, as an app's Swift is, and the runtime is built for testing, so the fixture can open streams through
-// the connection's internal `open`, which no public opener wraps yet. The smoke finds its classes by their
+// SwiftUI library as the AdamE.Oahu.iOS package ships them, as an app's Swift is, and imports the runtime's
+// `OahuTesting` SPI, so it can open streams with each step logged apart and log a fault's stop rather than end the
+// process. The smoke finds its classes by their
 // Objective-C names and reads back what happened from its log.
 
 /// What the fixture saw, in order. Any thread.
@@ -37,13 +38,41 @@ private final class ReleaseWitness: NSObject {
 
 nonisolated(unsafe) private var witnessKey: UInt8 = 0
 
-/// A sink that logs what reaches it, raw: whether the bytes were null, and the length.
+/// A sink that logs what reaches it, raw: whether the bytes were null, and the length; and each completion's id.
 @objc(OAHUSmokeRecordingSink)
 final class RecordingSink: NSObject, OahuSink {
     nonisolated func receive(_ stream: Int32, bytes: UnsafeRawPointer?, length: Int) {
         let first = bytes.map { " first \($0.load(as: UInt8.self))" } ?? ""
         fixtureLog.add("raw \(stream) bytes \(bytes == nil ? "null" : "set") length \(length)\(first)")
     }
+
+    nonisolated func complete(_ call: Int64) {
+        fixtureLog.add("complete \(call)\(Thread.isMainThread ? "" : " off the main thread")")
+    }
+}
+
+/// Stands between the connection and the port, forwarding every call, and logs each cancel the connection sends.
+/// It holds the port weakly, as the connection does, and the fixture keeps it.
+private final class CancelLoggingPort: NSObject, OahuPort {
+    private weak var port: OahuPort?
+
+    init(_ port: OahuPort) { self.port = port }
+
+    func connect(_ sink: OahuSink) { port?.connect(sink) }
+    func subscribe(_ stream: Int32) { port?.subscribe(stream) }
+    func unsubscribe(_ stream: Int32) { port?.unsubscribe(stream) }
+    func run(_ member: Int32, bytes: UnsafeRawPointer?, length: Int) { port?.run(member, bytes: bytes, length: length) }
+
+    func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        port?.run(member, call: call, bytes: bytes, length: length) ?? true
+    }
+
+    func cancel(_ call: Int64) {
+        fixtureLog.add("cancel sent \(call)\(Thread.isMainThread ? "" : " off the main thread")")
+        port?.cancel(call)
+    }
+
+    func reportFault(_ message: String) { port?.reportFault(message) }
 }
 
 /// A keyed list's row: its key alone.
@@ -59,6 +88,10 @@ public final class SmokeFixture: NSObject {
     // Set only to break the port's ownership rule on purpose.
     private var keptPort: OahuPort?
     private var connection: OahuConnection?
+    // The port between the connection and the host's port, when the connection logs its cancels.
+    private var cancelLoggingPort: OahuPort?
+    // The task of the awaited call the fixture keeps, to cancel it.
+    private var keptCall: Task<Void, Never>?
     // The rows of the keyed list the fixture opened, as the model would hold them.
     private var rows: OahuKeyedList<FixtureRow>?
     private static let oneByte: UnsafeMutableRawPointer = {
@@ -90,9 +123,17 @@ public final class SmokeFixture: NSObject {
     /// Connects an `OahuConnection` to the port. A fault it detects is logged, not fatal.
     @objc public func connect() {
         guard let port = weakPort else { return fixtureLog.add("connect without a port") }
-        let created = OahuConnection(port: port, stop: { message in fixtureLog.add("stopped: \(message)") })
+        let created = OahuConnection(port: port, onStop: { message in fixtureLog.add("stopped: \(message)") })
         objc_setAssociatedObject(created, &witnessKey, ReleaseWitness("connection"), .OBJC_ASSOCIATION_RETAIN)
         connection = created
+    }
+
+    /// Connects an `OahuConnection` as ``connect()`` does, through a port that logs each cancel it sends.
+    @objc public func connectLoggingCancels() {
+        guard let port = weakPort else { return fixtureLog.add("connect without a port") }
+        let between = CancelLoggingPort(port)
+        cancelLoggingPort = between
+        connection = OahuConnection(port: between, onStop: { message in fixtureLog.add("stopped: \(message)") })
     }
 
     /// Connects an `OahuConnection` to the port with the runtime's own stop, which ends the process with `fatalError`.
@@ -170,6 +211,39 @@ public final class SmokeFixture: NSObject {
         fixtureLog.add("ran \(member)")
     }
 
+    /// Runs the member awaited through the connection, in a task that logs when the call returns.
+    @objc public func runAwaitedEmpty(_ member: Int32) {
+        guard let connection else { return fixtureLog.add("run without a connection") }
+        Task {
+            await connection.runAwaited(member) { _ in }
+            fixtureLog.add("awaited \(member) returned")
+        }
+        fixtureLog.add("started awaited \(member)")
+    }
+
+    /// Runs the member awaited through the connection, as ``runAwaitedEmpty(_:)`` does, and keeps its task.
+    @objc public func runAwaitedKept(_ member: Int32) {
+        guard let connection else { return fixtureLog.add("run without a connection") }
+        keptCall = Task {
+            await connection.runAwaited(member) { _ in }
+            fixtureLog.add("awaited \(member) returned")
+        }
+        fixtureLog.add("started awaited \(member)")
+    }
+
+    /// Cancels the kept task of an awaited call.
+    @objc public func cancelKeptCall() {
+        keptCall?.cancel()
+        fixtureLog.add("cancelled the awaited task")
+    }
+
+    /// Asks the port directly to cancel the call with the id.
+    @objc public func cancelRaw(_ call: Int64) {
+        guard let port = weakPort else { return fixtureLog.add("cancel without a port") }
+        port.cancel(call)
+        fixtureLog.add("cancelled raw \(call)")
+    }
+
     @objc public func unsubscribe(_ stream: Int32) { connection?.unsubscribe(stream) }
 
     @objc public func close() { connection?.close() }
@@ -179,6 +253,15 @@ public final class SmokeFixture: NSObject {
     public func runRaw(_ member: Int32, nullBytes: Bool, length: Int) {
         weakPort?.run(member, bytes: nullBytes ? nil : UnsafeRawPointer(Self.oneByte), length: length)
         fixtureLog.add("ran raw \(member)")
+    }
+
+    /// Runs the member awaited on the port directly, with the call's id, and logs what the port answered.
+    @objc(runRawAwaited:call:nullBytes:length:)
+    public func runRawAwaited(_ member: Int32, call: Int64, nullBytes: Bool, length: Int) {
+        guard let port = weakPort else { return fixtureLog.add("run without a port") }
+        let completed = port.run(
+            member, call: call, bytes: nullBytes ? nil : UnsafeRawPointer(Self.oneByte), length: length)
+        fixtureLog.add("ran awaited raw \(member) call \(call) returned \(completed)")
     }
 
     /// Connects a recording sink to the port in place of a connection, and lets the port keep it alone.
@@ -217,17 +300,18 @@ public final class SmokeFixture: NSObject {
         apply: @escaping @MainActor (Value) -> Void
     ) {
         guard let connection else { return fixtureLog.add("open without a connection") }
-        let handler = StreamHandler(
-            decode: { (reader: inout OahuReader) throws(StreamDecodeFailure) -> StreamApply in
-                let value = try StreamDecodeFailure.reading { () throws(OahuFormatError) in try decode(&reader) }
+        connection.open(
+            stream, requiresReplay: requiresReplay,
+            decode: { (reader: inout OahuReader) throws(OahuFormatError) -> Value in
+                let value = try decode(&reader)
                 fixtureLog.add("decode \(stream) = \(value)")
-                return {
-                    fixtureLog.add("apply \(stream) = \(value)")
-                    apply(value)
-                }
+                return value
+            },
+            apply: { value in
+                fixtureLog.add("apply \(stream) = \(value)")
+                apply(value)
             },
             finish: { fixtureLog.add("finish \(stream)") })
-        connection.open(stream: stream, requiresReplay: requiresReplay, handler: handler)
         fixtureLog.add("opened \(stream)")
     }
 }

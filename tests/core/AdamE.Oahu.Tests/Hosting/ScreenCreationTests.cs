@@ -491,6 +491,8 @@ public sealed class ScreenCreationTests
     private sealed class Sink : IOahuSink
     {
         public void Receive(int stream, ReadOnlySpan<byte> message) { }
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 
     private sealed class NoticesExporter(EventSource<int> notices) : OahuExporter("Notices", 2)
@@ -508,6 +510,8 @@ public sealed class ScreenCreationTests
         public List<int> Values { get; } = [];
 
         public void Receive(int stream, ReadOnlySpan<byte> message) => Values.Add(new OahuReader(message).ReadInt());
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }
 

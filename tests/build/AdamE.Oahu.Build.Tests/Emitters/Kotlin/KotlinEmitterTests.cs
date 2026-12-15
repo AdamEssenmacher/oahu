@@ -318,7 +318,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_record_with_no_fields_is_a_data_object_and_counts_a_level_of_nesting()
     {
-        var emitted = Run("oahu 1 contract Marks\nstream 0 state Mark: Mark\ntype Mark = record {}");
+        var emitted = Run("oahu 2 contract Marks\nstream 0 state Mark: Mark\ntype Mark = record {}");
 
         Assert.Equal(
             """
@@ -341,7 +341,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_union_of_one_case_reads_its_index_and_then_the_case()
     {
-        var emitted = Run("oahu 1 contract Wraps\nstream 0 state Wrap: Wrapper\ntype Wrapper = union {Only {Value: int}}");
+        var emitted = Run("oahu 2 contract Wraps\nstream 0 state Wrap: Wrapper\ntype Wrapper = union {Only {Value: int}}");
 
         Assert.Contains("    fun read(reader: OahuReader): Wrapper = reader.nested {\n        reader.readIndex(1)\n        Wrapper.Only(reader.readInt())\n    }\n", File(emitted, "Wrapper"), StringComparison.Ordinal);
         Assert.Contains("                is Wrapper.Only -> {\n                    writer.writeIndex(0, 1)\n                    writer.writeInt(value.value)\n", File(emitted, "Wrapper"), StringComparison.Ordinal);
@@ -465,7 +465,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_case_named_as_its_union_is_a_case_of_it()
     {
-        var box = File(Unchecked(("App.IBoxesViewModel", "oahu 1 contract Boxes\nstream 0 state Box: Box\ntype Box = union {Box {Size: int}, Empty {}}")), "Box");
+        var box = File(Unchecked(("App.IBoxesViewModel", "oahu 2 contract Boxes\nstream 0 state Box: Box\ntype Box = union {Box {Size: int}, Empty {}}")), "Box");
 
         Assert.Contains("\nimport com.example.app.Box as AppBox\n", box, StringComparison.Ordinal);
         Assert.Contains("public sealed interface Box {\n    public data class Box(@JvmField public val size: Int) : AppBox\n\n    public data object Empty : AppBox\n", box, StringComparison.Ordinal);
@@ -480,7 +480,7 @@ public sealed class KotlinEmitterTests
     public void An_alias_a_generated_name_has_takes_underscores()
     {
         var emitted = Run("""
-            oahu 1 contract Clash
+            oahu 2 contract Clash
             stream 0 state Text: String
             stream 1 state Other: KotlinString
             stream 2 state Third: Text
@@ -534,7 +534,7 @@ public sealed class KotlinEmitterTests
     public void A_field_named_as_a_hard_keyword_is_escaped(string keyword)
     {
         var field = char.ToUpperInvariant(keyword[0]) + keyword[1..];
-        var emitted = Run($"oahu 1 contract Words\nstream 0 state Word: Word\ntype Word = record {{{field}: int}}");
+        var emitted = Run($"oahu 2 contract Words\nstream 0 state Word: Word\ntype Word = record {{{field}: int}}");
 
         var spelled = HardKeywords.Contains(keyword) ? $"`{keyword}`" : keyword;
         var text = File(emitted, "Word");
@@ -545,7 +545,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_field_named_as_a_soft_keyword_or_a_member_of_a_data_class_is_not_escaped()
     {
-        var emitted = Run("oahu 1 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int, Equals: int, HashCode: int, ToString: int, Companion: int}");
+        var emitted = Run("oahu 2 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int, Equals: int, HashCode: int, ToString: int, Companion: int}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains(
@@ -561,7 +561,7 @@ public sealed class KotlinEmitterTests
     [MemberData(nameof(EveryKeyword))]
     public void An_enum_entry_named_as_a_keyword_is_escaped(string keyword)
     {
-        var emitted = Run($"oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
+        var emitted = Run($"oahu 2 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains($"public enum class Mode {{\n    `{keyword}`,\n    Other,\n}}\n", File(emitted, "Mode"), StringComparison.Ordinal);
@@ -570,7 +570,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void An_enum_entry_named_as_an_enum_s_function_or_its_enum_is_written_as_it_is()
     {
-        var emitted = Run("oahu 1 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, Value}");
+        var emitted = Run("oahu 2 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, Value}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains("public enum class Mode {\n    values,\n    valueOf,\n    compareTo,\n    Companion,\n    Mode,\n    Value,\n}\n", File(emitted, "Mode"), StringComparison.Ordinal);
@@ -584,7 +584,7 @@ public sealed class KotlinEmitterTests
     [InlineData("ordinal")]
     public void An_enum_entry_named_as_an_enum_s_own_property_is_reserved(string entry)
     {
-        var emitted = Run($"oahu 1 contract Modes\nstream 0 state Mode: Mode\nstream 1 state Point: Point\ntype Mode = enum {{One, {entry}}}\ntype Point = record {{X: int}}");
+        var emitted = Run($"oahu 2 contract Modes\nstream 0 state Mode: Mode\nstream 1 state Point: Point\ntype Mode = enum {{One, {entry}}}\ntype Point = record {{X: int}}");
 
         Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
         var reserved = Assert.Single(emitted.Diagnostics);
@@ -597,8 +597,8 @@ public sealed class KotlinEmitterTests
     public void A_type_two_contracts_share_is_one_file()
     {
         var emitted = Run(
-            ("App.IOneViewModel", "oahu 1 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
-            ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
+            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
+            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Equal(
@@ -611,8 +611,8 @@ public sealed class KotlinEmitterTests
     public void Two_types_of_one_name_and_other_lines_are_a_clash_of_names()
     {
         var emitted = Unchecked(
-            ("App.IOneViewModel", "oahu 1 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
-            ("App.ITwoViewModel", "oahu 1 contract Two\nstream 0 state At: Point\ntype Point = record {X: double, Y: double}"));
+            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
+            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state At: Point\ntype Point = record {X: double, Y: double}"));
 
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
@@ -624,7 +624,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_type_named_as_another_type_s_codec_is_a_clash_of_names()
     {
-        var emitted = Run("oahu 1 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: OrderCodec\ntype Order = record {Id: int}\ntype OrderCodec = enum {One}");
+        var emitted = Run("oahu 2 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: OrderCodec\ntype Order = record {Id: int}\ntype OrderCodec = enum {One}");
 
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
@@ -636,7 +636,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_type_named_as_another_type_s_codec_in_other_letter_case_is_a_clash_of_names()
     {
-        var emitted = Run("oahu 1 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: Ordercodec\ntype Order = record {Id: int}\ntype Ordercodec = enum {One}");
+        var emitted = Run("oahu 2 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: Ordercodec\ntype Order = record {Id: int}\ntype Ordercodec = enum {One}");
 
         Assert.Equal(["com/example/app/Order.kt"], emitted.Files.Select(file => file.Path.Relative));
         var clash = Assert.Single(emitted.Diagnostics);
@@ -651,7 +651,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Two_cases_of_one_name_in_other_letter_case_are_a_clash_of_names()
     {
-        var emitted = Unchecked(("App.IStepsViewModel", "oahu 1 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {}, DONE {}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {}, DONE {}}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -666,7 +666,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_case_whose_name_clashes_declares_nothing_more()
     {
-        var emitted = Unchecked(("App.IStepsViewModel", "oahu 1 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -679,7 +679,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Two_fields_of_one_Kotlin_name_are_a_clash_of_names()
     {
-        var emitted = Unchecked(("App.IShapesViewModel", "oahu 1 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
+        var emitted = Unchecked(("App.IShapesViewModel", "oahu 2 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -755,8 +755,8 @@ public sealed class KotlinEmitterTests
     public void A_data_class_of_more_parameter_slots_than_the_JVM_loads_is_reported(string fields, int slots, bool loads)
     {
         var count = fields.Split(", ").Length;
-        var record = Run($"oahu 1 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = record {{{fields}}}\ntype Point = record {{X: int}}");
-        var union = Run($"oahu 1 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = union {{Wide {{{fields}}}, Narrow {{}}}}\ntype Point = record {{X: int}}");
+        var record = Run($"oahu 2 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = record {{{fields}}}\ntype Point = record {{X: int}}");
+        var union = Run($"oahu 2 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = union {{Wide {{{fields}}}, Narrow {{}}}}\ntype Point = record {{X: int}}");
 
         Assert.Equal(slots, KotlinValueTypes.ParameterSlots(Assert.Single(Assert.Single(record.Contracts.Contracts).Stamp.Model.Types, type => type.Name == "Row").Fields));
         if (loads)
@@ -868,7 +868,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_type_named_for_a_device_is_in_a_file_with_an_underscore()
     {
-        var emitted = Run("oahu 1 contract Devices\nstream 0 state Port: Aux\ntype Aux = enum {One}");
+        var emitted = Run("oahu 2 contract Devices\nstream 0 state Port: Aux\ntype Aux = enum {One}");
 
         var file = Assert.Single(emitted.Files, file => file.Path.Stem == "Aux");
         Assert.Equal("com/example/app/Aux_.kt", file.Path.Relative);
@@ -929,7 +929,7 @@ public sealed class KotlinEmitterTests
         return emitted;
     }
 
-    private static string Contract(string signature) => signature.Split('\n')[0]["oahu 1 contract ".Length..];
+    private static string Contract(string signature) => signature.Split('\n')[0]["oahu 2 contract ".Length..];
 
     private static string Vector(string name) =>
         System.IO.File.ReadAllText(System.IO.Path.Combine(SignatureTexts.VectorsDirectory, name, "signature.txt")).TrimEnd('\n');

@@ -171,6 +171,7 @@ public sealed class WireDepthTests
                 }
 
                 public void Receive(int stream, ReadOnlySpan<byte> bytes) => messages.Add(stream, bytes.ToArray());
+                public void Complete(long call) { }
                 public void HandleFatalFault(Exception cause) => error = cause;
                 public void ReportFailure(Exception cause) => error = cause;
 
