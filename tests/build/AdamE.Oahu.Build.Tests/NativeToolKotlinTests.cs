@@ -7,11 +7,40 @@ namespace AdamE.Oahu.Build.Tests;
 /// The tool as it ships, with its own registry, <see cref="NativeEmitters.All"/>, and the Kotlin emitter in it: a run
 /// that gives <c>--kotlin-out</c> and <c>--kotlin-package</c> writes, checks and refuses as the pipeline says, with the
 /// emitter's real files. The pipeline's own tests run with fake emitters; these hold the registered one to the same
-/// steps, and to the Compose module's checked-in screens folder, which holds the emitter's whole output for two
-/// contracts, their screen providers with it.
+/// steps, and to the checked-in sources: the JVM conformance module's, which hold the value types and models and set
+/// the screen providers aside, and the Compose module's screens folder, which holds the providers too.
 /// </summary>
 public sealed class NativeToolKotlinTests : IDisposable
 {
+    // The contracts of the conformance module's oahu-nested folder, as an app writes them in C#.
+    private const string Nested = """
+        using AdamE.Oahu;
+
+        namespace Conformance;
+
+        [OahuContract]
+        public interface IPreview
+        {
+            IOahuState<Shown> Shown { get; }
+        }
+
+        public sealed record Shown(int Size);
+
+        [OahuContract]
+        public interface ICompanion
+        {
+            IOahuEditable<string> Title { get; }
+        }
+
+        [OahuContract]
+        public interface IOahuConnection
+        {
+            IOahuState<int> Value { get; }
+
+            void Handler(int handler);
+        }
+        """;
+
     // The contracts of the Compose module's oahu-screens folder, as an app writes them in C#.
     private const string Screens = """
         using AdamE.Oahu;
@@ -33,6 +62,9 @@ public sealed class NativeToolKotlinTests : IDisposable
         }
         """;
 
+    // The folder of the screen providers under a Kotlin output folder, which the JVM module's folders set aside.
+    private const string Providers = "com/adamessenmacher/oahu/screens/";
+
     private readonly StampReaderTests _stamps = new();
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-kotlin-tool-");
 
@@ -42,12 +74,18 @@ public sealed class NativeToolKotlinTests : IDisposable
         _directory.Delete(recursive: true);
     }
 
-    private string Assembly => field ??= _stamps.Build("Conformance.Contracts", [Screens]).ImplementationPath;
+    private string Assembly => field ??= _stamps.Build("Conformance.Contracts", [Nested]).ImplementationPath;
 
     private string Out => Path.Combine(_directory.FullName, "Out");
 
     private static string CheckedIn =>
+        Path.Combine(KotlinConformanceSourcesTests.Root, "src", "android", "oahu-emitter-vectors", "src", "oahu-nested", "kotlin");
+
+    private static string ScreensCheckedIn =>
         Path.Combine(KotlinConformanceSourcesTests.Root, "src", "android", "oahu-compose", "src", "oahu-screens", "kotlin");
+
+    // The provider of each contract of Nested, by its path from the output folder.
+    private static readonly string[] NestedProviders = [$"{Providers}CompanionScreenProvider.kt", $"{Providers}OahuConnectionScreenProvider.kt", $"{Providers}PreviewScreenProvider.kt"];
 
     private (int Exit, string Output, string Error) Run(CancellationToken cancellationToken, params string[] args)
     {
@@ -60,7 +98,7 @@ public sealed class NativeToolKotlinTests : IDisposable
     private (int Exit, string Output, string Error) Run(params string[] args) => Run(TestContext.Current.CancellationToken, args);
 
     private (int Exit, string Output, string Error) Write(params string[] more) =>
-        Run(["--assembly", Assembly, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens", .. more]);
+        Run(["--assembly", Assembly, "--kotlin-out", "Out", "--kotlin-package", "conformance.nested", .. more]);
 
     // Every file under the folder, by its path from the folder, with its bytes.
     private static SortedDictionary<string, string> Files(string folder) =>
@@ -82,6 +120,21 @@ public sealed class NativeToolKotlinTests : IDisposable
                 .ToDictionary(path => path, path => File.ReadAllText(Path.Combine(folder, path))),
             StringComparer.Ordinal);
 
+    // A run's files without its screen providers, as the JVM module's folder holds them: each other file with its bytes,
+    // and the marker without the providers' lines, which must be the lines of the providers given, and no others.
+    private static SortedDictionary<string, string> WithoutProviders(SortedDictionary<string, string> files, IEnumerable<string> providers)
+    {
+        var marker = files[OwnedFolder.Marker].Split('\n');
+        Assert.Equal(
+            providers.Select(path => $"file {path}").Order(StringComparer.Ordinal),
+            marker.Where(line => line.StartsWith($"file {Providers}", StringComparison.Ordinal)));
+        var rest = new SortedDictionary<string, string>(files.Where(file => !file.Key.StartsWith(Providers, StringComparison.Ordinal)).ToDictionary(), StringComparer.Ordinal)
+        {
+            [OwnedFolder.Marker] = string.Join('\n', marker.Where(line => !line.StartsWith($"file {Providers}", StringComparison.Ordinal))),
+        };
+        return rest;
+    }
+
     [Fact]
     public void The_registry_has_the_Kotlin_emitter()
     {
@@ -89,21 +142,43 @@ public sealed class NativeToolKotlinTests : IDisposable
     }
 
     // The contracts compiled from C# record the signatures the conformance sources test emits from, and the tool writes
-    // from them the folder the Compose module compiles, byte for byte, marker and all.
+    // from them the folder the JVM module compiles, byte for byte, marker and all, and beside it the screen provider of
+    // each contract, which that folder sets aside.
     [Fact]
     public void A_run_writes_the_conformance_module_s_checked_in_folder()
     {
         var read = StampReader.Read(Assembly);
         Assert.Equal(
-            [("Conformance.IContext", KotlinConformanceSourcesTests.Context), ("Conformance.IWelcome", KotlinConformanceSourcesTests.Welcome)],
+            [("Conformance.ICompanion", KotlinConformanceSourcesTests.Companion), ("Conformance.IOahuConnection", KotlinConformanceSourcesTests.Connection), ("Conformance.IPreview", KotlinConformanceSourcesTests.Preview)],
             read.Contracts.Select(contract => (contract.FullName, contract.Signature)).Order());
 
         var (exit, output, error) = Write();
 
         Assert.Equal(0, exit);
         Assert.Equal("", error);
+        Assert.Equal($"kotlin: 7 written, 0 deleted, 0 unchanged in {Out}\n", output);
+        var files = Files(Out);
+        Assert.Equal(NestedProviders, files.Keys.Where(path => path.StartsWith(Providers, StringComparison.Ordinal)));
+        Assert.Equal(Generated(CheckedIn), WithoutProviders(files, NestedProviders));
+    }
+
+    // The tool writes the Compose module's screens folder whole, its screen providers with their hashes and the marker
+    // that lists them, byte for byte.
+    [Fact]
+    public void A_run_writes_the_Compose_module_s_checked_in_screens_folder()
+    {
+        var screens = _stamps.Build("Screens.Contracts", [Screens]).ImplementationPath;
+        var read = StampReader.Read(screens);
+        Assert.Equal(
+            [("Conformance.IContext", KotlinConformanceSourcesTests.Context), ("Conformance.IWelcome", KotlinConformanceSourcesTests.Welcome)],
+            read.Contracts.Select(contract => (contract.FullName, contract.Signature)).Order());
+
+        var (exit, output, error) = Run("--assembly", screens, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens");
+
+        Assert.Equal(0, exit);
+        Assert.Equal("", error);
         Assert.Equal($"kotlin: 4 written, 0 deleted, 0 unchanged in {Out}\n", output);
-        Assert.Equal(Generated(CheckedIn), Files(Out));
+        Assert.Equal(Generated(ScreensCheckedIn), Files(Out));
     }
 
     // A second run of the same contracts writes nothing, and leaves every file as it was; a check of the folder then is
@@ -117,7 +192,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         var again = Write();
         var check = Write("--check");
 
-        Assert.Equal((0, $"kotlin: 0 written, 0 deleted, 4 unchanged in {Out}\n", ""), again);
+        Assert.Equal((0, $"kotlin: 0 written, 0 deleted, 7 unchanged in {Out}\n", ""), again);
         Assert.Equal(written, NativePipelineTests.Snapshot(Out));
         Assert.Equal(0, check.Exit);
         Assert.Equal("", check.Error);
@@ -129,22 +204,22 @@ public sealed class NativeToolKotlinTests : IDisposable
     public void A_check_reports_a_changed_file_and_a_stale_one_and_a_run_repairs_both()
     {
         Write();
-        var welcome = Path.Combine(Out, "conformance", "screens", "Welcome.kt");
-        File.AppendAllText(welcome, "// changed\n");
-        var fewer = _stamps.Build("Fewer.Contracts", [Screens.Replace("[OahuContract]\npublic interface IContext", "public interface IContext", StringComparison.Ordinal)]).ImplementationPath;
+        var preview = Path.Combine(Out, "conformance", "nested", "Preview.kt");
+        File.AppendAllText(preview, "// changed\n");
+        var fewer = _stamps.Build("Fewer.Contracts", [Nested.Replace("[OahuContract]\npublic interface ICompanion", "public interface ICompanion", StringComparison.Ordinal)]).ImplementationPath;
 
-        var check = Run("--assembly", fewer, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens", "--check");
-        var repair = Run("--assembly", fewer, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens");
+        var check = Run("--assembly", fewer, "--kotlin-out", "Out", "--kotlin-package", "conformance.nested", "--check");
+        var repair = Run("--assembly", fewer, "--kotlin-out", "Out", "--kotlin-package", "conformance.nested");
 
         Assert.Equal(1, check.Exit);
         Assert.Equal("", check.Error);
-        Assert.Contains("Welcome.kt", check.Output, StringComparison.Ordinal);
-        Assert.Contains("Context.kt", check.Output, StringComparison.Ordinal);
-        Assert.Contains("ContextScreenProvider.kt", check.Output, StringComparison.Ordinal);
-        Assert.Equal((0, $"kotlin: 1 written, 2 deleted, 1 unchanged in {Out}\n", ""), repair);
-        Assert.False(File.Exists(Path.Combine(Out, "conformance", "screens", "Context.kt")));
-        Assert.False(File.Exists(Path.Combine(Out, "com", "adamessenmacher", "oahu", "screens", "ContextScreenProvider.kt")));
-        Assert.Equal(File.ReadAllText(Path.Combine(CheckedIn, "conformance", "screens", "Welcome.kt")), File.ReadAllText(welcome));
+        Assert.Contains("Preview.kt", check.Output, StringComparison.Ordinal);
+        Assert.Contains("Companion.kt", check.Output, StringComparison.Ordinal);
+        Assert.Contains("CompanionScreenProvider.kt", check.Output, StringComparison.Ordinal);
+        Assert.Equal((0, $"kotlin: 1 written, 2 deleted, 4 unchanged in {Out}\n", ""), repair);
+        Assert.False(File.Exists(Path.Combine(Out, "conformance", "nested", "Companion.kt")));
+        Assert.False(File.Exists(Path.Combine(Out, "com", "adamessenmacher", "oahu", "screens", "CompanionScreenProvider.kt")));
+        Assert.Equal(File.ReadAllText(Path.Combine(CheckedIn, "conformance", "nested", "Preview.kt")), File.ReadAllText(preview));
     }
 
     // The tool has both emitters: a run that also asks for Swift writes both folders, a line for each.
@@ -161,7 +236,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Equal(2, lines.Length);
         Assert.Single(lines, line => line.StartsWith("kotlin: ", StringComparison.Ordinal) && line.EndsWith($" in {Out}", StringComparison.Ordinal));
         Assert.Single(lines, line => line.StartsWith("swift: ", StringComparison.Ordinal) && line.EndsWith($" in {swift}", StringComparison.Ordinal));
-        Assert.Equal(Generated(CheckedIn), Files(Out));
+        Assert.Equal(Generated(CheckedIn), WithoutProviders(Files(Out), NestedProviders));
         Assert.True(File.Exists(Path.Combine(swift, ".oahu-generated")));
     }
 
@@ -188,7 +263,7 @@ public sealed class NativeToolKotlinTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        var (exit, output, error) = Run(cancellation.Token, "--assembly", Assembly, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens");
+        var (exit, output, error) = Run(cancellation.Token, "--assembly", Assembly, "--kotlin-out", "Out", "--kotlin-package", "conformance.nested");
 
         Assert.Equal(2, exit);
         Assert.Equal("", output);

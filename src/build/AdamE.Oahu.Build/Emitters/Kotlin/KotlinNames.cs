@@ -18,7 +18,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 // | model P.N                            | stream properties and method functions   | none (2)                      | with   |
 // | the JVM methods of P.N               | getters, setters and method names        | the 9 methods of every object | with   |
 // | method P.N.m                         | its one value parameter                  | none (2)                      | with   |
-// | preview P.N.Preview                  | setX, onX and emitX                      | none (3)                      | with   |
+// | preview P.N.Preview                  | setX, updateX, onX and emitX             | none (3)                      | with   |
 // | package com.adamessenmacher.oahu.screens | screen providers NScreenProvider     | none                          | ignore |
 //
 // (1) A name of the package that generated code also refers to, such as String or OahuReader, is imported under an
