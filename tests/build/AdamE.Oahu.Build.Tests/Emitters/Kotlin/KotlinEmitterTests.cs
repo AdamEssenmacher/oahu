@@ -929,11 +929,13 @@ public sealed class KotlinEmitterTests
 
     // Every file of every run the tests make writes no name alone that it neither declares nor imports and its package
     // does not generate, as the checked-in files do not: so every text a test expects is held to it too. A run that
-    // fails writes nothing, and the files it plans may name a type whose own file a path rule refused, so only a run
-    // with no error is held to it.
+    // fails writes nothing, but its planned files are held to it as well, unless a path rule refused one: then the
+    // files it plans may name a type whose own file that rule refused.
+    private static readonly HashSet<string> PathRules = [EmitRules.StemTooLong, EmitRules.PathCollision, EmitRules.UnusablePath];
+
     private static Emitted Resolved(Emitted emitted)
     {
-        if (emitted.HasErrors)
+        if (emitted.Diagnostics.Any(diagnostic => PathRules.Contains(diagnostic.Id)))
             return emitted;
         foreach (var folder in emitted.Files.GroupBy(file => Path.GetDirectoryName(file.Path.Relative)))
         {
