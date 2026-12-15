@@ -4,7 +4,8 @@ set -euo pipefail
 # Resolves com.adamessenmacher.oahu:oahu-compose from a package's maven folder in a throwaway Android library build,
 # as an app's Gradle module will: the group comes only from that folder, through exclusiveContent, and everything else
 # from Google and Maven Central. Passes when both Oahu modules resolve at the package's version to the folder's own
-# files, which Gradle reads in place from a file repository.
+# files, which Gradle reads in place from a file repository, and when a Kotlin source that uses both modules compiles
+# against them, so that what the compile classpath downloads is verified too.
 usage='Usage: check-maven-consumer.sh PACKAGE.nupkg'
 if (( $# != 1 )) || [[ ! -f $1 ]]; then
     echo "$usage" >&2
@@ -96,8 +97,24 @@ tasks.register("printOahuArtifacts") {
     }
 }
 KTS
+# The compile classpath holds more than the runtime one, such as the annotation JARs a library compiles against, so the
+# consumer compiles a source that uses a type of each module: the runtime's OahuColor, and the Compose library's
+# toColor(), whose Color comes from Compose UI graphics.
+mkdir -p "$work/build/consumer/src/main/kotlin/com/example/oahu/consumer"
+cat > "$work/build/consumer/src/main/kotlin/com/example/oahu/consumer/Use.kt" <<'KT'
+package com.example.oahu.consumer
 
-"$repository_root/src/android/gradlew" -p "$work/build" --quiet :consumer:printOahuArtifacts > "$work/resolved.txt"
+import androidx.compose.ui.graphics.Color
+import com.adamessenmacher.oahu.compose.toColor
+import com.adamessenmacher.oahu.runtime.OahuColor
+
+fun component(value: OahuColor): Int = value.red
+
+fun color(value: OahuColor): Color = value.toColor()
+KT
+
+"$repository_root/src/android/gradlew" -p "$work/build" --quiet :consumer:printOahuArtifacts \
+    :consumer:compileReleaseKotlin > "$work/resolved.txt"
 grep -F 'resolved com.adamessenmacher.oahu:' "$work/resolved.txt" || true
 group_path="$OAHU_MAVEN/com/adamessenmacher/oahu"
 status=0
@@ -109,5 +126,5 @@ for module in oahu-runtime:jar oahu-compose:aar; do
         status=1
     fi
 done
-(( status == 0 )) && echo "oahu-compose $version and oahu-runtime $version resolve from the package's maven folder."
+(( status == 0 )) && echo "oahu-compose $version and oahu-runtime $version resolve from the package's maven folder, and a consumer compiles against them."
 exit $status
