@@ -174,7 +174,7 @@ public sealed class NativeToolTests : IDisposable
         Assert.Equal(0, exit);
         Assert.Empty(error);
         var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(output);
-        Assert.StartsWith("kotlin: 3 written, 0 deleted, 0 unchanged in ", text, StringComparison.Ordinal);
+        Assert.StartsWith("kotlin: 4 written, 0 deleted, 0 unchanged in ", text, StringComparison.Ordinal);
         Assert.EndsWith($"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Kotlin\n", text, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(folder, "Kotlin", "com", "example", "app", "ScreenViewModel.kt")));
     }
