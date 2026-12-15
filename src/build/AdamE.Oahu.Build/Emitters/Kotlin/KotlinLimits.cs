@@ -10,7 +10,8 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// enum and a union, whose most expensive growth was measured to fail, the limit is the largest multiple of 100 at or
 /// below 70% of the smallest count measured to fail, in a probe that generated and compiled the cheapest growth of it
 /// and the most expensive, so that a change to a generated file that makes it larger leaves a margin before a limit is
-/// wrong. A model's limit has another basis, as note (2) says.
+/// wrong. A model's limit has another basis, as note (2) says, and so has the length of a data class's descriptors, as
+/// note (3) says.
 /// </summary>
 /// <remarks>
 /// | What is counted                         | Fails first, at                                         | Limit  | Margin  |
@@ -48,20 +49,38 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// shallow one. It is the lower number because a limit can be raised later without breaking a contract that compiles
 /// today, and cannot be lowered.
 ///
+/// (3) A class file holds each of its methods' descriptors, and each generic signature, as one constant of at most
+/// 65,535 bytes of modified UTF-8. The data class of a record or a union's case spells every field's JVM type in its
+/// constructor's, its <c>copy</c>'s and its synthetic <c>copy$default</c>'s, a record, union or enum by its full name,
+/// package included, and a list's item in the constructor's and the copy's signature. A wide data class of long names in
+/// a long package passes that limit, and the Kotlin compiler fails in ASM with <c>UTF8 string too large</c>, so the
+/// emitter computes each of these constants, as <see cref="Constants"/> does, and refuses a record or case whose
+/// longest passes 65,535 bytes. The limit is exact, not a margin, as the constants are spelled from the fields alone.
+/// Measured with Kotlin 2.4.0, JVM target 17 and the build's 2 GB Kotlin daemon: in a package of 64 characters, a record
+/// of 244 fields of a record of a 200-character name and one of a 156-character name has a <c>copy$default</c> of
+/// 65,535 bytes and compiles, and with the last name one character longer, 65,536 bytes, it fails; a union's case of
+/// such fields compiles at 65,535 and fails at 65,536 too. In a package of 47 characters, 245 fields of lists of such
+/// records give a <c>copy</c> whose signature compiles at 65,535 bytes and fails at 65,536, a record's and a case's
+/// alike. A list's item is written with a wildcard, <c>+</c>, when its class can have a subclass, a list, a union or an
+/// enum, and without one for a record's data class, as the compiled signatures were read to have. Other constants grow
+/// with a data class's fields too, its <c>toString</c>'s recipe and its Kotlin metadata, but the compiler splits each
+/// into constants that fit: 245 fields of 2,000-character names compile, the longest constant 64,462 bytes.
+///
 /// These limits keep each class within the JVM's. They do not bound the memory the Kotlin compiler needs, which grows
 /// with all the generated code of a module: 250 editables each of an eight-deep value of a record of its own, with
 /// their edits, need more than a 2 GB Kotlin daemon, and compile with 8 GB. A module that runs out of memory needs a
 /// larger heap in its Gradle properties, not a smaller contract.
 ///
 /// Nothing else grows without a bound the contract rules or another limit set. A record's or a case's fields are at
-/// most 245, by its data class's parameter slots, <c>OAHU403</c>; its codec reads and writes each list or nullable value
-/// in functions of its own, as <see cref="KotlinValueTypes.Codec"/> says, so its read and write are a call a field, and
-/// each such function is bounded by one value's nesting, which <c>ValueTypeModel.MaxLists</c> bounds. Measured at the
-/// widest and deepest, 245 fields each of eight lists and nine nullables of a record of its own, all compile and load:
-/// the largest method is a value's write, 6,689 bytes, the codec has 14,749 constants, and the data class's largest
-/// method, its <c>hashCode</c>, is 5,876 bytes. A value's write by its depth of nullable lists: one 854 bytes, two
-/// 1,551, four 2,933, eight 6,672. A union's case reads and writes in functions of its own too, so only the dispatch over
-/// its cases and the constants of all its fields grow with the union.
+/// most 245, by its data class's parameter slots, <c>OAHU403</c>, and its constants' lengths by note (3); its codec
+/// reads and writes each list or nullable value in functions of its own, as <see cref="KotlinValueTypes.Codec"/> says,
+/// so its read and write are a call a field, and each such function is bounded by one value's nesting, which
+/// <c>ValueTypeModel.MaxLists</c> bounds. Measured at the widest and deepest, 245 fields each of eight lists and nine
+/// nullables of a record of its own, all compile and load: the largest method is a value's write, 6,689 bytes, the
+/// codec has 14,749 constants, and the data class's largest method, its <c>hashCode</c>, is 5,876 bytes. A value's
+/// write by its depth of nullable lists: one 854 bytes, two 1,551, four 2,933, eight 6,672. A union's case reads and
+/// writes in functions of its own too, so only the dispatch over its cases and the constants of all its fields grow
+/// with the union.
 /// </remarks>
 internal static class KotlinLimits
 {
@@ -108,6 +127,121 @@ internal static class KotlinLimits
             default:
                 return null;
         }
+    }
+
+    /// <summary>The most bytes of one constant of a class file, in modified UTF-8, as a method's descriptor is.</summary>
+    internal const int MaxConstantBytes = 65535;
+
+    /// <summary>
+    /// What the data class of a record or a union's case has past the JVM's limit on one constant, or
+    /// <see langword="null"/> when each of its constants fits, as note (3) says.
+    /// </summary>
+    /// <param name="what">The data class, as the message names it: <c>record R</c>, or <c>case C of union U</c>.</param>
+    /// <param name="binaryName">
+    /// The data class's JVM name: the package's, with slashes, <c>/</c> and the record's, or the union's, <c>$</c> and the
+    /// case's.
+    /// </param>
+    /// <param name="package">The run's package, every generated type's.</param>
+    /// <param name="kinds">The kind of each type the fields may name, by its name.</param>
+    /// <param name="fields">The data class's fields.</param>
+    internal static string? Problem(
+        string what, string binaryName, string package, IReadOnlyDictionary<string, NamedKind> kinds, EquatableArray<FieldModel> fields)
+    {
+        if (fields.IsEmpty)
+            return null;
+        var (method, kind, bytes) = Constants(binaryName, package, kinds, fields).MaxBy(constant => constant.Bytes);
+        return bytes <= MaxConstantBytes
+            ? null
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"the data class of {what}, of {fields.Length} fields, has a {method} whose JVM {kind} is {bytes:N0} bytes, " +
+                $"more than the {MaxConstantBytes:N0} of one constant of a class file; each field of a record, union or enum " +
+                $"spells its type's full name, package {package} included: ") +
+            "move some fields into a record of their own, or shorten the package or the types' names";
+    }
+
+    /// <summary>
+    /// The constants of a data class of these fields that grow with them, each with its length in modified UTF-8: the
+    /// descriptors of its constructor, its <c>copy</c> and its synthetic static <c>copy$default</c>, which takes the value,
+    /// the fields, an <c>Int</c> mask for each 32 fields or part of 32 and a marker, and the generic signatures of its
+    /// constructor and its <c>copy</c>, which spell a list's item. A method with no list has no signature of its own, and
+    /// then its signature here is its descriptor.
+    /// </summary>
+    /// <param name="binaryName">The data class's JVM name, as <c>Problem</c> takes it.</param>
+    /// <param name="package">The run's package.</param>
+    /// <param name="kinds">The kind of each type the fields may name, by its name.</param>
+    /// <param name="fields">The fields, at least one.</param>
+    internal static IEnumerable<(string Method, string Kind, int Bytes)> Constants(
+        string binaryName, string package, IReadOnlyDictionary<string, NamedKind> kinds, EquatableArray<FieldModel> fields)
+    {
+        var self = $"L{binaryName};";
+        var jvm = new JvmTypes(package.Replace('.', '/'), kinds);
+        var descriptors = string.Concat(fields.Select(field => jvm.Descriptor(field.Type)));
+        var signatures = string.Concat(fields.Select(field => jvm.Signature(field.Type)));
+        var masks = new string('I', (fields.Length + 31) / 32);
+        return new (string Method, string Kind, string Text)[]
+            {
+                ("constructor", "descriptor", $"({descriptors})V"),
+                ("copy", "descriptor", $"({descriptors}){self}"),
+                ("copy$default", "descriptor", $"({self}{descriptors}{masks}Ljava/lang/Object;){self}"),
+                ("constructor", "signature", $"({signatures})V"),
+                ("copy", "signature", $"({signatures}){self}"),
+            }
+            .Select(constant => (constant.Method, constant.Kind, ModifiedUtf8Length(constant.Text)));
+    }
+
+    // A string's length in the modified UTF-8 of a class file's constants: a NUL takes two bytes, as does each character
+    // to U+07FF, and each UTF-16 unit above that, a surrogate of a pair included, three.
+    private static int ModifiedUtf8Length(string text) =>
+        text.Sum(character => character switch
+        {
+            '\0' => 2,
+            < '\u0080' => 1,
+            < '\u0800' => 2,
+            _ => 3,
+        });
+
+    // The JVM types the data class of a record or a case declares its fields' values as.
+    private sealed class JvmTypes(string package, IReadOnlyDictionary<string, NamedKind> kinds)
+    {
+        // The erased type, as a method's descriptor writes it: a non-null Boolean, Int, Long or Double is primitive, and
+        // a nullable one boxed.
+        internal string Descriptor(ValueTypeModel type) => type.Kind switch
+        {
+            ValueKind.Bool when !type.IsNullable => "Z",
+            ValueKind.Int when !type.IsNullable => "I",
+            ValueKind.Long when !type.IsNullable => "J",
+            ValueKind.Double when !type.IsNullable => "D",
+            ValueKind.List => "Ljava/util/List;",
+            _ => Boxed(type),
+        };
+
+        // The type as a method's generic signature writes it, which a constructor and copy have when a field is a list.
+        internal string Signature(ValueTypeModel type) => type.Kind == ValueKind.List ? $"Ljava/util/List<{Argument(type.Item!)}>;" : Descriptor(type);
+
+        // A list's item as a type argument: boxed, and, as Kotlin writes List<out E> in a parameter, a wildcard, +, unless
+        // the item's class can have no subclass: a list, a union and an enum can, a record's data class cannot.
+        private string Argument(ValueTypeModel item) => item.Kind switch
+        {
+            ValueKind.List => "+" + Signature(item),
+            ValueKind.Named when kinds[item.Name!] is NamedKind.Union or NamedKind.Enum => "+" + Boxed(item),
+            _ => Boxed(item),
+        };
+
+        private string Boxed(ValueTypeModel type) => type.Kind switch
+        {
+            ValueKind.Bool => "Ljava/lang/Boolean;",
+            ValueKind.Int => "Ljava/lang/Integer;",
+            ValueKind.Long => "Ljava/lang/Long;",
+            ValueKind.Double => "Ljava/lang/Double;",
+            ValueKind.String => "Ljava/lang/String;",
+            ValueKind.Instant => "Ljava/time/Instant;",
+            ValueKind.Duration => "Ljava/time/Duration;",
+            ValueKind.Color => $"L{KotlinSymbol.OahuColor.Package.Replace('.', '/')}/{KotlinSymbol.OahuColor.Name};",
+            ValueKind.List => Signature(type),
+            ValueKind.Named => $"L{package}/{type.Name};",
+            _ => throw new InvalidOperationException($"A value of a record or a union's case is never {type.Kind}."),
+        };
     }
 
     private static string Message(FormattableString counted, string what, string remedy) =>
