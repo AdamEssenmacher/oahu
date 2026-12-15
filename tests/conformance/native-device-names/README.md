@@ -1,6 +1,6 @@
 # Compile types with portable source filenames
 
-Each language compiles a type for each name covered by the [source filename suffix rule](../../../docs/contracts.md#names) and a type with a 200-character filename stem, the longest the core writes, with a consumer that constructs every type and checks its value. Both consumers print `Loaded 24 types` on success. The files are written outside the repository: a path that long does not check out on Windows without `core.longpaths`.
+Swift compiles a type for each name covered by the [source filename suffix rule](../../../docs/contracts.md#names) and a type with a 200-character filename stem, the longest the core writes, with a consumer that constructs every type and checks its value. The consumer prints `Loaded 24 types` on success. Kotlin compiles the emitter's output at the longest names it accepts. The files are written outside the repository: a path that long does not check out on Windows without `core.longpaths`.
 
 Run the commands from the repository root with the .NET SDK specified in `global.json`.
 
@@ -17,18 +17,4 @@ OAHU_SWIFT_STEM_LIMIT_OUT="$out" dotnet test --project tests/build/AdamE.Oahu.Bu
 
 ## Kotlin on Windows
 
-`Generate.cs` passes a minimal declaration for each of the names to the production source writer, checks each expected filename and writes the consumer. It creates the output directory if needed and requires it to be empty before writing any files. Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI clones the generated sources into equally deep Android project layouts with `core.longpaths` explicitly disabled and enabled. It checks that Git reports a filename length error for the longest Kotlin source when the setting is disabled and checks out that source at an absolute path of at least 260 characters when enabled. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
-
-```powershell
-$out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
-$sources = Join-Path $out src
-$jar = Join-Path $out probe.jar
-dotnet run --file tests/conformance/native-device-names/Generate.cs -- kotlin $sources
-if ($LASTEXITCODE -ne 0) { throw "Generating the Kotlin sources failed." }
-$files = (Get-ChildItem $sources -Filter '*.kt' -File).FullName
-kotlinc @files -d $jar
-if ($LASTEXITCODE -ne 0) { throw "Compiling the Kotlin sources failed." }
-kotlin -classpath $jar devicecheck.ProbeKt
-```
-
-The direct JAR contains entries such as `devicecheck/Nul.class`. The [loose-class experiment](../kotlin/windows-device-name/README.md) records how writing `Aux.class` to a directory behaved on Windows Server 2022 and 2025. That experiment also records the Android build of all 23 names. The Kotlin emitter refuses a declaration of these names as `OAHU402`, so this fixture exercises only the source writer for Kotlin.
+The Kotlin emitter refuses a type or a model named for a Windows device as `OAHU402`, so it never writes a source file of these names. Its fixture is its own output at the longest names it accepts, which [Kotlin longest names](../kotlin/longest-names/README.md) describes: CI checks it out into an Android project layout as deep as an app's and compiles it to loose class files on each supported Windows build. The [loose-class experiment](../kotlin/windows-device-name/README.md) records how writing `Aux.class` to a directory behaved on Windows Server 2022 and 2025, and the Android build of all 23 names.

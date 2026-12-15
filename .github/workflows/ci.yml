@@ -45,15 +45,35 @@ jobs:
         with:
           cache-provider: basic
 
+      # The Kotlin emitter's output at the longest names it accepts is never checked in, as a source file of a
+      # 200-character stem does not check out on Windows without core.longpaths: a test of the build tool writes it out
+      # of the tree. It runs from a checkout of its own, as NuGet's restore cannot read a project whose path has a
+      # semicolon.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: generator
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: generator/global.json
+      - name: Write the Kotlin emitter's output at its longest accepted names
+        working-directory: generator
+        run: |
+          OAHU_KOTLIN_LONGEST_NAMES_OUT="$RUNNER_TEMP/longest-names" dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- \
+            --filter-class AdamE.Oahu.Build.Tests.Emitters.Kotlin.KotlinLongestNamesFixture
+
       # The Compose library is a project of the same Gradle build and is configured too. Without an Android SDK in
       # the environment, the runtime's tasks must still run: the Android Gradle plugin looks for the SDK only when a
       # task that needs it is scheduled.
       # The Kotlin emitter's value vectors compile its checked-in output against the runtime and run the wire format's
-      # vectors through it; a test of the build tool keeps that output current.
-      - name: Build and run the wire conformance tests and the Kotlin emitter's value vectors on the JVM without an Android SDK
+      # vectors through it; a test of the build tool keeps that output current. Its longest names compile to loose
+      # class files, which their module's test loads and uses.
+      - name: Build and run the wire conformance tests and the Kotlin emitter's value vectors and longest names on the JVM without an Android SDK
         id: gradle-build
         working-directory: 'checkout;api28-$$/src/android'
-        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build :oahu-emitter-vectors:build
+        run: >-
+          env -u ANDROID_HOME -u ANDROID_SDK_ROOT JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache
+          :oahu-runtime:build :oahu-emitter-vectors:build :oahu-emitter-longest:build -PoahuLongestNames="$RUNNER_TEMP/longest-names"
 
       - name: Verify the unchanged Android API check is up to date
         id: gradle-up-to-date
