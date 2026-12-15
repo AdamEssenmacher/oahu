@@ -440,7 +440,8 @@ public sealed class OahuTestLoop : IDisposable
     /// It takes the path a host takes for a view model built with a scope: it creates an <see cref="OahuScopeOwner"/>,
     /// calls <paramref name="factory"/> with its <see cref="OahuScopeOwner.Scope"/>, and mounts the view model as
     /// <see cref="Mount{TContract}(TContract, IDisposable)"/> does, with the owner as the owned resource. The scope
-    /// closes last when the mount closes.
+    /// closes last when the mount closes. A view model the factory returns that is <see cref="IDisposable"/> is added
+    /// to the scope after the factory returns, so it is disposed first when the scope closes.
     /// </para>
     /// <para>
     /// If <paramref name="factory"/> is null, the call is on another thread, or the test loop is over, this throws and
@@ -480,6 +481,8 @@ public sealed class OahuTestLoop : IDisposable
         {
             var viewModel = factory(owner.Scope)
                 ?? throw new InvalidOperationException("The factory returned no view model.");
+            if (viewModel is IDisposable disposable)
+                owner.Scope.Add(disposable);
             screen = CreateStandIn(viewModel, owner);
         }
         catch
