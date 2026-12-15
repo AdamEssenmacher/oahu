@@ -8,7 +8,7 @@ package conformance.nested
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import com.adamessenmacher.oahu.abi.OahuPort
-import com.adamessenmacher.oahu.runtime.OahuConnection
+import com.adamessenmacher.oahu.runtime.OahuConnection as RuntimeOahuConnection
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuPreviewPort
 import com.adamessenmacher.oahu.runtime.OahuReader
@@ -24,7 +24,7 @@ import kotlin.reflect.KProperty
  * close it with _close(). Its states, editables and keyed lists are Compose snapshot state.
  */
 public class Preview(port: OahuPort) {
-    private val _connection: OahuConnection = OahuConnection(port)
+    private val _connection: RuntimeOahuConnection = RuntimeOahuConnection(port)
 
     /** The state Shown: the value the exporter last published. */
     public val shown: Shown by _Value<Shown>(_connection, 0) { _reader -> ShownCodec.read(_reader) }
@@ -63,7 +63,7 @@ public class Preview(port: OahuPort) {
 
     // A state's settled value, in snapshot state from its replay on, which is required. The state is made when the
     // replay is accepted, so it holds the value even when the replay is applied after a message being applied now.
-    private class _Value<T>(connection: OahuConnection, stream: Int, read: (OahuReader) -> T) {
+    private class _Value<T>(connection: RuntimeOahuConnection, stream: Int, read: (OahuReader) -> T) {
         lateinit var state: MutableState<T>
 
         init {
