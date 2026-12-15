@@ -23,7 +23,7 @@ internal static class HostLoopChecks
     {
         var passed = true;
         passed &= await Check("Initialize refuses a worker thread before initialization", () => VerifyOffThreadInitializeThrowsAsync("before initialization"));
-        passed &= await Check("Initialize refuses a main thread with a loop of its own", VerifyOwnLoopBlocksInitialize);
+        passed &= await Check("Initialize refuses a main thread with a loop of its own, also through the factory overloads", VerifyOwnLoopBlocksInitialize);
         passed &= await Check("a throwing failure handler is a fault", VerifyFailureHandlerThrowIsFault);
         passed &= await Check("the default handlers read no virtual member and end the process once", VerifyDefaultHandlersAsync);
         passed &= await Check("the default handlers write a long description as numbered entries the log keeps whole", VerifyLongDescriptionAsync);
@@ -89,10 +89,20 @@ internal static class HostLoopChecks
 
     // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and the host it made
     // takes no handle to itself, so nothing roots it. A handle count is exact where a collection check on a
-    // conservatively scanned stack is not.
+    // conservatively scanned stack is not. The overloads that take a factory initialize before they create the scope,
+    // so they throw Initialize's exception and never run the factory.
     private static void VerifyOwnLoopBlocksInitialize()
     {
         var own = new IosMainThreadHost(null, static _ => { }, NoFailFast);
+        var factoryRan = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            factoryRan = true;
+            return new ContainerChecks.GreetingModel([], "Hello");
+        };
+        Exception? initialization;
+        Exception? container;
+        Exception? mount;
         using (new OahuLoop(own, own, own))
         {
             var handles = IosMainThreadHost.Handles;
@@ -100,8 +110,21 @@ internal static class HostLoopChecks
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created, a second time");
             if (IosMainThreadHost.Handles != handles)
                 throw new InvalidOperationException("A refused Initialize left its host rooted by a handle.");
+            initialization = ContainerChecks.Catch(OahuScreens.Initialize);
+            container = ContainerChecks.Catch(() => OahuScreens.CreateContainer(factory));
+            mount = ContainerChecks.Catch(() => OahuScreens.Mount(factory));
         }
 
+        if (initialization is not InvalidOperationException ||
+            container?.GetType() != initialization.GetType() || container.Message != initialization.Message ||
+            mount?.GetType() != initialization.GetType() || mount.Message != initialization.Message)
+        {
+            throw new InvalidOperationException(
+                "A factory overload on a thread with the app's own loop did not throw Initialize's exception: " +
+                $"{container?.Message} / {mount?.Message} / {initialization?.Message}", container ?? mount);
+        }
+        if (factoryRan)
+            throw new InvalidOperationException("A factory overload ran its factory when Initialize failed.");
         if (OahuScreens.Host is not null)
             throw new InvalidOperationException("A refused Initialize kept a host.");
     }
