@@ -277,6 +277,56 @@ class AwaitedCallTest {
     }
 
     @Test
+    fun aPortThatThrowsLeavesNothingWaitingAndTheIdStaysUsed() = runTest {
+        connection.resumeDispatcher = Untouched
+        val refused = IllegalStateException("refused")
+        port.onRunAwaited = { _, _, _ -> throw refused }
+        repeat(2) {
+            val thrown = runCatching { connection.callAwaited(1) }.exceptionOrNull()
+            assertTrue(thrown === refused)
+        }
+        assertEquals(listOf(1 to 1L, 1 to 2L), port.awaited)
+        // Neither call is waiting, so a completion for either is a broken seam.
+        port.sink.complete(1)
+        assertEquals("Call 1 completed, but no call with that id is waiting.", port.faults.single())
+    }
+
+    @Test
+    fun aPortThatThrowsLeavesTheNextIdForTheNextCall() = runTest {
+        connection.resumeDispatcher = Untouched
+        port.onRunAwaited = { _, call, _ -> if (call == 1L) error("refused") else true }
+        assertTrue(runCatching { connection.callAwaited(1) }.exceptionOrNull() is IllegalStateException)
+        connection.callAwaited(2)
+        assertEquals(listOf(1 to 1L, 2 to 2L), port.awaited)
+        port.sink.complete(2)
+        assertEquals("Call 2 completed, but no call with that id is waiting.", port.faults.single())
+    }
+
+    /** A close or a fault inside a port call that then throws has already let the call go; the exception goes on. */
+    @Test
+    fun aPortThatClosesOrFaultsAndThenThrowsLetsTheExceptionGoOn() {
+        for (case in listOf("close", "fault")) {
+            runTest {
+                val port = TestPort()
+                val connection = OahuConnection(port)
+                connection.resumeDispatcher = Untouched
+                val refused = IllegalStateException("refused")
+                port.onRunAwaited = { _, _, _ ->
+                    if (case == "close") connection.close() else port.send(7)
+                    throw refused
+                }
+                val thrown = runCatching { connection.callAwaited(1) }.exceptionOrNull()
+                assertTrue(case, thrown === refused)
+                assertTrue(case, connection.isClosed)
+                // Late either way, so ignored.
+                port.sink.complete(1)
+                runCurrent()
+                assertEquals(case, if (case == "fault") 1 else 0, port.faults.size)
+            }
+        }
+    }
+
+    @Test
     fun aPreviewPortCompletesACallWhenItsHandlerReturns() = runTest {
         val preview = OahuPreviewPort()
         val screen = OahuConnection(preview)
