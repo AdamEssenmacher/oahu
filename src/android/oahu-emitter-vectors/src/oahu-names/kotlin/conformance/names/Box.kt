@@ -28,29 +28,39 @@ public sealed interface Box {
 internal object BoxCodec {
     fun read(reader: RuntimeOahuReader): Box = reader.nested {
         when (reader.readIndex(2)) {
-            0 -> Box.Companion(
-                reader.readString(),
-                reader.readInt(),
-                reader.readBool(),
-            )
-            else -> Box.Empty(reader.readString())
+            0 -> readCase0(reader)
+            else -> readCase1(reader)
         }
     }
 
     fun write(writer: OahuWriter, value: Box) {
         writer.nested {
             when (value) {
-                is Box.Companion -> {
-                    writer.writeIndex(0, 2)
-                    writer.writeString(value.key)
-                    writer.writeInt(value.size)
-                    writer.writeBool(value.`is`)
-                }
-                is Box.Empty -> {
-                    writer.writeIndex(1, 2)
-                    writer.writeString(value.key)
-                }
+                is Box.Companion -> writeCase0(writer, value)
+                is Box.Empty -> writeCase1(writer, value)
             }
         }
+    }
+
+    private fun readCase0(reader: RuntimeOahuReader): Box.Companion =
+        Box.Companion(
+            reader.readString(),
+            reader.readInt(),
+            reader.readBool(),
+        )
+
+    private fun writeCase0(writer: OahuWriter, value: Box.Companion) {
+        writer.writeIndex(0, 2)
+        writer.writeString(value.key)
+        writer.writeInt(value.size)
+        writer.writeBool(value.`is`)
+    }
+
+    private fun readCase1(reader: RuntimeOahuReader): Box.Empty =
+        Box.Empty(reader.readString())
+
+    private fun writeCase1(writer: OahuWriter, value: Box.Empty) {
+        writer.writeIndex(1, 2)
+        writer.writeString(value.key)
     }
 }

@@ -19,14 +19,21 @@ internal object UnitCodec {
     fun read(reader: RuntimeOahuReader): Unit = reader.nested {
         Unit(
             AnyCodec.read(reader),
-            reader.readNullable { NothingCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
     fun write(writer: OahuWriter, value: Unit) {
         writer.nested {
             AnyCodec.write(writer, value.any)
-            writer.writeNullable(value.nothing) { _, item1 -> NothingCodec.write(writer, item1) }
+            writeValue0(writer, value.nothing)
         }
+    }
+
+    private fun readValue0(reader: RuntimeOahuReader): Nothing? =
+        reader.readNullable { NothingCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: Nothing?) {
+        writer.writeNullable(value) { _, item1 -> NothingCodec.write(writer, item1) }
     }
 }

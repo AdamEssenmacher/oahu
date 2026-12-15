@@ -21,14 +21,21 @@ internal object TreeCodec {
     fun read(reader: OahuReader): Tree = reader.nested {
         Tree(
             reader.readString(),
-            reader.readList { TreeCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
     fun write(writer: OahuWriter, value: Tree) {
         writer.nested {
             writer.writeString(value.name)
-            writer.writeList(value.children) { _, item1 -> TreeCodec.write(writer, item1) }
+            writeValue0(writer, value.children)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): List<Tree> =
+        reader.readList { TreeCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Tree>) {
+        writer.writeList(value) { _, item1 -> TreeCodec.write(writer, item1) }
     }
 }
