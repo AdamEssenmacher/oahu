@@ -36,8 +36,10 @@ run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
 # An awk function: whether an activity manager entry's message names the package, as one of its fields: the package,
-# one of its processes, such as "$package:remote", or one of its components, such as "$package/.Main". Another app whose
-# name only starts with the package's, such as "$package.other", is not named.
+# which is also its main process's name, one of its processes whose name starts with a colon, such as "$package:remote",
+# or one of its components, such as "$package/.Main". Another app whose name only starts with the package's, such as
+# "$package.other", is not named, and nor is a process the app gives a global name of its own, such as
+# "com.example.worker": nothing in the entry ties it to the package. The smoke app and the probe declare no such process.
 names_package_awk='
     function names_package(message,    fields, count, i) {
         count = split(message, fields, /[][,]/)
