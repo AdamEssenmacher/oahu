@@ -1,0 +1,10 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language swift
+file Entry.swift
+file Notice.swift
+file Query.swift
+file Reading.swift
+file SessionViewModel.swift
+file SessionViewModelScreenProvider.swift
+file Shade.swift

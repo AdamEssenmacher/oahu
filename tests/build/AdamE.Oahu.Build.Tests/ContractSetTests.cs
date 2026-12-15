@@ -201,7 +201,7 @@ public sealed class ContractSetTests : IDisposable
         var older = _builds.Build("App.Contracts", [StampReaderTests.Screen]).Path(reference: false);
         var newer = _builds.Build("App.Contracts", [Changed(StampReaderTests.Screen)]).Path(reference: false);
         var plain = _builds.Build("App.Plain", ["namespace App; public sealed class Plain;"], generate: false).Path(reference: false);
-        var refused = _builds.Copy("(Signature = \"oahu 1 contract ScreenViewModel\\nstream 0 state Title: Pet\\ntype Pet = union {}\")");
+        var refused = _builds.Copy("(Signature = \"oahu 2 contract ScreenViewModel\\nstream 0 state Title: Pet\\ntype Pet = union {}\")");
         string[] paths =
         [
             several.Path(reference: false), several.Path(reference: true), CopyOf(several.Path(reference: false), "copy"), second, first,
@@ -256,7 +256,7 @@ public sealed class ContractSetTests : IDisposable
         "case P_ET of union Pet has its union's name, compared ignoring letter case and underscores")]
     public void A_signature_a_kernel_refuses_is_the_rule_s_error_and_leaves_the_others(string lines, string rule, string finding)
     {
-        var refused = _builds.Copy($"(Signature = \"oahu 1 contract ScreenViewModel\\n{lines}\")");
+        var refused = _builds.Copy($"(Signature = \"oahu 2 contract ScreenViewModel\\n{lines}\")");
         var other = _builds.Build("App.Other", [StampReaderTests.GenericLooking]).Path(reference: false);
 
         var set = ContractSet.Read([refused, other], TestContext.Current.CancellationToken);

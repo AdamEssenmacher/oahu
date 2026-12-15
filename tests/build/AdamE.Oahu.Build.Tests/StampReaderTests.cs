@@ -61,7 +61,7 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(built.Path(reference));
 
         var signature = built.Signature("App.ScreenViewModelExporter");
-        Assert.StartsWith("oahu 1 contract ScreenViewModel\n", signature, StringComparison.Ordinal);
+        Assert.StartsWith("oahu 2 contract ScreenViewModel\n", signature, StringComparison.Ordinal);
         Assert.Empty(read.Diagnostics);
         var contract = Assert.Single(read.Contracts);
         Assert.Equal(new StampedContract("App.IScreenViewModel", "App.Contracts", signature, ContractSignature.Parse(signature).Model!), contract);
@@ -202,7 +202,7 @@ public sealed class StampReaderTests : IDisposable
             // A class that holds a registration of the generated shape, and is no exporter.
             public static class Holder
             {
-                public const string Signature = "oahu 1 contract OtherViewModel\nstream 0 state Title: string";
+                public const string Signature = "oahu 2 contract OtherViewModel\nstream 0 state Title: string";
 
                 public sealed class RegistrationAttribute : OahuExporterRegistrationAttribute<IOtherViewModel>
                 {
@@ -305,12 +305,12 @@ public sealed class StampReaderTests : IDisposable
     [Fact]
     public void A_signature_of_another_version_is_an_error_with_the_reader_s_reason()
     {
-        var path = Copy("(Signature = \"oahu 2 contract ScreenViewModel\")");
+        var path = Copy("(Signature = \"oahu 1 contract ScreenViewModel\")");
 
         var read = StampReader.Read(path);
 
         Assert.Empty(read.Contracts);
-        var problem = ContractSignature.Parse("oahu 2 contract ScreenViewModel").Problem!;
+        var problem = ContractSignature.Parse("oahu 1 contract ScreenViewModel").Problem!;
         Assert.True(problem.IsOtherVersion);
         Assert.Equal(
             [new NativeDiagnostic(
@@ -325,7 +325,7 @@ public sealed class StampReaderTests : IDisposable
     // Only a signature refused for its version is one of another version; any other refusal says the signature is
     // not one, with the line the reader names.
     [Theory]
-    [InlineData("oahu 1 contract ScreenViewModel\\nnonsense", 2)]
+    [InlineData("oahu 2 contract ScreenViewModel\\nnonsense", 2)]
     [InlineData("oahu x contract ScreenViewModel", 1)]
     [InlineData("stream 0 state Title: string", 1)]
     public void A_signature_the_reader_refuses_otherwise_cannot_be_read(string signature, int line)
@@ -606,7 +606,7 @@ public sealed class StampReaderTests : IDisposable
     public void What_is_nested_deep_is_not_read_into(string where)
     {
         const int Depth = 100_000;
-        const string Signature = "oahu 1 contract Screen\nstream 0 state Title: string";
+        const string Signature = "oahu 2 contract Screen\nstream 0 state Title: string";
         var path = Path.Combine(_directory.FullName, "Crafted.dll");
         var image = Crafted(
             registered: (blob, registration, contract) =>
@@ -714,7 +714,7 @@ public sealed class StampReaderTests : IDisposable
                 value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
                 value.WriteByte((byte)SerializationTypeCode.String);
                 value.WriteSerializedString("Signature");
-                value.WriteSerializedString("oahu 1 contract Screen\nstream 0 state Title: string");
+                value.WriteSerializedString("oahu 2 contract Screen\nstream 0 state Title: string");
                 value.WriteByte((byte)CustomAttributeNamedArgumentKind.Property);
                 switch (what)
                 {

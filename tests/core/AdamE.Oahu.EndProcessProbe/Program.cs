@@ -1,5 +1,8 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Windows.Input;
 using AdamE.Oahu;
 using AdamE.Oahu.Hosting;
 
@@ -36,6 +39,98 @@ if (scenario == "a widened forwarding adapter")
     Output.Say($"{derived.Current} {derived.Current} {calls}");
     title.Set("published");
     Output.Say($"{derived.Current} {derived.Current} {calls}");
+    return 0;
+}
+
+if (scenario == "a connected keyed list")
+{
+    // A keyed-list source over rows held elsewhere takes delegates only, so it runs as it is after trimming.
+    var rows = new List<Row> { new("a") };
+    var received = new List<string>();
+    Action<Row>? added = null;
+    var list = KeyedListSource<Row>.FromConnection(
+        () => rows,
+        connection =>
+        {
+            added = row => connection.Apply([new ListOp<Row>.Insert(rows.Count - 1, row)]);
+            return new Disconnect(() => added = null);
+        });
+    var connection = list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch))));
+    rows.Add(new Row("b"));
+    added!(rows[^1]);
+    dispatcher.RunPosted();
+    connection.Dispose();
+    received.Add(added is null ? "disconnected" : "connected");
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "an observable collection")
+{
+    // A keyed list over a collection and its items' change notifications takes delegates only, so it runs as it is
+    // after trimming.
+    var first = new Tag("a");
+    var tags = new ObservableCollection<Tag> { first };
+    var received = new List<string>();
+    var list = OahuKeyedList.FromCollection(tags, tag => new Row(tag.Name));
+    using (list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch)))))
+    {
+        tags.Add(new Tag("b"));
+        dispatcher.RunPosted();
+        first.Name = "c";
+        dispatcher.RunPosted();
+    }
+
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "a collection property")
+{
+    // A keyed list over a collection property that is replaced whole takes delegates only, so it runs as it is after
+    // trimming.
+    var shelf = new Shelf { Tags = new ObservableCollection<Tag> { new("a") } };
+    var received = new List<string>();
+    var list = OahuKeyedList.FromCollection(shelf, nameof(Shelf.Tags), () => shelf.Tags, tag => new Row(tag.Name));
+    using (list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch)))))
+    {
+        shelf.Tags = new List<Tag> { new("a"), new("b") };
+        dispatcher.RunPosted();
+    }
+
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "a property and a command")
+{
+    // The adapters over INotifyPropertyChanged and ICommand take delegates only, so they run as they are after trimming.
+    var owner = new Counter();
+    var command = new Toggle();
+    var received = new List<string>();
+    using var count = OahuState.FromProperty(owner, nameof(Counter.Count), () => owner.Count)
+        .Subscribe(new Observer(value => received.Add("count " + value)));
+    using var can = OahuState.Derive(OahuState.FromCanExecute(command), value => value ? 1 : 0)
+        .Subscribe(new Observer(value => received.Add("can " + value)));
+    owner.Count = 3;
+    command.Enable();
+    dispatcher.RunPosted();
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
+if (scenario == "an editable property")
+{
+    // An editable over a property takes delegates only, so it runs as it is after trimming. Its setter clamps.
+    var owner = new Counter();
+    var editable = OahuEditable.FromProperty(owner, nameof(Counter.Count), () => owner.Count, value => owner.Count = Math.Min(value, 5));
+    var received = new List<string>();
+    using var count = editable.Subscribe(new Observer(value => received.Add("count " + value)));
+    editable.Edit(3);
+    dispatcher.RunPosted();
+    editable.Edit(9);
+    dispatcher.RunPosted();
+    Output.Say(string.Join(", ", received));
     return 0;
 }
 
@@ -377,5 +472,103 @@ internal sealed class FaultNeedingLock(object gate) : Exception
     {
         lock (gate)
             return "Locked.";
+    }
+}
+
+// A row of a keyed list.
+internal sealed record Row(string Key) : IOahuKeyed
+{
+    public override string ToString() => Key;
+}
+
+internal sealed class Disconnect(Action action) : IDisposable
+{
+    public void Dispose() => action();
+}
+
+internal sealed class BatchObserver(Action<IReadOnlyList<ListOp<Row>>> onNext) : IObserver<IReadOnlyList<ListOp<Row>>>
+{
+    public void OnNext(IReadOnlyList<ListOp<Row>> value) => onNext(value);
+
+    public void OnCompleted()
+    {
+    }
+
+    public void OnError(Exception error)
+    {
+    }
+}
+
+// An item view model whose name tells of its changes.
+internal sealed class Tag(string name) : INotifyPropertyChanged
+{
+    private string _name = name;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            _name = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+        }
+    }
+}
+
+// A view model that replaces its collection whole.
+internal sealed class Shelf : INotifyPropertyChanged
+{
+    private IReadOnlyList<Tag>? _tags;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public IReadOnlyList<Tag>? Tags
+    {
+        get => _tags;
+        set
+        {
+            _tags = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tags)));
+        }
+    }
+}
+
+// A property with a change notification, as an app's view model has one.
+internal sealed class Counter : INotifyPropertyChanged
+{
+    private int _count;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public int Count
+    {
+        get => _count;
+        set
+        {
+            _count = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+        }
+    }
+}
+
+// A command that can execute once it is enabled.
+internal sealed class Toggle : ICommand
+{
+    private bool _enabled;
+
+    public event EventHandler? CanExecuteChanged;
+
+    public bool CanExecute(object? parameter) => _enabled;
+
+    public void Execute(object? parameter)
+    {
+    }
+
+    public void Enable()
+    {
+        _enabled = true;
+        CanExecuteChanged?.Invoke(this, EventArgs.Empty);
     }
 }

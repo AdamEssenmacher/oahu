@@ -48,4 +48,35 @@
         <InternalsVisibleTo Include="AdamE.Oahu.Build.Tests" />
     </ItemGroup>
 
+    <!--
+        The package: build targets for an app, and the tool they run. The tool is framework-dependent, one for every
+        system, and runs as the SDK that builds the app runs it: on .NET 11 when the machine has it, and otherwise on
+        the lowest major version above 11 that it has, as RollForward Major does. It is not a library, so nothing goes
+        in lib/, and an app's own dependents do not get it.
+    -->
+    <PropertyGroup>
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.Build</PackageId>
+        <Description>Oahu for .NET (One App, Host-native UIs): the build targets that generate an app's native code from the contracts its projects reference, and the generator they run.</Description>
+        <DevelopmentDependency>true</DevelopmentDependency>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <!-- A symbol package holds the symbols of lib/ only, so the tool carries its own. -->
+        <DebugType>embedded</DebugType>
+        <IncludeSymbols>false</IncludeSymbols>
+        <RollForward>Major</RollForward>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeTool</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
+    </ItemGroup>
+
+    <Target Name="PackNativeTool">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectDepsFilePath);$(ProjectRuntimeConfigFilePath)"
+                                    PackagePath="tools/$(TargetFramework)/any/" />
+        </ItemGroup>
+    </Target>
+
 </Project>

@@ -26,6 +26,7 @@ internal sealed record KotlinSymbol(string Package, string Name)
     internal static readonly KotlinSymbol SubscribeEvents = new(Runtime, "subscribeEvents");
     internal static readonly KotlinSymbol SubscribeKeyedList = new(Runtime, "subscribeKeyedList");
     internal static readonly KotlinSymbol OahuPreviewPort = new(Runtime, "OahuPreviewPort");
+    internal static readonly KotlinSymbol ListOp = new(Runtime, "ListOp");
     internal static readonly KotlinSymbol OahuPort = new("com.adamessenmacher.oahu.abi", "OahuPort");
     internal static readonly KotlinSymbol Unit = new("kotlin", "Unit");
     internal static readonly KotlinSymbol Any = new("kotlin", "Any");

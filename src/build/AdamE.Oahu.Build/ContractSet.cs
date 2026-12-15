@@ -20,7 +20,8 @@ internal sealed record SetContract(StampedContract Stamp, EquatableArray<string>
 /// </summary>
 /// <param name="Assemblies">
 /// The absolute paths of the assemblies read, in ordinal order: each path given once, and of two that hold one build of
-/// an assembly, by its module version ID, the first. An assembly that cannot be read is its path.
+/// an assembly, by its module version ID, the first, a preferred path before any other. An assembly that cannot be read
+/// is its path.
 /// </param>
 /// <param name="Contracts">
 /// The contracts the emitters generate from, in ordinal order of their native names, then of the names of the
@@ -51,8 +52,8 @@ internal sealed record ContractSet(
     /// <remarks>
     /// <para>
     /// Each path is made absolute and read once, however often it is given. Two paths that hold one build of an
-    /// assembly, as a copy of the file does, are one assembly: the first path's, and the other's diagnostics, which are
-    /// the same, are not given again. They are one build when they have one module version ID and read alike: the same
+    /// assembly, as a copy of the file does, are one assembly: the first path's in ordinal order, and the other's
+    /// diagnostics, which are the same, are not given again. They are one build when they have one module version ID and read alike: the same
     /// contracts, each with the same full name, assembly name and signature, and the same diagnostics but for the path
     /// each names. A file changed after its build without a new module version ID, as by hand or by a tool that rewrites
     /// it, reads otherwise, and is an assembly of its own.
@@ -85,14 +86,29 @@ internal sealed record ContractSet(
     /// check and the check across contracts take it. A read of one assembly runs to its end.
     /// </param>
     internal static ContractSet Read(IEnumerable<string> paths, CancellationToken cancellationToken = default) =>
-        Read(paths, StampReader.Read, cancellationToken);
+        Read(paths, [], StampReader.Read, cancellationToken);
+
+    /// <summary>
+    /// <see cref="Read(IEnumerable{string}, CancellationToken)"/>, where of paths that hold one build the one kept is a
+    /// preferred one when any is, the first of those in ordinal order: the run keeps the path it was given as an
+    /// assembly, and a diagnostic names that path, over a reference that is a copy of it.
+    /// </summary>
+    /// <param name="paths">The paths of the assemblies to read.</param>
+    /// <param name="preferred">Paths, some of <paramref name="paths"/>, to keep before a copy of theirs.</param>
+    /// <param name="cancellationToken">As <see cref="Read(IEnumerable{string}, CancellationToken)"/> takes it.</param>
+    internal static ContractSet Read(IEnumerable<string> paths, IEnumerable<string> preferred, CancellationToken cancellationToken = default) =>
+        Read(paths, preferred, StampReader.Read, cancellationToken);
 
     /// <summary>
     /// <see cref="Read(IEnumerable{string}, CancellationToken)"/>, with what reads one assembly given: a test counts
     /// the reads with it.
     /// </summary>
     internal static ContractSet Read(
-        IEnumerable<string> paths, Func<string, AssemblyStamps> read, CancellationToken cancellationToken)
+        IEnumerable<string> paths, Func<string, AssemblyStamps> read, CancellationToken cancellationToken) =>
+        Read(paths, [], read, cancellationToken);
+
+    private static ContractSet Read(
+        IEnumerable<string> paths, IEnumerable<string> preferred, Func<string, AssemblyStamps> read, CancellationToken cancellationToken)
     {
         var distinct = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var path in paths)
@@ -101,9 +117,12 @@ internal sealed record ContractSet(
             distinct.Add(Absolute(path));
         }
 
+        // The preferred paths are read first, so that of one build's paths the one kept is a preferred one; the inputs
+        // are then in ordinal order again.
+        var first = preferred.Select(Absolute).Where(distinct.Contains).ToHashSet(StringComparer.Ordinal);
         var inputs = new List<AssemblyStamps>();
         var builds = new Dictionary<Guid, List<AssemblyStamps>>();
-        foreach (var path in distinct)
+        foreach (var path in distinct.OrderBy(path => !first.Contains(path)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stamps = read(path);
@@ -120,6 +139,7 @@ internal sealed record ContractSet(
             inputs.Add(stamps);
         }
 
+        inputs.Sort((left, right) => StringComparer.Ordinal.Compare(left.Path, right.Path));
         var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
         foreach (var input in inputs)
             diagnostics.AddRange(input.Diagnostics);

@@ -86,6 +86,28 @@ public sealed class NativeToolTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "Swift")));
     }
 
+    // A build of the tool without a language's emitter refuses a run that asks for that language as the tool prints it:
+    // OAHU212 on one line, exit 2, nothing on standard output, and no folder of the run touched, the other language's
+    // included.
+    [Fact]
+    public void A_run_that_asks_for_a_language_the_build_lacks_is_OAHU212_and_exit_2()
+    {
+        var emitters = new Dictionary<string, Func<INativeEmitter>>(StringComparer.Ordinal) { ["swift"] = () => new FakeEmitter() };
+        var kotlin = Path.Combine(_directory.FullName, "Kotlin");
+
+        var (exit, output, error) = Run(emitters, TestContext.Current.CancellationToken,
+            "--assembly", Assembly, "--swift-out", "Swift", "--swift-module", "App", "--kotlin-out", "Kotlin", "--kotlin-package", "app");
+
+        Assert.Equal(2, exit);
+        Assert.Equal("", output);
+        Assert.Equal(
+            $"oahu-native : error OAHU212: [kotlin] this build of the tool has no kotlin emitter, so it cannot generate the kotlin output for {kotlin}. " +
+            "Leave the kotlin output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.\n",
+            error);
+        Assert.False(Directory.Exists(kotlin));
+        Assert.False(Directory.Exists(Path.Combine(_directory.FullName, "Swift")));
+    }
+
     [Fact]
     public void A_cancelled_run_is_one_diagnostic_and_exit_2()
     {
@@ -119,20 +141,14 @@ public sealed class NativeToolTests : IDisposable
     }
 
     // The tool built as it ships, run with dotnet exec in another current folder: its streams are UTF-8 with no byte
-    // order mark and line feeds only. With no emitter compiled in yet, a run that reaches the pipeline is exit 2 too;
-    // exits 0 and 1 are shown in process above.
-    [Theory]
-    [InlineData("usage")]
-    [InlineData("no emitter")]
-    public void The_built_tool_runs_with_dotnet_exec_and_exits_2_on_an_error(string what)
+    // order mark and line feeds only. A usage error is exit 2; exits 0 and 1 are shown in process above, and a Kotlin run
+    // below and a Swift run in NativeToolSwiftTests, with the emitters the tool ships.
+    [Fact]
+    public void The_built_tool_runs_with_dotnet_exec_and_exits_2_on_an_error()
     {
         var folder = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Généré")).FullName;
         File.Copy(Assembly, Path.Combine(folder, "App.Contracts.dll"));
-        string[] args = what == "usage"
-            ? ["--assembly", "App.Contracts.dll", "--swift-out", "Swift"]
-            : ["--assembly", "App.Contracts.dll", "--swift-out", "Swift", "--swift-module", "App"];
-
-        var (exit, output, error) = Exec(folder, args);
+        var (exit, output, error) = Exec(folder, ["--assembly", "App.Contracts.dll", "--swift-out", "Swift"]);
 
         Assert.Equal(2, exit);
         Assert.Empty(output);
@@ -141,20 +157,26 @@ public sealed class NativeToolTests : IDisposable
         var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(error);
         Assert.EndsWith("\n", text, StringComparison.Ordinal);
         var line = Assert.Single(text.TrimEnd('\n').Split('\n'));
-        if (what == "usage")
-        {
-            Assert.Equal("oahu-native : error OAHU205: The option --swift-out is given without --swift-module: the swift output needs both.", line);
-        }
-        else
-        {
-            // The process's current folder is the folder with its links resolved, as /private/var for /var on macOS.
-            Assert.StartsWith("oahu-native : error OAHU212: [swift] this build of the tool has no swift emitter, so it cannot generate the swift output for ", line, StringComparison.Ordinal);
-            Assert.EndsWith(
-                $"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Swift. Leave the swift output out of the run, or use a build of AdamE.Oahu.Build that has its emitter.",
-                line, StringComparison.Ordinal);
-        }
-
+        Assert.Equal("oahu-native : error OAHU205: The option --swift-out is given without --swift-module: the swift output needs both.", line);
         Assert.False(Directory.Exists(Path.Combine(folder, "Swift")));
+        Assert.False(Directory.Exists(Path.Combine(folder, "Kotlin")));
+    }
+
+    // The built tool writes Kotlin with the emitter compiled into it.
+    [Fact]
+    public void The_built_tool_writes_Kotlin_with_dotnet_exec()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_directory.FullName, "Généré")).FullName;
+        File.Copy(Assembly, Path.Combine(folder, "App.Contracts.dll"));
+
+        var (exit, output, error) = Exec(folder, ["--assembly", "App.Contracts.dll", "--kotlin-out", "Kotlin", "--kotlin-package", "com.example.app"]);
+
+        Assert.Equal(0, exit);
+        Assert.Empty(error);
+        var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(output);
+        Assert.StartsWith("kotlin: 4 written, 0 deleted, 0 unchanged in ", text, StringComparison.Ordinal);
+        Assert.EndsWith($"{Path.DirectorySeparatorChar}Généré{Path.DirectorySeparatorChar}Kotlin\n", text, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(folder, "Kotlin", "com", "example", "app", "ScreenViewModel.kt")));
     }
 
     private static (int Exit, byte[] Output, byte[] Error) Exec(string currentFolder, string[] args)

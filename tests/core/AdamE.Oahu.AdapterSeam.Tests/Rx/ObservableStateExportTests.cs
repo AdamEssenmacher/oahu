@@ -46,5 +46,7 @@ public sealed class ObservableStateExportTests
         public List<int> Values { get; } = [];
 
         public void Receive(int stream, ReadOnlySpan<byte> message) => Values.Add(new OahuReader(message).ReadInt());
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }

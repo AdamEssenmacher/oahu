@@ -29,6 +29,7 @@
         <!--
             The Kotlin emitter's conformance test reads the wire format's vector file from the repository, and checks, or
             with OAHU_WRITE_KOTLIN_VECTORS=1 writes, the generated folder of the Gradle module that runs those vectors.
+            The Swift emitter's does the same for the Swift package that runs them, with OAHU_WRITE_SWIFT_VECTORS=1.
         -->
         <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
     </ItemGroup>

@@ -173,7 +173,7 @@ public sealed class BuiltInValuesExporterTests
         Assert.Equal("ClockViewModel", screen.Exporter.ContractName);
 
         // The hash in the expected text of this contract's exporter, which the analyzers' tests compare with the model's.
-        Assert.Equal(0x807bf5ae93596473UL, screen.Exporter.ContractHash);
+        Assert.Equal(0xc3eedf0af5e07affUL, screen.Exporter.ContractHash);
     }
 
     [Fact]
