@@ -57,18 +57,31 @@ internal static class HostLoopChecks
 
     // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and works once it is gone.
     // CreateContainer, which initializes first, throws Initialize's exception, even when the owned it then disposes
-    // throws too, and disposes it once. With no host yet, what owned threw goes to logcat.
+    // throws too, and disposes it once. With no host yet, what owned threw goes to logcat. The overloads that take a
+    // factory throw Initialize's exception too, and never run the factory.
     private static void VerifyOwnLoopBlocksInitialize(global::Android.Content.Context context)
     {
         var own = new AndroidMainThreadHost(null, static _ => { }, NoFailFast);
         var log = new List<string>();
         var ownedFailure = new NotSupportedException("owned threw");
         Exception? creation;
+        Exception? initialization;
+        Exception? container;
+        Exception? mount;
+        var factoryRan = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            factoryRan = true;
+            return new ContainerChecks.GreetingModel(log, "Hello");
+        };
         using (new OahuLoop(own, own, own))
         {
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
             creation = ContainerChecks.Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(
                 context, new ContainerChecks.GreetingModel(log, "Hello"), new ContainerChecks.Owned(log, ownedFailure)));
+            initialization = ContainerChecks.Catch(OahuScreens.Initialize);
+            container = ContainerChecks.Catch(() => OahuScreens.CreateContainer(context, factory));
+            mount = ContainerChecks.Catch(() => OahuScreens.Mount(factory));
         }
         if (creation is not InvalidOperationException || string.Join('|', log) != "owned")
         {
@@ -76,6 +89,19 @@ internal static class HostLoopChecks
                 "CreateContainer on a thread with the app's own loop did not keep Initialize's exception and dispose " +
                 "owned once: " + string.Join('|', log), creation);
         }
+
+        // The overloads that take a factory initialize before they create the scope, so they throw Initialize's
+        // exception and never run the factory.
+        if (initialization is not InvalidOperationException ||
+            container?.GetType() != initialization.GetType() || container.Message != initialization.Message ||
+            mount?.GetType() != initialization.GetType() || mount.Message != initialization.Message)
+        {
+            throw new InvalidOperationException(
+                "A factory overload on a thread with the app's own loop did not throw Initialize's exception: " +
+                $"{container?.Message} / {mount?.Message} / {initialization?.Message}", container ?? mount);
+        }
+        if (factoryRan || string.Join('|', log) != "owned")
+            throw new InvalidOperationException("A factory overload ran its factory when Initialize failed: " + string.Join('|', log));
         if (OahuScreens.Host is not null)
             throw new InvalidOperationException("A refused Initialize kept a host.");
     }

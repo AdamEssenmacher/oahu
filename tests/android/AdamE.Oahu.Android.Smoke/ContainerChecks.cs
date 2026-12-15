@@ -109,8 +109,10 @@ internal static class ContainerChecks
             ran = true;
             return new GreetingModel([], "Hello");
         };
-        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, factory), "a null context with a factory");
-        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
+        if (Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, factory)) is not ArgumentNullException { ParamName: "context" })
+            throw new InvalidOperationException("A null context with a factory did not throw for the context.");
+        if (Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (Func<OahuScope, ISmokeGreeting>)null!)) is not ArgumentNullException { ParamName: "factory" })
+            throw new InvalidOperationException("A null factory did not throw for the factory.");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, factory)));
         if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
             throw new InvalidOperationException("A call with a factory from a worker did not throw InvalidOperationException.", offThread);

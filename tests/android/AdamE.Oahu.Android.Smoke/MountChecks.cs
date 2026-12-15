@@ -26,6 +26,7 @@ internal static class MountChecks
         var lastId = await VerifyDistinctMountsAsync(activity);
         VerifyFailuresLeaveNothingRegistered(lastId);
         VerifyFailingFactoryClosesScope();
+        VerifyNestedScopesClose();
         VerifyFailedMountClosesScope();
         VerifyThrowingOwnedIsReported(failures);
         VerifyThrowingScopeResourceIsReported();
@@ -268,6 +269,68 @@ internal static class MountChecks
         if (none is not InvalidOperationException || none.Message != "The factory returned no view model.")
             throw new InvalidOperationException("A factory that returned null did not throw the host's exception.", none);
         ExpectLog(nullLog, "plain", "after the factory returned null");
+        KotlinProbes.Screens.Reset();
+    }
+
+    // A parent built by a factory mounts a child that a factory of its own builds, with a grandchild and a plain resource
+    // in the child's scope. Closing the parent closes its own screen and resource, then the child's screen, then the
+    // child's scope. A parent whose factory throws after mounting the child closes the child the same way before its
+    // exception leaves, and nothing reaches OnFailure.
+    private static void VerifyNestedScopesClose()
+    {
+        var failures = HostLoopChecks.Failures;
+        var failuresBefore = failures.Count;
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        OahuMount? grandchild = null;
+        void MountChild(OahuScope scope) => child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(inner =>
+        {
+            grandchild = inner.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Grandchild"), new Owned(log, name: "grandchild")));
+            inner.Add(new Owned(log, name: "child plain"));
+            return new GreetingModel(log, "Child");
+        }));
+
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            MountChild(scope);
+            scope.Add(new Owned(log, name: "parent plain"));
+            return new GreetingModel(log, "Parent");
+        });
+        try
+        {
+            if (child?.State != OahuMountState.Open || grandchild?.State != OahuMountState.Open)
+                throw new InvalidOperationException("The child and the grandchild are not open while the parent is.");
+            ExpectLog(log, "subscribe|subscribe", "while the parent is open");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|subscribe|unsubscribe|parent plain|unsubscribe|child plain|grandchild", "after the parent closed");
+            if (child.State != OahuMountState.Closed || grandchild.State != OahuMountState.Closed || KotlinProbes.Screens.Closes() != 3)
+                throw new InvalidOperationException($"The parent's close did not close its descendants: {child.State}, {grandchild.State}, {KotlinProbes.Screens.Closes()}.");
+        }
+        finally
+        {
+            parent.Dispose();
+            child?.Dispose();
+            grandchild?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+
+        log.Clear();
+        child = null;
+        grandchild = null;
+        var thrown = new InvalidOperationException("The parent's factory failed on purpose.");
+        var failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            MountChild(scope);
+            throw thrown;
+        }));
+        if (!ReferenceEquals(failure, thrown))
+            throw new InvalidOperationException("The parent's factory's exception did not leave the mount.", failure);
+        ExpectLog(log, "subscribe|unsubscribe|child plain|grandchild", "after the parent's factory threw");
+        if (child?.State != OahuMountState.Closed || grandchild?.State != OahuMountState.Closed || KotlinProbes.Screens.Closes() != 2)
+            throw new InvalidOperationException($"A failed parent did not close its descendants: {child?.State}, {grandchild?.State}, {KotlinProbes.Screens.Closes()}.");
+        if (failures.Count != failuresBefore)
+            throw new InvalidOperationException("Closing nested scopes reached OnFailure: " + failures[^1].Failure);
         KotlinProbes.Screens.Reset();
     }
 
