@@ -25,6 +25,13 @@ public sealed class CollectionStateRowTests
             () => OahuKeyedList.FromCollection<Entry, Row>(entries, (Func<Entry, IOahuState<Row>>)null!)).ParamName);
         Assert.Equal("collection", Assert.Throws<ArgumentException>(
             () => OahuKeyedList.FromCollection(new List<Entry>(), entry => entry.Row)).ParamName);
+
+        // A state that is also a row is taken as a row, by the other overload; the type arguments follow it as a state.
+        var both = new ObservableCollection<Both>([new("a")]);
+        KeyedListSource<KeyedState> asRows = OahuKeyedList.FromCollection(both, item => item.State);
+        Assert.Same(both[0].State, Assert.Single(asRows.Items));
+        KeyedListSource<Row> asStates = OahuKeyedList.FromCollection<Both, Row>(both, item => item.State);
+        Assert.Equal([new Row("a", "state")], asStates.Items);
     }
 
     [Fact]
@@ -480,7 +487,10 @@ public sealed class CollectionStateRowTests
         {
             Assert.Throws<RefusedException>(() => entries.Add(refusing));
             Assert.Equal((0, 0), (a.Watched, refusing.Watched));
-            Assert.Equal([new Row("a", "")], list.Items);
+
+            // A read maps the collection again, and the state refuses again.
+            Assert.Throws<RefusedException>(() => list.Items);
+            Assert.Equal((0, 0), (a.Watched, refusing.Watched));
         });
 
         // The next change of the collection follows them all again.
@@ -979,7 +989,7 @@ public sealed class CollectionStateRowTests
         using var test = new OahuTestLoop();
         var a = new Notified("a");
         var none = new Notified("none");
-        var entries = new ObservableCollection<Notified>([a, null!]);
+        var entries = new ObservableCollection<Notified?>([a, null]);
         var list = OahuKeyedList.FromCollection(entries, entry => entry is null ? none.Row : entry.Row);
         var observer = new Recording<Batch>();
         using var subscription = list.Subscribe(observer);
@@ -1017,7 +1027,9 @@ public sealed class CollectionStateRowTests
         test.Run(() =>
         {
             Assert.Throws<InvalidOperationException>(() => entries.Add(new("null")));
-            Assert.Equal([new Row("a", "")], list.Items);
+
+            // A read maps the collection again, and the row function returns null again.
+            Assert.Throws<InvalidOperationException>(() => list.Items);
         });
 
         // The next change maps the collection again and follows its items.
@@ -1073,6 +1085,239 @@ public sealed class CollectionStateRowTests
         a.Change("A2");
         Assert.Equal([new Row("a", ""), new Row("b", "")], list.Items);
         Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_remove_whose_read_before_it_threw_is_in_the_rows_at_the_next_read_and_delivered_in_the_turn(bool reads)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var b = new Entry("b");
+        var entries = new ObservableCollection<Entry>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            // The read before the remove throws: the remove is not applied, and a is let go, so nothing is marked.
+            a.Fails = true;
+            a.Text.Set("A2");
+            Assert.Throws<RefusedException>(() => entries.Remove(a));
+
+            // The read, or else the list's delivery, maps the collection again.
+            if (reads)
+                Assert.Equal([new Row("b", "")], list.Items);
+        });
+
+        Assert.Equal([[new Op.Remove(0)]], observer.Values.Skip(1));
+        VerifyMatches(list, entries, EntryRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void One_row_marked_after_a_remove_that_failed_maps_the_whole_collection_again()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var b = new Entry("b");
+        var entries = new ObservableCollection<Entry>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            a.Fails = true;
+            a.Text.Set("A2");
+            Assert.Throws<RefusedException>(() => entries.Remove(a));
+
+            // Only b is marked, and the connection is diverged: the read maps the whole collection again.
+            b.Text.Set("B2");
+            Assert.Equal([new Row("b", "B2")], list.Items);
+        });
+
+        VerifyMatches(list, entries, EntryRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Nothing_marked_after_an_add_that_failed_the_next_read_maps_the_whole_collection_again()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var refusing = new Notified("r") { Refuses = true };
+        var entries = new ObservableCollection<Notified>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            // The refusal leaves no item followed, so nothing is marked.
+            Assert.Throws<RefusedException>(() => entries.Add(refusing));
+            Assert.Equal((0, 0), (a.Watched, refusing.Watched));
+
+            refusing.Refuses = false;
+            Assert.Equal([new Row("a", ""), new Row("r", "")], list.Items);
+            Assert.Equal((1, 1), (a.Watched, refusing.Watched));
+        });
+
+        Assert.Equal([[new Op.Insert(1, new Row("r", ""))]], observer.Values.Skip(1));
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData("an add")]
+    [InlineData("a remove")]
+    public void A_change_whose_read_before_it_threw_follows_the_items_of_the_collection(string change)
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var b = new Notified("b");
+        var c = new Notified("c");
+        var entries = new ObservableCollection<Notified>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            a.FailsWhenWatched = true;
+            a.Change("A2");
+            if (change == "an add")
+            {
+                Assert.Throws<RefusedException>(() => entries.Add(c));
+                Assert.Equal((1, 1, 1), (a.Watched, b.Watched, c.Watched));
+            }
+            else
+            {
+                Assert.Throws<RefusedException>(() => entries.Remove(b));
+                Assert.Equal((1, 0, 0), (a.Watched, b.Watched, c.Watched));
+            }
+
+            a.FailsWhenWatched = false;
+        });
+
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_state_that_reads_the_list_as_it_is_watched_after_a_read_before_an_event_threw_gets_the_rows_as_they_are()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var b = new Notified("b");
+        var c = new Notified("c");
+        var entries = new ObservableCollection<Notified>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        IReadOnlyList<Row>? seen = null;
+        c.Listening = () =>
+        {
+            a.FailsWhenWatched = false;
+            seen = list.Items;
+        };
+
+        test.Run(() =>
+        {
+            a.FailsWhenWatched = true;
+            a.Change("A2");
+            Assert.Throws<RefusedException>(() => entries.Add(c));
+        });
+
+        // c is watched as the items are followed again after the read threw: its read of the list settles nothing.
+        Assert.Equal([new Row("a", ""), new Row("b", "")], seen);
+        Assert.Equal([new Row("a", "A2"), new Row("b", ""), new Row("c", "")], list.Items);
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_replace_after_a_row_change_delivers_the_row_change_the_replace_and_the_new_items_value_in_order()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var entries = new ObservableCollection<Notified>([a, new("b")]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            a.Change("A2");
+
+            // x loads a value as it is watched, after its row was read for the replace.
+            entries[1] = new Notified("x") { LoadsAs = "loaded" };
+        });
+
+        Assert.Equal(
+            [[
+                new Op.Replace(0, new Row("a", "A2")),
+                new Op.Remove(1),
+                new Op.Insert(1, new Row("x", "")),
+                new Op.Replace(1, new Row("x", "loaded")),
+            ]],
+            observer.Values.Skip(1));
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_change_read_before_it_is_changed_back_gives_a_replace_for_each_read_in_one_batch()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var entries = new ObservableCollection<Entry>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            a.Text.Set("A2");
+            Assert.Equal([new Row("a", "A2")], list.Items);
+            a.Text.Set("");
+        });
+
+        Assert.Equal(
+            [[new Op.Replace(0, new Row("a", "A2")), new Op.Replace(0, new Row("a", ""))]],
+            observer.Values.Skip(1));
+        VerifyMatches(list, entries, EntryRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_state_read_in_a_pass_of_several_rows_that_changes_the_collection_leaves_the_rows_those_of_the_collection()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Custom(new Row("a", ""));
+        var b = new Custom(new Row("b", ""));
+        var c = new Custom(new Row("c", ""));
+        var entries = new ObservableCollection<Custom>([a, b]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        // Both rows are marked as their states deliver, and read in one pass; the first read inserts an item, whose
+        // change resyncs inside the pass, which then gives way to it.
+        test.Run(() =>
+        {
+            a.Inner.Set(new Row("a", "A2"));
+            b.Inner.Set(new Row("b", "B2"));
+            a.OnRead = () => entries.Insert(0, c);
+        });
+
+        Assert.Null(a.OnRead);
+        Assert.Equal([new Row("c", ""), new Row("a", "A2"), new Row("b", "B2")], list.Items);
+        VerifyMatches(list, entries, entry => entry.Inner.Current, check);
+        Assert.Equal((1, 1, 1), (a.Subscriptions, b.Subscriptions, c.Subscriptions));
+        test.Finish();
     }
 
     private static Row EntryRow(Entry entry) => new(entry.Key.Current, entry.Text.Current + entry.Suffix());
@@ -1138,6 +1383,9 @@ public sealed class CollectionStateRowTests
         // Its read throws while it is listened to.
         public bool FailsWhenWatched { get; set; }
 
+        // Run as it is listened to.
+        public Action? Listening { get; set; }
+
         public IOahuState<Row> Row => field ??= OahuState.FromNotification(
             () => FailsWhenWatched && Watched > 0 ? throw new RefusedException() : new Row(Key, Text), signal =>
         {
@@ -1145,6 +1393,7 @@ public sealed class CollectionStateRowTests
                 throw new RefusedException();
             Listens++;
             _signal = signal;
+            Listening?.Invoke();
             if (LoadsAs is { } loaded)
                 Change(loaded);
             return new Released(() =>
@@ -1170,11 +1419,23 @@ public sealed class CollectionStateRowTests
 
         public int Subscriptions { get; private set; }
 
+        // Run once, at the next read of the row.
+        public Action? OnRead { get; set; }
+
         public IOahuState<Row> Row => field ??= new Forwarding(this);
 
         private sealed class Forwarding(Custom owner) : IOahuState<Row>
         {
-            public Row Current => owner.Inner.Current;
+            public Row Current
+            {
+                get
+                {
+                    var read = owner.OnRead;
+                    owner.OnRead = null;
+                    read?.Invoke();
+                    return owner.Inner.Current;
+                }
+            }
 
             public IDisposable Subscribe(IObserver<Row> observer)
             {
@@ -1189,6 +1450,22 @@ public sealed class CollectionStateRowTests
                 });
             }
         }
+    }
+
+    // A state that is also a row: a call whose row function returns it fits both overloads.
+    public sealed class KeyedState(string key) : IOahuKeyed, IOahuState<Row>
+    {
+        public string Key => key;
+
+        public Row Current => new(key, "state");
+
+        public IDisposable Subscribe(IObserver<Row> observer) => throw new NotSupportedException();
+    }
+
+    // An item whose row function returns a state that is also a row.
+    public sealed class Both(string key)
+    {
+        public KeyedState State { get; } = new(key);
     }
 
     // An item whose row is a state and which also raises PropertyChanged.

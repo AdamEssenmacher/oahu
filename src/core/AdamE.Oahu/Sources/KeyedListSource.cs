@@ -225,8 +225,15 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
     /// <summary>The rows now. A list it returned never changes: a batch gives a new list.</summary>
     /// <remarks>
+    /// <para>
     /// For a source made with <see cref="FromConnection"/> that has no subscription, the rows its read function gives
     /// now.
+    /// </para>
+    /// <para>
+    /// For a source made with <see cref="OahuKeyedList.FromCollection{TItem, TRow}(IReadOnlyList{TItem}, Func{TItem, IOahuState{TRow}})"/>, whose items give their rows as states, a read on the loop's thread while it has a
+    /// subscription first brings in the rows whose states changed, as that overload says: it can run the states'
+    /// functions, and throws what they throw, with the rows as they were.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// A source made with <see cref="FromConnection"/> has no subscription, and a row its read function gives is not
@@ -234,6 +241,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A source made with <see cref="FromConnection"/> was read by its own read function as this read called it.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// A source whose items give their rows as states, read on the loop's thread with a subscription, brought in a row
+    /// that is not valid, as one with the key of another row.
     /// </exception>
     public IReadOnlyList<T> Items
     {
@@ -301,7 +312,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     private bool IsBeingReadHere => t_reading is { Count: > 0 } reading && reading.Contains(this);
 
     /// <summary>The index in <see cref="Items"/> of the row with <paramref name="key"/>, or -1 if no row has it.</summary>
-    /// <remarks>Keys compare ordinally. The search reads the rows in order.</remarks>
+    /// <remarks>
+    /// Keys compare ordinally. The search reads the rows in order, after bringing in the rows whose states changed as
+    /// <see cref="Items"/> does.
+    /// </remarks>
     /// <param name="key">The key to look for.</param>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -310,6 +324,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A source made with <see cref="FromConnection"/> was read by its own read function as this search called it.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// A source whose items give their rows as states brought in a row that is not valid, as <see cref="Items"/> says.
     /// </exception>
     public int IndexOf(string key)
     {

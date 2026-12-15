@@ -142,10 +142,19 @@ public static class OahuKeyedList
     /// </para>
     /// <para>
     /// <b>The delivery keeps its place in the order.</b> The source's delivery is queued inside the change, behind the
-    /// row state's own delivery and ahead of anything changed or published after it, as a derived state's is. Several
-    /// row changes before a turn reach an observer as one batch, and a change that leaves the row equal delivers
-    /// nothing. A row change that comes before a change of the collection comes before it in the batch. A row whose key
-    /// changed is removed and inserted, as for an item of the other overload.
+    /// row state's own delivery and ahead of anything changed or published after it, as a derived state's is. The row
+    /// changes before a turn reach an observer as one batch, which holds what each read brought in, in order: each
+    /// read, the delivery's own included, replaces the rows that changed since the last one and are not equal to what
+    /// they were then. So changes with no read between give one replace with the latest value, and none for a row
+    /// equal again, while a row changed, read and changed back gives a replace for each read. A row change that comes
+    /// before a change of the collection comes before it in the batch. A row whose key changed is removed and
+    /// inserted, as for an item of the other overload.
+    /// </para>
+    /// <para>
+    /// <b>Which overload.</b> A call whose <paramref name="row"/> returns a state binds to this overload, unless the
+    /// type it returns is also a row, one that implements <see cref="IOahuKeyed"/> too: such a type is taken as a row,
+    /// by the other overload, and the states themselves are the rows. Give the type arguments, as in
+    /// <c>FromCollection&lt;TItem, TRow&gt;(collection, row)</c>, to follow it as a state.
     /// </para>
     /// <para>
     /// <b>A state that is not Oahu's own</b>, one that implements <see cref="IOahuState{T}"/> itself, is subscribed to,
@@ -161,7 +170,9 @@ public static class OahuKeyedList
     /// be watched, as one made with <see cref="OahuState.FromNotification{T}"/> whose listen function throws, and a
     /// <paramref name="row"/> that returns null, which is refused with an <see cref="InvalidOperationException"/>, throw
     /// to the code that subscribed or raised the collection's event, and leave no item followed until the collection is
-    /// next mapped, as an item whose handler cannot be added does. Releasing a watch never throws: what a state's own
+    /// next mapped, as an item whose handler cannot be added does. After a change of the collection that failed, the
+    /// next read on the loop's thread, or the next change, maps the whole collection again, whether or not a row state
+    /// changed, and throws what that mapping throws. Releasing a watch never throws: what a state's own
     /// code throws then, as a subscription whose disposal throws, is a fault.
     /// </para>
     /// <para>
@@ -178,11 +189,12 @@ public static class OahuKeyedList
     /// <exception cref="ArgumentException">
     /// <paramref name="collection"/> does not implement <see cref="INotifyCollectionChanged"/>.
     /// </exception>
-    // Below the other overload where a call fits both, which only an argument with no type of its own does, such as null.
+    // Below the other overload where a call fits both: an argument with no type of its own, such as null, and a row
+    // whose return type is both a row and a state, which binds to the other overload with the states as the rows.
     [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
     public static KeyedListSource<TRow> FromCollection<TItem, TRow>(
         IReadOnlyList<TItem> collection, Func<TItem, IOahuState<TRow>> row)
-        where TItem : class
+        where TItem : class?
         where TRow : IOahuKeyed
     {
         ArgumentNullException.ThrowIfNull(collection);
@@ -485,14 +497,16 @@ public static class OahuKeyedList
     // that followed items ends, as an item followed then is marked, its row having been read before its state was
     // watched, and a state that changed as it was watched told no watcher. A settle is one pass over the items marked
     // as it starts: one item is mapped again as an item's event maps it, and several in one walk of the mirror, in the
-    // mirror's order, read at each of their places, into one batch, or by one resync if the connection is diverged. An
+    // mirror's order, read at each of their places, into one batch, or by one resync if the connection is diverged; a
+    // diverged connection resyncs at the next settle whether or not an item is marked. An
     // item marked during the pass, as by a read that changes its own state, stays marked for the next settle, so a
     // state that marks itself at each read cannot hold the thread; an item whose read threw stays marked with the rest
     // of its pass, none of which changed. A settle costs the mirror's length plus the items marked: connecting n items
     // costs n, an Add of k items k plus the length, and a settle of k items k plus the length, apart from the
-    // functions the reads run. A settle does nothing while a section is open, before the rows are this collection's,
-    // while one settles or an event is acted on, once the connection is disposed, and once the loop no longer takes
-    // work. While the source has an observer, a state's function that reads the list gets the rows as they are; while
+    // functions the reads run. A settle does nothing before the rows are this collection's, while one settles or an
+    // event is acted on, the follow after a read before the event threw included, once the connection is disposed, and
+    // once the loop no longer takes work; a section is open only then, or as the connection is made, before the source
+    // can ask it to settle. While the source has an observer, a state's function that reads the list gets the rows as they are; while
     // it has none, the source's read refuses such a read, as it refuses any read of the source by its read function.
     //
     // An add or a remove runs the owner's, the collection's or the item's own code, or the code of its row's state,
@@ -717,7 +731,10 @@ public static class OahuKeyedList
         {
             if (_disposed)
                 return;
-            if (_states is null)
+
+            // Off the loop's thread the state form does what the other does: the change refuses it, and nothing of the
+            // state form's own is touched.
+            if (_states is null || _source.Loop is not { IsOnThread: true })
             {
                 ApplyChange(change);
                 return;
@@ -725,23 +742,30 @@ public static class OahuKeyedList
 
             // The state form. Row changes heard before the event reach the rows before it, so the batches are in the
             // order of the changes. What a state's function throws then goes to the raiser, with the connection
-            // diverged, as for an item's event, and the items followed as the collection holds them. Off the loop's
-            // thread nothing is read: the change is refused below.
-            if (_source.Loop is { IsOnThread: true })
+            // diverged, as for an item's event, and the items followed as the collection holds them. The follow is
+            // part of acting on the event: a settle asked for during it, as by a state's own code that reads the
+            // list as it is watched, does nothing.
+            var busy = _busy;
+            try
             {
+                Settle();
+            }
+            catch
+            {
+                _busy = true;
                 try
-                {
-                    Settle();
-                }
-                catch
                 {
                     if (!_disposed)
                         Refollow([.. _collection]);
-                    throw;
                 }
+                finally
+                {
+                    _busy = busy;
+                }
+
+                throw;
             }
 
-            var busy = _busy;
             _busy = true;
             try
             {
@@ -1383,12 +1407,16 @@ public static class OahuKeyedList
         // read again at the next settle, and the connection diverged, as an item's event whose row function throws
         // does. An item marked during the pass, as by a read that changes its own state, stays marked for the next
         // settle: a settle never reads again what it marked itself, so a state that marks itself at each read cannot
-        // hold the thread. It does nothing while a section is open, before the rows are this collection's, while it
-        // settles or acts on an event, once disposed, and once the loop no longer takes work.
+        // hold the thread. A diverged connection, as after a change of the collection that failed, resyncs at the next
+        // settle whether or not an item is marked, once, and that resync reads whatever was marked. A settle does
+        // nothing before the rows are this collection's, while it settles or acts on an event, once disposed, and once
+        // the loop no longer takes work. A section is open only while it settles or acts on an event, or as the
+        // connection is made, before the source can ask it to settle.
         private void Settle()
         {
-            if (_stale.Count == 0 || _disposed || !_ready || _busy || _sections.Depth > 0 ||
-                _source.Loop is not { TakesWork: true })
+            if (_disposed || !_ready || _busy || _source.Loop is not { TakesWork: true })
+                return;
+            if (_stale.Count == 0 && !_diverged)
                 return;
 
             _busy = true;
@@ -1398,6 +1426,8 @@ public static class OahuKeyedList
             {
                 if (pass.Count > 0)
                     SettlePass(pass);
+                else if (_diverged)
+                    Resync();
                 settled = true;
             }
             finally
