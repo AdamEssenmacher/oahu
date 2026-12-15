@@ -90,7 +90,9 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
     private const string GradleModule = """<OahuGradleModule Include="Screens" Package="com.example.screens" />""";
 
     // The app's own items, the Swift package and the Gradle module, each in its own platform's build alone, unless the
-    // language is turned off: the target is run alone, with the platform given, so no platform's build is needed.
+    // language is turned off, as the targets that add the languages say. The target is run alone, with the platform given,
+    // so no platform's build is needed. The project is in the app's folder, whose Directory.Build.props, which AppBuild
+    // writes, lets an Android build of it run with no Android workload installed, as in CI's build job.
     [Theory]
     [InlineData(SwiftPackage, "ios", "", "true")]
     [InlineData(GradleModule, "android", "", "true")]
@@ -100,6 +102,8 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
     [InlineData(GradleModule, "", "", "false")]
     [InlineData(SwiftPackage, "ios", "-p:OahuSwift=false", "false")]
     [InlineData(GradleModule, "android", "-p:OahuKotlin=false", "false")]
+    // A module with no Package adds no language, and its build fails on that before it compiles.
+    [InlineData("""<OahuGradleModule Include="Screens" />""", "android", "", "false")]
     [InlineData("", "ios", "", "false")]
     [InlineData("", "android", "", "false")]
     public void A_platforms_own_item_says_that_its_build_generates(string item, string platform, string setting, string generates)
@@ -114,6 +118,25 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
         var run = _app.Run(arguments).Succeeded();
 
         Assert.Equal(generates, run.Output.Trim());
+    }
+
+    // A language a target adds, as Kotlin for the Gradle module, is added before the analyzer config is written in a
+    // design-time build too, so that an editor shows OAHU055; and none is with OahuKotlin set to false.
+    [Theory]
+    [InlineData("", "true")]
+    [InlineData("-p:OahuKotlin=false", "false")]
+    public void A_design_time_build_of_an_Android_app_says_whether_it_generates(string setting, string generates)
+    {
+        var project = Project($"<TargetFramework>{AppBuild.Framework}</TargetFramework>", GradleModule, core: false);
+        string[] properties = ["-p:TargetPlatformIdentifier=android", .. setting == "" ? Array.Empty<string>() : [setting]];
+        _app.Run(["restore", project, .. properties]).Succeeded();
+
+        _app.Run([
+            "msbuild", project, "-t:Compile", "-p:DesignTimeBuild=true", "-p:BuildingProject=false",
+            "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true", .. properties]).Succeeded();
+
+        var config = File.ReadAllLines(Path.Combine(_app.Root, "Host", "obj", "Debug", AppBuild.Framework, "Host.GeneratedMSBuildEditorConfig.editorconfig"));
+        Assert.Contains($"build_property.OahuGeneratesNative = {generates}", config);
     }
 
     // As Visual Studio and Rider build each framework of a project to read its compiler options: the analyzer config the
