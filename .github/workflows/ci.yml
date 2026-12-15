@@ -537,7 +537,8 @@ jobs:
     name: Build and test (${{ matrix.name }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # On macOS, a pull request that runs the Swift steps takes about seventeen minutes.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

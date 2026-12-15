@@ -54,8 +54,23 @@ public sealed class ContractSignatureTests
 
         Assert.Equal(marked.Order(StringComparer.Ordinal), visited);
         Assert.Contains("NamedTypeModel.QualifiedName", visited);
-        Assert.Contains("MemberModel.ReturnsTask", visited);
         Assert.Contains("CaseModel.QualifiedName", visited);
+    }
+
+    // A model read from a signature says which methods return a Task: the download vector's Retry does, its other
+    // methods do not, and an edit never does.
+    [Fact]
+    public void A_signature_is_read_with_which_methods_return_a_Task()
+    {
+        var signature = File.ReadAllText(Path.Combine(SignatureTexts.VectorsDirectory, "download", "signature.txt")).TrimEnd('\n');
+
+        var model = ContractSignature.Parse(signature).Model!;
+
+        Assert.Equal(
+            [("Cancel", false), ("SaveTo", false), ("Retry", true)],
+            model.Members.Select(member => (member.Name, member.ReturnsTask)));
+        Assert.All(ContractSignature.Parse(SignatureTexts.Sample).Model!.Members.Where(member => member.Kind == MemberKind.Edit),
+            edit => Assert.False(edit.ReturnsTask));
     }
 
     // The model is only ever linked from the analyzer, never copied: no source of AdamE.Oahu.Build declares its namespace,

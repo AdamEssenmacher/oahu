@@ -34,7 +34,7 @@ public sealed class SwiftConformanceSourcesTests
     /// which a payload label may be; and members named as those Swift gives every generated type.
     /// </summary>
     internal static readonly string Names = """
-        oahu 1 contract Names
+        oahu 2 contract Names
         stream 0 state Text: String
         stream 1 state Moment: Date
         stream 2 state Outcome: Result
@@ -94,7 +94,7 @@ public sealed class SwiftConformanceSourcesTests
     /// module's type. The package's client builds <c>Result.failed(cause: Error(message: "disk"), all: Results(count: 1))</c>.
     /// </summary>
     internal const string Lookup = """
-        oahu 1 contract Lookup
+        oahu 2 contract Lookup
         stream 0 state Outcome: Result
         type Result = union {Error {Code: int}, Failed {Cause: Error, All: Results}}
         type Error = record {Message: string}
@@ -106,10 +106,11 @@ public sealed class SwiftConformanceSourcesTests
     /// streams named as Swift keywords, as members of the model's own (<c>Connection</c>, <c>Registrar</c>) and as its
     /// handle (<c>Preview</c>); a keyed list and a nullable value of the type <c>Preview</c>, which the model's handle
     /// hides; a method whose parameter is named <c>self</c>; and editables, unit and valued events, and methods with and
-    /// without a value, which the package's tests play on a preview port.
+    /// without a value, of which one of each returns a <c>Task</c>, so has an <c>async</c> form too, which the package's tests
+    /// play on a preview port.
     /// </summary>
     internal const string Hostile = """
-        oahu 1 contract Hostile
+        oahu 2 contract Hostile
         stream 0 state Default: Preview?
         stream 1 editable Class: list<string>
         stream 2 events Repeat: unit
@@ -120,8 +121,8 @@ public sealed class SwiftConformanceSourcesTests
         stream 7 state Registrar: list<list<ID?>>?
         member 0 edit Class: stream 1
         member 1 edit Operator: stream 5
-        member 2 method Return(self: Preview?)
-        member 3 method Close()
+        member 2 method Return(self: Preview?) task
+        member 3 method Close() task
         member 4 method Run(value: list<ID>)
         member 5 method Value(connection: string)
         type Preview = keyed union {Card {Key: string, Owner: ID, Others: list<ID>}, Header {Key: string, Maybe: ID?}}
@@ -130,7 +131,7 @@ public sealed class SwiftConformanceSourcesTests
 
     /// <summary>A contract whose model is named <c>Preview</c>, as the handle nested in it, which names the model through its alias.</summary>
     internal const string SelfNamed = """
-        oahu 1 contract Preview
+        oahu 2 contract Preview
         stream 0 editable Title: string
         member 0 edit Title: stream 0
         member 1 method Rename(title: string)

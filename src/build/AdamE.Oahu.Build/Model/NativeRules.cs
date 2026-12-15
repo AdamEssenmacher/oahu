@@ -23,7 +23,7 @@ internal static class NativeRules
     /// <summary>
     /// An output folder the generator will not own: one that holds files and no marker of its own, or another
     /// language's marker, or a marker of a format it does not read, or that a rail keeps it from, as the file system's
-    /// root is.
+    /// root is, or a path through a link the tool cannot follow, to the folder or to an input assembly.
     /// </summary>
     internal const string FolderRefused = "OAHU204";
 

@@ -28,7 +28,7 @@ internal sealed record SignatureProblem(int Line, string Message)
 internal static partial class ContractSignature
 {
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
-    internal const int Version = 1;
+    internal const int Version = 2;
 
     /// <summary>The start of the reason a signature of another version is refused, which names that version next.</summary>
     /// <remarks>
@@ -40,6 +40,9 @@ internal static partial class ContractSignature
 
     /// <summary>The word before <c>record</c> or <c>union</c> in the line of a type that is a row.</summary>
     internal const string KeyedWord = "keyed";
+
+    /// <summary>The word after a method's parentheses when the method returns a <c>Task</c>.</summary>
+    internal const string TaskWord = "task";
 
     private const string ListWord = "list";
 
@@ -91,7 +94,8 @@ internal static partial class ContractSignature
         {
             lines.Add(member.Kind == MemberKind.Edit
                 ? $"member {Number(member.Number)} edit {member.Name}: stream {Number(member.EditedStream!.Value)}"
-                : $"member {Number(member.Number)} method {member.Name}({(member.Value is { } value ? $"{value.Name}: {Type(value.Type)}" : "")})");
+                : $"member {Number(member.Number)} method {member.Name}({(member.Value is { } value ? $"{value.Name}: {Type(value.Type)}" : "")})" +
+                    (member.ReturnsTask ? " " + TaskWord : ""));
         }
 
         foreach (var type in contract.Types)

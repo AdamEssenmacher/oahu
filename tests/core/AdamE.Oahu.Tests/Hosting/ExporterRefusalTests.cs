@@ -232,5 +232,7 @@ public sealed class ExporterRefusalTests
         public List<(int Stream, byte[] Bytes)> Messages { get; } = [];
 
         public void Receive(int stream, ReadOnlySpan<byte> message) => Messages.Add((stream, message.ToArray()));
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 }

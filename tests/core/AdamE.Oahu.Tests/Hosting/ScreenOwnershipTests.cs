@@ -1151,6 +1151,8 @@ public sealed class ScreenOwnershipTests
             }
             OnReceive?.Invoke();
         }
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 
     private sealed class Exporter() : OahuExporter("Screen", 1)

@@ -140,7 +140,7 @@ public struct OahuReader: ~Copyable {
     // Only a codec that put another reader in place of this one inside a value can drop it there: an error thrown
     // inside a value sets the depth back as it passes each `nested`.
     deinit {
-        precondition(depth == 0, "A reader was dropped inside a record or union value.")
+        if depth != 0 { stopOnDroppedInsideValue("reader") }
     }
 
     /// Copies the message bytes so the reader can outlive the supplied buffer.
