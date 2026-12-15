@@ -133,6 +133,47 @@ public sealed class ExceptionDescriptionTests
     }
 
     [Fact]
+    public void KeepsAPairAfterAnUnpairedHighSurrogateWhenItFits()
+    {
+        var position = new string('a', 1014) + "\uD800" + "\U0001F600";
+
+        var fault = Assert.Throws<OahuFaultException>(() => OahuWriter.NotNull<string>(null, position));
+        var described = OahuExceptionDescription.Describe(fault);
+
+        // 1,014 bytes, 3 for the unpaired high surrogate as U+FFFD and 4 for the pair fill the 1,021 left beside the
+        // marker. Taking the unpaired surrogate with the pair's first half would keep two halves and drop the pair.
+        Assert.Equal("AdamE.Oahu.OahuFaultException: " + position + "…", described);
+    }
+
+    [Fact]
+    public void CutsAroundUnpairedSurrogatesOnACharacter()
+    {
+        // Not a theory: attribute arguments are stored as UTF-8, which has no unpaired surrogates.
+
+        // An unpaired high surrogate that fits, followed by ASCII, is kept alone, as U+FFFD's 3 bytes.
+        AssertCutAfter1018Bytes("\uD800b", "\uD800");
+
+        // An unpaired low surrogate that fits is kept alone.
+        AssertCutAfter1018Bytes("\uDC00b", "\uDC00");
+
+        // An unpaired low surrogate before a pair: each is measured by itself, and the pair does not fit.
+        AssertCutAfter1018Bytes("\uDC00\U0001F600", "\uDC00");
+
+        // A pair whose first half would fit but whose 4 bytes do not: neither half is kept.
+        AssertCutAfter1018Bytes("\U0001F600", "");
+
+        // 1,018 ASCII bytes leave 3 of the 1,021 beside the marker.
+        static void AssertCutAfter1018Bytes(string after, string kept)
+        {
+            var prefix = new string('a', 1018);
+
+            var described = OahuExceptionDescription.Describe(new OahuFaultException(prefix + after + new string('b', 20)));
+
+            Assert.Equal("AdamE.Oahu.OahuFaultException: " + prefix + kept + "…", described);
+        }
+    }
+
+    [Fact]
     public void StopsAtTheBudgetWithRoomForTheNotice()
     {
         var described = OahuExceptionDescription.Describe(
