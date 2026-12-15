@@ -876,7 +876,7 @@ public sealed class KotlinEmitterTests
     {
         foreach (var declaration in new[] { "record {Value: int}", "enum {One}", "union {Case {Value: int}}" })
         {
-            var emitted = Run($"oahu 1 contract Devices\nstream 0 state Port: {name}\ntype {name} = {declaration}");
+            var emitted = Run($"oahu 2 contract Devices\nstream 0 state Port: {name}\ntype {name} = {declaration}");
 
             var refused = Assert.Single(emitted.Diagnostics);
             Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
@@ -897,7 +897,7 @@ public sealed class KotlinEmitterTests
     [MemberData(nameof(DeviceNames))]
     public void A_model_named_for_a_device_is_refused(string name)
     {
-        var emitted = Run(($"App.I{name}", $"oahu 1 contract {name}\nstream 0 state Shown: int"), ("App.IOtherViewModel", "oahu 1 contract Other\nstream 0 state Shown: int"));
+        var emitted = Run(($"App.I{name}", $"oahu 2 contract {name}\nstream 0 state Shown: int"), ("App.IOtherViewModel", "oahu 2 contract Other\nstream 0 state Shown: int"));
 
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
@@ -918,7 +918,7 @@ public sealed class KotlinEmitterTests
     public void A_name_that_is_no_file_s_device_name_is_generated()
     {
         var emitted = Run(
-            "oahu 1 contract Auxiliary\nstream 0 state Aux: Com10\nstream 1 state Con: Lpt\nstream 2 state Prn: Nul1\nstream 3 state Lpt1: Com0\n" +
+            "oahu 2 contract Auxiliary\nstream 0 state Aux: Com10\nstream 1 state Con: Lpt\nstream 2 state Prn: Nul1\nstream 3 state Lpt1: Com0\n" +
             "member 0 method Nul(com1: int)\n" +
             "type Com10 = record {Aux: int, Lpt9: string}\ntype Lpt = enum {Aux, Con, Nul}\ntype Nul1 = union {Aux {Com1: int}, Prn {}}\ntype Com0 = record {Value: int}");
 
@@ -937,7 +937,7 @@ public sealed class KotlinEmitterTests
     [InlineData("Nul", "NUL")]
     public void A_package_with_a_device_s_name_is_refused(string package, string device)
     {
-        var emitted = Run("oahu 1 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
+        var emitted = Run("oahu 2 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
 
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal(NativeRules.OptionInvalid, refused.Id);
@@ -953,7 +953,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_package_whose_segment_only_begins_with_a_device_s_name_is_accepted()
     {
-        Assert.Empty(Run("oahu 1 contract Home\nstream 0 state Shown: int", "com.auxiliary.com10").Diagnostics);
+        Assert.Empty(Run("oahu 2 contract Home\nstream 0 state Shown: int", "com.auxiliary.com10").Diagnostics);
     }
 
     // The part of a file's name before its first dot is compared with each device's name, with the ASCII mapping of

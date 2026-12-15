@@ -25,7 +25,7 @@ public sealed class KotlinDeviceNameTests
         var names = kind == "capitals" ? Names.Select(name => name.ToUpperInvariant()).ToList() : Names;
         var set = kind switch
         {
-            "models" => EmitContextTests.Set(names.Select(name => ($"Devices.I{name}", $"oahu 1 contract {name}\nstream 0 state Shown: int")).ToArray()),
+            "models" => EmitContextTests.Set(names.Select(name => ($"Devices.I{name}", $"oahu 2 contract {name}\nstream 0 state Shown: int")).ToArray()),
             _ => Types(kind, names, kind switch
             {
                 "enums" => "enum {First, Second}",
@@ -46,7 +46,7 @@ public sealed class KotlinDeviceNameTests
     // One contract with a state of each type, named as the type.
     private static ContractSet Types(string kind, IReadOnlyList<string> names, string declaration)
     {
-        var lines = new List<string> { $"oahu 1 contract {char.ToUpperInvariant(kind[0])}{kind[1..]}" };
+        var lines = new List<string> { $"oahu 2 contract {char.ToUpperInvariant(kind[0])}{kind[1..]}" };
         lines.AddRange(names.Select((name, index) => $"stream {index} state {name}: {name}"));
         lines.AddRange(names.Select(name => $"type {name} = {declaration}"));
         return EmitContextTests.Set(($"Devices.I{kind}", string.Join("\n", lines)));
