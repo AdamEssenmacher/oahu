@@ -49,15 +49,16 @@
         <KotlinProbeJar Include="$(KotlinScreenPom)" StampName="screens/oahu-smoke-screens.pom" />
     </ItemGroup>
 
-    <!-- Each target's own state, one per configuration, so that a clean of one configuration leaves another's files
-         and record alone. Not one per runtime identifier: the files do not depend on it, and a build for a second
-         runtime identifier reuses the first one's without starting Gradle, as CI checks. The SDK sets
-         IntermediateOutputPath only after the project body, so the folder is built here from what is set before it,
-         and matches the start of that path, obj/<configuration>/. -->
+    <!-- Each target's own state, one per configuration and runtime identifier, so that a clean of one leaves
+         another's files and record alone, and a build for one runtime identifier never replaces the screens folder
+         while a build for another, which may overlap it, reads it. A build of no runtime identifier, or of several,
+         which compiles once, has the configuration's folder. The SDK sets IntermediateOutputPath only after the
+         project body, so the folder is built here from what is set before it, obj/<configuration>/<runtime>/. -->
     <PropertyGroup>
         <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
         <KotlinProbeStateDir>$(BaseIntermediateOutputPath)$(Configuration)/</KotlinProbeStateDir>
+        <KotlinProbeStateDir Condition="'$(RuntimeIdentifier)' != ''">$(KotlinProbeStateDir)$(RuntimeIdentifier)/</KotlinProbeStateDir>
         <KotlinProbeJarDir>$(KotlinProbeStateDir)kotlin/</KotlinProbeJarDir>
         <KotlinScreenLibraryDir>$(KotlinProbeStateDir)kotlin/screens/</KotlinScreenLibraryDir>
         <KotlinScreenAar>$(KotlinScreenLibraryDir)oahu-smoke-screens-release.aar</KotlinScreenAar>
@@ -188,12 +189,11 @@
         </ItemGroup>
     </Target>
 
-    <!-- Clean deletes this configuration's stamp and input list only. Without a stamp the next build runs Gradle, and
-         BuildKotlinProbe replaces the jar and the whole screens folder before anything reads them, so a file clean
-         leaves is never used as current. The files stay because a build for another runtime identifier, which shares
-         them, may already have accepted them and read them later. Clean leaves obj/kotlin-gradle too: it cannot tell a
-         killed run's directory from a running build's. Deleting obj removes both. -->
+    <!-- Clean deletes this configuration's and runtime identifier's stamp, input list, jar and screens folder, which
+         no other build reads. It leaves obj/kotlin-gradle: it cannot tell a killed run's directory from a running
+         build's. Deleting obj removes it. -->
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
-        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp)" />
+        <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
+        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
     </Target>
 </Project>
