@@ -34,6 +34,15 @@ private final class ReplayPort: NSObject, OahuPort, @unchecked Swift.Sendable {
         calls.append("run \(member)")
     }
 
+    func run(_ member: Swift.Int32, call: Swift.Int64, bytes: UnsafeRawPointer?, length: Swift.Int) -> Swift.Bool {
+        calls.append("run \(member) call \(call)")
+        return true
+    }
+
+    func cancel(_ call: Swift.Int64) {
+        calls.append("cancel \(call)")
+    }
+
     func reportFault(_ message: Swift.String) {
         faults.append(message)
     }
@@ -58,7 +67,7 @@ struct ScreenProviderTests {
         let digest = Swift.Array(SHA256.hash(data: Data(try signature().utf8)))
         let hash = digest.prefix(8).reduce(Swift.UInt64(0)) { $0 << 8 | Swift.UInt64($1) }
         #expect(type.init().contractHash == hash)
-        #expect(hash == 0xe33b_83f9_ea86_4e16)
+        #expect(hash == 0xd853_9660_dd16_1d88)
     }
 
     // The screen opens the model on the port, which subscribes the stream, and closing the handle closes the model,

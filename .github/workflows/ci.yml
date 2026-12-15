@@ -217,8 +217,8 @@ jobs:
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
       # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
-      # accepted the jars and screen libraries, which it reads later. The clean targets run alone, so the Debug APKs
-      # stay; after the step above the Debug stamps are stale anyway.
+      # accepted the jars, the binding's Maven repository and the providers' AAR and POM, which it reads later. The
+      # clean targets run alone, so the Debug APKs stay; after the step above the Debug stamps are stale anyway.
       - name: Verify a clean keeps the Kotlin jars
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
@@ -234,7 +234,8 @@ jobs:
           ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-compose/*/oahu-compose-*.aar > /dev/null
           test -s "$runtime/kotlin/oahu-runtime-abi.jar"
           test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
-          ls "$smoke/kotlin/screens/"*.aar > /dev/null
+          test -s "$smoke/kotlin/screens/oahu-smoke-screens-release.aar"
+          test -s "$smoke/kotlin/screens/oahu-smoke-screens.pom"
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
@@ -346,7 +347,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The iOS host, the source it shares with the Android host, the Swift runtime, their tests, the probe and
+      # The iOS host, the source it shares with the Android host, the Swift runtime, the build tool and its targets,
+      # their tests, the probe and
       # every project and vector it builds from, the core, the SDK and build settings, this workflow and the script that decides. Git
       # matches them as pathspecs, so a path it would print quoted, such as one with a non-ASCII character, a
       # quote or a line break, is still seen.
@@ -362,6 +364,7 @@ jobs:
             src/ios/ \
             src/hosts/ \
             src/swift/ \
+            src/build/ \
             tests/ios/ \
             src/core/ \
             src/analyzers/ \
@@ -412,6 +415,7 @@ jobs:
       # Full trimming, as the probe's Release configuration sets it.
       - name: Build the registration probe for the iOS simulator
         id: simulator-app
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
 
       # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
@@ -420,17 +424,68 @@ jobs:
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 
-      # The iOS host's smoke app checks the main thread's loop, the port and the sink, and containers, against a Swift
-      # fixture and screen providers that its build compiles with the Swift runtime and SwiftUI library's sources. Its
-      # steps run whenever Xcode was selected, also after a failed probe step, so that neither hides the other.
+      # The Swift runtime and SwiftUI library as the iOS package will ship them: an XCFramework of each, for devices
+      # and the simulator, which the script checks, including that the SwiftUI framework loads the runtime framework
+      # and holds no copy of it. Main keeps them as an artifact. After the probe's builds, so that a failure here hides
+      # neither of them, and before the smoke app, which runs against them, and the simulator.
+      - name: Build the Swift runtime and SwiftUI library as XCFrameworks
+        id: xcframeworks
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: bash src/swift/build-xcframeworks.sh "$RUNNER_TEMP/xcframeworks"
+
+      - name: Keep the Swift XCFrameworks
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcframeworks
+          path: ${{ runner.temp }}/xcframeworks
+          if-no-files-found: error
+          retention-days: 7
+
+      # The iOS host's smoke app checks the main thread's loop, the port and the sink, containers and mounts, against a
+      # Swift fixture and screen providers built against the XCFrameworks above, through the runtime's OahuTesting SPI.
       - name: Build the iOS host smoke app for the simulator
         id: smoke-app
-        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
 
       - name: Compile the iOS host smoke app for an iOS device with NativeAOT
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
+
+      # The iOS package, packed with the XCFrameworks above, which its pack refuses if a slice's file is missing or they
+      # are stamped with another version, and checked: the host, both frameworks with their device and simulator
+      # slices, the Swift sources of both packages without their tests, and the props that give an app's build the
+      # frameworks' folder, evaluated by MSBuild. AdamE.Oahu, which it depends on, and AdamE.Oahu.Build are packed beside
+      # it at its version, for the Swift package app's build from the packages.
+      - name: Pack the iOS package
+        id: ios-pack
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: |
+          dotnet pack src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj -c Release "-p:OahuXCFrameworksFolder=$RUNNER_TEMP/xcframeworks" -o "$RUNNER_TEMP/ios-package"
+          dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/ios-package"
+          dotnet pack src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -c Release -o "$RUNNER_TEMP/ios-package"
+
+      - name: Check the iOS package's layout
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        run: python3 tests/ios/package/check_package.py "$RUNNER_TEMP"/ios-package/AdamE.Oahu.iOS.*.nupkg
+
+      # The pack's checks of the XCFrameworks, on stand-ins with a file left out or another version: each is refused,
+      # naming what is wrong, and whole frameworks of the package's version are accepted. No xcodebuild runs.
+      - name: Check the XCFrameworks the iOS package's pack refuses
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+        run: bash tests/ios/package/test-pack-rules.sh
+
+      # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
+      # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a
+      # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, a Swift error at
+      # its file and line, and a build for both simulator architectures at once, cold and incremental. It builds and
+      # edits a copy of the app, and ends by building the copy as it is checked in, cold from the packages packed above,
+      # as an app that installs them is built, which the simulator then runs.
+      - name: Check the build of an app's Swift package
+        id: swift-package-app
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        run: bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app" "$RUNNER_TEMP/ios-package"
 
       # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
       # on a hosted runner. The image's own iPhone simulator is used when it has one for the selected Xcode's
@@ -439,7 +494,7 @@ jobs:
       # the script's time limit.
       - name: Start an iOS simulator
         id: simulator
-        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success' || steps.swift-package-app.outcome == 'success') }}
         run: |
           if ! simulator=$(bash tests/ios/run-probe.sh --find-simulator); then
             simulator=$(bash tests/ios/run-probe.sh --start-simulator)
@@ -454,6 +509,11 @@ jobs:
       - name: Run the iOS host smoke app on an iOS simulator
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
+
+      # The screen of the app's Swift package appears, from the framework the build made, and calls its view model.
+      - name: Run the Swift package app on an iOS simulator
+        if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.
@@ -477,7 +537,8 @@ jobs:
     name: Build and test (${{ matrix.name }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # On macOS, a pull request that runs the Swift steps takes about seventeen minutes.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -635,11 +696,14 @@ jobs:
         run: swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
 
       # The Swift emitter's output, checked in under the package's Generated folders, compiled with warnings as errors
-      # and run through the wire vectors, the name-lookup client, the models' preview tests and the screen providers'
-      # lookup by their Objective-C names. One debug build and run: it proves both that the generated code has no
-      # warnings and that its codecs pass the vectors, the deepest ones on a test thread's stack in the build whose
-      # frames are largest. It reads src/swift/OahuRuntime, src/swift/OahuSwiftUI, tests/swift/EmitterConformance and
-      # tests/conformance/wire-format, which the step deciding whether the Swift steps run watches.
+      # and run through the wire vectors, the name-lookup client, the models' preview tests, the screen providers'
+      # lookup by their Objective-C names and the recorded sessions, played through the generated model on a test port.
+      # One debug build and run, which the sessions' test needs too, for the runtime's internal connection whose stop
+      # returns after the refused batch's fault: it proves both that the generated code has no warnings and that its
+      # codecs pass the vectors, the deepest ones on a test thread's stack in the build whose frames are largest. It
+      # reads src/swift/OahuRuntime, src/swift/OahuSwiftUI, tests/swift/EmitterConformance,
+      # tests/conformance/wire-format and tests/conformance/sessions, which the step deciding whether the Swift steps
+      # run watches.
       - name: Test the Swift emitter's output
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
         run: swift test --package-path tests/swift/EmitterConformance -Xswiftc -warnings-as-errors
@@ -938,11 +1002,12 @@ jobs:
       - name: Verify packages
         shell: python
         run: |
+          import json
           from pathlib import Path
           from xml.etree import ElementTree
           from zipfile import ZipFile
 
-          missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Testing"}
+          missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Build", "AdamE.Oahu.Testing"}
           errors = []
           for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
               with ZipFile(package) as archive:
@@ -974,6 +1039,29 @@ jobs:
                           remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
                           if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
                               errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
+                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on .NET 11,
+                  # or on the lowest later major version when 11 is missing. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
+                  if package_id == "AdamE.Oahu.Build":
+                      names = archive.namelist()
+                      tool = "tools/net11.0/any/"
+                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json"]:
+                          if tool + name not in names:
+                              errors.append(f"Missing {tool}{name} in {package.name}")
+                      for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
+                                   "buildTransitive/AdamE.Oahu.Build.Swift.targets", "buildTransitive/oahu-swift-build.sh"]:
+                          if name not in names:
+                              errors.append(f"Missing {name} in {package.name}")
+                      if any(name.startswith(("lib/", "ref/")) for name in names):
+                          errors.append(f"A library in {package.name}, whose tool no project should reference")
+                      if nuspec.find(".//{*}dependencies") is not None:
+                          errors.append(f"Dependencies in {package.name}, which an app would get with the build targets")
+                      if nuspec.findtext("{*}metadata/{*}developmentDependency") != "true":
+                          errors.append(f"{package.name} is not a development dependency, so an app's dependents would get it")
+                      if tool + "AdamE.Oahu.Build.runtimeconfig.json" in names:
+                          runtime = json.loads(archive.read(tool + "AdamE.Oahu.Build.runtimeconfig.json"))
+                          if runtime["runtimeOptions"].get("rollForward") != "Major":
+                              errors.append(f"The tool in {package.name} does not roll forward to a newer major .NET")
+                      continue
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 
@@ -1032,6 +1120,80 @@ jobs:
           dotnet build -c Release --no-restore > build.log 2>&1 || { cat build.log; exit 1; }
           cat build.log
           grep -E 'Mount\.cs\([^)]*\): warning OAHU100:' build.log
+
+      # An app's build runs the packed generator from the packed targets: it writes the files, a check of them passes,
+      # and a generation error fails the build.
+      - name: Check the packed build targets generate native code
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/build-consumer"
+          mkdir -p "$consumer/Contracts" "$consumer/App"
+          cd "$consumer"
+          cat > Contracts/Contracts.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup>
+            <ItemGroup><PackageReference Include="AdamE.Oahu" Version="*-*" /></ItemGroup>
+          </Project>
+          XML
+          cat > Contracts/Contract.cs <<'CS'
+          using AdamE.Oahu;
+          [OahuContract]
+          public interface ICounterViewModel { IOahuState<int> Count { get; } void Increment(); }
+          CS
+          cat > App/App.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net11.0</TargetFramework>
+              <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="AdamE.Oahu.Build" Version="*-*" />
+              <ProjectReference Include="../Contracts/Contracts.csproj" />
+              <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
+            </ItemGroup>
+          </Project>
+          XML
+          echo 'internal static class Program { private static void Main() { } }' > App/Program.cs
+          dotnet restore App/App.csproj --source "$packages" --packages "$consumer/packages"
+          dotnet build App/App.csproj -c Release --no-restore
+          ls -la App/Swift/Generated
+          test -f App/Swift/Generated/CounterViewModel.swift
+          dotnet msbuild App/App.csproj -t:OahuCheckNative -p:Configuration=Release
+          if dotnet build App/App.csproj -c Release --no-restore -p:SwiftModule=SwiftUI > invalid.log 2>&1; then
+            cat invalid.log
+            echo "::error::The packed build targets built an app whose Swift module the generator refuses"
+            exit 1
+          fi
+          cat invalid.log
+          grep -E 'oahu-native : error OAHU300:' invalid.log
+          # An app with two target frameworks and one folder for both: each framework's build refuses before it
+          # generates, from the targets NuGet imports in it. The earlier framework's targeting pack comes from nuget.org.
+          mkdir Both
+          sed -e 's#<TargetFramework>net11.0</TargetFramework>#<TargetFrameworks>net11.0;net10.0</TargetFrameworks>#' \
+            -e 's#<ProjectReference Include="../Contracts/Contracts.csproj" />##' App/App.csproj > Both/Both.csproj
+          cp App/Program.cs Both/
+          dotnet restore Both/Both.csproj --source "$packages" --source https://api.nuget.org/v3/index.json --packages "$consumer/packages"
+          if dotnet msbuild Both/Both.csproj -m -clp:NoSummary -p:Configuration=Release > both.log 2>&1; then
+            cat both.log
+            echo "::error::The packed build targets let two target frameworks' builds generate into one folder"
+            exit 1
+          fi
+          cat both.log
+          test "$(grep -cE 'error OAHU225: Both generates swift into Swift/Generated in its builds for net11.0 and net10.0' both.log)" = 2
+          test ! -e Both/Swift/Generated
+          # The same app with the package and the folder for one framework alone, as NuGet then imports the targets in
+          # that framework's build alone: it builds, and generates once.
+          mkdir One
+          sed -e 's#<PackageReference Include="AdamE.Oahu.Build" Version="\*-\*" />#<PackageReference Include="AdamE.Oahu.Build" Version="*-*" Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" />#' \
+            -e 's#<OahuNativeLanguage Include="swift"#<OahuNativeLanguage Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" Include="swift"#' \
+            Both/Both.csproj > One/One.csproj
+          cp App/Program.cs One/
+          grep -c "== 'net11.0'" One/One.csproj | grep -qx 2
+          dotnet restore One/One.csproj --source "$packages" --source https://api.nuget.org/v3/index.json --packages "$consumer/packages"
+          dotnet build One/One.csproj -c Release --no-restore -m
+          test -f One/Swift/Generated/.oahu-generated
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

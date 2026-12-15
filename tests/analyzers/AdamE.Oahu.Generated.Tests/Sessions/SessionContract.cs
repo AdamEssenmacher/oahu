@@ -18,8 +18,9 @@ internal sealed record SessionMember(int Number, string Kind, string Name, Vecto
 /// </summary>
 /// <remarks>
 /// The signature is the contract model's canonical one, which <c>docs/contract-model.md</c> gives. This reads only what
-/// the sessions' contract uses of it: a stream, an edit, a method with no value or one, and a record, an enum or a union,
-/// keyed or not. A keyed list's messages are batches of its rows, so its type is <c>batch&lt;Row&gt;</c>.
+/// the sessions' contract uses of it: a stream, an edit, a method with no value or one that returns void or a Task, and
+/// a record, an enum or a union, keyed or not. A keyed list's messages are batches of its rows, so its type is
+/// <c>batch&lt;Row&gt;</c>.
 /// </remarks>
 internal sealed class SessionContract
 {
@@ -57,10 +58,12 @@ internal sealed class SessionContract
             }
             else if (words[0] == "member")
             {
-                var open = words[3].IndexOf('(', StringComparison.Ordinal);
-                var parameter = words[3][(open + 1)..^1];
+                // A method that returns a Task has " task" after its parentheses. A session plays both kinds alike.
+                var method = words[3].EndsWith(") task", StringComparison.Ordinal) ? words[3][..^" task".Length] : words[3];
+                var open = method.IndexOf('(', StringComparison.Ordinal);
+                var parameter = method[(open + 1)..^1];
                 Members.Add(new SessionMember(
-                    Number(words[1]), words[2], words[3][..open],
+                    Number(words[1]), words[2], method[..open],
                     parameter.Length == 0 ? null : Parse(Split(parameter, ": ").Right, whole: false), null));
             }
         }

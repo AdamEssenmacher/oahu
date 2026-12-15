@@ -12,9 +12,11 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 /// record, union and enum of <c>tests/conformance/wire-format/vectors.json</c> and which the package runs that file's
 /// vectors through, beside those of <see cref="Names"/> and the model of <see cref="Hostile"/>, which the package plays
 /// on a preview port; <c>Sources/Results/Generated</c>, the types and model of <see cref="Lookup"/>, in a module of its
-/// own named as one of them; and <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
-/// the handle it holds, in a module of its own. Each contract's model is in its folder too, as the emitter writes one for
-/// every contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
+/// own named as one of them; <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
+/// the handle it holds, in a module of its own; and <c>Sources/Sessions/Generated</c>, the contract of the recorded
+/// sessions of <c>tests/conformance/sessions</c>, from <see cref="SessionsSignature"/>, which the package plays them
+/// through. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
+/// contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
 /// change; under CI, where the variable could only hide a difference, it fails instead of writing.
 /// </summary>
 public sealed class SwiftConformanceSourcesTests
@@ -32,7 +34,7 @@ public sealed class SwiftConformanceSourcesTests
     /// which a payload label may be; and members named as those Swift gives every generated type.
     /// </summary>
     internal static readonly string Names = """
-        oahu 1 contract Names
+        oahu 2 contract Names
         stream 0 state Text: String
         stream 1 state Moment: Date
         stream 2 state Outcome: Result
@@ -92,7 +94,7 @@ public sealed class SwiftConformanceSourcesTests
     /// module's type. The package's client builds <c>Result.failed(cause: Error(message: "disk"), all: Results(count: 1))</c>.
     /// </summary>
     internal const string Lookup = """
-        oahu 1 contract Lookup
+        oahu 2 contract Lookup
         stream 0 state Outcome: Result
         type Result = union {Error {Code: int}, Failed {Cause: Error, All: Results}}
         type Error = record {Message: string}
@@ -104,10 +106,11 @@ public sealed class SwiftConformanceSourcesTests
     /// streams named as Swift keywords, as members of the model's own (<c>Connection</c>, <c>Registrar</c>) and as its
     /// handle (<c>Preview</c>); a keyed list and a nullable value of the type <c>Preview</c>, which the model's handle
     /// hides; a method whose parameter is named <c>self</c>; and editables, unit and valued events, and methods with and
-    /// without a value, which the package's tests play on a preview port.
+    /// without a value, of which one of each returns a <c>Task</c>, so has an <c>async</c> form too, which the package's tests
+    /// play on a preview port.
     /// </summary>
     internal const string Hostile = """
-        oahu 1 contract Hostile
+        oahu 2 contract Hostile
         stream 0 state Default: Preview?
         stream 1 editable Class: list<string>
         stream 2 events Repeat: unit
@@ -118,8 +121,8 @@ public sealed class SwiftConformanceSourcesTests
         stream 7 state Registrar: list<list<ID?>>?
         member 0 edit Class: stream 1
         member 1 edit Operator: stream 5
-        member 2 method Return(self: Preview?)
-        member 3 method Close()
+        member 2 method Return(self: Preview?) task
+        member 3 method Close() task
         member 4 method Run(value: list<ID>)
         member 5 method Value(connection: string)
         type Preview = keyed union {Card {Key: string, Owner: ID, Others: list<ID>}, Header {Key: string, Maybe: ID?}}
@@ -128,7 +131,7 @@ public sealed class SwiftConformanceSourcesTests
 
     /// <summary>A contract whose model is named <c>Preview</c>, as the handle nested in it, which names the model through its alias.</summary>
     internal const string SelfNamed = """
-        oahu 1 contract Preview
+        oahu 2 contract Preview
         stream 0 editable Title: string
         member 0 edit Title: stream 0
         member 1 method Rename(title: string)
@@ -139,7 +142,23 @@ public sealed class SwiftConformanceSourcesTests
 
     private static string Upper(string word) => $"{char.ToUpperInvariant(word[0])}{word[1..]}";
 
-    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results", "PreviewModel" };
+    public static TheoryData<string> Targets => new() { "EmitterVectors", "Results", "PreviewModel", "Sessions" };
+
+    /// <summary>
+    /// The signature of the recorded sessions' contract, as the session file <c>SessionViewModel.lifecycle.json</c>
+    /// records it: the recorder reads it from the generated C# exporter, so the Swift the package plays the sessions
+    /// through is generated from the one signature the sessions were recorded with.
+    /// </summary>
+    internal static string SessionsSignature()
+    {
+        // Another project's test writes the session files, so this one only reads them, in either mode.
+        var path = Path.Combine(Root, "tests", "conformance", "sessions", "SessionViewModel.lifecycle.json");
+        Assert.True(
+            File.Exists(path),
+            $"{path} is missing. Write it first with OAHU_WRITE_SESSIONS=1 and the tests of AdamE.Oahu.Generated.Tests, then review it.");
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        return string.Join("\n", file["signature"]!.AsArray().Select(line => line!.GetValue<string>()));
+    }
 
     [Theory]
     [MemberData(nameof(Targets))]
@@ -150,7 +169,8 @@ public sealed class SwiftConformanceSourcesTests
             "EmitterVectors" => EmitContextTests.Set(
                 ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile)),
             "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
-            _ => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
+            "PreviewModel" => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
+            _ => EmitContextTests.Set(("Sessions.ISessionViewModel", SessionsSignature())),
         };
         var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);

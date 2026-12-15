@@ -49,6 +49,9 @@ final class Note {
         set {
             connection.run(0) { writer throws(OahuWriteError) in try writer.writeString(newValue) }
             if settledTitle != newValue { titleRevision += 1 }
+            Trace.shared.record(
+                "title set \(Trace.quoted(newValue)) settled \(Trace.quoted(settledTitle))"
+                    + " titleRevision=\(titleRevision)")
         }
     }
 
@@ -62,7 +65,10 @@ final class Note {
         settledTitle = title.initial
         self.counter = counter.initial
         settledNotify = notify.initial
-        title.onChange { [weak self] in self?.settledTitle = $0 }
+        title.onChange { [weak self] in
+            Trace.shared.record("title changed to \(Trace.quoted($0))")
+            self?.settledTitle = $0
+        }
         notify.onChange { [weak self] in self?.settledNotify = $0 }
         subtitle.onChange { [weak self] in self?.settledSubtitle = $0 }
         counter.onChange { [weak self] in self?.counter = $0 }

@@ -5,8 +5,8 @@ using AdamE.Oahu.Analyzers.Model;
 namespace AdamE.Oahu.Build;
 
 /// <summary>
-/// The emitters compiled into this build of the tool, by language: Swift's, of milestone 9 of the roadmap. The Kotlin
-/// emitter joins with milestone 16 as one more entry here; until then a run that asks for Kotlin is
+/// The emitters compiled into this build of the tool, by language: Kotlin's, of milestone 16 of the roadmap, and
+/// Swift's, of milestone 9. A run that asks for a language with no entry here is
 /// <see cref="NativeRules.NoEmitter"/>.
 /// </summary>
 internal static class NativeEmitters
@@ -15,7 +15,10 @@ internal static class NativeEmitters
     internal static readonly ImmutableSortedDictionary<string, Func<INativeEmitter>> All =
         ImmutableSortedDictionary.CreateRange<string, Func<INativeEmitter>>(
             StringComparer.Ordinal,
-            [new(NativeLanguage.Swift.Name, () => new Emitters.Swift.SwiftEmitter())]);
+            [
+                new(NativeLanguage.Kotlin.Name, () => new Emitters.Kotlin.KotlinEmitter()),
+                new(NativeLanguage.Swift.Name, () => new Emitters.Swift.SwiftEmitter()),
+            ]);
 }
 
 /// <summary>One language a run generates: its name, the absolute path of its owned folder, and its emitter's options.</summary>
@@ -24,11 +27,22 @@ internal static class NativeEmitters
 /// <param name="Options">The emitter's options, by name.</param>
 internal sealed record LanguageRequest(string Language, string Folder, ImmutableSortedDictionary<string, string> Options);
 
-/// <summary>What one run of the tool does: the assemblies it reads, the languages it generates, and whether it only checks.</summary>
+/// <summary>
+/// What one run of the tool does: the assemblies it reads, the languages it generates, and whether it only checks.
+/// </summary>
 /// <param name="Assemblies">The input assemblies' absolute paths.</param>
 /// <param name="Languages">The languages, each once.</param>
 /// <param name="Check">Whether the run checks that each folder is current, and writes nothing.</param>
-internal sealed record PipelineRequest(EquatableArray<string> Assemblies, EquatableArray<LanguageRequest> Languages, bool Check);
+/// <param name="References">
+/// The absolute paths of assemblies read as the input assemblies are, which may register no contract: a build passes
+/// every assembly a project references, most of which register none, and is warned of none of them.
+/// </param>
+internal sealed record PipelineRequest(
+    EquatableArray<string> Assemblies, EquatableArray<LanguageRequest> Languages, bool Check, EquatableArray<string> References = default)
+{
+    /// <summary>Every assembly the run reads: the input assemblies, then the references.</summary>
+    internal IEnumerable<string> Inputs => Assemblies.Concat(References);
+}
 
 /// <summary>
 /// What a run gives: its exit code, its diagnostics, and the lines it prints, each one line.
@@ -69,7 +83,9 @@ internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnos
 /// the first is written. Another process changing a folder during a run is not guarded against.
 /// </para>
 /// <para>
-/// <b>Diagnostics</b>, in this order: a language with no emitter, by language; two folders that overlap; the set's; then
+/// <b>Diagnostics</b>, in this order: a language with no emitter, by language; two folders that overlap; the set's,
+/// but for a reference's <see cref="NativeRules.NoContracts"/>, and one of the tool's in their place when no assembly is
+/// given and no reference registers a contract; then
 /// each language's, in ordinal order of the language, its emitter's first and then its folder's. Each is one line.
 /// </para>
 /// <para>
@@ -109,8 +125,25 @@ internal static class NativePipeline
 
         diagnostics.AddRange(Overlaps(languages));
 
-        var set = ContractSet.Read(request.Assemblies, cancellationToken);
-        diagnostics.AddRange(set.Diagnostics);
+        // A reference that registers no contract is what most of a build's references are, and is no warning; when none
+        // of the run's assemblies registers one, one warning says so.
+        // Of an assembly and a reference that is a copy of it, the assembly is the one kept, so a warning of its own is not
+        // taken for the reference's.
+        var set = ContractSet.Read(request.Inputs, request.Assemblies, cancellationToken);
+        var quiet = request.References.Except(request.Assemblies, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        bool Quiet(NativeDiagnostic diagnostic) =>
+            diagnostic.Id == NativeRules.NoContracts && diagnostic.Assembly is { } path && quiet.Contains(path);
+        diagnostics.AddRange(set.Diagnostics.Where(diagnostic => !Quiet(diagnostic)));
+        if (request.Assemblies.IsEmpty && set.Diagnostics.Count(Quiet) == set.Assemblies.Length)
+        {
+            diagnostics.Add(new NativeDiagnostic(
+                NativeRules.NoContracts,
+                NativeSeverity.Warning,
+                $"None of the {set.Assemblies.Length} referenced assemblies registers a contract, so there is no native code to " +
+                "generate. A contract is registered by the exporter Oahu's generator writes for it, in a project that " +
+                "references AdamE.Oahu; reference that project.",
+                null));
+        }
 
         // Each language's emitter, and then, when it planned with no error, the check or the rehearsal of its folder.
         var runs = new List<(LanguageRequest Language, Emitted Emitted, FolderResult? Folder)>();
@@ -121,8 +154,8 @@ internal static class NativePipeline
             var folder = emitted.HasErrors
                 ? null
                 : request.Check
-                    ? OwnedFolder.Check(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken)
-                    : OwnedFolder.Rehearse(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken);
+                    ? OwnedFolder.Check(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken)
+                    : OwnedFolder.Rehearse(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken);
             runs.Add((language, emitted, folder));
         }
 
@@ -142,7 +175,7 @@ internal static class NativePipeline
         foreach (var (language, emitted, _) in runs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var written = OwnedFolder.Write(language.Folder, language.Language, emitted.Files, request.Assemblies, cancellationToken);
+            var written = OwnedFolder.Write(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken);
             diagnostics.AddRange(emitted.Diagnostics.Concat(written.Diagnostics));
             lines.Add(WriteLine(language, emitted, written));
         }
@@ -152,11 +185,11 @@ internal static class NativePipeline
 
     private static void Validate(PipelineRequest request)
     {
-        if (request.Assemblies.IsEmpty)
+        if (!request.Inputs.Any())
             throw new ArgumentException("A run reads at least one assembly.", nameof(request));
         if (request.Languages.IsEmpty)
             throw new ArgumentException("A run generates at least one language.", nameof(request));
-        if (request.Assemblies.Concat(request.Languages.Select(language => language.Folder)).FirstOrDefault(path => !Path.IsPathFullyQualified(path)) is { } relative)
+        if (request.Inputs.Concat(request.Languages.Select(language => language.Folder)).FirstOrDefault(path => !Path.IsPathFullyQualified(path)) is { } relative)
             throw new ArgumentException($"The pipeline takes absolute paths, and {relative} is not one.", nameof(request));
         if (request.Languages.GroupBy(language => language.Language, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1) is { } twice)
             throw new ArgumentException($"The language {twice.Key} is asked for twice.", nameof(request));
@@ -164,7 +197,9 @@ internal static class NativePipeline
 
     // Two languages' folders that are one, or one inside the other: each write would find the other's marker and refuse,
     // after the first had written. Each folder is resolved as the owned folder's rails resolve it, every link followed
-    // and a part not there yet kept as given, and compared as they compare, letter case ignored.
+    // and a part not there yet kept as given, and compared as they compare, letter case ignored. A folder whose path goes
+    // through a link the walk cannot follow is compared with none: its own rails refuse it, once, before anything is
+    // written.
     private static IEnumerable<NativeDiagnostic> Overlaps(List<LanguageRequest> languages)
     {
         var resolved = languages.Select(language => OwnedFolder.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(language.Folder)))).ToList();
@@ -172,7 +207,9 @@ internal static class NativePipeline
         {
             for (var other = one + 1; other < languages.Count; other++)
             {
-                var (a, b) = (resolved[one], resolved[other]);
+                if (resolved[one].Unfollowed is not null || resolved[other].Unfollowed is not null)
+                    continue;
+                var (a, b) = (resolved[one].Path, resolved[other].Path);
                 if (!OwnedFolder.Within(a, b) && !OwnedFolder.Within(b, a))
                     continue;
 

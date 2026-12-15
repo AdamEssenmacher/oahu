@@ -667,6 +667,8 @@ public sealed class MountTests
             var reader = new OahuReader(message);
             Values.Add(reader.ReadPresence() ? reader.ReadLong() : null);
         }
+
+        public void Complete(long call) => throw new NotSupportedException("No member is run awaited here.");
     }
 
     private sealed class Exporter(IOahuState<long?>? child = null) : OahuExporter("Screen", 1)

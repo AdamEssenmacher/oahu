@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Windows.Input;
+
 namespace AdamE.Oahu;
 
 /// <summary>States computed from other states.</summary>
@@ -357,5 +360,145 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(listen);
         return new NotificationState<T>(read, listen);
+    }
+
+    /// <summary>
+    /// A state over a property of an object that raises <see cref="INotifyPropertyChanged.PropertyChanged"/>:
+    /// <paramref name="read"/> gives the property's value, and each <see cref="INotifyPropertyChanged.PropertyChanged"/>
+    /// for the property is a signal that it may have changed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The state is one made with <see cref="FromNotification{T}"/>, and every rule of that state holds for it. It
+    /// listens by adding a handler to <see cref="INotifyPropertyChanged.PropertyChanged"/> of
+    /// <paramref name="owner"/>, and stops by removing it: the handler is there only while the state is observed or
+    /// watched, so an owner that lives longer than the state holds it only while something uses it.
+    /// </para>
+    /// <para>
+    /// <b>Signals.</b> An event whose <see cref="PropertyChangedEventArgs.PropertyName"/> is
+    /// <paramref name="propertyName"/>, compared ordinally, is a signal, and so is one whose name is null or empty,
+    /// which says that every property may have changed. An event for any other name is not. Pass the name with
+    /// <c>nameof</c>. The state reads nothing as the event is raised: its delivery calls <paramref name="read"/>,
+    /// later in the turn. An event that is a signal, raised on another thread than the loop's, is a fault, thrown to the
+    /// code that raised it, as a signal there is. An event for another property is not looked at, on any thread.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
+    /// <param name="owner">The object that raises the event.</param>
+    /// <param name="propertyName">The name of the property, as the event gives it.</param>
+    /// <param name="read">Gives the property's value now.</param>
+    /// <returns>The state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="propertyName"/> is empty.</exception>
+    public static IOahuState<T> FromProperty<T>(INotifyPropertyChanged owner, string propertyName, Func<T> read)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentException.ThrowIfNullOrEmpty(propertyName);
+        ArgumentNullException.ThrowIfNull(read);
+        return new NotificationState<T>(
+            read, signal => new PropertyListener(owner, propertyName, signal), NotificationMessages.FromProperty);
+    }
+
+    /// <summary>
+    /// A state over whether a command can execute: its value is <see cref="ICommand.CanExecute"/> with a null
+    /// parameter, and each <see cref="ICommand.CanExecuteChanged"/> is a signal that it may have changed.
+    /// </summary>
+    /// <remarks>
+    /// The state is one made with <see cref="FromNotification{T}"/>, and every rule of that state holds for it. It
+    /// listens by adding a handler to <see cref="ICommand.CanExecuteChanged"/> of <paramref name="command"/> only while
+    /// it is observed or watched, and removes it when the last observer or watch leaves. What
+    /// <see cref="ICommand.CanExecute"/> throws goes where a throw of the read goes. Each event is a signal, and one raised
+    /// on another thread than the loop's is a fault, thrown to the code that raised it.
+    /// <para>
+    /// It is for a command that takes no parameter, as it asks <c>CanExecute(null)</c>. CommunityToolkit's
+    /// <c>RelayCommand&lt;T&gt;</c> over a non-nullable value type, such as <c>RelayCommand&lt;int&gt;</c>, answers
+    /// false to null without asking its predicate, so a state over one is always false; other commands decide for
+    /// themselves what null means. Whether a row's command can run belongs in the row.
+    /// </para>
+    /// </remarks>
+    /// <param name="command">The command.</param>
+    /// <returns>The state.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="command"/> is null.</exception>
+    public static IOahuState<bool> FromCanExecute(ICommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return new NotificationState<bool>(
+            () => command.CanExecute(null), signal => new CanExecuteListener(command, signal),
+            NotificationMessages.FromCanExecute);
+    }
+
+    // Removes a handler whose add threw; what the remove throws is let go, as the add's failure is the one thrown.
+    private static void RemoveAfterRefusal(Action remove)
+    {
+        try
+        {
+            remove();
+        }
+        catch (Exception)
+        {
+            // The add's failure is thrown.
+        }
+    }
+
+    // A handler on PropertyChanged for the time a state made with FromProperty, or an editable made with
+    // OahuEditable.FromProperty, listens.
+    internal sealed class PropertyListener : IDisposable
+    {
+        private readonly INotifyPropertyChanged _owner;
+        private readonly string _propertyName;
+        private readonly Action _signal;
+
+        public PropertyListener(INotifyPropertyChanged owner, string propertyName, Action signal)
+        {
+            _owner = owner;
+            _propertyName = propertyName;
+            _signal = signal;
+            try
+            {
+                owner.PropertyChanged += OnPropertyChanged;
+            }
+            catch
+            {
+                // The handler counts as added from before its add: one the add kept before it threw is removed. The
+                // state does not listen, so the handler changes nothing even if this remove throws too.
+                RemoveAfterRefusal(() => owner.PropertyChanged -= OnPropertyChanged);
+                throw;
+            }
+        }
+
+        public void Dispose() => _owner.PropertyChanged -= OnPropertyChanged;
+
+        private void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (string.IsNullOrEmpty(args.PropertyName) || string.Equals(args.PropertyName, _propertyName, StringComparison.Ordinal))
+                _signal();
+        }
+    }
+
+    // A handler on CanExecuteChanged for the time a state made with FromCanExecute listens.
+    private sealed class CanExecuteListener : IDisposable
+    {
+        private readonly ICommand _command;
+        private readonly Action _signal;
+
+        public CanExecuteListener(ICommand command, Action signal)
+        {
+            _command = command;
+            _signal = signal;
+            try
+            {
+                command.CanExecuteChanged += OnCanExecuteChanged;
+            }
+            catch
+            {
+                // As for PropertyListener.
+                RemoveAfterRefusal(() => command.CanExecuteChanged -= OnCanExecuteChanged);
+                throw;
+            }
+        }
+
+        public void Dispose() => _command.CanExecuteChanged -= OnCanExecuteChanged;
+
+        private void OnCanExecuteChanged(object? sender, EventArgs args) => _signal();
     }
 }

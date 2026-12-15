@@ -36,15 +36,29 @@ final class TextEditingUITests: XCTestCase {
         return Int(app.staticTexts["proposals"].label.prefix { $0.isNumber }) ?? -1
     }
 
+    /// Taps the field and waits up to fifteen seconds, as `waitFor` does, for it to have keyboard focus, tapping once
+    /// more if the first tap did not give it: on a hosted runner a tap once left the field without focus, and the
+    /// typing that followed failed. The wait only waits: after the second tap the test goes on either way, and the
+    /// typing that follows fails as before if the field still has no focus.
     private func focus() {
-        field.tap()
+        focus(field)
+    }
+
+    private func focus(_ element: XCUIElement) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<2 {
+            element.tap()
+            let expectation = XCTNSPredicateExpectation(predicate: focused, object: element)
+            if XCTWaiter.wait(for: [expectation], timeout: 15) == .completed { return }
+        }
     }
 
     /// Waits up to fifteen seconds for `element` to show `value`, the hold being 50 ms. The limit is for a hosted
     /// runner, where finding the element once took from one to twelve seconds, so two seconds allowed a single look,
     /// which could come before the answer showed. A failure also gives the title's proposals and the focused field's
-    /// state, which tell a proposal the wrapper dropped from a key that never reached the field, and the edits UIKit
-    /// made, which tell a key UIKit never received from one it put in the field and the binding then lost.
+    /// state, which tell a proposal the wrapper dropped from a key that never reached the field, the edits UIKit made,
+    /// which tell a key UIKit never received from one it put in the field and the binding then lost, and the app's
+    /// timed trace of the title (see `Trace` in the app), which tells in what order those happened.
     private func waitFor(
         _ element: XCUIElement, toShow value: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -56,9 +70,14 @@ final class TextEditingUITests: XCTestCase {
         if app.buttons["read"].isHittable { app.buttons["read"].tap() }
         XCTFail(
             "shows \(actual), not \(value); proposals \(app.staticTexts["proposals"].label); "
-                + "\(app.staticTexts["state"].label); UIKit edits \(keysLabel.exists ? keysLabel.label : "not shown")",
+                + "\(app.staticTexts["state"].label); UIKit edits \(keysLabel.exists ? keysLabel.label : "not shown"); "
+                + "trace \(traceLabel.exists ? traceLabel.label : "not shown")",
             file: file, line: line)
     }
+
+    /// The `trace` label, over the `keys` label: what the app recorded of the title, as `Read` last copied it (see
+    /// `Trace`).
+    private var traceLabel: XCUIElement { app.staticTexts["trace"].firstMatch }
 
     /// The `keys` label, below the screen: `<count> [<field's text after each edit UIKit made>|…]`.
     private var keysLabel: XCUIElement { app.staticTexts["keys"].firstMatch }
@@ -200,6 +219,56 @@ final class TextEditingUITests: XCTestCase {
         type("d", into: field)
         waitFor(field, toShow: "ABCD")
         XCTAssertEqual(state(), "field=ABCD caret=4 marked=false title=ABCD")
+    }
+
+    /// With the main thread stalled after the first key (`-stall`, see `KeyLog` in the app), the keys after it reach
+    /// the field after the wrapper's first release, while SwiftUI has read "A" and not yet given it to the field.
+    /// SwiftUI does not set the binding for them, and its later write of "A" replaced them: the field showed "A". Each
+    /// still reaches the view model, and the field ends showing "ABC". The stall is 80 ms here and 45 ms in the search
+    /// field, unless the test runner's environment gives `STALL` (`TEST_RUNNER_STALL` for xcodebuild). Below about
+    /// 45 ms the keys come before the release and the test passes either way; on iOS 27.2 the title field needed more
+    /// than 45 ms to fail without the fix, the search field failed at 45 and 80 ms. In the search field on iOS 17.5 a
+    /// stall of 60 or 80 ms kept the keys after the first from reaching UIKit at all (see `checkKeysAfterARelease`),
+    /// and one of 45 ms did not, in two runs.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModel() {
+        launch("uppercase", ["-stall", Self.stall(default: 80)])
+        focus()
+        checkKeysAfterARelease(field)
+    }
+
+    /// The same in the search field of `.searchable`.
+    func testKeysAfterAReleaseThatSwiftUIDoesNotSetReachTheViewModelInASearchField() {
+        launch("uppercase", ["-search", "-stall", Self.stall(default: 45)])
+        let search = app.searchFields.firstMatch
+        focus(search)
+        checkKeysAfterARelease(search)
+    }
+
+    private static func stall(default milliseconds: Int) -> String {
+        ProcessInfo.processInfo.environment["STALL"] ?? String(milliseconds)
+    }
+
+    /// Types "abc" as `type` does, waits for "ABC", and checks that the view model's last three edits were the three
+    /// keys, one each (the tap that focuses the field may set "" first). Which case they have depends on the run: keys
+    /// that come before SwiftUI gives the field "A" are proposed as typed, `a|ab|abc`, and a key that comes after it
+    /// is typed into "A", as in `a|Ab|ABc`; nothing is lost either way.
+    ///
+    /// What the retry may hide. In the search field on iOS 17.5 the keys typed while the stall blocks the main thread
+    /// can never reach UIKit, which then has only "a" (a hosted run and three local runs with an 80 ms stall, one
+    /// with 60 ms; none of two without a stall or of two with 45 ms). `type` then types the rest again, under an
+    /// activity named "UIKit received …", which the log keeps. Those keys come long after the first release and are
+    /// set by SwiftUI as any typing is, so such a run checks nothing beyond the other typing tests: the activity tells
+    /// it. A key UIKit received and the binding then lost is never typed again, and still fails the test at the wait
+    /// for "ABC".
+    private func checkKeysAfterARelease(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        type("abc", into: element, file: file, line: line)
+        waitFor(element, toShow: "ABC", file: file, line: line)
+        _ = proposalCount()
+        let proposals = app.staticTexts["proposals"].label
+        let edits = proposals.firstIndex(of: "[").map { proposals[proposals.index(after: $0)...].dropLast() }
+            .map { $0.split(separator: "|", omittingEmptySubsequences: false).map { $0.lowercased() } } ?? []
+        XCTAssertEqual(Array(edits.suffix(3)), ["a", "ab", "abc"], proposals, file: file, line: line)
+        XCTAssertTrue(edits.dropLast(3).allSatisfy(\.isEmpty), proposals, file: file, line: line)
     }
 
     func testARefusedEditShowsTheSettledTextWhileEditing() {
@@ -365,7 +434,7 @@ final class TextEditingUITests: XCTestCase {
     func testAChangeShowsInAFieldThatDoesNotComposeAlthoughAnotherComposesTheSameText() {
         launch()
         let subtitle = app.textFields["subtitle"]
-        subtitle.tap()
+        focus(subtitle)
         subtitle.typeText("xy")
         focus()
         field.typeText("x")
@@ -382,7 +451,7 @@ final class TextEditingUITests: XCTestCase {
     func testAClearFromCodeDoesNotTakeTheFocusedEmptyFieldOfAnotherWrapper() {
         launch()
         let subtitle = app.textFields["subtitle"]
-        subtitle.tap()
+        focus(subtitle)
         app.buttons["clear"].tap()
         app.buttons["mark"].tap()
         app.buttons["server"].tap()
@@ -434,7 +503,7 @@ final class TextEditingUITests: XCTestCase {
     func testASearchFieldShowsAnUppercasedAnswerWhileEditing() {
         launch("uppercase", ["-search"])
         let search = app.searchFields.firstMatch
-        search.tap()
+        focus(search)
         type("abc", into: search)
         waitFor(search, toShow: "ABC")
     }
@@ -443,7 +512,7 @@ final class TextEditingUITests: XCTestCase {
     func testASearchFieldKeepsItsComposition() {
         launch("cutToFive", ["-search"])
         let search = app.searchFields.firstMatch
-        search.tap()
+        focus(search)
         search.typeText("abcd")
         app.buttons["mark"].tap()
         sleep(1)
@@ -457,7 +526,7 @@ final class TextEditingUITests: XCTestCase {
     func testARowFieldComposingInASearchedListIsNotTheSearchFields() {
         launch("accept", ["-search"])
         let row = app.textFields["row"]
-        row.tap()
+        focus(row)
         row.typeText("x")
         app.buttons["mark"].tap()
         app.buttons["server"].tap()
@@ -475,7 +544,7 @@ final class TextEditingUITests: XCTestCase {
         app.buttons["open"].tap()
         let sheetField = app.textFields["sheetField"]
         XCTAssertTrue(sheetField.waitForExistence(timeout: 5))
-        sheetField.tap()
+        focus(sheetField)
         sheetField.typeText("abcd")
         app.buttons["mark"].tap()
         sleep(1)

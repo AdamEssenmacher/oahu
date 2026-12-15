@@ -93,7 +93,7 @@ public sealed class SwiftModelTests
     [InlineData("stream 0 state Value: Holder\nmember 0 method SELF()", "method", "SELF")]
     public void A_stream_or_a_method_named_self_is_OAHU303(string members, string kind, string name)
     {
-        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(("App.ISelfish", $"oahu 1 contract Selfish\n{members}\ntype Holder = record {{Name: string}}")));
+        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(("App.ISelfish", $"oahu 2 contract Selfish\n{members}\ntype Holder = record {{Name: string}}")));
 
         Assert.Equal(
             [SwiftEmitterTests.Error(SwiftRules.MemberNamedSelf, $"contract App.ISelfish, {name}: The {kind} '{name}' of 'Selfish' cannot be generated for Swift: a member cannot be named 'self'. Rename it.")],
@@ -108,7 +108,7 @@ public sealed class SwiftModelTests
     [InlineData("View", SwiftRules.TypeNameRefused, "'View' is the SwiftUI protocol every screen names")]
     public void A_model_named_like_a_module_or_View_is_refused(string name, string id, string why)
     {
-        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(($"App.I{name}", $"oahu 1 contract {name}\nstream 0 state Value: Holder\ntype Holder = record {{Name: string}}")));
+        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(($"App.I{name}", $"oahu 2 contract {name}\nstream 0 state Value: Holder\ntype Holder = record {{Name: string}}")));
 
         Assert.Equal(
             [SwiftEmitterTests.Error(id, $"contract App.I{name}: The model '{name}' of contract App.I{name} cannot be generated for Swift: {why}. Rename the interface.")],
@@ -120,7 +120,7 @@ public sealed class SwiftModelTests
     [Fact]
     public void A_model_whose_type_is_refused_is_not_written()
     {
-        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(("App.IOnce", "oahu 1 contract Once\nstream 0 state Value: View\nstream 1 state Other: Holder\ntype View = record {Name: string}\ntype Holder = record {Name: string}")));
+        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(("App.IOnce", "oahu 2 contract Once\nstream 0 state Value: View\nstream 1 state Other: Holder\ntype View = record {Name: string}\ntype Holder = record {Name: string}")));
 
         Assert.Equal(SwiftRules.TypeNameRefused, Assert.Single(emitted.Diagnostics).Id);
         Assert.Equal(["Holder.swift"], emitted.Files.Select(file => file.Path.Relative));
@@ -132,8 +132,8 @@ public sealed class SwiftModelTests
     public void A_model_named_as_another_contract_s_type_clashes()
     {
         var emitted = SwiftEmitterTests.Run(SwiftEmitterTests.Unchecked(
-            ("App.IFirst", "oahu 1 contract First\nstream 0 state Value: Second\ntype Second = record {Name: string}"),
-            ("App.ISecond", "oahu 1 contract Second\nstream 0 state Value: string")));
+            ("App.IFirst", "oahu 2 contract First\nstream 0 state Value: Second\ntype Second = record {Name: string}"),
+            ("App.ISecond", "oahu 2 contract Second\nstream 0 state Value: string")));
 
         Assert.Equal(
             [SwiftEmitterTests.Error(EmitRules.NameClash, "contract App.ISecond: the generated name Second is, in the Swift module, the name Second too, generated for contract App.IFirst, type Second")],
@@ -158,15 +158,116 @@ public sealed class SwiftModelTests
         Assert.EndsWith("}\n\ntypealias _OahuOuter_Preview = Preview\n", model, StringComparison.Ordinal);
     }
 
+    // A method that returns a Task has two functions of one name and parameter: the one a void method has, and an async
+    // one that awaits the call through runAwaited, with the same member number and writer.
+    [Fact]
+    public void A_Task_method_with_a_value_is_a_function_and_an_async_function()
+    {
+        var model = SwiftEmitterTests.File(SwiftEmitterTests.Run(EmitContextTests.Set(("App.ICalls", Calls))), "Calls");
+
+        Assert.Contains(
+            """
+                /// The method `Load`. This form starts the call and returns without waiting for the method's work.
+                /// The `async` form waits.
+                func load(_ query: Swift.String) {
+                    _connection.run(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+                        try Self._writeMember2(&_writer, query)
+                    }
+                }
+
+                /// The method `Load`, awaited. It returns when this call's work has ended, whatever its outcome, or when
+                /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
+                /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
+                func load(_ query: Swift.String) async {
+                    await _connection.runAwaited(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+                        try Self._writeMember2(&_writer, query)
+                    }
+                }
+
+                /// The method `Refresh`.
+            """,
+            model,
+            StringComparison.Ordinal);
+    }
+
+    // Each Task method's async function runs, through runAwaited, what its other function runs through run: with no
+    // value, with one, and named as a keyword with a parameter named self.
+    [Theory]
+    [InlineData("func refresh()")]
+    [InlineData("func load(_ query: Swift.String)")]
+    [InlineData("func `return`(_ `self`: Swift.String?)")]
+    public void A_Task_method_s_async_function_awaits_its_other_function_s_call(string head)
+    {
+        var model = SwiftEmitterTests.File(SwiftEmitterTests.Run(EmitContextTests.Set(("App.ICalls", Calls))), "Calls");
+
+        var plain = Body(model, $"    {head} {{\n");
+        var awaited = Body(model, $"    {head} async {{\n");
+        Assert.Contains("_connection.run(", plain, StringComparison.Ordinal);
+        Assert.Equal(plain.Replace("_connection.run(", "await _connection.runAwaited(", StringComparison.Ordinal), awaited);
+    }
+
+    // A void method has one function, an edit none of its own, and only the Task methods' async functions await a call.
+    [Fact]
+    public void A_void_method_and_an_edit_have_no_async_function()
+    {
+        var model = SwiftEmitterTests.File(SwiftEmitterTests.Run(EmitContextTests.Set(("App.ICalls", Calls))), "Calls");
+
+        Assert.Single(Occurrences(model, "    func save("));
+        Assert.Contains("    /// The method `Save`.\n    func save() {\n        _connection.run(1) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }\n    }\n", model, StringComparison.Ordinal);
+        Assert.Equal(3, Occurrences(model, ") async {\n").Count);
+        Assert.Equal(3, Occurrences(model, "await _connection.runAwaited(").Count);
+        Assert.Contains("            _connection.run(0) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in\n                try Self._writeStream1(&_writer, _value)\n", model, StringComparison.Ordinal);
+    }
+
+    // A contract with no Task method has no async function, and the preview handle answers a Task method as any.
+    [Fact]
+    public void Only_a_Task_method_has_an_async_function()
+    {
+        var voids = SwiftEmitterTests.File(SwiftEmitterTests.Run(EmitContextTests.Set(("App.IHistoryViewModel", SwiftEmitterTests.History))), "HistoryViewModel");
+        var calls = SwiftEmitterTests.File(SwiftEmitterTests.Run(EmitContextTests.Set(("App.ICalls", Calls))), "Calls");
+
+        Assert.DoesNotContain("async", voids, StringComparison.Ordinal);
+        Assert.DoesNotContain("runAwaited", voids, StringComparison.Ordinal);
+        Assert.Contains("        func onLoad(_ perform: @escaping @Swift.MainActor (Preview, Swift.String) -> Swift.Void) {\n            _port?.on(2, read: Calls._readMember2) { _port, _value in perform(Preview(_port), _value) }\n", calls, StringComparison.Ordinal);
+        Assert.Contains("        func onRefresh(_ perform: @escaping @Swift.MainActor (Preview) -> Swift.Void) {\n            _port?.on(3) { _port in perform(Preview(_port)) }\n", calls, StringComparison.Ordinal);
+    }
+
+    // The body of the function whose declaration line is given, without its braces.
+    private static string Body(string model, string declaration)
+    {
+        var start = Assert.Single(Occurrences(model, declaration)) + declaration.Length;
+        return model[start..model.IndexOf("\n    }\n", start, StringComparison.Ordinal)];
+    }
+
+    private static List<int> Occurrences(string text, string value)
+    {
+        var found = new List<int>();
+        for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
+            found.Add(at);
+        return found;
+    }
+
+    // An editable and its edit, a void method, and Task methods with a value, with none, and named as a keyword.
+    private const string Calls = """
+        oahu 2 contract Calls
+        stream 0 state Value: string
+        stream 1 editable Name: string
+        member 0 edit Name: stream 1
+        member 1 method Save()
+        member 2 method Load(query: string) task
+        member 3 method Refresh() task
+        member 4 method Return(self: string?) task
+        """;
+
     internal const string SelfNamed = """
-        oahu 1 contract Preview
+        oahu 2 contract Preview
         stream 0 editable Title: string
         member 0 edit Title: stream 0
         member 1 method Rename(title: string)
         """;
 
     internal const string Hostile = """
-        oahu 1 contract Hostile
+        oahu 2 contract Hostile
         stream 0 state Default: Preview?
         stream 1 editable Class: list<string>
         stream 2 events Repeat: unit
@@ -188,7 +289,7 @@ public sealed class SwiftModelTests
     private const string DownloadViewModelSwift = """
         // Generated by AdamE.Oahu.Build. Do not edit.
         //
-        // oahu 1 contract DownloadViewModel
+        // oahu 2 contract DownloadViewModel
         // stream 0 state FileName: string
         // stream 1 state Status: DownloadStatus
         // stream 2 editable Note: string
@@ -198,7 +299,7 @@ public sealed class SwiftModelTests
         // member 0 edit Note: stream 2
         // member 1 method Cancel()
         // member 2 method SaveTo(destination: Destination)
-        // member 3 method Retry()
+        // member 3 method Retry() task
         // type DownloadStatus = union {Waiting {}, Running {Fraction: double, Attempt: int}, Failed {Reason: string, ReportedBy: Owner?}, Default {Took: duration, At: instant}}
         // type Owner = record {Name: string, Manager: Owner?}
         // type PartRow = keyed record {Key: string, Name: string, Bytes: long, Tint: color}
@@ -281,9 +382,17 @@ public sealed class SwiftModelTests
                 }
             }
 
-            /// The method `Retry`.
+            /// The method `Retry`. This form starts the call and returns without waiting for the method's work.
+            /// The `async` form waits.
             func retry() {
                 _connection.run(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
+            }
+
+            /// The method `Retry`, awaited. It returns when this call's work has ended, whatever its outcome, or when
+            /// the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry.
+            /// Cancelling the Swift task does not end the wait, and cancels the token of a C# method that takes one.
+            func retry() async {
+                await _connection.runAwaited(3) { (_: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in }
             }
 
             /// Closes the screen's connection. The screen's handle calls it; a preview or a test that made the model may.
@@ -452,7 +561,7 @@ public sealed class SwiftModelTests
     private const string HistoryViewModelSwift = """
         // Generated by AdamE.Oahu.Build. Do not edit.
         //
-        // oahu 1 contract HistoryViewModel
+        // oahu 2 contract HistoryViewModel
         // stream 0 state Owners: list<Owner>
         // stream 1 state Selected: Owner?
         // member 0 method Select(owner: Owner?)

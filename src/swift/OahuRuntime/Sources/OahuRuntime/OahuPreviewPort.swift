@@ -48,6 +48,10 @@ import Foundation
 /// Something the preview gave the port, such as a row, a row codec or a member handler, is released only when the
 /// call that displaced it returns, after its delivery, so a deinitializer that calls the port finds it consistent.
 ///
+/// A member the screen runs awaited is run the same way, and has completed when its handler returns, so the screen's
+/// call returns then. The port never completes a call later, so it never leaves a call waiting, and a cancel does
+/// nothing.
+///
 /// Use it on the main actor. A port belongs to one screen.
 @MainActor
 public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
@@ -298,6 +302,17 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
         perform?(self)
     }
 
+    /// Runs the member as ``run(_:bytes:length:)`` does, and returns true: the handler has returned, so the call has
+    /// completed, and no completion follows. A call awaited on a preview port returns once its handler has.
+    public func run(_ member: Int32, call: Int64, bytes: UnsafeRawPointer?, length: Int) -> Bool {
+        run(member, bytes: bytes, length: length)
+        return true
+    }
+
+    /// Does nothing: every call run awaited on a preview port has completed when its run returns, so none is waiting
+    /// to be cancelled, and the connection sends no cancel here.
+    public func cancel(_ call: Int64) {}
+
     nonisolated public func reportFault(_ message: String) {
         fault.report(message)
     }
@@ -318,11 +333,13 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     }
 
     /// Runs preview code under the guard, and puts back what was running before, so a nested run cannot clear it.
+    /// It runs with no connection's codec mark: a fault the preview's own codec stops on is the preview's, not a
+    /// stream's or member's of the screen whose decoder or writer called the port, so it stops with the rule alone.
     private func runningPreviewCode<Value>(_ code: String, _ body: () -> Value) -> Value {
         let outer = running
         running = code
         defer { running = outer }
-        return body()
+        return CodecRun.unmarked(body)
     }
 
     /// Encodes one message with preview code, or returns nil, having reported the refusal if `reportingRefusal`. A

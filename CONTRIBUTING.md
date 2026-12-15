@@ -64,7 +64,7 @@ swift test --package-path tests/swift/EmitterConformance -Xswiftc -warnings-as-e
 
 The [Swift runtime package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime. The [SwiftUI library's package](src/swift/OahuSwiftUI) depends on the runtime's by a relative path. The fifth command builds a small app that links both libraries and checks that it has one runtime.
 
-The last command compiles the Swift emitter's output with warnings as errors and runs the [wire vectors](tests/conformance/wire-format/vectors.json) through the generated codecs, with a client of a module whose names hide the standard library's, and plays generated models of hostile names on a preview port. That output is checked in, under the `Generated` folders of the [conformance package](tests/swift/EmitterConformance), which the build tool owns: do not edit them. The build tool's test `SwiftConformanceSourcesTests` fails, on every system, when they are not what the emitter writes. After changing the Swift emitter, write them again from the repository root, review the change to the generated Swift, and commit it with the emitter's:
+The last command compiles the Swift emitter's output with warnings as errors and runs the [wire vectors](tests/conformance/wire-format/vectors.json) through the generated codecs, with a client of a module whose names hide the standard library's, plays generated models of hostile names on a preview port, and plays the [recorded sessions](tests/conformance/sessions) through the generated model of their contract on a test port, as their README says a player checks them. That output is checked in, under the `Generated` folders of the [conformance package](tests/swift/EmitterConformance), which the build tool owns: do not edit them. The build tool's test `SwiftConformanceSourcesTests` fails, on every system, when they are not what the emitter writes. After changing the Swift emitter, write them again from the repository root, review the change to the generated Swift, and commit it with the emitter's:
 
 ```sh
 OAHU_WRITE_SWIFT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- --filter-class AdamE.Oahu.Build.Tests.Emitters.Swift.SwiftConformanceSourcesTests
@@ -77,6 +77,14 @@ The [recorded sessions](tests/conformance/sessions) are written the same way, by
 ```sh
 OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
 ```
+
+To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package will ship them, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
+
+```sh
+bash src/swift/build-xcframeworks.sh artifacts/xcframeworks
+```
+
+It checks what it built, and fails naming what is wrong: a missing or unexpected slice or architecture (each framework has device arm64 and simulator arm64 and x86_64), a slice without a module interface, a SwiftUI framework that does not load the runtime framework or holds a copy of it in any architecture, a file that names the checkout or a home folder, dSYMs included, or a client that does not compile against the interfaces alone. The build writes the checkout into the debug information as `/oahu`; the dSYMs still name the build's work folder, a new folder under the temporary folder, so a temporary folder inside the home folder fails the check.
 
 The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed run as the iOS job does, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), which `tests/swift/TextEditing/` starts as well. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 

@@ -34,6 +34,7 @@ final class Mount {
         let vertical = arguments.contains("-vertical")
         // Recording starts before the screen shows, so no edit goes unrecorded.
         _ = KeyLog.shared
+        _ = Trace.shared
         self.exporter = exporter
         screen = OahuScreen(onClose: model.close) {
             NoteScreen(model: model, exporter: exporter, vertical: vertical)

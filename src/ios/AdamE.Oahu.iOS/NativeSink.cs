@@ -10,6 +10,7 @@ namespace AdamE.Oahu.iOS;
 internal sealed class NativeSink : IOahuSink, IDisposable
 {
     private static readonly IntPtr ReceiveSelector = ObjectiveC.Selector("receiveStream:bytes:length:");
+    private static readonly IntPtr CompleteSelector = ObjectiveC.Selector("completeCall:");
 
     private IntPtr _sink;
 
@@ -29,6 +30,14 @@ internal sealed class NativeSink : IOahuSink, IDisposable
         ObjectDisposedException.ThrowIf(_sink == IntPtr.Zero, this);
         fixed (byte* bytes = message)
             ObjectiveC.SendIntPointerLength(_sink, ReceiveSelector, stream, (IntPtr)bytes, message.Length);
+    }
+
+    /// <remarks>Sends <c>completeCall:</c> with the id Swift gave the call, a 64-bit integer.</remarks>
+    public void Complete(long call)
+    {
+        // As for a message: one to nil would be dropped without a word.
+        ObjectDisposedException.ThrowIf(_sink == IntPtr.Zero, this);
+        ObjectiveC.SendInt64(_sink, CompleteSelector, call);
     }
 
     /// <summary>Releases the sink. A second call does nothing.</summary>

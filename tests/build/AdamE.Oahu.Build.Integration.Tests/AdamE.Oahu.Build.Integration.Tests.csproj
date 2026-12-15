@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <!--
+        The tests build throwaway apps with the package's build targets, as an app that references the package does: the
+        targets from beside the test assembly, and the tool, the core and its generator as this build made them.
+    -->
+    <ItemGroup>
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj" />
+        <ProjectReference Include="../../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" />
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="../../../src/build/AdamE.Oahu.Build/buildTransitive/*" Link="BuildTargets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+</Project>

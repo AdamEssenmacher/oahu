@@ -1,7 +1,9 @@
 import Foundation
 import OahuRuntime
 import OahuSwiftUI
+import Observation
 import SwiftUI
+import UIKit
 
 // Screen providers for the smoke app's test contracts, found by the host by their Objective-C class names.
 // SmokeGreetingScreenProvider is written as the Swift emitter will write a model and its provider, except that it
@@ -17,15 +19,31 @@ public final class SmokeScreens: NSObject {
     static weak var handle: OahuScreen?
     static var liveProviders = 0
     static var closes = 0
+    static var holdReturns = 0
     static var providers = 0
     static var mismatchCreates = 0
     static var inheritedCount = -1
+    static var shown: String?
+    static var placementsComposed = 0
+    static var placementWindow: UIWindow?
 
     /// The greeting of the last screen created, or nil if none was.
     @objc public static func greeting() -> String? { greetingModel?.greeting }
 
     /// Calls the last screen's method Hold.
     @objc public static func hold() { greetingModel?.hold() }
+
+    /// Calls the last screen's method Hold awaited, in a task that counts the call's return.
+    @objc public static func holdAwaited() {
+        guard let model = greetingModel else { return }
+        Task {
+            await model.holdAwaited()
+            holdReturns += 1
+        }
+    }
+
+    /// How many awaited calls of Hold have returned.
+    @objc public static func holdReturnCount() -> Int { holdReturns }
 
     /// How many times a greeting screen closed its model.
     @objc public static func closeCount() -> Int { closes }
@@ -51,24 +69,60 @@ public final class SmokeScreens: NSObject {
     /// The count the inherited provider's screen opened with, or -1 if none was created.
     @objc public static func inheritedOpenedCount() -> Int { inheritedCount }
 
+    /// What a greeting screen drew last, or nil if none drew since the last placement or reset.
+    @objc public static func shownGreeting() -> String? { shown }
+
+    /// How many times a placement appeared since the last placement or reset.
+    @objc public static func placementCount() -> Int { placementsComposed }
+
+    /// Whether a new placement of the ID would resolve a screen.
+    @objc public static func resolves(_ id: Int64) -> Bool { OahuMounts.isRegistered(id) }
+
+    /// Shows `OahuMountView(id:)` in a window of its own on the app's scene, replacing an earlier placement, and
+    /// returns true; or returns false if the app has no window scene yet.
+    @objc public static func place(_ id: Int64) -> Bool {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            return false
+        }
+        unplace()
+        shown = nil
+        placementsComposed = 0
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: SmokePlacement(id: id))
+        window.makeKeyAndVisible()
+        placementWindow = window
+        return true
+    }
+
+    /// Takes the placement out of the hierarchy, so it lets go of what it resolved.
+    @objc public static func unplace() {
+        placementWindow?.isHidden = true
+        placementWindow?.rootViewController = nil
+        placementWindow = nil
+    }
+
     /// Forgets the last screen, its port and handle, and the counts, except the live providers'.
     @objc public static func reset() {
+        shown = nil
+        placementsComposed = 0
         greetingModel = nil
         port = nil
         handle = nil
         closes = 0
+        holdReturns = 0
         providers = 0
         mismatchCreates = 0
         inheritedCount = -1
     }
 }
 
-// oahu 1 contract SmokeGreeting
+// oahu 2 contract SmokeGreeting
 // stream 0 state Greeting: string
-// member 0 method Hold()
+// member 0 method Hold() task
 @MainActor
+@Observable
 final class SmokeGreetingModel {
-    private let connection: OahuConnection
+    @ObservationIgnored private let connection: OahuConnection
     private(set) var greeting: String
 
     init(port: OahuPort) {
@@ -81,6 +135,8 @@ final class SmokeGreetingModel {
     }
 
     func hold() { connection.run(0) { _ in } }
+
+    func holdAwaited() async { await connection.runAwaited(0) { _ in } }
 
     func close() { connection.close() }
 }
@@ -104,8 +160,8 @@ final class SmokeGreetingScreenProvider: SmokeCountedProvider, OahuScreenProvide
         MainActor.assumeIsolated { SmokeScreens.providers += 1 }
     }
 
-    // 0xe0f6c9de20263b99
-    var contractHash: UInt64 { 0xe0f6_c9de_2026_3b99 }
+    // 0x6f4d388f269de187
+    var contractHash: UInt64 { 0x6f4d_388f_269d_e187 }
 
     func createScreen(port: OahuPort) -> OahuScreenHandle {
         let model = SmokeGreetingModel(port: port)
@@ -115,16 +171,40 @@ final class SmokeGreetingScreenProvider: SmokeCountedProvider, OahuScreenProvide
             SmokeScreens.closes += 1
             model.close()
         }) {
-            Text(model.greeting)
+            SmokeGreetingView(model: model)
         }
         SmokeScreens.handle = screen
         return screen
     }
 }
 
-// oahu 1 contract SmokeMismatch
+/// The greeting screen, which records what it draws.
+struct SmokeGreetingView: View {
+    let model: SmokeGreetingModel
+
+    var body: some View {
+        let greeting = model.greeting
+        SmokeScreens.shown = greeting
+        return Text(greeting)
+    }
+}
+
+/// A placement of a mount, as an app's view draws one.
+struct SmokePlacement: View {
+    let id: Int64
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            OahuMountView(id: id)
+        }
+        .onAppear { SmokeScreens.placementsComposed += 1 }
+    }
+}
+
+// oahu 2 contract SmokeMismatch
 // stream 0 state Count: int
-// The contract's hash is 0x5cf7426d4513cefa. This provider has another, so the host never asks it for a screen.
+// The contract's hash is 0xe26031dc6396f897. This provider has another, so the host never asks it for a screen.
 @objc(OAHUSmokeMismatchScreenProvider)
 final class SmokeMismatchScreenProvider: SmokeCountedProvider, OahuScreenProvider {
     var contractHash: UInt64 { 0x0123_4567_89ab_cdef }
@@ -135,12 +215,12 @@ final class SmokeMismatchScreenProvider: SmokeCountedProvider, OahuScreenProvide
     }
 }
 
-// oahu 1 contract SmokeNotProvider
+// oahu 2 contract SmokeNotProvider
 // A class with a provider's name that does not adopt the provider protocol.
 @objc(OAHUSmokeNotProviderScreenProvider)
 final class SmokeNotProviderScreenProvider: NSObject {}
 
-// oahu 1 contract SmokeInherited
+// oahu 2 contract SmokeInherited
 // stream 0 state Count: int
 // A provider that inherits its conformance from a base class, which Swift's cast to the protocol's type accepts.
 class SmokeInheritedBase: SmokeCountedProvider, OahuScreenProvider {
@@ -148,8 +228,8 @@ class SmokeInheritedBase: SmokeCountedProvider, OahuScreenProvider {
         super.init()
     }
 
-    // 0x8e2de7b3fd89225a
-    var contractHash: UInt64 { 0x8e2d_e7b3_fd89_225a }
+    // 0xa8d630823ee4138a
+    var contractHash: UInt64 { 0xa8d6_3082_3ee4_138a }
 
     func createScreen(port: OahuPort) -> OahuScreenHandle {
         let connection = OahuConnection(port: port)

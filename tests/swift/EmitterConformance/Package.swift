@@ -38,6 +38,13 @@ let package = Package(
                 .product(name: "OahuRuntime", package: "OahuRuntime"), .product(name: "OahuSwiftUI", package: "OahuSwiftUI"),
             ],
             exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
+        // The contract of the recorded sessions of tests/conformance/sessions, generated from the signature they record.
+        .target(
+            name: "Sessions",
+            dependencies: [
+                .product(name: "OahuRuntime", package: "OahuRuntime"), .product(name: "OahuSwiftUI", package: "OahuSwiftUI"),
+            ],
+            exclude: ["Generated/.gitattributes", "Generated/.oahu-generated"]),
         .testTarget(
             name: "EmitterVectorsTests",
             dependencies: [
@@ -52,6 +59,14 @@ let package = Package(
             name: "PreviewModelTests",
             dependencies: [
                 "PreviewModel", .product(name: "OahuRuntime", package: "OahuRuntime"), .product(name: "OahuSwiftUI", package: "OahuSwiftUI"),
+            ]),
+        // Plays each recorded session through the generated model on a scripted port. It reads the session files from
+        // the checkout, and uses the runtime's internal connection initializer that lets a fault return, as the
+        // runtime's own tests do; @testable import needs the debug build CI runs.
+        .testTarget(
+            name: "SessionsTests",
+            dependencies: [
+                "Sessions", .product(name: "OahuRuntime", package: "OahuRuntime"), .product(name: "OahuSwiftUI", package: "OahuSwiftUI"),
             ]),
     ]
 )
