@@ -26,6 +26,7 @@
              tests/android/package/check_versions.py checks. -->
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
         <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
+        <PackageReference Include="Xamarin.KotlinX.Coroutines.Android" />
         <PackageReference Include="Xamarin.AndroidX.Compose.Runtime" />
         <PackageReference Include="Xamarin.AndroidX.Compose.Runtime.Saveable" />
         <PackageReference Include="Xamarin.AndroidX.Compose.UI" />
