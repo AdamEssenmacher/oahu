@@ -155,6 +155,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
+            // The kinds of the contract's types, which a data class's fields name, indexed once for all its types.
+            var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
             foreach (var type in contract.Stamp.Model.Types)
             {
                 if (seen.TryGetValue(type.Name, out var first) && first == type)
@@ -184,7 +186,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 // A type whose codec or members clash is not checked for its class files' names, so that a clash is
                 // one diagnostic, not also OAHU400 for the clashing cases.
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
-                declared &= DeclareMembers(context, package, contract, type);
+                declared &= DeclareMembers(context, package, contract, type, jvm);
                 if (declared && ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case))))
                     types.Add((type, origin));
             }
@@ -419,11 +421,11 @@ internal sealed class KotlinEmitter : INativeEmitter
     }
 
     // The fields of a record, the cases of a union and the fields of each, and the members of an enum, each in the
-    // scope of what declares them, in the spelling generated code gives them.
-    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type)
+    // scope of what declares them, in the spelling generated code gives them. The JVM class given is the contract's, of
+    // no name, built once for its types: a record's or a case's data class takes its own name with it.
+    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type, JvmClass jvm)
     {
         var qualified = $"{package}.{type.Name}";
-        var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
         var declared = true;
         switch (type.Kind)
         {
