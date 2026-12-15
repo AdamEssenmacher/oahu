@@ -40,8 +40,9 @@ public class Editor(port: OahuPort) {
      * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
      * thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitSave() {
         _connection.callAwaited(0)
@@ -57,8 +58,9 @@ public class Editor(port: OahuPort) {
      * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
      * thread.
      *
-     * Cancelling the coroutine does not end the wait, and cancels the token of a C# method that takes one; once the
-     * work has ended, the call throws the coroutine's CancellationException.
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
      */
     public suspend fun awaitLoad() {
         _connection.callAwaited(1)
