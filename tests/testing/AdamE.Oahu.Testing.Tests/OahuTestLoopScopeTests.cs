@@ -162,6 +162,28 @@ public sealed class OahuTestLoopScopeTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
+    // A fault the loop has reported already that a scope's resource throws as the scope closes after the factory
+    // threw is not a failure: the factory's exception leaves, and the test takes no failure.
+    [Fact]
+    public void A_scope_resource_that_throws_a_fault_the_loop_reported_after_the_factory_threw_is_no_failure()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        var fault = Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
+        var factoryBroke = new FormatException("The factory broke.");
+
+        var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+        {
+            scope.Add(new Owned(() => throw fault));
+            throw factoryBroke;
+        }));
+
+        Assert.Same(factoryBroke, thrown);
+        Assert.Empty(test.TakeFailures());
+        Assert.Throws<OahuFaultException>(test.Finish);
+    }
+
     // From code that reads a value the core refuses the exporter's creation after the factory ran, and the fault is
     // thrown. The scope is closed before it leaves.
     [Fact]

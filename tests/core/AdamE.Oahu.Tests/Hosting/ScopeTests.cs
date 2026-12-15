@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
@@ -275,6 +276,63 @@ public sealed class ScopeTests
         owner.Dispose();
 
         Assert.Equal(["second", "first"], log);
+    }
+
+    // A fault the loop has reported already, such as the one a thread check threw, is not a failure of the close.
+    [Fact]
+    public void A_member_that_throws_a_fault_the_loop_reported_leaves_the_close_throwing_nothing()
+    {
+        using var host = new LoopHarness();
+        var fault = ReportedFault();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => log.Add("first")));
+        owner.Scope.Add(new Cleanup(() => throw fault));
+
+        var thrown = Record.Exception(owner.Dispose);
+
+        Assert.Null(thrown);
+        Assert.Equal(["first"], log);
+        Assert.Single(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void With_a_fault_the_loop_reported_and_one_other_failure_only_the_other_leaves_as_itself()
+    {
+        using var host = new LoopHarness();
+        var fault = ReportedFault();
+        var broke = new FormatException();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => throw broke));
+        owner.Scope.Add(new Cleanup(() => throw fault));
+
+        var thrown = Record.Exception(owner.Dispose);
+
+        Assert.Same(broke, thrown);
+    }
+
+    [Fact]
+    public void A_resource_added_twice_is_disposed_twice()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var resource = new Cleanup(() => disposals++);
+        owner.Scope.Add(resource);
+        owner.Scope.Add(resource);
+
+        owner.Dispose();
+
+        Assert.Equal(2, disposals);
+    }
+
+    // The fault a source's thread check throws to the code that set it off the loop's thread: reported, and marked so.
+    private static OahuFaultException ReportedFault()
+    {
+        var source = new StateSource<int>(0);
+        source.Subscribe(new CountingObserver<int>());
+        return Assert.IsType<OahuFaultException>(OtherThread.Catch(() => source.Set(1)));
     }
 
     private static void ThrowBroke() => throw new FormatException("Broke.");

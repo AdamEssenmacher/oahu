@@ -23,7 +23,8 @@ public sealed class OahuScopeOwner : IDisposable
     /// <summary>Closes the scope, on the UI thread: disposes each resource it holds once, newest first.</summary>
     /// <remarks>
     /// A resource that throws does not stop the rest. Once all are tried, this throws what was thrown: the one
-    /// exception as itself, or an <see cref="AggregateException"/> of them in the order they were thrown. A second call
+    /// exception as itself, or an <see cref="AggregateException"/> of them in the order they were thrown. An exception
+    /// the loop has already reported as a fault is left out, as it is from a screen's teardown failures. A second call
     /// does nothing. A call on another thread is a fault: it is reported to the loop's host, nothing is closed and
     /// nothing is thrown, and a later call on the UI thread still closes the scope.
     /// </remarks>
