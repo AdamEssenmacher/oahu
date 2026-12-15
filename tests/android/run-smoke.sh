@@ -39,7 +39,9 @@ run_adb 10 shell am force-stop "$package"
 # which is also its main process's name, one of its processes whose name starts with a colon, such as "$package:remote",
 # or one of its components, such as "$package/.Main". Another app whose name only starts with the package's, such as
 # "$package.other", is not named, and nor is a process the app gives a global name of its own, such as
-# "com.example.worker": nothing in the entry ties it to the package. The smoke app and the probe declare no such process.
+# "com.example.worker". Such a process's start is still named, as am_proc_start ends with the component it hosts, such
+# as "$package/.Worker", but its end is not: am_kill, am_proc_died and am_crash give only the process's name. So the
+# report can show such a process starting and never ending. The smoke app and the probe declare no such process.
 names_package_awk='
     function names_package(message,    fields, count, i) {
         count = split(message, fields, /[][,]/)
