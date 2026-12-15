@@ -29,6 +29,8 @@ internal sealed record Sampler(
 
 internal sealed record Swatch(string Name, OahuColor Fill, OahuColor? Border);
 
+internal sealed record Schedule(DateOnly? Due, TimeOnly Reminder, OahuList<DateOnly> Closed);
+
 // The numbers are not the positions, and are never written.
 internal enum Priority
 {

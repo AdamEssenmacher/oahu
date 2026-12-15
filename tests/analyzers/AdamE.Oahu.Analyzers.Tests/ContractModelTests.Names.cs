@@ -90,13 +90,13 @@ public sealed partial class ContractModelTests
     }
 
     private const string Other = """
-        oahu 2 contract Other
+        oahu 3 contract Other
         stream 0 state Person: Person
         type Person = record {Name: string}
         """;
 
     private const string Third = """
-        oahu 2 contract Third
+        oahu 3 contract Third
         stream 0 state Shown: Screen
         type Screen = record {Name: string}
         """;
@@ -172,8 +172,8 @@ public sealed partial class ContractModelTests
     [InlineData(false)]
     public void Types_of_one_line_that_hold_types_that_differ_are_two_types(bool aFirst)
     {
-        var a = ("App", "App.IA", Parsed("oahu 2 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}"));
-        var b = ("App", "App.IB", Parsed("oahu 2 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}"));
+        var a = ("App", "App.IA", Parsed("oahu 3 contract A\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Calm}"));
+        var b = ("App", "App.IB", Parsed("oahu 3 contract B\nstream 0 state Shown: Person\ntype Person = record {Mood: Mood}\ntype Mood = enum {Busy}"));
 
         var across = ContractChecks.CheckAcrossContracts(aFirst ? [a, b] : [b, a], TestContext.Current.CancellationToken);
 
@@ -198,7 +198,7 @@ public sealed partial class ContractModelTests
     [Fact]
     public void Types_that_hold_themselves_are_compared_through_all_they_reach()
     {
-        const string Text = "oahu 2 contract {0}\nstream 0 state Shown: Node\ntype Node = record {{Next: Node?, Leaf: Leaf?}}\n" +
+        const string Text = "oahu 3 contract {0}\nstream 0 state Shown: Node\ntype Node = record {{Next: Node?, Leaf: Leaf?}}\n" +
             "type Leaf = record {{Back: Node?, Mark: {1}}}";
         var model = Parsed(string.Format(System.Globalization.CultureInfo.InvariantCulture, Text, "A", "int"));
 
