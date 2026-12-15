@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Analyzers.Tests;
 using AdamE.Oahu.Build.Emitters.Kotlin;

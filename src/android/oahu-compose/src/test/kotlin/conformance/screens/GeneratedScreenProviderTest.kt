@@ -56,11 +56,18 @@ class GeneratedScreenProviderTest {
     @Test
     fun aModelNamedAsAnAndroidTypeIsTheOneItsProviderBuilds() {
         val port = OahuPreviewPort().apply { setState(0) { it.writeInt(7) } }
-        ui.runOnIdle {
+        val handle = ui.runOnIdle {
             val handle = provider("Context").createScreen(ui.activity, port)
             ui.activity.setContentView(FrameLayout(ui.activity).apply { addView(handle.view) })
+            handle
         }
         ui.onNodeWithText("Shown 7").assertExists()
+        ui.runOnIdle {
+            assertEquals(1, port.liveSubscriptions)
+            handle.close()
+            assertEquals(0, port.liveSubscriptions)
+            assertNull(port.reportedFault)
+        }
     }
 
     // The hash is the first 8 bytes of the SHA-256 of the contract's signature, big-endian, as the exporter has it.
