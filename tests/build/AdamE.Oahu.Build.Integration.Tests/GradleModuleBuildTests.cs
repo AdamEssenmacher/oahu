@@ -205,6 +205,44 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Empty(_gradle.Runs);
     }
 
+    // The Gradle root is the project's folder, which holds the module and another project of the build that Android
+    // Studio built: every default item of the other project's folder is Gradle's too, and the project's own stay.
+    [Fact]
+    public void The_SDKs_default_items_of_another_project_of_the_build_in_the_projects_folder_are_not_the_apps()
+    {
+        _ = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
+        Files(
+            "Screens/build.gradle.kts", "Screens/libs/vendor.aar", "app/build.gradle", "app/build/outputs/aar/app-debug.aar", "app/libs/other.jar",
+            "app/src/main/java/B.java", "app/proguard-rules.pro", "build.gradle.kts", "libs/own.jar", "Java/Helper.java");
+        SdkDefaults();
+
+        Assert.Equal(
+            ["Java/Helper.java", "libs/own.jar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false"],
+            Items(Types, "-p:Module=Screens"));
+    }
+
+    // Foo.kt and FOO.kt are two files where the file system tells case, and each is an input of its own.
+    [Fact]
+    public void Inputs_whose_paths_differ_only_by_case_are_each_an_input()
+    {
+        var source = Path.Combine(Module, "src");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "Foo.kt"), "lower");
+        File.WriteAllText(Path.Combine(source, "FOO.kt"), "upper");
+        Assert.SkipUnless(
+            File.ReadAllText(Path.Combine(source, "Foo.kt")) == "lower",
+            "This file system does not tell Foo.kt from FOO.kt, so the two are one file.");
+
+        Build().Succeeded();
+        File.WriteAllText(Path.Combine(source, "FOO.kt"), "upper, edited");
+        Build().Succeeded();
+
+        var inputs = File.ReadAllLines($"{Work()}inputs.txt");
+        Assert.Contains(inputs, line => line.StartsWith(Path.Combine(source, "Foo.kt") + "|", StringComparison.Ordinal));
+        Assert.Contains(inputs, line => line.StartsWith(Path.Combine(source, "FOO.kt") + "|", StringComparison.Ordinal));
+        Assert.Equal(2, _gradle.Runs.Count);
+    }
+
     // The Gradle build is there whatever OahuKotlin says, and the SDK would bind its wrapper's jar.
     [Fact]
     public void With_Kotlin_off_the_Gradle_builds_items_are_still_not_the_apps_and_no_Gradle_runs()
@@ -508,6 +546,25 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(":app-screens:oahuHandBack", gradle.LastArguments[^1]);
     }
 
+    // A path written as Gradle's relative one is from the root, as every other is. The init script gets the module's
+    // folder too, and refuses a project of another folder.
+    [Fact]
+    public void A_ModulePath_without_its_leading_colon_is_from_the_root_and_the_init_script_gets_the_modules_folder()
+    {
+        using var app = new AppBuild(appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" ModulePath="app-screens" />""");
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Android", "Screens"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Android", "Screens", "build.gradle.kts"), "");
+        var gradle = new GradleStub(Path.Combine(app.Root, "App", "Android"), Path.Combine(app.Root, "gradle-stub"));
+
+        app.MSBuild(
+            "-restore", "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
+            $"-p:OahuAndroidMavenRepository={app.Root}", "-p:OahuAndroidVersion=1.2.3").Succeeded();
+
+        Assert.Equal(":app-screens", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(":app-screens:oahuHandBack", gradle.LastArguments[^1]);
+        Assert.Equal(Path.Combine(app.Root, "App", "Android", "Screens") + S, gradle.Last("OAHU_GRADLE_MODULE_FOLDER"));
+    }
+
     [Fact]
     public void A_module_in_no_Gradle_build_is_an_error()
     {
@@ -528,6 +585,22 @@ public sealed class GradleModuleBuildTests : IDisposable
         var run = Refused();
 
         Assert.Contains($"error OAHU226: The Gradle build {Android}{S} has no Gradle wrapper, {wrapper}: Oahu builds the module with the build's own wrapper, and downloads no Gradle itself.", run.Output, StringComparison.Ordinal);
+    }
+
+    // A relative repository is from the project's folder, as every path of the project is, in the check, in the
+    // settings script's properties and in the stamp, whatever folder the build runs in: the tests run it from the root.
+    [Fact]
+    public void A_relative_repository_is_from_the_projects_folder()
+    {
+        Build("-p:OahuAndroidMavenRepository=../maven repo").Succeeded();
+
+        Assert.Contains($"oahu.repository={(Repository + S).Replace("\\", "\\\\", StringComparison.Ordinal)}", File.ReadAllLines(Path.Combine(Android, "oahu.local.properties")));
+        Assert.Contains($"runtime|1.2.3 {Repository}{S}", File.ReadAllLines($"{Work()}inputs.txt"));
+        Build().Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        var run = Refused("-p:OahuAndroidMavenRepository=../no repo");
+        Assert.Contains($"error OAHU227: AdamE.Oahu.Android's Maven repository {Path.Combine(_app.Root, "no repo")}{S} does not exist.", run.Output, StringComparison.Ordinal);
     }
 
     [Theory]

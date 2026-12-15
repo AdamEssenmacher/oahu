@@ -21,7 +21,7 @@ internal sealed class GradleStub
             echo 'run'
             for argument in "$@"; do printf 'arg: %s\n' "$argument"; done
             printf 'cwd: %s\n' "$(pwd)"
-            for name in OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME; do
+            for name in OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_MODULE_FOLDER OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME; do
                 eval "value=\${$name-}"
                 printf 'env: %s=%s\n' "$name" "$value"
             done
@@ -53,7 +53,7 @@ internal sealed class GradleStub
         goto arguments
         :done
         >>"%here%gradle-runs.txt" echo cwd: !cd!
-        for %%n in (OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME) do >>"%here%gradle-runs.txt" echo env: %%n=!%%n!
+        for %%n in (OAHU_GRADLE_ROOT OAHU_GRADLE_WORK OAHU_GRADLE_MODULE OAHU_GRADLE_MODULE_FOLDER OAHU_GRADLE_VARIANT OAHU_GRADLE_ARTIFACT JAVA_HOME ANDROID_HOME) do >>"%here%gradle-runs.txt" echo env: %%n=!%%n!
         set "mode="
         if exist "%here%stub-mode" set /p mode=<"%here%stub-mode"
         if "!mode!"=="fail" (
