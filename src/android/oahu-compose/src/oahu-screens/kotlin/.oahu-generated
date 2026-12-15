@@ -1,0 +1,7 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language kotlin
+file com/adamessenmacher/oahu/screens/ContextScreenProvider.kt
+file com/adamessenmacher/oahu/screens/WelcomeScreenProvider.kt
+file conformance/screens/Context.kt
+file conformance/screens/Welcome.kt

@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Build.Emitters.Kotlin;
 using Xunit;
 
@@ -115,7 +117,7 @@ public sealed class KotlinConformanceSourcesTests
         type OahuPort = enum {Here}
         """;
 
-    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => $"L{index}: long").Append("Last: int"));
+    private static string Widest => string.Join(", ", Enumerable.Range(0, 124).Select(index => string.Create(CultureInfo.InvariantCulture, $"L{index}: long")).Append("Last: int"));
 
     /// <summary>
     /// Two models named as the nested classes of a model, whose own names those classes hide inside them: the preview
@@ -125,7 +127,21 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Companion = "oahu 2 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested" };
+    /// <summary>
+    /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
+    /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
+    /// </summary>
+    internal static readonly string Welcome = "oahu 2 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
+
+    internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
+
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens" };
+
+    // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
+    // Android and Compose, so the JVM module's folders hold what the emitter writes in the run's package alone.
+    private static (string Folder, bool Providers) FolderOf(string root) => root == "oahu-screens"
+        ? (Path.Combine(Root, "src", "android", "oahu-compose", "src", root, "kotlin"), true)
+        : (Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin"), false);
 
     [Theory]
     [MemberData(nameof(Folders))]
@@ -135,20 +151,24 @@ public sealed class KotlinConformanceSourcesTests
         {
             "oahu" => (Set(), "conformance.values"),
             "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            _ => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion)), "conformance.nested"),
+            _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
         };
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
-        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
+        var (folder, providers) = FolderOf(root);
+        var files = emitted.Files
+            .Where(file => providers || !file.Path.Relative.StartsWith("com/adamessenmacher/oahu/screens/", StringComparison.Ordinal))
+            .ToList();
         if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
         {
-            var written = OwnedFolder.Write(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+            var written = OwnedFolder.Write(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
             Assert.Empty(written.Diagnostics);
             return;
         }
 
-        var result = OwnedFolder.Check(folder, emitted.Language, emitted.Files, [], TestContext.Current.CancellationToken);
+        var result = OwnedFolder.Check(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
         Assert.True(
             result.IsCurrent,
             $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
@@ -161,11 +181,95 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void No_checked_in_file_imports_a_name_it_does_not_use(string root)
     {
-        var folder = Path.Combine(Root, "src", "android", "oahu-emitter-vectors", "src", root, "kotlin");
-        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
+        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
 
         Assert.NotEmpty(files);
         Assert.All(files, file => Assert.Empty(UnusedImports(File.ReadAllText(file)).Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    // Every name a checked-in generated file writes on its own, not after a dot, is one it declares, one it imports by
+    // name or a name its package generates: so no declaration of the app's, in the run's package or the providers', and
+    // no name of the Kotlin library's default imports, which a package's own declaration hides, is ever found in its
+    // place. A name after a dot is resolved on what is before it, so it is out of reach of any of them.
+    [Theory]
+    [MemberData(nameof(Folders))]
+    public void Every_name_a_checked_in_file_writes_alone_is_declared_imported_or_generated(string root)
+    {
+        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Empty(
+            UnresolvedNames(File.ReadAllText(file), PackageNames(files.Where(other => Path.GetDirectoryName(other) == Path.GetDirectoryName(file))))
+                .Select(name => $"{Path.GetFileName(file)}: {name}")));
+    }
+
+    /// <summary>The top-level names a package's generated files declare: each file's type or model, and a type's codec.</summary>
+    internal static IReadOnlySet<string> PackageNames(IEnumerable<string> stems) =>
+        stems.Select(Path.GetFileNameWithoutExtension).SelectMany(stem => new[] { stem!.TrimEnd('_'), stem.TrimEnd('_') + "Codec" }).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The names a generated Kotlin file writes alone, not after a dot, an at sign's annotation included, that it neither
+    /// declares nor imports and its package does not generate, and that are no keyword: each would be found by Kotlin's
+    /// scopes, where a declaration of the app's can stand first. Strings and comments are left out; so are a named
+    /// argument, a label and a lambda's or a function's parameter, which the file declares.
+    /// </summary>
+    internal static IEnumerable<string> UnresolvedNames(string text, IReadOnlySet<string> package)
+    {
+        var lines = text.Split('\n');
+        var known = new HashSet<string>(package, StringComparer.Ordinal);
+        foreach (var line in lines.Where(line => line.StartsWith("import ", StringComparison.Ordinal)))
+        {
+            var parts = line.Split(' ');
+            known.Add(parts.Length == 4 ? parts[3] : parts[1][(parts[1].LastIndexOf('.') + 1)..]);
+        }
+
+        var body = string.Join('\n', lines.Where(line => !line.StartsWith("import ", StringComparison.Ordinal) && !line.StartsWith("package ", StringComparison.Ordinal)));
+        body = Regex.Replace(body, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        body = Regex.Replace(body, @"//[^\n]*", "");
+        body = Regex.Replace(body, @"""(?:[^""\\]|\\.)*""", "\"\"");
+
+        // What the file declares: classes, objects, functions, properties, parameters, lambda parameters, type parameters
+        // and an enum's entries, one to a line.
+        foreach (var pattern in new[]
+        {
+            @"\b(?:class|object|interface|fun|val|var)\s+(?:<[^>]*>\s*)?`?(\w+)`?",
+            @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
+            @"[{,]\s*`?(\w+)`?\s*(?=,|->)",
+            @"(?m)^\s+`?(\w+)`?,\s*$",
+        })
+        {
+            foreach (Match match in Regex.Matches(body, pattern))
+                known.Add(match.Groups[1].Value);
+        }
+
+        // A type parameter where a class, an interface or a function declares it, each of its list; a type argument, as
+        // the String of _Value<String>, is a use of a name and declares nothing.
+        foreach (Match match in Regex.Matches(body, @"\b(?:(?:class|interface)\s+\w+\s*|fun\s*)<([^>]*)>"))
+        {
+            foreach (var parameter in match.Groups[1].Value.Split(','))
+                known.Add(Regex.Match(parameter, @"^\s*(?:(?:in|out|reified)\s+)?(\w+)").Groups[1].Value);
+        }
+
+        return Regex.Matches(body, @"(?<![\w.`:])(?>`?([A-Za-z_]\w*)`?)(?!\s*=[^=])")
+            .Select(match => match.Groups[1].Value)
+            .Where(name => !known.Contains(name) && !KotlinNames.HardKeywords.Contains(name) && !KotlinNames.OtherKeywords.Contains(name) && name is not ("it" or "_" or "file"))
+            .Distinct(StringComparer.Ordinal);
+    }
+
+    // A type argument is a use, not a declaration: a file whose import of a name it uses only as a type argument is
+    // removed, as String in _Value<String>, has that name unresolved, while a class's or a function's type parameters
+    // are its own.
+    [Fact]
+    public void A_name_used_only_as_a_type_argument_is_not_declared_by_it()
+    {
+        var path = Path.Combine(Root, "src", "android", "oahu-compose", "src", "oahu-screens", "kotlin", "conformance", "screens", "Welcome.kt");
+        var text = File.ReadAllText(path);
+        Assert.Contains("_Value<String>", text, StringComparison.Ordinal);
+
+        Assert.Contains("String", UnresolvedNames(text.Replace("import kotlin.String\n", "", StringComparison.Ordinal), new HashSet<string>(StringComparer.Ordinal)));
+        Assert.Empty(UnresolvedNames(
+            "import kotlin.Any\nprivate class Box<T, in A : Any>(value: T) {\n    fun <R> map(read: (T) -> R, other: A): R = read(value)\n}\n",
+            new HashSet<string>(StringComparer.Ordinal)));
     }
 
     /// <summary>The simple names or aliases a Kotlin file imports and writes nowhere else, as a whole word.</summary>
@@ -260,7 +364,7 @@ public sealed class KotlinConformanceSourcesTests
     private static JsonArray VectorTypes() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray();
 
-    private static string Count(int count) => count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
     internal static string Root { get; } =
         typeof(KotlinConformanceSourcesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "RepositoryRoot").Value!;
