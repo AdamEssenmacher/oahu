@@ -50,8 +50,10 @@ done
 # Each sed, grep and sort below runs in the C locale, byte by byte: they read dexdump's output, which holds raw bytes,
 # and the builds' logs, and in a UTF-8 locale macOS's sed stops at a byte that is no character. perl reads bytes
 # whatever the locale. The builds keep the caller's.
-here=$(cd "$(dirname "$0")" && pwd)
-repository=$(cd "$here/../../.." && pwd)
+# The checkout's physical path, as the copy's below: the build's logs give the paths it read with every link
+# followed, and the check that the build used none of the checkout's sources looks for this one in them.
+here=$(cd "$(dirname "$0")" && pwd -P)
+repository=$(cd "$here/../../.." && pwd -P)
 mkdir -p "$2/logs"
 # The copy's physical path, with every link followed, as Gradle and the compiler give the paths in their messages,
 # which the checks below look for.
