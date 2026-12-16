@@ -5,6 +5,7 @@ runner="$(dirname "$0")/run-smoke.sh"
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 export PATH="$test_dir:$PATH"
+mkdir "$test_dir/tmp"
 export POLL_COUNT_FILE="$test_dir/polls"
 export MARK_TAG_FILE="$test_dir/mark-tag"
 export SNAPSHOT_COUNT_FILE="$test_dir/snapshots"
@@ -142,6 +143,8 @@ case "$*" in
         ;;
     "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY${EXPECT_START_ARGS:+ $EXPECT_START_ARGS}")
         [[ -n $mark_tag ]] || { echo 'Launched before the marker was written.' >&2; exit 2; }
+        # The runner's read of the logs before the launch, in its temporary folder, goes missing.
+        [[ $SMOKE_CASE != snapshot_lost* ]] || rm -f "$TMPDIR"/oahu-smoke-logs.*
         perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' > "$LAUNCH_FILE"
         case "$SMOKE_CASE" in
             missing_activity)
@@ -195,7 +198,7 @@ case "$*" in
         bound() { echo "12-12 10:00:00.600 I/am_proc_bound(  600): $1"; }
         case "$SMOKE_CASE:$polls:$started" in
             # A failed read says nothing, and the IDs found earlier still count.
-            bound_read_fails:2:*|events_unavailable:*)
+            bound_read_fails:2:*|events_unavailable:*|snapshot_lost_events_down:*)
                 echo 'adb: device offline' >&2
                 exit 1
                 ;;
@@ -362,7 +365,7 @@ check() {
     # Bound the test itself in case the runner stops enforcing an adb timeout.
     output=$(SMOKE_CASE="$scenario" EXPECT_APK="$apk" EXPECT_PACKAGE="${app[0]}" EXPECT_ACTIVITY="${app[1]}" \
         EXPECT_TAG="${app[2]-}" EXPECT_END_LINE="${app[3]-}" EXPECT_START_ARGS="$start_args" \
-        perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" ${runner_option[@]+"${runner_option[@]}"} "$apk" \
+        TMPDIR="$test_dir/tmp" perl -e 'alarm 15; exec @ARGV or die $!' bash "$runner" ${runner_option[@]+"${runner_option[@]}"} "$apk" \
         ${runner_args[@]+"${runner_args[@]}"} 2>&1) ||
         status=$?
     if [[ $status != "$expected_status" ]]; then
@@ -396,6 +399,10 @@ check() {
     elif [[ $output == *'activity manager'* ]]; then
         events_error='printed the activity manager events without a failure report'
     fi
+    # A lost read before the launch ends the run as that, and not as some other failure.
+    if [[ $scenario == snapshot_lost* && $output == *'no longer holds the marker'* ]]; then
+        events_error='took a lost read before the launch for a wrapped log'
+    fi
     # An earlier run's entry, read before the launch, is never in the output.
     [[ $output != *'earlier run'* && $output != *'[0,77,'* && $output != *OahuMark0123456789ab* ]] ||
         events_error='printed an entry read before the launch'
@@ -427,6 +434,11 @@ check clock_back_after_launch 0 'com.adamessenmacher.oahu.jnismoke passed.'
 check clock_back_before_launch 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The logs hold nothing before the launch: an empty first read leaves every later line this run's.
 check empty_first_read 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The read before the launch goes missing after the launch, with an earlier PASS in every read: the run fails, and
+# does not take every entry for this run's.
+check snapshot_lost 1 "could not be read again, so this run's entries cannot be told from earlier ones."
+# The same with every event read failing, so the main log's read is the first to find the loss.
+check snapshot_lost_events_down 1 "could not be read again, so this run's entries cannot be told from earlier ones."
 # The earlier process's PASS arrives after the first read: the settle read finds it, the first read and the marker
 # are taken again, and this run, which logs nothing, times out.
 SMOKE_TIMEOUT_SECONDS=3 check late_pass 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
@@ -520,6 +532,10 @@ runner_option=(--ends-the-process)
 runner_args=("${smoke_app[@]}" "$end_line" --es oahu_mode foreign-run)
 start_args='--es oahu_mode foreign-run'
 check ends_expected 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# The line is the marker's own message, start: the marker, this run's own, is no late entry of the earlier process.
+runner_args=("${smoke_app[@]}" start --es oahu_mode foreign-run)
+check ends_expected 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+runner_args=("${smoke_app[@]}" "$end_line" --es oahu_mode foreign-run)
 # The read of the whole main log after the process ended no longer holds the marker.
 check ends_lost_marker 1 'The main log no longer holds the marker set before the launch' 'main diagnostics'
 # Another crash, whose line is not the expected one.
