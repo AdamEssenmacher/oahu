@@ -116,5 +116,35 @@ namespace App.Screens
                     break;
             }
         }
+
+        /// <inheritdoc />
+        protected override string? MemberName(int member) => member switch
+        {
+            0 => "title",
+            1 => "interval",
+            2 => "reset",
+            3 => "add",
+            4 => "refresh",
+            5 => "load",
+            6 => "sync",
+            7 => "find",
+            _ => null,
+        };
+
+        /// <inheritdoc />
+        protected override string? StreamName(int stream) => stream switch
+        {
+            0 => "count",
+            1 => "title",
+            2 => "refreshed",
+            3 => "running",
+            4 => "ticks",
+            5 => "fraction",
+            6 => "started",
+            7 => "interval",
+            8 => "tint",
+            9 => "messages",
+            _ => null,
+        };
     }
 }

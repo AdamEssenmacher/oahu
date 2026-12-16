@@ -136,6 +136,10 @@ internal static class ExporterEmitter
         OpenStream(code, values, model);
         code.Line();
         CallMember(code, values, model);
+        code.Line();
+        Names(code, "MemberName", "member", model.Members.Select(member => (member.Number, member.Name)));
+        code.Line();
+        Names(code, "StreamName", "stream", model.Streams.Select(stream => (stream.Number, stream.Name)));
         Codecs(code, values, findComponents, model);
 
         code.Close();
@@ -290,6 +294,20 @@ internal static class ExporterEmitter
         code.Line("    break;");
         code.Close();
         code.Close();
+    }
+
+    // The native name of each member or stream by its number, for a failure or a fault that names it: the name in lower
+    // camel case, as Swift and Kotlin spell it, and for an edit its editable's. The base reads it only then.
+    private static void Names(Code code, string method, string parameter, IEnumerable<(int Number, string Name)> names)
+    {
+        code.Line("/// <inheritdoc />");
+        code.Line($"protected override string? {method}(int {parameter}) => {parameter} switch");
+        code.Open();
+        foreach (var (number, name) in names)
+            code.Line($"{Number(number)} => {SymbolDisplay.FormatLiteral(ContractNames.LowerCamel(name), quote: true)},");
+        code.Line("_ => null,");
+        code.Out();
+        code.Line("};");
     }
 
     // A method that writes and a method that reads, as the contract uses them, for each record, union and enum it

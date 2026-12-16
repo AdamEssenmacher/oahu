@@ -73,7 +73,7 @@ internal static class HostLoopChecks
         created = null;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -115,7 +115,7 @@ internal static class HostLoopChecks
         var host = new IosMainThreadHost(
             new OahuHostOptions
             {
-                OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
+                OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
             endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
@@ -158,7 +158,7 @@ internal static class HostLoopChecks
         var host = new IosMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
-            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }), "the default handlers on a worker");
@@ -181,7 +181,7 @@ internal static class HostLoopChecks
         // The description lists 16 inner exceptions of each and stops near its budget with a notice of the rest.
         var aggregate = new AggregateException(Enumerable.Range(0, 16).Select(static _ =>
             (Exception)new AggregateException(Enumerable.Range(0, 16).Select(static _ => new ArgumentOutOfRangeException()))));
-        var expected = "An Oahu method failed: " + OahuExceptionDescription.Describe(aggregate);
+        var expected = "ProbeViewModel.save failed: " + OahuExceptionDescription.Describe(aggregate);
         if (System.Text.Encoding.UTF8.GetByteCount(expected) < 2500 ||
             !expected.EndsWith("more inner exceptions not listed", StringComparison.Ordinal))
             throw new InvalidOperationException("The description is too short to need several entries: " + expected.Length);
@@ -189,7 +189,7 @@ internal static class HostLoopChecks
         using var store = OSLog.OSLogStore.CreateStore(OSLog.OSLogStoreScope.CurrentProcessIdentifier, out var error) ??
             throw new InvalidOperationException("The log store did not open: " + error?.LocalizedDescription);
         using var start = store.GetPosition(NSDate.Now.AddSeconds(-1));
-        IosMainThreadHost.LogFailure(aggregate);
+        IosMainThreadHost.LogFailure(new OahuFailure(aggregate, "ProbeViewModel", "save"));
 
         // A timeout says how many reads finished and what the last one held, which tells entries that never came
         // from a read that never returned.

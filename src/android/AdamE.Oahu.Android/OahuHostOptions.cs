@@ -5,8 +5,10 @@ namespace AdamE.Oahu;
 /// <para>
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
 /// default, which writes to logcat at error level under the tag <c>Oahu</c> the exception's type, the types of its
-/// inner exceptions, and the message of an exception of Oahu's own, in one entry of at most 3,000 bytes that says
-/// how many inner exceptions it leaves out. The defaults call no virtual member of an
+/// inner exceptions, and the message of an exception of Oahu's own, in one entry whose description is at most 3,000
+/// bytes and says how many inner exceptions it leaves out. For a failure the entry starts with the contract and the
+/// member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the exception's message stays
+/// out, as it can hold the user's data, and <see cref="OnFailure"/> has it. The defaults call no virtual member of an
 /// exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
 /// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
 /// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
@@ -24,14 +26,15 @@ public sealed class OahuHostOptions
     /// <para>
     /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
     /// whose <see cref="Task"/> failed or was cancelled, or a callback on a screen's token that threw as the screen
-    /// closed. The exception is the one <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes; a screen's
-    /// cleanup failures arrive together in one <see cref="AggregateException"/>.
+    /// closed. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
+    /// contract and the member it came from; a screen's cleanup failures arrive together in one
+    /// <see cref="AggregateException"/>, which names the contract and no member.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
     /// </para>
     /// </remarks>
-    public Action<Exception>? OnFailure { get; init; }
+    public Action<Hosting.OahuFailure>? OnFailure { get; init; }
 
     /// <summary>Receives a fault just before the process ends. <see langword="null"/> writes it to logcat.</summary>
     /// <remarks>

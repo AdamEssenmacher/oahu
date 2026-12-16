@@ -256,8 +256,8 @@ public sealed class OahuTestLoopCultureTests
 
         public void HandleFatalFault(Exception cause) => throw new InvalidOperationException("No fault is raised.", cause);
 
-        public void ReportFailure(Exception exception) =>
-            throw new InvalidOperationException("No failure is reported.", exception);
+        public void ReportFailure(AdamE.Oahu.Hosting.OahuFailure failure) =>
+            throw new InvalidOperationException("No failure is reported.", failure.Exception);
     }
 
     // The count of open mounts is written with no culture.

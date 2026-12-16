@@ -657,7 +657,7 @@ public sealed partial class ExporterAwaitedRunTests
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
-            $"Member {second} was run awaited as call 4, the id of a call that has not completed and can still be " +
+            $"Member {second} of AwaitedViewModel was run awaited as call 4, the id of a call that has not completed and can still be " +
             "cancelled. The native side gives each call an id of its own.",
             fault.Message);
         Assert.Single(tokens);

@@ -37,7 +37,7 @@ internal static class HostLoopChecks
         var failures = Failures;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -89,7 +89,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(
             new OahuHostOptions
             {
-                OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
+                OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
             endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
@@ -132,7 +132,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
-            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }));

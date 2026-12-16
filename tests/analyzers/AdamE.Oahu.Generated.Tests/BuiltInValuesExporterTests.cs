@@ -135,7 +135,7 @@ public sealed class BuiltInValuesExporterTests
 
         var fault = Fault(screen, () => screen.Exporter.Subscribe(10));
 
-        Assert.StartsWith("OpenStream returned null for stream 10:", fault.Message);
+        Assert.StartsWith("OpenStream returned null for stream 10 of ClockViewModel:", fault.Message);
         Assert.Empty(screen.Sink.Messages);
     }
 
@@ -146,22 +146,22 @@ public sealed class BuiltInValuesExporterTests
 
         var fault = Fault(screen, () => screen.Exporter.Run(8, []));
 
-        Assert.StartsWith("CallMember called no method for member 8:", fault.Message);
+        Assert.StartsWith("CallMember called no method for member 8 of ClockViewModel:", fault.Message);
         Assert.Empty(screen.ViewModel.Calls);
     }
 
     [Theory]
-    [InlineData(Add, new byte[0])]
-    [InlineData(Add, new byte[] { 0x02, 0x00 })]
-    [InlineData(Reset, new byte[] { 0x00 })]
-    [InlineData(Load, new byte[] { 0x05, 0x61 })]
-    public void An_argument_that_is_not_the_members_value_is_a_fault_and_calls_nothing(int member, byte[] argument)
+    [InlineData(Add, "add", new byte[0])]
+    [InlineData(Add, "add", new byte[] { 0x02, 0x00 })]
+    [InlineData(Reset, "reset", new byte[] { 0x00 })]
+    [InlineData(Load, "load", new byte[] { 0x05, 0x61 })]
+    public void An_argument_that_is_not_the_members_value_is_a_fault_and_calls_nothing(int member, string name, byte[] argument)
     {
         using var screen = new Screen();
 
         var fault = Fault(screen, () => screen.Exporter.Run(member, argument));
 
-        Assert.StartsWith($"Member {member}'s argument is not its value in the wire format:", fault.Message);
+        Assert.StartsWith($"Member {member} (ClockViewModel.{name})'s argument is not its value in the wire format:", fault.Message);
         Assert.Empty(screen.ViewModel.Calls);
     }
 

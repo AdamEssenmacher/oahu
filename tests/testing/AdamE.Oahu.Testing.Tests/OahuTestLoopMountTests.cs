@@ -311,8 +311,11 @@ public sealed class OahuTestLoopMountTests
 
         mount.Dispose();
 
-        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()));
+        var taken = Assert.Single(test.TakeFailures());
+        var failure = Assert.IsType<AggregateException>(taken.Exception);
         Assert.Same(broke, Assert.Single(failure.InnerExceptions));
+        Assert.Equal(ChildExporter.ContractNativeName, taken.ContractName);
+        Assert.Null(taken.MemberName);
         Assert.Equal(OahuMountState.Closed, mount.State);
         test.Finish();
     }
@@ -1045,7 +1048,7 @@ public sealed class OahuTestLoopMountTests
 
         public void HandleFatalFault(Exception cause) => Failures.Add(cause);
 
-        public void ReportFailure(Exception exception) => Failures.Add(exception);
+        public void ReportFailure(OahuFailure failure) => Failures.Add(failure.Exception);
     }
 
     private sealed class Sink : IOahuSink

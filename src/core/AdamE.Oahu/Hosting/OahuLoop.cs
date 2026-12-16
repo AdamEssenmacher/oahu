@@ -894,7 +894,10 @@ public sealed class OahuLoop : IDisposable
     /// It reports whether or not the loop has ended: a failure is not work given to the loop, and the call that
     /// observed it is on the loop's thread now.
     /// </remarks>
-    internal void ReportFailure(Exception failure)
+    /// <param name="failure">What was thrown.</param>
+    /// <param name="contractName">The native name of the contract the failure came from.</param>
+    /// <param name="memberName">The native name of the member it came from, or null for none.</param>
+    internal void ReportFailure(Exception failure, string contractName, string? memberName)
     {
         Debug.Assert(_dispatcher.IsOnThread, "A failure is observed on the loop's thread.");
         if (HasReported(failure))
@@ -902,7 +905,7 @@ public sealed class OahuLoop : IDisposable
 
         try
         {
-            _failureSink.ReportFailure(failure);
+            _failureSink.ReportFailure(new OahuFailure(failure, contractName, memberName));
         }
         catch (Exception fault)
         {

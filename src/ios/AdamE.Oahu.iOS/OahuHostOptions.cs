@@ -6,7 +6,9 @@ namespace AdamE.Oahu;
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
 /// default, which writes to the unified log at error level under the subsystem <c>com.adamessenmacher.oahu</c> and the
 /// category <c>host</c> the exception's type, the types of its inner exceptions, and the message of an exception of
-/// Oahu's own, in at most 3,000 bytes that say how many inner exceptions they leave out. The unified log cuts an entry
+/// Oahu's own, in at most 3,000 bytes that say how many inner exceptions they leave out. For a failure the text starts
+/// with the contract and the member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the
+/// exception's message stays out, as it can hold the user's data, and <see cref="OnFailure"/> has it. The unified log cuts an entry
 /// at about 1 KB, so a longer description is written as entries of at most 1,000 bytes, each starting with its number
 /// and the count, such as <c>1/3</c>, and split at the end of a line where one fits. The defaults call
 /// no virtual member of an exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
@@ -26,14 +28,15 @@ public sealed class OahuHostOptions
     /// <para>
     /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
     /// whose <see cref="Task"/> failed or was cancelled, or a callback on a method's token that threw as the token was
-    /// cancelled. The exception is the one <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes; a screen's
-    /// cleanup failures arrive together in one <see cref="AggregateException"/>.
+    /// cancelled. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
+    /// contract and the member it came from; a screen's cleanup failures arrive together in one
+    /// <see cref="AggregateException"/>, which names the contract and no member.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
     /// </para>
     /// </remarks>
-    public Action<Exception>? OnFailure { get; init; }
+    public Action<Hosting.OahuFailure>? OnFailure { get; init; }
 
     /// <summary>Receives a fault just before the process ends. <see langword="null"/> writes it to the unified log.</summary>
     /// <remarks>

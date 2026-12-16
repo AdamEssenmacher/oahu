@@ -280,10 +280,12 @@ public static class OahuScreens
             // The creation's exception is the one that leaves. What owned threw is reported as the core reports what
             // an owner's resource throws as it closes: to the failure handler, or, when creating the loop is what
             // failed and there is none, to logcat as the default handler would.
+            // No exporter is known here, so the failure names no contract.
+            var reported = new OahuFailure(failure, contractName: null, memberName: null);
             if (s_host is { } host)
-                host.ReportCleanupFailure(failure);
+                host.ReportCleanupFailure(reported);
             else
-                AndroidMainThreadHost.LogFailure(failure);
+                AndroidMainThreadHost.LogFailure(reported);
         }
     }
 
