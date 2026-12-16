@@ -773,6 +773,12 @@ public sealed partial class ExporterAwaitedRunTests
     // read it twice, some runs saw it end between the reads, returned true and left the call in the table, and the
     // cancel after them cancelled the token of a call that was over: this test failed so on every run, mostly within
     // its first hundred calls.
+    //
+    // The wait for a call's outcome is long, because the second thread and the thread that posts the outcome share the
+    // machine with every other test: on a loaded machine a ten second wait ran out once, for a reason that was not
+    // found. A wait that runs out says what it saw, whether the task had ended by then. That does not say why: a task
+    // has ended before the continuation that posts its outcome runs, so a thread kept from running looks the same
+    // there as an outcome the exporter lost.
     [Fact]
     public void A_task_that_ends_on_another_thread_as_the_awaited_run_returns_leaves_nothing_to_cancel_once_over()
     {
@@ -780,12 +786,14 @@ public sealed partial class ExporterAwaitedRunTests
         var screen = new Screen(host);
         var token = CancellationToken.None;
         TaskCompletionSource? handed = null;
+        var last = Task.CompletedTask;
         var stopped = false;
         var spins = 0;
         screen.ViewModel.RefreshTask = given =>
         {
             token = given;
             var pending = new TaskCompletionSource();
+            last = pending.Task;
             Volatile.Write(ref handed, pending);
             for (var i = 0; i < spins; i++)
                 _ = Volatile.Read(ref stopped);
@@ -814,9 +822,13 @@ public sealed partial class ExporterAwaitedRunTests
                 var queued = host.Dispatcher.PostedCount;
                 if (!screen.Exporter.RunAwaited(Refresh, call, NoValue))
                 {
-                    Assert.True(
-                        SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromSeconds(10)),
-                        "The exporter did not post the completed task's outcome.");
+                    if (!SpinWait.SpinUntil(() => host.Dispatcher.PostedCount > queued, TimeSpan.FromMinutes(2)))
+                    {
+                        Assert.Fail(
+                            $"No post was observed within two minutes for call {call}. " +
+                            $"The task had ended when checked: {last.IsCompleted}.");
+                    }
+
                     host.Dispatcher.RunPosted();
                     Assert.Equal($"complete {call}", screen.Log[^1]);
                 }

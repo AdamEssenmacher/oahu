@@ -25,8 +25,8 @@ internal object StringCodec {
         String(
             reader.readString(),
             reader.readInt(),
-            reader.readList { reader.readString() },
-            reader.readNullable { reader.readList { StringCodec.read(reader) } },
+            readValue0(reader),
+            readValue1(reader),
         )
     }
 
@@ -34,8 +34,22 @@ internal object StringCodec {
         writer.nested {
             writer.writeString(value.value)
             writer.writeInt(value.`in`)
-            writer.writeList(value.`fun`) { _, item1 -> writer.writeString(item1) }
-            writer.writeNullable(value.`when`) { _, item1 -> writer.writeList(item1) { _, item2 -> StringCodec.write(writer, item2) } }
+            writeValue0(writer, value.`fun`)
+            writeValue1(writer, value.`when`)
         }
+    }
+
+    private fun readValue0(reader: RuntimeOahuReader): CollectionsList<KotlinString> =
+        reader.readList { reader.readString() }
+
+    private fun writeValue0(writer: OahuWriter, value: CollectionsList<KotlinString>) {
+        writer.writeList(value) { _, item1 -> writer.writeString(item1) }
+    }
+
+    private fun readValue1(reader: RuntimeOahuReader): CollectionsList<String>? =
+        reader.readNullable { reader.readList { StringCodec.read(reader) } }
+
+    private fun writeValue1(writer: OahuWriter, value: CollectionsList<String>?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeList(item1) { _, item2 -> StringCodec.write(writer, item2) } }
     }
 }
