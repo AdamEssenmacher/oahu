@@ -328,7 +328,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 
    A delivery turn counts as one piece of work and has its own [limits on rounds, observer deliveries and new keyed-list operations](#delivery-turns).
 
-5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if a [failure](#failures-in-a-test) was never taken, it throws an `InvalidOperationException` with the failure inside, or an `AggregateException` of them if there were several. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run. Otherwise, if a mount from `Mount<TContract>` is still open, it throws an `InvalidOperationException` that gives their number and names their contracts: nothing requested their close. A mount whose close was requested inside a native call and still waits has that close queued, so it is reported as work never run.
+5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if a [failure](#failures-in-a-test) was never taken, it throws an `InvalidOperationException` with the failure inside, or an `AggregateException` of them if there were several. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run. Otherwise, if a mount from `Mount<TContract>` is still open, it throws an `InvalidOperationException` that gives their number and names their contracts: nothing requested their close. A mount whose close was requested inside a native call and still waits has that close queued, so it is reported as work never run. Otherwise, if a screen from `Open<TContract>` is still open, it throws in the same way for the screens, as [A screen in a test](#a-screen-in-a-test) says.
 
    A fault raised after `Finish()` or `Dispose()` completes on the owning thread stays on the old loop. A `Dispose()` already refused on another thread may still be collecting diagnostics at that point. Its exception can carry the late fault if it is the loop's first fault. A later test loop never receives it. Whether the caller sees an exception depends on the operation. Setting a bound state source on the wrong thread throws an `OahuFaultException` to the caller. Calling a retained exporter's `Run` on the wrong thread records a fault on the old loop and returns normally. So keep a test's async work inside a run, where its faults reach the test.
 6. **`Dispose()` ends without checking.** On the test's thread it drops queued work and disposes the loop without running any of `Finish()`'s checks. Like `Finish()`, it closes no mount from `Mount<TContract>` and disposes no `owned` given with one: after the end, a mount disposed on the test's thread closes at once. A failing test that disposes the test loop as it unwinds, as a `using` declaration does, keeps its own exception. After a run ends the test loop, the test can still call `Finish()` to check for failures until someone calls `Dispose()` on any thread. After `Finish()` or `Dispose()`, another `Dispose()` returns on any thread. Disposing a live test loop on another thread throws an `InvalidOperationException` and ends nothing.
@@ -377,6 +377,35 @@ public void Saving_sets_the_title()
     test.Finish();
 }
 ```
+
+### A screen in a test
+
+A test that calls the view model directly, as the one above does, tests the view model. To test what crosses the seam, what the native side is sent and what its calls do, `Open<TContract>(viewModel, owned)` opens a real screen of the view model and returns an `OahuTestScreen<TContract>`. It takes a host's path: the exporter registered for the contract and an owned screen with `owned`, whose close and teardown order are the core's. A stand-in for the native side subscribes every stream as the screen is created, as a generated model does. Its `Model` is a `TContract` that holds only what crossed: every value the test reads from it was decoded from the bytes the exporter sent, and every argument the test passes is encoded before the member runs. The streams, members and values are those of the signature the registration records. The type argument is the contract interface.
+
+The model behaves as the generated Swift and Kotlin models do:
+
+- **State.** A state, an editable and a keyed list hold what crossed last, from the replay on, so `Current` and `Items` have it as soon as the screen is open. A new observer is given that value at once, or the rows as a clear and an insert of each, then each later one. Events give each occurrence that crosses while the observer is subscribed, and replay nothing.
+- **Order.** Messages are applied in the order they cross, one at a time: what crosses while an observer is being called, as when it calls a member, is applied after that observer's message.
+- **Edits and methods.** Each runs its member through the exporter in a native call. An edit returns once its settled value has crossed. A method that returns a `Task` is run awaited: its task ends, and never fails, once the call has completed, after what the method changed before it ended has crossed, or once the screen closes. The token passed to it cancels the call in a later pass. Give such a call to `Run(Func<Task>)`.
+- **Faults.** A keyed list's batch is checked against the rows as a native runtime checks it, and applied whole or refused whole as a fault. A message that cannot be read, a stream with no replay and an argument the wire format refuses are faults too, and the member does not run.
+- **The close.** `Close()` or `Dispose()` closes the screen as a host does. It ends every observer with `OnCompleted`, returns every call still waiting, and cancels the screen's token and each awaited call's token. After it the model keeps the last values that crossed, and a member called then runs nothing. `IsClosed` says whether it has closed. `Finish()` throws for a screen still open, and names its contract.
+
+```csharp
+[Fact]
+public void Saving_shows_the_saved_title()
+{
+    using var test = new OahuTestLoop();
+    using var screen = test.Open<IEditorViewModel>(new Editor());
+
+    test.Run(screen.Model.SaveAsync);
+
+    Assert.Equal("Saved", screen.Model.Title.Current);
+    screen.Close();
+    test.Finish();
+}
+```
+
+Here `IEditorViewModel` is the contract of `Editor` above, with `IOahuState<string> Title` and `Task SaveAsync()`. `Open` reads a contract's types by reflection and builds a proxy of its interface, so it needs a JIT, as a test has. A view model's child screens are still given by `Mount`, below: a mount has no native side, and `Open` is for the screen under test.
 
 ### Child screens in a test
 
