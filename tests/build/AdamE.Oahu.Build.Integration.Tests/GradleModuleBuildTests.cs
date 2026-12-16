@@ -209,7 +209,19 @@ public sealed class GradleModuleBuildTests : IDisposable
         var folder = Path.Combine(_app.Root, "App");
         var link = Path.Combine(Path.GetTempPath(), $"oahu-link-{Guid.NewGuid():N}");
         if (linked)
-            Directory.CreateSymbolicLink(link, _app.Root);
+        {
+            // The link alone is skipped where the system does not let the test make one, as on Windows without the
+            // right to; the case by the project's own path runs everywhere.
+            try
+            {
+                Directory.CreateSymbolicLink(link, _app.Root);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Assert.Skip("This system does not let the test make a symbolic link.");
+            }
+        }
+
         try
         {
             Assert.Equal(
