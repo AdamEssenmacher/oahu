@@ -47,10 +47,15 @@ for id in AdamE.Oahu AdamE.Oahu.Build; do
         exit 2
     fi
 done
+# Each sed, grep and sort below runs in the C locale, byte by byte: they read dexdump's output, which holds raw bytes,
+# and the builds' logs, and in a UTF-8 locale macOS's sed stops at a byte that is no character. perl reads bytes
+# whatever the locale. The builds keep the caller's.
 here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 mkdir -p "$2/logs"
-copy=$(cd "$2" && pwd)
+# The copy's physical path, with every link followed, as Gradle and the compiler give the paths in their messages,
+# which the checks below look for.
+copy=$(cd "$2" && pwd -P)
 app=$copy/GradleModuleApp/App
 kotlin=$app/Screens/src/main/kotlin
 screens=$kotlin/com/example/gradlemoduleapp
@@ -96,7 +101,7 @@ if (( ${#dexdumps[@]} == 0 )); then
     echo "check-build.sh: there is no dexdump in $sdk/build-tools; set ANDROID_HOME to the Android SDK." >&2
     exit 2
 fi
-dexdump=$(printf '%s\n' "${dexdumps[@]}" | sort -V | tail -n 1)
+dexdump=$(printf '%s\n' "${dexdumps[@]}" | LC_ALL=C sort -V | tail -n 1)
 
 # The classes that the DEX files of the APK of a configuration's build define, one descriptor a line, as
 # Lcom/example/A;, read once after its build into a file that defines then searches. A descriptor's text alone is also
@@ -114,13 +119,13 @@ read_classes() {
     local file dump
     for file in "${files[@]}"; do
         dump=$("$dexdump" "$file") || fail "dexdump could not read $file of the $1 APK."
-        printf '%s\n' "$dump" | sed -n "s/^  Class descriptor  : '\(.*\)'\$/\1/p" >> "$list"
+        printf '%s\n' "$dump" | LC_ALL=C sed -n "s/^  Class descriptor  : '\(.*\)'\$/\1/p" >> "$list"
     done
     [[ -s $list ]] || fail "dexdump listed no class in the $1 APK."
 }
 defines() {
     [[ -f $copy/classes-$1.txt ]] || fail "The classes of the $1 APK were not read."
-    grep -qxF -- "$2" "$copy/classes-$1.txt"
+    LC_ALL=C grep -qxF -- "$2" "$copy/classes-$1.txt"
 }
 
 # Makes the copy's sources the checkout's again, each changed file written now, so that the build sees it changed;
@@ -152,7 +157,7 @@ build() {
     (cd "$copy" && dotnet build "$app" -c "$configuration" -r android-x64 "-p:OahuPackageVersion=$version" \
         "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n "$@") > "$log" 2>&1
 }
-ran_gradle() { grep -qF 'GradleModuleApp: Gradle builds :Screens' "$log"; }
+ran_gradle() { LC_ALL=C grep -qF 'GradleModuleApp: Gradle builds :Screens' "$log"; }
 
 # The checkout's settings of a build, beside the app as they are above it in the checkout, and a NuGet.config whose
 # Oahu packages come from the package folder alone.
@@ -160,7 +165,7 @@ for file in global.json Directory.Build.props Directory.Packages.props .editorco
     cp "$repository/$file" "$copy/$file"
 done
 # The folder's path in a double-quoted XML attribute, with & first so that no entity is escaped twice.
-source=$(printf '%s' "$packages" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')
+source=$(printf '%s' "$packages" | LC_ALL=C sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')
 cat > "$copy/NuGet.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -190,8 +195,8 @@ folder_version=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
 for id in adame.oahu adame.oahu.build adame.oahu.android; do
     [[ -d $copy/packages/$id/$folder_version ]] || fail "The build did not restore $id $version into the copy's packages."
 done
-if grep -qF "$repository/src/" "$log"; then
-    grep -m 3 -F "$repository/src/" "$log" >&2
+if LC_ALL=C grep -qF "$repository/src/" "$log"; then
+    LC_ALL=C grep -m 3 -F "$repository/src/" "$log" >&2
     fail "The build from the packages used the checkout's sources."
 fi
 [[ -f $generated/CounterViewModel.kt ]] || fail 'The generator wrote no CounterViewModel.kt.'
@@ -202,7 +207,7 @@ defines Debug "$types/CounterViewModel;" || fail 'The APK has no class of the ge
 step '2. A build with nothing changed' again
 build Debug || fail 'The build with nothing changed failed.'
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
-grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
+LC_ALL=C grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'
 read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
@@ -222,7 +227,7 @@ if build Debug; then
 fi
 [[ ! -e $generated/CounterViewModel.kt && -f $generated/TallyViewModel.kt ]] ||
     fail 'The rename did not replace CounterViewModel.kt with TallyViewModel.kt.'
-grep -F "$screen(" "$log" | grep -qF ": error : Unresolved reference 'CounterViewModel'" ||
+LC_ALL=C grep -F "$screen(" "$log" | LC_ALL=C grep -qF ": error : Unresolved reference 'CounterViewModel'" ||
     fail "The build gave no error at the screen for the old model's name."
 perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen"
 mv "$screen" "$screens/TallyViewModelScreen.kt"
@@ -243,8 +248,8 @@ rm -f "$(work Debug)/gradle.log"
 if build Debug -p:OahuKotlinGeneratedFolder=Screens/src/main/kotlin; then
     fail 'The build into a folder the generator refuses succeeded.'
 fi
-grep -m 1 -F 'error OAHU204:' "$log" || fail "The build gave no OAHU204, the generator's refusal of the folder."
-grep -m 1 -F 'error OAHU215:' "$log" || fail 'The build gave no OAHU215, which stops the build after a generation error.'
+LC_ALL=C grep -m 1 -F 'error OAHU204:' "$log" || fail "The build gave no OAHU204, the generator's refusal of the folder."
+LC_ALL=C grep -m 1 -F 'error OAHU215:' "$log" || fail 'The build gave no OAHU215, which stops the build after a generation error.'
 ! ran_gradle || fail 'The build ran Gradle after a generation error.'
 [[ ! -e $(work Debug)/gradle.log ]] || fail 'Gradle wrote a log after a generation error.'
 cmp -s "$copy/module-before.aar" "$(work Debug)/module.aar" || fail "The generation error changed the module's AAR."
@@ -256,13 +261,13 @@ if build Debug; then
     fail 'The build with a Kotlin error succeeded.'
 fi
 # The file's path is text, not a pattern: the copy's folder may hold what a pattern reads, as $.
-grep -F "$screen($line," "$log" | grep -E '\([0-9]+,[0-9]+\): error : ' || fail 'The Kotlin error is not an error at its file, line and column.'
-grep -m 1 -F 'error OAHU228: Gradle could not build the module :Screens' "$log" || fail 'The build gave no error that names the log.'
+LC_ALL=C grep -F "$screen($line," "$log" | LC_ALL=C grep -E '\([0-9]+,[0-9]+\): error : ' || fail 'The Kotlin error is not an error at its file, line and column.'
+LC_ALL=C grep -m 1 -F 'error OAHU228: Gradle could not build the module :Screens' "$log" || fail 'The build gave no error that names the log.'
 sync_sources
 
 step '7. A Release build' release
 build Release || fail 'The Release build failed.'
-grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
+LC_ALL=C grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
 read_classes Release
 defines Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
 
@@ -280,7 +285,7 @@ PY
 if build Debug; then
     fail 'The build of a module that compiles no Kotlin succeeded.'
 fi
-grep -m 1 -F 'error : The module :Screens compiles no Kotlin, so its AAR would hold none of the generated models.' "$log" ||
+LC_ALL=C grep -m 1 -F 'error : The module :Screens compiles no Kotlin, so its AAR would hold none of the generated models.' "$log" ||
     fail "The build gave no error that the module compiles no Kotlin."
 sync_sources
 
