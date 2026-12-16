@@ -23,7 +23,7 @@ internal object SwatchCodec {
         Swatch(
             reader.readString(),
             reader.readColor(),
-            reader.readNullable { reader.readColor() },
+            readValue0(reader),
         )
     }
 
@@ -31,7 +31,14 @@ internal object SwatchCodec {
         writer.nested {
             writer.writeString(value.name)
             writer.writeColor(value.fill)
-            writer.writeNullable(value.border) { _, item1 -> writer.writeColor(item1) }
+            writeValue0(writer, value.border)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): OahuColor? =
+        reader.readNullable { reader.readColor() }
+
+    private fun writeValue0(writer: OahuWriter, value: OahuColor?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeColor(item1) }
     }
 }

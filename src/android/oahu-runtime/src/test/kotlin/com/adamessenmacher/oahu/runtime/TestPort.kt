@@ -14,6 +14,13 @@ internal class TestPort : OahuPort {
     val faults = mutableListOf<String>()
     var replay: (Int) -> Unit = {}
     var onRun: (Int, ByteBuffer) -> Unit = { _, _ -> error("Unexpected member call.") }
+    /** Answers an awaited call: true when its work was over. Each call is logged in [awaited] first. */
+    var onRunAwaited: (member: Int, call: Long, ByteBuffer) -> Boolean = { _, _, _ -> error("Unexpected awaited call.") }
+    val awaited = mutableListOf<Pair<Int, Long>>()
+    /** Each cancel's id, in order, then the hook, with the thread it arrived on in [cancelThreads]. */
+    val cancels = mutableListOf<Long>()
+    val cancelThreads = mutableListOf<Thread>()
+    var onCancel: (Long) -> Unit = {}
     var beforeEnd: (Int) -> Unit = {}
     var onEnd: (Int) -> Unit = {}
     var onFault: () -> Unit = {}
@@ -42,6 +49,17 @@ internal class TestPort : OahuPort {
     }
 
     override fun run(member: Int, argument: ByteBuffer) = onRun(member, argument)
+
+    override fun runAwaited(member: Int, call: Long, argument: ByteBuffer): Boolean {
+        awaited += member to call
+        return onRunAwaited(member, call, argument)
+    }
+
+    override fun cancel(call: Long) {
+        cancels += call
+        cancelThreads += Thread.currentThread()
+        onCancel(call)
+    }
 
     override fun reportFault(message: String) {
         faults += message

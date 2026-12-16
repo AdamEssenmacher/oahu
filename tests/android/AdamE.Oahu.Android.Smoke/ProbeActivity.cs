@@ -65,8 +65,10 @@ public sealed class ProbeActivity : Activity
             VerifyReadOnlyMessages();
             VerifyNullFault(KotlinProbes.ConnectNull, "null sink");
             VerifyNullFault(KotlinProbes.RunNull, "null argument buffer");
+            VerifyNullFault(VerifyRunAwaitedNull, "null argument buffer");
             VerifyDisposedPortActivates();
             VerifyRunAcceptsOnlyTheExporterPort();
+            await AwaitedChecks.VerifyAsync();
             // Last: the process's loop stays on the main thread, where the checks above create loops of their own.
             await HostLoopChecks.VerifyBeforeInitializeAsync(this);
             await HostLoopChecks.VerifyProcessLoopAsync();
@@ -176,6 +178,13 @@ public sealed class ProbeActivity : Activity
             throw new InvalidOperationException($"The port did not report a {expected} through the loop.", fault);
     }
 
+    // An awaited run whose argument is a fault runs nothing, and answers true, since no completion follows.
+    private static void VerifyRunAwaitedNull(AndroidExporterPort port)
+    {
+        if (!KotlinProbes.RunAwaitedNull(port))
+            throw new InvalidOperationException("An awaited run with a null argument buffer answered false.");
+    }
+
     // Kotlin holds the port weakly, so its Java object can be called after Dispose. The runtime must then make a peer
     // that ends the app with Oahu's message, not throw into the JVM because it cannot make one.
     private static void VerifyDisposedPortActivates()
@@ -228,6 +237,8 @@ public sealed class ProbeActivity : Activity
         public void Connect(Abi.IOahuSink sink) { }
         public void ReportFault(string message) { }
         public void Run(int member, Java.Nio.ByteBuffer argument) { }
+        public bool RunAwaited(int member, long call, Java.Nio.ByteBuffer argument) => true;
+        public void Cancel(long call) { }
         public void Subscribe(int stream) { }
         public void Unsubscribe(int stream) { }
     }
@@ -286,7 +297,7 @@ public sealed class ProbeActivity : Activity
         }
     }
 
-    private sealed class ProbeHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink, IDisposable
+    internal sealed class ProbeHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink, IDisposable
     {
         private readonly Handler _handler = new(Looper.MainLooper!);
         internal List<Exception> Faults { get; } = [];

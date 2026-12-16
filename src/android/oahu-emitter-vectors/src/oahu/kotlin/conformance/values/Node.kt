@@ -23,7 +23,7 @@ internal object NodeCodec {
         Node(
             reader.readString(),
             DoublePointCodec.read(reader),
-            reader.readList { NodeCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
@@ -31,7 +31,14 @@ internal object NodeCodec {
         writer.nested {
             writer.writeString(value.name)
             DoublePointCodec.write(writer, value.origin)
-            writer.writeList(value.children) { _, item1 -> NodeCodec.write(writer, item1) }
+            writeValue0(writer, value.children)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): List<Node> =
+        reader.readList { NodeCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: List<Node>) {
+        writer.writeList(value) { _, item1 -> NodeCodec.write(writer, item1) }
     }
 }

@@ -20,14 +20,21 @@ internal object LinkCodec {
     fun read(reader: OahuReader): Link = reader.nested {
         Link(
             reader.readString(),
-            reader.readNullable { LinkCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
     fun write(writer: OahuWriter, value: Link) {
         writer.nested {
             writer.writeString(value.name)
-            writer.writeNullable(value.next) { _, item1 -> LinkCodec.write(writer, item1) }
+            writeValue0(writer, value.next)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): Link? =
+        reader.readNullable { LinkCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: Link?) {
+        writer.writeNullable(value) { _, item1 -> LinkCodec.write(writer, item1) }
     }
 }

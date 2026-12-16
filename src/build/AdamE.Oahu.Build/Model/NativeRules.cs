@@ -81,8 +81,10 @@ internal static class NativeRules
     internal const string BuildStopped = "OAHU215";
 
     /// <summary>
-    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>, or an app
-    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>.
+    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>; an app
+    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>; or
+    /// an app that declares more than one <c>OahuGradleModule</c>, one without its <c>Package</c>, or one that is not a
+    /// folder with a <c>build.gradle.kts</c> or a <c>build.gradle</c>.
     /// </summary>
     internal const string LanguageInvalid = "OAHU216";
 
