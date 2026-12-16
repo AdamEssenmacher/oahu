@@ -57,3 +57,11 @@ def button(nodes, label, enabled=True):
                 raise AssertionError(f"Expected {label} enabled={enabled}")
             return node
     raise AssertionError(f"Missing control {label}")
+
+
+def check_selected(nodes, label):
+    # A selected Material navigation item need not advertise another click action.
+    for node in nodes:
+        if node.get("selected") == "true" and any(child.get("text") == label for child in node.iter()):
+            return
+    raise AssertionError(f"Expected {label} selected")

@@ -12,6 +12,8 @@
 | [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
+| [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
+| [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -91,4 +93,18 @@ A downward swipe fetched delivery 1 on a fresh launch. Cancel stopped a held req
 5ceb432cac92f2289e8d7dccbb38b28e6af409e4160567121569ab698427cca1  AdamE.Oahu.0.0.0-local.nupkg
 2ddf11723948877dc91ce4f715d7be575b66602f08594626ce124976ae26184e  AdamE.Oahu.Android.0.0.0-local.nupkg
 2b9b225f04112f35dcf4ea326c0eed667ddde4c4c87aaa823dd8ddcff92d60de  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Workspace selection and drawer · December 16, 2026 · API 36 · arm64
+
+On the Pixel emulator the compact Projects menu selected Home and opened Garden. Starring Choose seedlings updated Home Favorites. Returning to Studio cleared the open Favorites detail and showed an empty list. Choosing Home from the drawer restored the favorite. Choosing Home again retained the open Garden visit. In Explore a short drag kept the drawer open. Close, Android Back, the scrim and a longer drag each dismissed it.
+
+With a held Studio inbox request, widening the display to 960 × 800 dp kept the request active and exposed the sidebar. Selecting Home returned Projects to Garden. Hiding and showing the sidebar preserved Home. Returning to Studio allowed a new held request. The wide drawer kept its Close control within 340 dp of the leading edge. Restoring the original phone size retained Home and its compact menu.
+
+The initial run hit an Android launch timeout. The emulator was restarted before verification. Both Release builds used the same locally packed feed. The final build passed both workspace checks and the favorites and inbox checks, including opening the imported task through Field guide.
+
+```text
+a64d00bfc559439b79b2e3557ffb9d6acc2feef8f493a970d8c201d5b63b76f8  AdamE.Oahu.0.0.0-local.nupkg
+0cb6d504674269cac5a157f67bcc3e0e763805c40f22cd02be6b8c21cdcc7155  AdamE.Oahu.Android.0.0.0-local.nupkg
+c30dc3c4ec8728f9a32f1f6b9f621833919fdefdbb248e629d106badae0d8a6d  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

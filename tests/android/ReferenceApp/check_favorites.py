@@ -4,6 +4,7 @@ from emulator import adb, launch, tap, wait_for
 
 launch()
 tap("Projects")
+tap("Field guide")
 tap("Check the proof")
 tap("Add to Favorites")
 wait_for("Remove from Favorites")

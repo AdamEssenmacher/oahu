@@ -1,7 +1,6 @@
 package com.adamessenmacher.referenceapp
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,85 +9,138 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.OahuMount
 
-private data class Destination(val title: String, val mountId: Long)
+private sealed class Page(val title: String) {
+    object Drawer : Page("Workspace drawer")
+    object Inbox : Page("Task inbox")
+    class Tasks(project: String) : Page(project)
+    class Screen(title: String, val mountId: Long) : Page(title)
+}
 
 private enum class Tab(val icon: ImageVector) {
     Explore(Icons.Default.Home), Projects(Icons.AutoMirrored.Filled.List), Favorites(Icons.Default.Star)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryViewModelScreen(model: GalleryViewModel) {
     // Mount IDs belong to this gallery. Never restore an ID into a new activity.
     var tab by remember(model) { mutableStateOf(Tab.Explore) }
-    val pages = remember(model) { mutableStateMapOf<Tab, Destination>() }
-    val scrolls = remember(model) { Tab.entries.associateWith { ScrollState(0) } }
+    val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
     val visits = rememberSaveableStateHolder()
-    val page = pages[tab]
-    fun up() {
-        visits.removeState(tab.name)
-        pages.remove(tab)
+    val stack = stacks.getValue(tab)
+    val page = stack.lastOrNull()
+    fun pop() {
+        visits.removeState("${tab.name}:${stack.size}")
+        stack.removeAt(stack.lastIndex)
+    }
+    fun select(workspace: Workspace) {
+        if (model.selection == workspace) return
+        model.selection = workspace
+        // Keep Explore, including the drawer example, independent of either board.
+        for (owner in listOf(Tab.Projects, Tab.Favorites)) {
+            val history = stacks.getValue(owner)
+            for (depth in 0..history.size) visits.removeState("${owner.name}:$depth")
+            history.clear()
+        }
     }
     BackHandler(enabled = page != null || tab != Tab.Explore) {
-        if (page != null) up() else tab = Tab.Explore
+        if (page != null) pop() else tab = Tab.Explore
     }
     val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF83D5CB))
                  else lightColorScheme(primary = Color(0xFF006B61), surface = Color(0xFFF5F8F7))
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding()) {
-                TopAppBar(
-                    title = { Text(page?.title ?: tab.name) },
-                    navigationIcon = {
-                        if (page != null) {
-                            IconButton(onClick = { up() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Navigate up")
-                            }
-                        }
-                    },
-                    windowInsets = WindowInsets(0),
-                )
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (page == null) {
-                        Gallery(model, tab, scrolls.getValue(tab)) { pages[tab] = it }
-                    } else {
-                        visits.SaveableStateProvider(tab.name) {
-                            if (page.mountId == model.inboxId) {
-                                // The inbox owns the scroll container for pull-to-refresh.
-                                OahuMount(page.mountId)
-                            } else {
-                                Column(
-                                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                                ) {
+            BoxWithConstraints(Modifier.safeDrawingPadding()) {
+                val wide = maxWidth >= 840.dp
+                val body: @Composable (() -> Unit) -> Unit = { show ->
+                    GalleryLayout(model, tab, page, wide, { tab = it }, ::pop, ::select) {
+                        visits.SaveableStateProvider("${tab.name}:${stack.size}") {
+                            when (page) {
+                                Page.Drawer -> DrawerExample(model.selection, show)
+                                Page.Inbox -> OahuMount(model.inboxId)
+                                is Page.Screen -> Form {
                                     OahuMount(page.mountId)
                                     if (page.mountId == model.digestId) DigestDemoActions(model)
                                 }
+                                else -> Form { Gallery(model, tab, page) { stack.add(it) } }
                             }
                         }
                     }
                 }
-                if (page == null || tab != Tab.Explore) {
-                    NavigationBar(windowInsets = WindowInsets(0)) {
-                        Tab.entries.forEach { item ->
-                            NavigationBarItem(
-                                selected = tab == item,
-                                onClick = { tab = item },
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                label = { Text(item.name) },
-                            )
+                if (page == Page.Drawer) WorkspaceDrawer(model.selection, ::select, maxWidth, body)
+                else body {}
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GalleryLayout(
+    model: GalleryViewModel, tab: Tab, page: Page?, wide: Boolean,
+    switchTab: (Tab) -> Unit, up: () -> Unit, select: (Workspace) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    var sidebar by remember { mutableStateOf(true) }
+    val projects = tab == Tab.Projects
+    val navigation = tab != Tab.Explore || page == null || page == Page.Drawer
+    Row(Modifier.fillMaxSize()) {
+        if (wide && navigation) {
+            NavigationRail(windowInsets = WindowInsets(0)) {
+                Tab.entries.forEach { item ->
+                    NavigationRailItem(
+                        selected = tab == item, onClick = { switchTab(item) },
+                        icon = { Icon(item.icon, contentDescription = null) },
+                        label = { Text(item.name) },
+                    )
+                }
+            }
+        }
+        if (projects && wide && sidebar) {
+            PermanentDrawerSheet(Modifier.width(248.dp), windowInsets = WindowInsets(0)) {
+                WorkspaceList(model.selection, select)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            TopAppBar(
+                title = { Text(page?.title ?: tab.name, maxLines = 1) },
+                navigationIcon = {
+                    if (page != null) {
+                        IconButton(onClick = up) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Navigate up")
                         }
+                    }
+                },
+                actions = {
+                    if (projects && wide) {
+                        IconButton(onClick = { sidebar = !sidebar }) {
+                            Icon(Icons.Default.Menu, if (sidebar) "Hide sidebar" else "Show sidebar")
+                        }
+                    } else if (projects && page == null) {
+                        WorkspaceMenu(model.selection, select)
+                    }
+                },
+                windowInsets = WindowInsets(0),
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            if (navigation && !wide) {
+                NavigationBar(windowInsets = WindowInsets(0)) {
+                    Tab.entries.forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item, onClick = { switchTab(item) },
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = { Text(item.name) },
+                        )
                     }
                 }
             }
@@ -97,29 +149,41 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
 }
 
 @Composable
-private fun Gallery(model: GalleryViewModel, tab: Tab, scroll: ScrollState, open: (Destination) -> Unit) {
+private fun Form(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.verticalScroll(scroll).padding(20.dp),
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (tab == Tab.Explore) {
-            Section("First steps")
-            Example("Counter", model.counterId, open)
-            Example("View cancellation", model.loadsId, open)
-            Section("Input")
-            Example("Text editing", model.editingId, open)
-            Example("Password form", model.passwordFormId, open)
-            Example("Dependent controls", model.controlsId, open)
-            Section("Settings")
-            Example("Digest settings", model.digestId, open)
-        } else {
-            val tasks = if (model.selection == Workspace.Studio) model.studioTasks else model.homeTasks
-            Section(model.project)
-            if (tab == Tab.Projects) Example("Task inbox", model.inboxId, open)
-            if (tab == Tab.Favorites && tasks.none { it.isFavorite }) Text("No favorites")
-            for (task in tasks) {
-                if (tab == Tab.Projects || task.isFavorite) {
-                    Example(task.title, task.mountId, open, task.isFavorite)
+        content = content,
+    )
+}
+
+@Composable
+private fun Gallery(model: GalleryViewModel, tab: Tab, page: Page?, open: (Page) -> Unit) {
+    if (tab == Tab.Explore) {
+        @Composable
+        fun Sample(title: String, id: Long) {
+            Example(title) { open(Page.Screen(title, id)) }
+        }
+        Section("First steps")
+        Sample("Counter", model.counterId)
+        Sample("View cancellation", model.loadsId)
+        Section("Input")
+        Sample("Text editing", model.editingId)
+        Sample("Password form", model.passwordFormId)
+        Sample("Dependent controls", model.controlsId)
+        Section("Settings")
+        Sample("Digest settings", model.digestId)
+        Example(Page.Drawer.title) { open(Page.Drawer) }
+    } else if (tab == Tab.Projects && page == null) {
+        Example(Page.Inbox.title) { open(Page.Inbox) }
+        Example(model.project) { open(Page.Tasks(model.project)) }
+    } else {
+        val tasks = if (model.selection == Workspace.Studio) model.studioTasks else model.homeTasks
+        if (tab == Tab.Favorites && tasks.none { it.isFavorite }) Text("No favorites")
+        for (task in tasks) {
+            if (tab == Tab.Projects || task.isFavorite) {
+                Example(if (task.isFavorite) "★  ${task.title}" else task.title) {
+                    open(Page.Screen(task.title, task.mountId))
                 }
             }
         }
@@ -133,15 +197,9 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Example(title: String, id: Long, open: (Destination) -> Unit, favorite: Boolean = false) {
-    Surface(
-        onClick = { open(Destination(title, id)) },
-        shape = MaterialTheme.shapes.large,
-        tonalElevation = 2.dp,
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(if (favorite) "★  $title" else title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        }
+private fun Example(title: String, open: () -> Unit) {
+    Surface(onClick = open, shape = MaterialTheme.shapes.large, tonalElevation = 2.dp) {
+        Text(title, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            style = MaterialTheme.typography.titleMedium)
     }
 }

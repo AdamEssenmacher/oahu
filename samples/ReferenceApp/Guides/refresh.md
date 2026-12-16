@@ -4,7 +4,7 @@
 
 1. Tap **Hold next reply**. This starts request 1 and keeps it pending. Tap **Refresh inbox** and wait for **Review delivery 2**. Check that **Completed refreshes** is 1 and **Held calls returned** is still 0. Tap **Release reply**. The held count reaches 1 even though the superseded request publishes no event. The suggestion stays at 2 and the completed count stays at 1.
 2. Tap **Simulate offline**. The last suggestion stays visible alongside the error. Tap **Retry**. Delivery 4 replaces delivery 2 and the count reaches 2. Both successes sent the same event.
-3. Tap **Add to project**, then go back. On Android, open **Review delivery 4** under Field guide in Projects. On iOS, open **Field guide** to find it. You can favorite this [keyed task](collections.md) on either platform.
+3. Tap **Add to project**, then go back. Open **Field guide → Review delivery 4**. You can favorite this [keyed task](collections.md) on either platform.
 
 Return to the inbox and pull down to refresh. Hold another reply and cancel it. The spinner should stop without losing the suggestion. Hold another reply, switch to Favorites, then return to Projects. The request stops and the count stays at one. Hold one more reply and go Back. Reopen the inbox. The suggestion survives, the held request is gone and the count for this visit starts at zero.
 

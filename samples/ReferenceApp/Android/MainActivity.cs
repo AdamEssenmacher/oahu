@@ -1,9 +1,12 @@
+using Android.Content.PM;
 using AdamE.Oahu;
 using AndroidX.Activity;
 
 namespace ReferenceApp;
 
-[Activity(Label = "Oahu", MainLauncher = true, Theme = "@style/OahuTheme")]
+[Activity(Label = "Oahu", MainLauncher = true, Theme = "@style/OahuTheme",
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize |
+        ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout)]
 public sealed class MainActivity : ComponentActivity
 {
     private OahuContainer? _container;
