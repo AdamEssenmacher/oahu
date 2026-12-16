@@ -73,7 +73,8 @@ struct TextDifferenceTests {
         let base: String
         let typed: String
         let model: String
-        /// The text proposed, or nil when the change has no place in the model's value.
+        /// The text proposed, or nil when the field's text is proposed as it is: the user changed nothing of the held
+        /// text, or the change has no place in the model's value.
         let rebased: String?
         var testDescription: String { label }
     }
@@ -89,12 +90,22 @@ struct TextDifferenceTests {
         .init(
             label: "a paste over a selection before it", base: "abcd1", typed: "axyd1", model: "abcd", rebased: "axyd"),
         .init(label: "a model that changed by itself", base: "ab1", typed: "ab1c", model: "zab", rebased: "zabc"),
-        .init(label: "no change", base: "abc", typed: "abc", model: "ABC", rebased: "ABC"),
+        .init(label: "no change", base: "abc", typed: "abc", model: "ABC", rebased: nil),
         .init(label: "a model equal to the held text", base: "ab", typed: "abc", model: "ab", rebased: "abc"),
-        .init(label: "an empty held text", base: "", typed: "a", model: "X", rebased: "aX"),
+        .init(label: "an empty held text", base: "", typed: "a", model: "X", rebased: nil),
         .init(label: "all of the held text deleted", base: "ab1", typed: "", model: "ab", rebased: ""),
+        .init(label: "a model that the held text is a prefix of", base: "ab", typed: "abx", model: "abc", rebased: nil),
         .init(
-            label: "a model that the held text is a prefix of", base: "ab", typed: "abx", model: "abc", rebased: "abxc"),
+            label: "a key that brings a refused backspace back to the model's value", base: "ab", typed: "abc",
+            model: "abc", rebased: nil),
+        .init(label: "a clear of a held prefix of the model", base: "ab", typed: "", model: "abc", rebased: nil),
+        .init(
+            label: "a second backspace during the hold of a refused one", base: "ab", typed: "a", model: "abc",
+            rebased: nil),
+        .init(label: "a key into an empty held text the model prefixed", base: "", typed: "5", model: "$", rebased: nil),
+        .init(
+            label: "a key away from where the model only added text", base: "1234", typed: "12345", model: "1,234",
+            rebased: "1,2345"),
         .init(
             label: "a held text that the model is a prefix of", base: "abc", typed: "abcd", model: "ab", rebased: "abd"),
         .init(label: "a key after an emoji the model refused", base: "a👍🏽", typed: "a👍🏽b", model: "a", rebased: "ab"),
@@ -118,5 +129,37 @@ struct TextDifferenceTests {
     @Test(arguments: rebases)
     func theUsersChangeIsMadeToTheModelsValue(_ row: Rebase) {
         #expect(TextDifference.rebase(row.typed, from: row.base, onto: row.model) == row.rebased)
+    }
+
+    /// Every text of up to `length` characters from `alphabet`.
+    private static func texts(of alphabet: [Character], upTo length: Int) -> [String] {
+        var all = [""]
+        var last = [""]
+        for _ in 0..<length {
+            last = last.flatMap { text in alphabet.map { text + String($0) } }
+            all += last
+        }
+        return all
+    }
+
+    // What `SettledText.edit` proposes for a set of T while B is held over the model's M, for every B and M of up to
+    // four characters from "ab" and up to three from "abc", with T each of M and the empty text: a text equal to the
+    // model's value proposes the model's value, and an empty text proposes the empty text, so a key that undoes a
+    // refusal and a clear are never made into something else.
+    @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
+    func aTextEqualToTheModelsValueOrEmptyIsProposedAsItIs(_ alphabet: [Character], _ length: Int) {
+        let texts = Self.texts(of: alphabet, upTo: length)
+        var failures: [String] = []
+        for base in texts {
+            for model in texts {
+                for typed in [model, ""] {
+                    let proposed = (model != base ? TextDifference.rebase(typed, from: base, onto: model) : nil) ?? typed
+                    if proposed != typed {
+                        failures.append("B \"\(base)\" M \"\(model)\" T \"\(typed)\" proposes \"\(proposed)\"")
+                    }
+                }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.count) cases, first \(failures.prefix(5))")
     }
 }

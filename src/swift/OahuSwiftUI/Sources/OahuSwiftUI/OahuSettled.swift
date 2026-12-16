@@ -39,11 +39,15 @@ import SwiftUI
 ///   model holds S. The view finds the user's change from B to that text, as one replacement, and makes it to the
 ///   model's value, read just before, which it proposes: after a refusal of "ab1" over "ab", a "c" proposes "abc", and
 ///   under upper case "a", "b", "c" typed fast propose "a", "Ab" and "ABc". The set itself is still the text recorded
-///   as the last proposal. Two limits: when an end of the change lies strictly inside the part where B and S differ,
-///   it has no place in S, and the field's whole text is proposed, as a backspace under upper case of "ab" held over
-///   "AB" proposes "a"; and a key SwiftUI did not set, which the field reports (see below), is proposed as the field's
-///   text, so after a refusal such a key can still be refused with the refused text, and lost. Typed after the hold,
-///   a key is a new edit of the value the field shows.
+///   as the last proposal. The field's whole text is proposed instead when it is B, as the user changed nothing of
+///   the held text, and when an end of the change has no place in S: when it lies strictly inside the part where B
+///   and S differ, as a backspace under upper case of "ab" held over "AB" proposes "a"; and when that part of B is
+///   empty, as when S only added text to B, and the end is at it, where it cannot be told whether the change goes
+///   before or after the added text, so a key that brings a refused backspace of "abc" back to "abc" proposes "abc",
+///   not "abcc", and "5" typed into an empty field held over "$" proposes "5", not "5$". A change elsewhere is still
+///   made to S: "5" at the end of "1234" held over "1,234" proposes "1,2345". A key SwiftUI did not set, which the
+///   field reports (see below), is proposed as the field's text, so after a refusal such a key can still be refused
+///   with the refused text, and lost. Typed after the hold, a key is a new edit of the value the field shows.
 /// - The view model changes the value by itself: the field is given the new value at once, except during a hold,
 ///   which shows it when it ends, and during a composition.
 /// - The field has marked text (an input method is composing): it is given its own text, so no value, settled or

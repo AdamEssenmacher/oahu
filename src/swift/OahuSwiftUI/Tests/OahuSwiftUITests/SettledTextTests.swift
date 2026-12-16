@@ -879,4 +879,115 @@ struct SettledTextTests {
         #expect(harness.settled.held == nil)
         #expect(harness.settled.revision == revision + 2)
     }
+
+    // MARK: A key during a hold over a model that only added text
+
+    /// A model that keeps "abc" over a backspace: it takes the empty text or three characters or more.
+    @available(macOS 14, *)
+    private func refusedBackspace() -> Harness {
+        let harness = Harness()
+        harness.answer = { $0.isEmpty || $0.count >= 3 ? $0 : harness.value }
+        harness.type("abc")
+        harness.type("ab")
+        #expect(harness.value == "abc")
+        #expect(harness.settled.held == "ab")
+        return harness
+    }
+
+    // raf:15bf2e5e8b: a backspace of "abc" is refused, and "c" is typed during the hold of "ab": the field's text is
+    // the model's value, which is proposed as it is, not with a second "c", and the hold ends.
+    @available(macOS 14, *)
+    @Test func aKeyThatBringsARefusedBackspaceBackProposesTheModelsValue() {
+        let harness = refusedBackspace()
+        harness.type("abc")
+        #expect(harness.proposals == ["abc", "ab", "abc"])
+        #expect(harness.value == "abc")
+        #expect(harness.settled.held == nil)
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 100)
+        #expect(!harness.settled.checking)
+        #expect(harness.shown == "abc")
+    }
+
+    // raf:4c90f59332: a clear button sets "" during the hold of the refused backspace: "" is proposed, not the "c" the
+    // model added after "ab", and the hold ends.
+    @available(macOS 14, *)
+    @Test func aClearDuringTheHoldOfARefusedBackspaceProposesTheEmptyText() {
+        let harness = refusedBackspace()
+        harness.setFromCode("")
+        #expect(harness.proposals == ["abc", "ab", ""])
+        #expect(harness.value == "")
+        #expect(harness.settled.held == nil)
+        #expect(harness.shown == "")
+    }
+
+    // A second backspace during the hold of the refused one: "a" is proposed, not "ac", and refused too; the hold ends
+    // on "abc".
+    @available(macOS 14, *)
+    @Test func aSecondBackspaceDuringTheHoldOfARefusedOneProposesTheFieldsText() {
+        let harness = refusedBackspace()
+        harness.type("a")
+        #expect(harness.proposals == ["abc", "ab", "a"])
+        #expect(harness.value == "abc")
+        harness.advance(milliseconds: 100)
+        #expect(!harness.settled.checking)
+        #expect(harness.shown == "abc")
+    }
+
+    // raf:de38818a65: a model that formats with a leading "$" keeps it after the field is cleared, and "5" is typed
+    // during the hold of "": it is proposed as "5", not "5$", and the field ends showing "$5".
+    @available(macOS 14, *)
+    @Test func aKeyIntoAnEmptyHeldTextThatTheModelPrefixedIsProposedAsTyped() {
+        let harness = Harness()
+        harness.answer = { "$" + $0.filter { $0 != "$" } }
+        harness.type("$5")
+        harness.type("$")
+        harness.type("")
+        #expect(harness.value == "$")
+        #expect(harness.settled.held == "")
+        harness.type("5")
+        #expect(harness.proposals == ["$5", "$", "", "5"])
+        #expect(harness.value == "$5")
+        harness.advance(milliseconds: 100)
+        #expect(!harness.settled.checking)
+        #expect(harness.shown == "$5")
+    }
+
+    // A key away from the place where the model only added text is still made to the model's value: "5" typed at the
+    // end of "1234", held over "1,234", proposes "1,2345".
+    @available(macOS 14, *)
+    @Test func aKeyAwayFromTextTheModelAddedIsMadeToTheModelsValue() {
+        let harness = Harness()
+        harness.answer = { text in
+            let digits = text.filter(\.isNumber)
+            return digits.count == 4 ? String(digits.prefix(1)) + "," + String(digits.dropFirst()) : digits
+        }
+        harness.type("123")
+        harness.type("1234")
+        #expect(harness.value == "1,234")
+        harness.type("12345")
+        #expect(harness.proposals == ["123", "1234", "1,2345"])
+        #expect(harness.value == "12345")
+        harness.advance(milliseconds: 100)
+        #expect(harness.shown == "12345")
+    }
+
+    // raf:6eeb98663a: the field did not take the value released, so the check holds the field's text "ab" again, and
+    // SwiftUI then sets "ab", the record of its proposal gone: the user changed nothing of the held text, so "ab" is
+    // proposed, not the model's "AB", and the model takes it this time.
+    @available(macOS 14, *)
+    @Test func aSetOfTheHeldTextProposesItAndNotTheModelsValue() {
+        let harness = Harness()
+        harness.answer = { harness.proposals.count == 1 ? $0.uppercased() : $0 }
+        harness.fieldText = "ab"
+        harness.type("ab")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "AB")
+        harness.advance(milliseconds: 50)
+        #expect(harness.settled.held == "ab")
+        harness.type("ab")
+        #expect(harness.proposals == ["ab", "ab"])
+        #expect(harness.value == "ab")
+        #expect(harness.settled.held == nil)
+    }
 }

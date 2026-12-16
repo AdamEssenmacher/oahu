@@ -140,7 +140,7 @@ final class SettledText {
     /// is a new edit of A only if the field was given B in between.
     ///
     /// The text proposed for T is T itself, except while a text B is held and M differs from B: then it is the user's
-    /// change from B to T made to M (see `edit`). The record above is of T either way, as T is what SwiftUI sets again.
+    /// change from B to T made to M, unless T equals B or the change has no place in M (see `edit`). The record above is of T either way, as T is what SwiftUI sets again.
     ///
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
@@ -152,15 +152,17 @@ final class SettledText {
     /// Runs an edit of the field to `typed`, set by SwiftUI or reported by the field alone, and returns whether it
     /// told SwiftUI to read the binding again.
     ///
-    /// During a hold the field shows the held text B while the model holds another value M, so a key typed then gives
-    /// B with the key, and proposing that whole text would propose B again: after a refusal of B the key would be
-    /// refused with it. An edit is a change of the model's value, so the user's change from B to `typed`, found as one
-    /// replacement, is made to M, read just before (see `TextDifference.rebase`). When an end of the change lies inside
-    /// the part where B and M differ, it has no place in M, and `typed` is proposed as it is. This is done for a set
-    /// alone, not for a change the field reported: a report can come inside SwiftUI's update of the view, where the
-    /// binding gives the value it cached when it was made, so M read there can be old (in the text-editing harness it
-    /// gave "A" while the model held "AB", and a key was lost). The last proposal recorded is `typed`, which is what
-    /// SwiftUI sets again.
+    /// During a hold the field shows the held text B while the model holds another value M, so a key typed then gives B
+    /// with the key, and proposing that whole text would propose B again: after a refusal of B the key would be refused
+    /// with it. An edit is a change of the model's value, so the user's change from B to `typed`, found as one
+    /// replacement, is made to M, read just before (see `TextDifference.rebase`). `typed` is proposed as it is when it
+    /// equals B, as the user changed nothing of the held text, and when an end of the change has no place in M: it lies
+    /// strictly inside the part where B and M differ, or that part of B is empty, as when M only added text to B, and
+    /// the end is at it, where it cannot be told whether the change goes before or after the added text. This is done
+    /// for a set alone, not for a change the field reported: a report can come inside SwiftUI's update of the view,
+    /// where the binding gives the value it cached when it was made, so M read there can be old (in the text-editing
+    /// harness it gave "A" while the model held "AB", and a key was lost). The last proposal recorded is `typed`, which
+    /// is what SwiftUI sets again.
     ///
     /// SwiftUI is told to read again when the edit starts a hold or changes the text held. The binding gives SwiftUI
     /// the value it cached when it was made while a view update runs, and SwiftUI writes the field only when that

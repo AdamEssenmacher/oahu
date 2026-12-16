@@ -409,7 +409,7 @@ final class TextEditingUITests: XCTestCase {
             app.buttons["caret1"].tap()
             guard let before = Self.edits(in: keysLabel.label)?.count else {
                 XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
-                return
+                continue
             }
             field.typeText("1")
             waitFor(field, toShow: "ab")
