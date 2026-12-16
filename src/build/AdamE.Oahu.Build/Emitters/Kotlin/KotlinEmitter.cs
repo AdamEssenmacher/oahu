@@ -18,18 +18,18 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// same output folder, <c>com/adamessenmacher/oahu/screens/DownloadScreenProvider.kt</c>.
 /// </para>
 /// <para>
-/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope Kotlin
-/// declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a union's
-/// cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class files
-/// compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin gives
-/// every enum. A model's name is in the package, beside the types; its members, the properties of its streams and the
-/// functions of its methods, in a scope of the model; their JVM getters, setters and methods in another, which reserves
-/// what every JVM object has; and each method's parameter in a scope of its method. The app's screen of a model,
-/// <c>NScreen</c>, is in the package too, and the provider's class in the fixed package, which ignores letter case as
-/// a package does. A name is written with
-/// <see cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with
-/// one signature line, is one declaration and one file. A file is generated only for a type whose names were all
-/// declared, and a model only when its names were and every type its contract uses was generated.
+/// <b>Names.</b> It declares in <see cref="NameTable"/> every name it generates from a contract, each in the scope
+/// Kotlin declares it in, as <see cref="Emit"/> lists them: each type and its codec, <c>TCodec</c>, in the package; a
+/// union's cases in the union; a record's or a case's fields; and an enum's entries. A scope whose names are class
+/// files compares them ignoring letter case, as the disk a build writes them to may; an enum reserves the names Kotlin
+/// gives every enum. A model's name is in the package, beside the types; its members, the properties of its streams and
+/// the functions of its methods, a <c>Task</c> method's suspend form <c>awaitX</c> among them, in a scope of the model;
+/// their JVM getters, setters and methods in another, which reserves what every JVM object has; and each method's
+/// parameter in a scope of its method. The app's screen of a model, <c>NScreen</c>, is in the package too, and the
+/// provider's class in the fixed package, which ignores letter case as a package does. A name is written with <see
+/// cref="KotlinNames.Escaped"/> wherever it is declared or referred to. A type that two contracts both use, with one
+/// signature line, is one declaration and one file. A file is generated only for a type whose names were all declared,
+/// and a model only when its names were and every type its contract uses was generated.
 /// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
@@ -77,8 +77,10 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   init and constructor there as declarations, and backticks never depend on which words it reads so.
         // - Fields are also written as value.field in codecs and passed by position, never by name; there, as where they
         //   are declared, only a hard keyword needs backticks, and a soft or modifier keyword or it is an identifier.
-        // - Beside the names, the data class of a record or a case has a JVM limit, OAHU403: its widest method,
-        //   copy$default, takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them.
+        // - Beside the names, the data class of a record or a case has two JVM limits: its widest method, copy$default,
+        //   takes no more than 255 parameter slots, as KotlinValueTypes.ParameterSlots counts them, OAHU403; and, when it
+        //   does, its methods' descriptors and signatures fit one constant of a class file each, as KotlinLimits.Constants
+        //   spells them, OAHU404, one diagnostic for the data class whichever is longest.
         // - A codec object: only its own read and write, and private helpers, never a contract's name, and a value's
         //   fields are read through it as value.field. So no scope.
         // - A model: its class, N.class, in the package, beside the types. Its Kotlin members, the properties of its
@@ -91,6 +93,10 @@ internal sealed class KotlinEmitter : INativeEmitter
         //   need override. It compiles a state Title beside a method GetTitle, getTitle() of another result, and a state
         //   Class beside Object's getClass(), but a Java caller, and the next change of a type, would meet them, so the
         //   scope compares names alone and reserves every method of Object. Each method's parameter in a scope of its own.
+        //   A Task method's suspend form, awaitX, as KotlinModel.AwaitedName builds it, is a function of the model and a
+        //   JVM method, declared in both scopes after the contract's own names, so that a stream or a method of its name
+        //   is told on the Task method: Kotlin would compile a property beside it and an overload of other parameters,
+        //   awaitSave(times: Int) beside awaitSave(), but the scopes compare names alone, as for every method.
         //   The model's own members, _connection and _close, its helpers and nested classes, and the locals of what it
         //   generates start with an underscore, which no contract's name does; a property's backing field is the
         //   compiler's x$delegate. What the model calls on the runtime and Compose it calls in its nested classes, where
@@ -120,19 +126,26 @@ internal sealed class KotlinEmitter : INativeEmitter
         //
         // What an earlier failure skips, so that one problem is one diagnostic and costs no other declaration:
         // - A type's name clashes: its codec, its members and its JVM limit are not declared, nor its file planned.
+        // - A type's or a model's file is named for a device, OAHU402: it is not generated, and declares nothing more,
+        //   as a declaration past a size limit; a model whose types are not all generated is not generated either.
+        // - A type is past a size limit, OAHU404: its codec, its members and its cases' OAHU403 and OAHU400 are not
+        //   declared or checked, and it is not generated.
         // - A union case's name clashes: its fields and its JVM limit are not declared, and the union is not generated.
         // - A model's name clashes, with a type, another model or an app's screen: nothing more of the contract is.
         // - A model member's name clashes: its getter, setter, JVM method and parameter are not declared.
+        // - A model is past its size limit, OAHU404: its members, screen and provider are not declared.
         // - A model's members fail: its preview's functions are not declared, and its screen and provider are not, so
         //   that a contract named as that screen keeps its model.
         // - A model that is not generated reserves its own name and nothing it derives, its screen or its provider, so that
         //   no later contract is refused for a screen or a provider that is not generated. It is not generated when: its
-        //   name is an app's screen's or clashes, and then it reserves nothing more; its members' names fail; a type it
-        //   uses is not generated; or its screen is a type's or a model's name. Its provider's name cannot clash, as
-        //   OAHU401 keeps the providers' package from the run's.
-        // - A model's methods take at most one value, and nothing it generates has a default or suspends, so no method of
-        //   it takes more than three JVM parameter slots, the receiver and a long or a double, and the 255-slot limit
-        //   cannot be reached there; its holders' widest, _Editable's constructor, takes six.
+        //   name is an app's screen's or clashes, and then it reserves nothing more; a file of it or of its provider is
+        //   named for a device, OAHU402; it is past its size limit, OAHU404; its members' names fail; a type it
+        //   uses is not generated; its screen is a type's or a model's name; or its class files' names, or its
+        //   provider's, are too long, OAHU400, which no name within the 200-character source filename stem reaches
+        //   today. Its provider's name cannot clash, as OAHU401 keeps the providers' package from the run's.
+        // - A model's methods take at most one value, and nothing it generates has a default, so no method of it takes
+        //   more than four JVM parameter slots, the receiver, a long or a double, and a suspend form's continuation, and
+        //   the 255-slot limit cannot be reached there; its holders' widest, _Editable's constructor, takes six.
         var packageScope = $"package {package}";
         context.Names.Open(packageScope, [], ignoreCase: true);
 
@@ -146,6 +159,8 @@ internal sealed class KotlinEmitter : INativeEmitter
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
+            // The kinds of the contract's types, which a data class's fields name, indexed once for all its types.
+            var jvm = new JvmClass(package, contract.Stamp.Model.Types.ToDictionary(each => each.Name, each => each.Kind, StringComparer.Ordinal));
             foreach (var type in contract.Stamp.Model.Types)
             {
                 if (seen.TryGetValue(type.Name, out var first) && first == type)
@@ -157,9 +172,26 @@ internal sealed class KotlinEmitter : INativeEmitter
                 if (!Declare(context, packageScope, type.Name, origin, generated))
                     continue;
                 declaredTypes[type.Name] = origin;
+
+                // A type of a device's name declares nothing more, as a type past a size limit, so that it is one diagnostic.
+                if (DeviceNamed(context, origin, type.Name, "the C# type of that name", "the C# type",
+                        KotlinClassFiles.Of(type).Select(each => each.Name).Prepend(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension).FileName)))
+                {
+                    continue;
+                }
+
+                // A type past a size limit declares nothing more, so that it is one diagnostic, not also its members'.
+                if (KotlinLimits.Problem(type) is { } typeTooLarge)
+                {
+                    context.Report(KotlinRules.TooLarge, origin, typeTooLarge);
+                    continue;
+                }
+
+                // A type whose codec or members clash is not checked for its class files' names, so that a clash is
+                // one diagnostic, not also OAHU400 for the clashing cases.
                 var declared = Declare(context, packageScope, type.Name + "Codec", origin, generated);
-                declared &= DeclareMembers(context, $"{package}.{type.Name}", contract, type);
-                if (declared)
+                declared &= DeclareMembers(context, package, contract, type, jvm);
+                if (declared && ClassFilesFit(context, directories, origin, type.Name, KotlinClassFiles.Of(type).Select(each => (each.Name, each.Case))))
                     types.Add((type, origin));
             }
         }
@@ -169,6 +201,7 @@ internal sealed class KotlinEmitter : INativeEmitter
         var written = types.Select(each => each.Type).ToHashSet();
         var models = new List<(ContractModel Model, ModelRef Origin)>();
         var screensScope = $"package {KotlinScreenProvider.Package}";
+        var screens = KotlinScreenProvider.Package.Split('.').ToImmutableArray();
         context.Names.Open(screensScope, [], ignoreCase: true);
         var providers = new HashSet<string>(StringComparer.Ordinal);
         var declaredModels = new Dictionary<string, ModelRef>(StringComparer.OrdinalIgnoreCase);
@@ -189,6 +222,23 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!Declare(context, packageScope, model.NativeName, origin, generated))
                 continue;
             declaredModels[model.NativeName] = origin;
+
+            // A model of a device's name is not generated and declares nothing more, as a model past its size limit.
+            var provider = KotlinScreenProvider.ClassName(model.NativeName);
+            if (DeviceNamed(context, origin, model.NativeName, $"the model of the C# contract interface {contract.Stamp.FullName}", "the contract interface",
+                    KotlinClassFiles.Of(model).Concat(KotlinClassFiles.OfProvider(model))
+                        .Prepend(new OutputPath(screens, provider, NativeLanguage.Kotlin.Extension).FileName)
+                        .Prepend(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension).FileName)))
+            {
+                continue;
+            }
+
+            // A model past its size limit is not generated and declares nothing more, as a model whose names fail.
+            if (KotlinLimits.Problem(model) is { } modelTooLarge)
+            {
+                context.Report(KotlinRules.TooLarge, origin, modelTooLarge);
+                continue;
+            }
 
             // A model whose names fail is not generated, and declares neither its screen nor its provider, so that one
             // failure is one diagnostic and no other contract loses its model to it.
@@ -218,12 +268,20 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
+            // A model or a provider whose class files' names are too long, OAHU400, is not generated either, and declares
+            // neither its screen nor its provider; both are checked, so that each is told.
+            var fits = ClassFilesFit(context, directories, origin, model.NativeName, KotlinClassFiles.Of(model).Select(name => (name, (string?)null)));
+            fits &= ClassFilesFit(
+                context, screens, origin, provider,
+                KotlinClassFiles.OfProvider(model).Select(name => (name, (string?)null)));
+            if (!fits)
+                continue;
+
             // The provider before the screen, so that a model whose provider is not declared declares no screen; and the
             // screen is one a later contract is told about only once the provider that calls it is declared. Neither
             // declaration fails here: the providers' scope holds only providers, each of a model whose name is unique in
             // the package ignoring case; a type or a model of the screen's name is told above, and every other name of
             // the package ends in a word of its own, Codec or ScreenProvider.
-            var provider = KotlinScreenProvider.ClassName(model.NativeName);
             if (!Declare(context, screensScope, provider, origin, providers))
                 continue;
             if (!Declare(context, packageScope, screenName, origin, generated))
@@ -234,7 +292,6 @@ internal sealed class KotlinEmitter : INativeEmitter
 
         foreach (var (type, origin) in types)
             context.AddFile(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension), origin, KotlinValueTypes.Source(package, generated, type));
-        var screens = KotlinScreenProvider.Package.Split('.').ToImmutableArray();
         foreach (var (model, origin) in models)
         {
             context.AddFile(new OutputPath(directories, model.NativeName, NativeLanguage.Kotlin.Extension), origin, KotlinModel.Source(package, generated, model));
@@ -243,6 +300,55 @@ internal sealed class KotlinEmitter : INativeEmitter
                 origin,
                 KotlinScreenProvider.Source(package, providers, model));
         }
+    }
+
+    // Whether a file the emitter would write for a declaration, its source file or a class file, is, before its first
+    // dot, a name Windows reserves for a device, OAHU402, on every system. The first such file is the one told.
+    private static bool DeviceNamed(EmitContext context, ModelRef origin, string name, string what, string rename, IEnumerable<string> files)
+    {
+        foreach (var file in files)
+        {
+            if (KotlinClassFiles.DeviceName(file) is not { } device)
+                continue;
+            context.Report(
+                KotlinRules.DeviceName,
+                origin,
+                $"the Kotlin class {name}, {what}, " +
+                (file.EndsWith(".class", StringComparison.Ordinal) ? "compiles to the class file " : "is written to the source file ") +
+                $"{file}, whose name before its first dot is {device}, a name Windows reserves for a device: a build on Windows " +
+                "may not be able to write it, as one on Windows Server 2022 could not write AUX.class; so that a contract builds the " +
+                $"same everywhere, the Kotlin emitter refuses each such name on every system, in any letter case; rename {rename}");
+            return true;
+        }
+
+        return false;
+    }
+
+    // Whether every class file a generated file compiles to has a name a build can write, OAHU400. A name whose source
+    // file's stem is too long is the core's OAHU232, on the file, and its class files are not checked, so that one long
+    // name is one diagnostic; what is left is a union's case, whose class file is the union's name and the case's.
+    private static bool ClassFilesFit(
+        EmitContext context, ImmutableArray<string> directories, ModelRef origin, string stem, IEnumerable<(string Name, string? Case)> classes)
+    {
+        if (new OutputPath(directories, stem, NativeLanguage.Kotlin.Extension).FileStem.Length > NativeSourceWriter.MaxFileStemLength)
+            return true;
+        var fit = true;
+        foreach (var (name, @case) in classes.Where(each => each.Name.Length > KotlinClassFiles.MaxNameLength))
+        {
+            fit = false;
+            context.Report(
+                KotlinRules.ClassFileNameTooLong,
+                @case is null ? origin : origin with { Members = ImmutableArray.Create(@case) },
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"the class file {name} has a name of {name.Length} characters, and a build writes class files to a folder, " +
+                    $"where a file's name has at most {KotlinClassFiles.MaxNameLength}: ") +
+                (@case is null
+                    ? "shorten the name"
+                    : string.Create(CultureInfo.InvariantCulture, $"shorten the union's or the case's name, which together have at most {KotlinClassFiles.MaxNameLength - 7}")));
+        }
+
+        return fit;
     }
 
     // What every JVM object has, which no method or accessor of a model can be.
@@ -275,6 +381,7 @@ internal sealed class KotlinEmitter : INativeEmitter
                 declared &= context.Names.Declare(jvm, KotlinNames.Setter(name), origin);
         }
 
+        var awaited = new List<MemberModel>();
         foreach (var method in model.Members.Where(member => member.Kind == MemberKind.Method))
         {
             var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
@@ -285,13 +392,34 @@ internal sealed class KotlinEmitter : INativeEmitter
                 continue;
             }
 
-            declared &= context.Names.Declare(jvm, name, origin);
+            var jvmDeclared = context.Names.Declare(jvm, name, origin);
+            declared &= jvmDeclared;
+            if (method.ReturnsTask && jvmDeclared)
+                awaited.Add(method);
             if (method.Value is { } value)
             {
                 var parameters = $"method {qualified}.{name}";
                 context.Names.Open(parameters, [], ignoreCase: false);
                 declared &= context.Names.Declare(parameters, KotlinNames.Member(value.Name), new ModelRef(contract, Members: ImmutableArray.Create(method.Name, value.Name)));
             }
+        }
+
+        // The suspend form of each Task method, awaitX, a function of the model and a JVM method of its own, declared after
+        // every name of the contract, so that a stream or a method of its name keeps it and the Task method is the one
+        // told, as the generated form. Only a method whose own names, as a member and as a JVM method, are declared
+        // declares it, for one diagnostic.
+        foreach (var method in awaited)
+        {
+            var origin = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
+            var name = KotlinModel.AwaitedName(method.Name);
+            var described = $"the suspend form of method {method.Name}";
+            if (!context.Names.Declare(members, name, origin, described))
+            {
+                declared = false;
+                continue;
+            }
+
+            declared &= context.Names.Declare(jvm, name, origin, described);
         }
 
         // The preview's functions, each its own JVM method, as the preview has no property. Two of the contract's names that
@@ -319,15 +447,17 @@ internal sealed class KotlinEmitter : INativeEmitter
     }
 
     // The fields of a record, the cases of a union and the fields of each, and the members of an enum, each in the
-    // scope of what declares them, in the spelling generated code gives them.
-    private static bool DeclareMembers(EmitContext context, string qualified, SetContract contract, NamedTypeModel type)
+    // scope of what declares them, in the spelling generated code gives them. The JVM class given is the contract's, of
+    // no name, built once for its types: a record's or a case's data class takes its own name with it.
+    private static bool DeclareMembers(EmitContext context, string package, SetContract contract, NamedTypeModel type, JvmClass jvm)
     {
+        var qualified = $"{package}.{type.Name}";
         var declared = true;
         switch (type.Kind)
         {
             case NamedKind.Record:
                 declared &= DeclareFields(context, $"record {qualified}", contract, type.Name, [], type.Fields);
-                declared &= FitsTheJvm(context, $"record {type.Name}", new ModelRef(contract, type.Name), type.Fields);
+                declared &= FitsTheJvm(context, $"record {type.Name}", jvm with { Name = type.Name }, new ModelRef(contract, type.Name), type.Fields);
                 break;
             case NamedKind.Union:
                 var scope = $"union {qualified}";
@@ -343,7 +473,11 @@ internal sealed class KotlinEmitter : INativeEmitter
 
                     declared &= DeclareFields(context, $"case {qualified}.{@case.Name}", contract, type.Name, [@case.Name], @case.Fields);
                     declared &= FitsTheJvm(
-                        context, $"case {@case.Name} of union {type.Name}", new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)), @case.Fields);
+                        context,
+                        $"case {@case.Name} of union {type.Name}",
+                        jvm with { Name = $"{type.Name}${@case.Name}" },
+                        new ModelRef(contract, type.Name, ImmutableArray.Create(@case.Name)),
+                        @case.Fields);
                 }
 
                 break;
@@ -358,13 +492,22 @@ internal sealed class KotlinEmitter : INativeEmitter
         return declared;
     }
 
-    // Whether the data class of a record or a case has no method of more parameter slots than the JVM loads; if it has,
-    // that is reported, and the type is not generated.
-    private static bool FitsTheJvm(EmitContext context, string what, ModelRef origin, EquatableArray<FieldModel> fields)
+    // A data class's name in the package, and the kinds of the types its fields may name.
+    private sealed record JvmClass(string Package, IReadOnlyDictionary<string, NamedKind> Kinds, string Name = "");
+
+    // Whether the data class of a record or a case has no method of more parameter slots than the JVM loads, OAHU403, and
+    // no descriptor or signature longer than one constant of a class file, OAHU404; if it has, that is reported, once,
+    // and the type is not generated.
+    private static bool FitsTheJvm(EmitContext context, string what, JvmClass jvm, ModelRef origin, EquatableArray<FieldModel> fields)
     {
         var slots = KotlinValueTypes.ParameterSlots(fields);
         if (slots <= KotlinValueTypes.MaxParameterSlots)
-            return true;
+        {
+            if (KotlinLimits.Problem(what, $"{jvm.Package.Replace('.', '/')}/{jvm.Name}", jvm.Package, jvm.Kinds, fields) is not { } tooLong)
+                return true;
+            context.Report(KotlinRules.TooLarge, origin, tooLong);
+            return false;
+        }
 
         context.Report(KotlinRules.TooManyParameterSlots, origin,
             string.Create(

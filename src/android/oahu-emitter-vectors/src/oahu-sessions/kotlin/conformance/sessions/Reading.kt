@@ -44,8 +44,8 @@ internal object ReadingCodec {
             readDuration(reader),
             reader.readColor(),
             reader.readBool(),
-            reader.readNullable { ShadeCodec.read(reader) },
-            reader.readList { reader.readString() },
+            readValue0(reader),
+            readValue1(reader),
         )
     }
 
@@ -59,9 +59,23 @@ internal object ReadingCodec {
             writeDuration(writer, value.took)
             writer.writeColor(value.tint)
             writer.writeBool(value.on)
-            writer.writeNullable(value.shade) { _, item1 -> ShadeCodec.write(writer, item1) }
-            writer.writeList(value.tags) { _, item1 -> writer.writeString(item1) }
+            writeValue0(writer, value.shade)
+            writeValue1(writer, value.tags)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): Shade? =
+        reader.readNullable { ShadeCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: Shade?) {
+        writer.writeNullable(value) { _, item1 -> ShadeCodec.write(writer, item1) }
+    }
+
+    private fun readValue1(reader: OahuReader): List<String> =
+        reader.readList { reader.readString() }
+
+    private fun writeValue1(writer: OahuWriter, value: List<String>) {
+        writer.writeList(value) { _, item1 -> writer.writeString(item1) }
     }
 
     // A duration is a count of 100-nanosecond ticks.

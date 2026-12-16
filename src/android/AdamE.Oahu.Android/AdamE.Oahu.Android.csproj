@@ -26,6 +26,8 @@
              tests/android/package/check_versions.py checks. -->
         <PackageReference Include="Xamarin.Kotlin.StdLib" />
         <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Foundation" />
+        <PackageReference Include="Xamarin.KotlinX.Coroutines.Android" />
         <PackageReference Include="Xamarin.AndroidX.Compose.Runtime" />
         <PackageReference Include="Xamarin.AndroidX.Compose.Runtime.Saveable" />
         <PackageReference Include="Xamarin.AndroidX.Compose.UI" />
@@ -65,6 +67,8 @@
     <PropertyGroup>
         <!-- A published jar that disappears while it is validated is only a cache miss: Gradle runs again. -->
         <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3954</MSBuildWarningsAsMessages>
+        <!-- Lists every package of the restore for ListKotlinJavaDependencies. -->
+        <EmitLegacyAssetsFileItems>true</EmitLegacyAssetsFileItems>
         <KotlinRuntimeStateDir>$(BaseIntermediateOutputPath)$(Configuration)/</KotlinRuntimeStateDir>
         <KotlinRuntimeJarDir>$(KotlinRuntimeStateDir)kotlin/</KotlinRuntimeJarDir>
         <KotlinRuntimeInputList>$(KotlinRuntimeStateDir)kotlin-runtime-inputs.txt</KotlinRuntimeInputList>
@@ -209,9 +213,60 @@
         <Error Condition="!$(Version.Equals('$(PackageVersion)'))" Text="The package version $(PackageVersion) differs from the version $(Version) that names the Kotlin modules. Set Version instead." />
     </Target>
 
+    <!-- The Java libraries the package brings an app, for the SDK's Java dependency check in the app's build, which
+         buildTransitive/AdamE.Oahu.Android.targets tells of them: the two Kotlin modules at the package's version, and
+         each library that a package of the binding's restore names in its nuspec's tags, as the SDK reads a package's
+         libraries, at the version restore resolved, the lowest an app gets. Every package that names one reaches the
+         app: the binding's private references, an analyzer and the SDK's trimmer tasks, name none. The check fails on
+         a library it is told of twice, so two packages that name one are an error here. -->
+    <Target Name="ListKotlinJavaDependencies" DependsOnTargets="CheckKotlinModuleVersion;_ListKotlinPackageJavaDependencies">
+        <ItemGroup>
+            <KotlinJavaDependency Include="com.adamessenmacher.oahu:oahu-runtime:$(Version);com.adamessenmacher.oahu:oahu-compose:$(Version)" Package="" />
+            <KotlinJavaDependency Include="@(_KotlinPackageJavaDependency)" />
+            <KotlinJavaDependency Artifact="$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', ':[^:]+$', ''))" />
+            <_KotlinJavaArtifact Include="@(KotlinJavaDependency->'%(Artifact)'->Distinct())" />
+        </ItemGroup>
+        <Error Condition="'@(_KotlinJavaArtifact->Count())' != '@(KotlinJavaDependency->Count())'"
+               Text="Two packages the binding references name one Java library, which the SDK's Java dependency check cannot be told of twice: @(KotlinJavaDependency->'%(Identity) (%(Package))', ', ')." />
+    </Target>
+
+    <!-- The packages of the restore, from the SDK's PackageDefinitions items, which EmitLegacyAssetsFileItems above
+         turns on: a package such as the saved-state Compose one gives no reference, only an AAR its targets add. -->
+    <Target Name="_KotlinBroughtPackages" DependsOnTargets="RunResolvePackageDependencies">
+        <ItemGroup>
+            <_KotlinBroughtPackageOnce Include="%(PackageDefinitions.Name)" Condition="'%(PackageDefinitions.Type)' == 'package'" Folder="%(PackageDefinitions.ResolvedPath)/" />
+        </ItemGroup>
+    </Target>
+
+    <!-- One package's libraries: each artifact= or artifact_versioned= tag with a group, an artifact and a version, the
+         tags the SDK reads, with the package's name in lower case, as NuGet compares names. -->
+    <Target Name="_ListKotlinPackageJavaDependencies" DependsOnTargets="_KotlinBroughtPackages" Outputs="%(_KotlinBroughtPackageOnce.Identity)">
+        <PropertyGroup>
+            <_KotlinPackageId>%(_KotlinBroughtPackageOnce.Identity)</_KotlinPackageId>
+            <_KotlinPackageNuspec>%(_KotlinBroughtPackageOnce.Folder)$(_KotlinPackageId.ToLowerInvariant()).nuspec</_KotlinPackageNuspec>
+            <_KotlinPackageTags />
+        </PropertyGroup>
+        <Error Condition="!Exists('$(_KotlinPackageNuspec)')" Text="The package $(_KotlinPackageId) has no nuspec at '$(_KotlinPackageNuspec)'." />
+        <XmlPeek XmlInputPath="$(_KotlinPackageNuspec)" Query="/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='tags']/text()">
+            <Output TaskParameter="Result" PropertyName="_KotlinPackageTags" />
+        </XmlPeek>
+        <!-- Split as the SDK splits them, at a space, tab, line break, , or ;. -->
+        <PropertyGroup>
+            <_KotlinPackageTags>$([System.Text.RegularExpressions.Regex]::Replace('$(_KotlinPackageTags)', '[;, &#9;&#10;&#13;]+', ';'))</_KotlinPackageTags>
+        </PropertyGroup>
+        <ItemGroup>
+            <_KotlinPackageTag Remove="@(_KotlinPackageTag)" />
+            <_KotlinPackageTag Include="$(_KotlinPackageTags.Split(';'))" />
+            <_KotlinPackageJavaDependency Include="$([System.Text.RegularExpressions.Regex]::Replace('%(_KotlinPackageTag.Identity)', '^artifact(_versioned)?=', ''))"
+                                          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_KotlinPackageTag.Identity)', '^artifact(_versioned)?=[^:]+:[^:]+:[^:]+$'))"
+                                          Package="$(_KotlinPackageId.ToLowerInvariant())" />
+        </ItemGroup>
+    </Target>
+
     <!-- The published repository as the package's maven folder, and the props that tell a consumer's build where that
-         folder is and which version it holds. Read at pack time, after the build has published the repository. -->
-    <Target Name="PackKotlinMavenRepository" DependsOnTargets="CheckKotlinModuleVersion">
+         folder is, which version it holds and which Java libraries the package brings. Read at pack time, after the
+         build has published the repository. -->
+    <Target Name="PackKotlinMavenRepository" DependsOnTargets="CheckKotlinModuleVersion;ListKotlinJavaDependencies">
         <PropertyGroup>
             <_KotlinPackageProps>$(IntermediateOutputPath)buildTransitive/AdamE.Oahu.Android.props</_KotlinPackageProps>
         </PropertyGroup>
@@ -224,6 +279,9 @@
             <_KotlinPackagePropsLine Include="&lt;OahuAndroidMavenRepository&gt;%24([MSBuild]::NormalizeDirectory('%24(MSBuildThisFileDirectory)', '..', 'maven'))&lt;/OahuAndroidMavenRepository&gt;" />
             <_KotlinPackagePropsLine Include="&lt;OahuAndroidVersion&gt;$(PackageVersion)&lt;/OahuAndroidVersion&gt;" />
             <_KotlinPackagePropsLine Include="&lt;/PropertyGroup&gt;" />
+            <_KotlinPackagePropsLine Include="&lt;ItemGroup&gt;" />
+            <_KotlinPackagePropsLine Include="@(KotlinJavaDependency->'&lt;_OahuAndroidJavaDependency Include=&quot;%(Identity)&quot; Artifact=&quot;%(Artifact)&quot; Package=&quot;%(Package)&quot; /&gt;')" />
+            <_KotlinPackagePropsLine Include="&lt;/ItemGroup&gt;" />
             <_KotlinPackagePropsLine Include="&lt;/Project&gt;" />
         </ItemGroup>
         <Error Condition="!Exists('$(KotlinRuntimeMavenJar)')" Text="No published oahu-runtime $(Version) in '$(KotlinRuntimeMavenDir)'. Build the project before packing it." />
@@ -231,6 +289,7 @@
         <ItemGroup>
             <TfmSpecificPackageFile Include="@(_KotlinPackageMavenFile)" PackagePath="maven/%(_KotlinPackageMavenFile.RecursiveDir)%(_KotlinPackageMavenFile.Filename)%(_KotlinPackageMavenFile.Extension)" />
             <TfmSpecificPackageFile Include="$(_KotlinPackageProps)" PackagePath="buildTransitive/AdamE.Oahu.Android.props" />
+            <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.Android.targets" PackagePath="buildTransitive/AdamE.Oahu.Android.targets" />
         </ItemGroup>
     </Target>
 

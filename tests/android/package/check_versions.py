@@ -23,7 +23,9 @@ BINDING = ROOT / "src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj"
 # NuGet package -> the catalog's version for the Maven module it carries.
 UPSTREAM = {
     "Xamarin.Kotlin.StdLib": lambda catalog: catalog["versions"]["kotlin"],
-    "Xamarin.KotlinX.Coroutines.Core": lambda catalog: catalog["libraries"]["kotlinx-coroutines-core"]["version"],
+    "Xamarin.KotlinX.Coroutines.Core": lambda catalog: catalog["versions"]["coroutines"],
+    "Xamarin.AndroidX.Compose.Foundation": lambda catalog: catalog["versions"]["compose"],
+    "Xamarin.KotlinX.Coroutines.Android": lambda catalog: catalog["versions"]["coroutines"],
     "Xamarin.AndroidX.Compose.Runtime": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Compose.Runtime.Saveable": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Compose.UI": lambda catalog: catalog["versions"]["compose"],

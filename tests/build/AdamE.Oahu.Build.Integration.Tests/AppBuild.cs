@@ -59,9 +59,11 @@ internal sealed class AppBuild : IDisposable
     /// unset, each framework's build does.
     /// </param>
     /// <param name="folder">The start of the name of the folder that holds the projects.</param>
+    /// <param name="appFramework">The app's one <c>TargetFramework</c>, in place of <see cref="Framework"/>.</param>
+    /// <param name="appProperties">More of the app's properties.</param>
     internal AppBuild(
         string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null,
-        string folder = "oahu-native-build R&D'é-")
+        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null)
     {
         _directory = Directory.CreateTempSubdirectory(folder);
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
@@ -81,7 +83,7 @@ internal sealed class AppBuild : IDisposable
             """);
         WriteContract(contract);
         var frameworks = targetFrameworks is null
-            ? $"<TargetFramework>{Framework}</TargetFramework>"
+            ? $"<TargetFramework>{appFramework ?? Framework}</TargetFramework>"
             : $"<TargetFrameworks>{targetFrameworks}</TargetFrameworks>";
         var inFramework = (targetFrameworks, targetsIn) switch
         {
@@ -90,6 +92,21 @@ internal sealed class AppBuild : IDisposable
             _ => $""" Condition="'$(TargetFramework)' == '{targetsIn}'" """,
         };
         var library = targetFrameworks is null ? "" : $""" Condition="'$(TargetFramework)' == '{Framework}'" """;
+        // A test of the targets alone sets the app's platform as a global property, -p:TargetPlatformIdentifier=android,
+        // for a project of no platform's framework. With that, the SDK imports the Android workload, and a build that
+        // resolves references, as generation does, fails with NETSDK1147 where none is installed, as in CI's build job.
+        // So the workload's resolver is off for it, and the platform taken as supported, with a version for restore: the
+        // targets run with no Android SDK on every machine. The contracts library builds for no platform. An app of a
+        // platform's framework, as net11.0-android, is untouched.
+        File.WriteAllText(Path.Combine(Root, "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+                <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+                <TargetPlatformSupported>true</TargetPlatformSupported>
+                <TargetPlatformVersion>1.0</TargetPlatformVersion>
+              </PropertyGroup>
+            </Project>
+            """);
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}"{inFramework}/>
@@ -97,9 +114,10 @@ internal sealed class AppBuild : IDisposable
                 {frameworks}
                 <OahuNativeToolPath>{Escaped(Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
                 <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
+                {appProperties}
               </PropertyGroup>
               <ItemGroup>
-                <ProjectReference Include="../Contracts/Contracts.csproj"{library}/>
+                <ProjectReference Include="../Contracts/Contracts.csproj" GlobalPropertiesToRemove="TargetPlatformIdentifier"{library}/>
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
@@ -173,7 +191,7 @@ internal sealed class AppBuild : IDisposable
     }
 
     // A file beside the test assembly, where its build put it.
-    private static string Beside(params string[] path) => Path.Combine([AppContext.BaseDirectory, .. path]);
+    internal static string Beside(params string[] path) => Path.Combine([AppContext.BaseDirectory, .. path]);
 
     private BuildRun Dotnet(string[] arguments)
     {
@@ -217,7 +235,7 @@ internal sealed class AppBuild : IDisposable
 
     // A path as a project file's attribute or property holds it: escaped for MSBuild, which reads %, $, @, ', ;, * and ?
     // in it as its own syntax, then for XML.
-    private static string Escaped(string path) =>
+    internal static string Escaped(string path) =>
         SecurityElement.Escape(path.Replace("%", "%25", StringComparison.Ordinal)
             .Replace("$", "%24", StringComparison.Ordinal).Replace("@", "%40", StringComparison.Ordinal)
             .Replace("'", "%27", StringComparison.Ordinal).Replace(";", "%3B", StringComparison.Ordinal)

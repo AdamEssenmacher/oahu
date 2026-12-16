@@ -358,6 +358,12 @@ private class Player(private val session: Session, private val probing: Boolean 
         within(step)
     }
 
+    // A session records calls that return at once, and the player makes no other, so an awaited one fails the run.
+    override fun runAwaited(member: Int, call: Long, argument: ByteBuffer): Boolean =
+        error("The model ran member $member awaited, which no session records.")
+
+    override fun cancel(call: Long): Unit = error("The model cancelled call $call, which no session records.")
+
     override fun reportFault(message: String) {
         faults.add(message)
     }

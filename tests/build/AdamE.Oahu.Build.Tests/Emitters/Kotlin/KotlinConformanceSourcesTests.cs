@@ -79,6 +79,8 @@ public sealed class KotlinConformanceSourcesTests
     /// Its preview's functions are named as what they call on the preview port: setState, setList, onEdit, onMethod and
     /// emitPublish, beside publish. Every value kind a stream or a method carries is
     /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
+    /// Return, Call, SubscribeEvents and CallAwaited return a Task, so each has a suspend form, awaitX, of no value, of a
+    /// value, of a list and of a record; CallAwaited is named as what each suspend form calls on the connection.
     /// </summary>
     internal static readonly string Members = """
         oahu 2 contract Members
@@ -95,17 +97,18 @@ public sealed class KotlinConformanceSourcesTests
         stream 10 list List: Box
         stream 11 state State: Companion?
         stream 12 events Publish: Companion?
-        member 0 method Return()
+        member 0 method Return() task
         member 1 edit Is: stream 1
         member 2 edit IsOpen: stream 2
-        member 3 method Call(when: KProperty)
+        member 3 method Call(when: KProperty) task
         member 4 edit Lasts: stream 8
         member 5 method Close(port: OahuPort?)
-        member 6 method SubscribeEvents(value: list<duration?>)
+        member 6 method SubscribeEvents(value: list<duration?>) task
         member 7 method MutableStateOf(value: int)
         member 8 method CheckNotNull(value: string?)
         member 9 method Edit(value: string)
         member 10 method Method()
+        member 11 method CallAwaited(value: Flow) task
         type Flow = record {Value: int}
         type MutableState = enum {Set, Unset}
         type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
@@ -155,6 +158,14 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
 
+    /// <summary>
+    /// The contract of the examples in docs/contracts.md's Awaiting a call and Cancelling an awaited call, whose
+    /// Kotlin the Compose module's tests compile against its generated model.
+    /// </summary>
+    internal static readonly string Editor =
+        "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
+        "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
+
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
 
     // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
@@ -167,14 +178,7 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = root switch
-        {
-            "oahu" => (Set(), "conformance.values"),
-            "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
-            "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
-            "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
-            _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
-        };
+        var (set, package) = SetOf(root);
         var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
         Assert.Empty(emitted.Diagnostics);
 
@@ -194,6 +198,52 @@ public sealed class KotlinConformanceSourcesTests
             result.IsCurrent,
             $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
             $"then review the change. {string.Join("; ", result.Changes.Select(change => $"{change.Kind} {change.Path}").Concat(result.Diagnostics.Select(diagnostic => diagnostic.ToString())))}");
+    }
+
+    private static (ContractSet Set, string Package) SetOf(string root) => root switch
+    {
+        "oahu" => (Set(), "conformance.values"),
+        "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
+        "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
+        "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
+        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context), ("Conformance.IEditor", Editor)), "conformance.screens"),
+    };
+
+    // The class files each conformance module's build writes for its generated folders, as KotlinClassFiles predicts
+    // them, one per line; the module's ClassFilesTest lists what its build wrote and compares, so the prediction
+    // cannot drift. The Compose module's folder holds screen providers, which only it compiles.
+    [Theory]
+    [InlineData("oahu-emitter-vectors")]
+    [InlineData("oahu-compose")]
+    public void A_conformance_module_s_class_files_are_what_the_emitter_predicts(string module)
+    {
+        var lines = new SortedSet<string>(StringComparer.Ordinal);
+        var roots = module == "oahu-compose" ? new[] { "oahu-screens" } : ["oahu", "oahu-names", "oahu-nested", "oahu-sessions"];
+        foreach (var root in roots)
+        {
+            var (set, package) = SetOf(root);
+            var folder = package.Replace('.', '/');
+            foreach (var type in set.Contracts.SelectMany(contract => contract.Stamp.Model.Types).DistinctBy(type => type.Name))
+                lines.UnionWith(KotlinClassFiles.Of(type).Select(each => $"{folder}/{each.Name}"));
+            foreach (var contract in set.Contracts)
+            {
+                lines.UnionWith(KotlinClassFiles.Of(contract.Stamp.Model).Select(name => $"{folder}/{name}"));
+                if (module == "oahu-compose")
+                    lines.UnionWith(KotlinClassFiles.OfProvider(contract.Stamp.Model).Select(name => $"{KotlinScreenProvider.Package.Replace('.', '/')}/{name}"));
+            }
+        }
+
+        var text = string.Concat(lines.Select(line => line + "\n"));
+        var path = Path.Combine(Root, "src", "android", module, "src", "test", "resources", "class-files.txt");
+        if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
+        {
+            File.WriteAllText(path, text);
+            return;
+        }
+
+        Assert.True(
+            File.Exists(path) && File.ReadAllText(path) == text,
+            $"The file {path} is not the class files the emitter predicts. Run the tests with {WriteVariable}=1 to write it, then review the change.");
     }
 
     // Every checked-in generated file uses every name it imports: an import the file does not write elsewhere is one a
