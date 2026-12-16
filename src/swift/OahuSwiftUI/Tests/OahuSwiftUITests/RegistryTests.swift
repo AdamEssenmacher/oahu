@@ -32,6 +32,29 @@ struct RegistryTests {
         OahuMounts.unregister(id)
     }
 
+    @Test func theLogLineNamesTheIdAndWhyItIsNotRegistered() {
+        #expect(OahuMounts.unresolvedMessage(42) ==
+            "No screen is registered under mount ID 42, so the mount view draws nothing. Either the screen's close was "
+            + "requested, which unregisters its ID, or this process never issued the ID, as with one kept from an "
+            + "earlier process.")
+    }
+
+    @Test func eachIdIsLoggedOnceAndTheRecordStaysBounded() {
+        let capacity = Int64(LoggedIDs.capacity)
+        var logged = LoggedIDs()
+        let answers = [logged.insert(1), logged.insert(1)] + (2...capacity).map { logged.insert($0) }
+        #expect(answers == [true, false] + Array(repeating: true, count: LoggedIDs.capacity - 1))
+        #expect(logged.ids.count == LoggedIDs.capacity)
+        let again = logged.insert(1)
+        #expect(!again)
+        // Full: a new ID empties the record first, so the record never passes the capacity.
+        let next = logged.insert(capacity + 1)
+        #expect(next)
+        #expect(logged.ids == [capacity + 1])
+        let first = logged.insert(1)
+        #expect(first)
+    }
+
     @Test func closeRemovesAStillRegisteredMountAndRunsTheCloseActionOnce() {
         var closes = 0
         let screen = OahuScreen(onClose: { closes += 1 }) { EmptyView() }

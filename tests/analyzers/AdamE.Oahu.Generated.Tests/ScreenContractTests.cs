@@ -26,7 +26,8 @@ public sealed class ScreenContractTests
         var error = Assert.Throws<InvalidOperationException>(() => refused.CreateScreen(stale));
 
         Assert.Equal("Contract ItemViewModel has exporter hash 09bcb5d6aa8ee52f and screen provider hash 89bcb5d6aa8ee52f. " +
-            "Create a new exporter to try another provider.", error.Message);
+            "The native code was generated from another version of the contract: rebuild the app so that the native " +
+            "code is generated and built again.", error.Message);
         Assert.Equal(1, stale.HashReads);
         Assert.Equal(0, stale.Creations);
         Assert.Empty(stale.Sink.Messages);

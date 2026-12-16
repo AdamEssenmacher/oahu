@@ -182,7 +182,8 @@ internal static class ContainerChecks
         var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(context, new Counter(log), owned));
         if (failure is not InvalidOperationException ||
             failure.Message != "Contract SmokeMismatch has exporter hash e26031dc6396f897 and screen provider hash 0123456789abcdef. " +
-            "Create a new exporter to try another provider.")
+            "The native code was generated from another version of the contract: rebuild the app so that the native code " +
+            "is generated and built again.")
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
         var port = KotlinProbes.Screens.Port();
         try

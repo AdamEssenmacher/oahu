@@ -64,6 +64,7 @@ struct MountViewTests {
         let stage = Stage(mounted.id + 1_000)
         await stage.settle()
         #expect(mounted.log.titles.isEmpty)
+        #expect(OahuMounts.unresolved.ids.contains(mounted.id + 1_000))
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -75,6 +76,7 @@ struct MountViewTests {
         let stage = Stage(mounted.id)
         await stage.settle()
         #expect(mounted.log.titles.isEmpty)
+        #expect(OahuMounts.unresolved.ids.contains(mounted.id))
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -131,6 +133,7 @@ struct MountViewTests {
         await stage.settle()
         mounted.preview.setTitle("B")
         #expect(await stage.settle { mounted.log.last == "B" })
+        #expect(!OahuMounts.unresolved.ids.contains(mounted.id))
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -160,6 +163,28 @@ struct MountViewTests {
             return model == nil
         })
         await stage.tearDown()
+    }
+
+    // An outgoing destination keeps drawing what it resolved after its ID is unregistered, however often its
+    // placement's initializer runs again, and logs nothing. SwiftUI may skip that initializer while the ID is unchanged,
+    // so a bare stage runs it by giving the same placement, in place, an ID that is not registered either.
+    @available(macOS 14, iOS 17, *)
+    @Test func aPlacementEvaluatedAgainAfterUnregisterLogsNothing() async {
+        let mounted = mount("A")
+        let gone = mount("X")
+        OahuMounts.unregister(gone.id)
+        let stage = Stage(mounted.id, bare: true)
+        #expect(await stage.settle { mounted.log.last == "A" })
+        OahuMounts.unregister(mounted.id)
+        stage.state.ids = [gone.id]
+        await stage.settle()
+        mounted.preview.setTitle("B")
+        #expect(await stage.settle { mounted.log.last == "B" })
+        #expect(!OahuMounts.unresolved.ids.contains(mounted.id))
+        #expect(!OahuMounts.unresolved.ids.contains(gone.id))
+        await stage.tearDown()
+        mounted.screen.close()
+        gone.screen.close()
     }
 
     @available(macOS 14, iOS 17, *)

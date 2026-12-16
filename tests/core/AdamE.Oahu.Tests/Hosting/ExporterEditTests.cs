@@ -129,8 +129,8 @@ public sealed class ExporterEditTests
         if (matches)
             Assert.Equal(ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
         else
-            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000. " +
-                ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000." +
+                ScreenCreationTests.Rebuild + " " + ScreenCreationTests.CalledDuringHashReadMessage, error.Message);
 
         AssertRefusedAndANewExporterCreatesTheScreen(screen);
         Assert.Empty(premature.Messages);
@@ -183,7 +183,7 @@ public sealed class ExporterEditTests
 
         Assert.Equal(
             "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31." +
-            ScreenCreationTests.AnotherProvider,
+            ScreenCreationTests.Rebuild,
             Assert.IsType<InvalidOperationException>(error).Message);
         Assert.True(host.Loop.IsFaulted);
         Assert.Equal([false], observer.Values);
@@ -252,7 +252,7 @@ public sealed class ExporterEditTests
             Assert.Same(unreadable, error);
         else
             Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31." +
-                ScreenCreationTests.AnotherProvider, Assert.IsType<InvalidOperationException>(error).Message);
+                ScreenCreationTests.Rebuild, Assert.IsType<InvalidOperationException>(error).Message);
         Assert.Equal([false, true], observer.Values);
         Assert.Empty(stale.Messages);
 
