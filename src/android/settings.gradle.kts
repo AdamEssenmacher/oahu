@@ -37,3 +37,9 @@ include(":oahu-runtime")
 include(":oahu-compose")
 include(":oahu-smoke-screens")
 include(":oahu-emitter-vectors")
+// The Kotlin emitter's output at its longest accepted names is never checked in: the module is part of the build only
+// when -PoahuLongestNames names the folder a test of the build tool wrote it to, so that a build of every project needs
+// no .NET. oahu-emitter-longest/build.gradle.kts says how.
+if (providers.gradleProperty("oahuLongestNames").isPresent) {
+    include(":oahu-emitter-longest")
+}

@@ -17,9 +17,12 @@ GROUP_PATH = "maven/com/adamessenmacher/oahu"
 RUN_ON = (
     "Xamarin.Kotlin.StdLib",
     "Xamarin.KotlinX.Coroutines.Core",
+    "Xamarin.AndroidX.Compose.Foundation",
+    "Xamarin.KotlinX.Coroutines.Android",
     "Xamarin.AndroidX.Compose.Runtime",
     "Xamarin.AndroidX.Compose.Runtime.Saveable",
     "Xamarin.AndroidX.Compose.UI",
+    "Xamarin.AndroidX.Compose.UI.Graphics",
     "Xamarin.AndroidX.Lifecycle.Runtime",
     "Xamarin.AndroidX.SavedState.SavedState.Compose",
 )
@@ -52,6 +55,26 @@ def check(package_path):
             return errors + [f"{props} gives the version {found!r}, and the nuspec {version!r}."]
         if "'$(MSBuildThisFileDirectory)', '..', 'maven'" not in props_text:
             errors.append(f"{props} does not point at the package's maven folder.")
+
+        # The Java libraries the package brings, which its targets tell the SDK's Java dependency check of: the two
+        # modules at the version, and a library of each package it runs on; each library once, as the check needs.
+        targets = "buildTransitive/AdamE.Oahu.Android.targets"
+        if targets not in names:
+            errors.append(f"Missing {targets}.")
+        brought = re.findall(r'<_OahuAndroidJavaDependency Include="([^"]*)" Artifact="([^"]*)" Package="([^"]*)" />', props_text)
+        for module in ("oahu-runtime", "oahu-compose"):
+            if (f"com.adamessenmacher.oahu:{module}:{version}", f"com.adamessenmacher.oahu:{module}", "") not in brought:
+                errors.append(f"{props} does not list {module} {version} as a Java library the package brings.")
+        for library, artifact, _ in brought:
+            if library.rsplit(":", 1)[0] != artifact:
+                errors.append(f"{props} lists {library} as the artifact {artifact}.")
+        artifacts = [artifact for _, artifact, _ in brought]
+        if len(set(artifacts)) != len(artifacts):
+            errors.append(f"{props} lists a Java library twice: {sorted(a for a in set(artifacts) if artifacts.count(a) > 1)}")
+        listed_packages = {package for _, _, package in brought}
+        for required in RUN_ON:
+            if required.lower() not in listed_packages:
+                errors.append(f"{props} lists no Java library of {required}.")
 
         # The core at the same version, and the NuGet packages that carry what the runtime jar needs at run time.
         dependencies = {d.get("id"): d.get("version") for d in nuspec.iter() if d.tag.endswith("dependency")}

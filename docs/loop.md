@@ -44,7 +44,7 @@ Some work must run on the loop's thread but is not a delivery turn, such as an e
 
 ## One loop per thread
 
-A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform creates the loop; the hosts arrive in later milestones. There is no loop shared by the whole process, and an app never passes a loop to a source: a source binds to a loop on its own, as [Sources and their loop](#sources-and-their-loop) says.
+A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform, `AdamE.Oahu.iOS` or `AdamE.Oahu.Android`, creates the loop. There is no loop shared by the whole process, and an app never passes a loop to a source: a source binds to a loop on its own, as [Sources and their loop](#sources-and-their-loop) says.
 
 Creating a second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another one, so a test can create a fresh loop and discard it.
 

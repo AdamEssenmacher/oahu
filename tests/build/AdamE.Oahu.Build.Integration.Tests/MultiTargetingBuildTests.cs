@@ -129,6 +129,76 @@ public sealed class MultiTargetingBuildTests
                 run.Output, StringComparison.Ordinal);
         }
     }
+
+    // The Kotlin an Android build adds for its Gradle module, against another framework's item into the module's
+    // generated folder. Without the Android workload, this framework stands in for the Android one, and each framework's
+    // check runs alone, as it does before the generator.
+    [Fact]
+    public void The_Kotlin_an_Android_build_adds_is_one_of_its_folders()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuGradleModule Include="Screens" Package="com.example.screens" />
+            <OahuNativeLanguage Include="kotlin" Name="com.example.screens" Folder="Screens/src/main/kotlin/generated" Condition="'$(TargetFramework)' == '{Earlier}'" />
+            """);
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Screens", "build.gradle.kts"), "plugins { }\n");
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'"><TargetPlatformIdentifier>android</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            var run = app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary");
+
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains(
+                $"error OAHU225: App generates kotlin into Screens/src/main/kotlin/generated in its builds for {AppBuild.Framework} and {Earlier},",
+                run.Output, StringComparison.Ordinal);
+        }
+    }
+
+    // An app for Android and iOS that declares both its Gradle module and its Swift package: each framework's build
+    // adds its own language, into its own folder, and neither refuses. This framework stands in for the Android one
+    // and the earlier for the iOS one, as above, and each framework's languages and check run alone, as they do
+    // before the generator.
+    [Fact]
+    public void An_app_for_Android_and_iOS_has_each_language_in_its_own_build()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: """
+            <OahuGradleModule Include="Kotlin" Package="com.example.screens" />
+            <OahuSwiftPackage Include="Swift" />
+            """);
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Kotlin"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Kotlin", "build.gradle.kts"), "plugins { }\n");
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Swift"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Swift", "Package.swift"), "// swift-tools-version: 5.9\n");
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'"><TargetPlatformIdentifier>android</TargetPlatformIdentifier></PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'"><TargetPlatformIdentifier>ios</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        string[] Languages(string framework)
+        {
+            var run = app.MSBuild(
+                "-t:_OahuCheckFrameworkFolders;_OahuAddSwiftLanguage;_OahuAddKotlinLanguage", $"-p:TargetFramework={framework}",
+                "-getItem:OahuNativeLanguage").Succeeded();
+            using var json = System.Text.Json.JsonDocument.Parse(run.Output);
+            return
+            [
+                .. json.RootElement.GetProperty("Items").GetProperty("OahuNativeLanguage").EnumerateArray().Select(item =>
+                    $"{item.GetProperty("Identity").GetString()} {item.GetProperty("Folder").GetString()}"),
+            ];
+        }
+
+        var folder = Path.Combine(app.Root, "App") + Path.DirectorySeparatorChar;
+        Assert.Equal([$"kotlin {folder}Kotlin{Path.DirectorySeparatorChar}src/main/kotlin/generated"], Languages(AppBuild.Framework));
+        Assert.Equal([$"swift {folder}Swift{Path.DirectorySeparatorChar}Sources/Swift/Generated"], Languages(Earlier));
+    }
+
     // As NuGet imports the targets where the package is referenced alone: the other framework's build has no folders to
     // give, and is not asked for them.
     [Fact]

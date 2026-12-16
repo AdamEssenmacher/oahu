@@ -2,9 +2,9 @@
 
 Oahu's C# and native code exchange values as bytes in the format this page specifies. Every implementation of the format must read and write exactly these bytes. In C#, `OahuWriter` writes the format and `OahuReader` reads it, both in the `AdamE.Oahu.Wire` namespace.
 
-This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
+This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, days and times of day, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements the whole format. It reads and writes variable-length integers, counts, booleans, signed integers, doubles, strings, instants, durations, colors, nullable values, lists, the indexes of enums and unions, and keyed-list batches. A record's codec writes or reads its fields in order inside `nested`, which counts the nesting depth. A union's codec does the same with its case's index and that case's fields. The no-value type is no bytes, so a codec writes and reads nothing for it, and the runtime has no method for it, as in C#.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements the whole format. It reads and writes variable-length integers, counts, booleans, signed integers, doubles, strings, instants, durations, days, times of day, colors, nullable values, lists, the indexes of enums and unions, and keyed-list batches. A record's codec writes or reads its fields in order inside `nested`, which counts the nesting depth. A union's codec does the same with its case's index and that case's fields. The no-value type is no bytes, so a codec writes and reads nothing for it, and the runtime has no method for it, as in C#.
 
 Swift's `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset. `readNullable`, `readList` and `readBatch` take a closure that reads one value, item or row from the `inout` reader. After a malformed item or operation, the ones before it have been read. A codec can instead read a list in a loop of its own, which saves a closure's frames for each list around a value of a recursive type: `readListCount()` reads the count and checks it as `readList` does, and returns a `ListCursor` that holds it as `count`; `while reader.nextItem(&list) { ... }` then reads one item each time round. A cursor cannot be copied, so each list has one. `nextItem(_:)` checks that the item before consumed at least one byte, including after the last item, when it returns false. Run the loop until it does: a loop that stops early leaves the rest of the list to be read as what follows, which can read as a valid message, so the reader counts the lists from `readListCount()` whose end `nextItem` has not yet reported, and `ensureEnd()` rejects a message that leaves any, with reason `.unfinishedList` at the reader's offset, before it checks for leftover bytes. Each cursor also records its scope when it is opened: the lists open outside it and the reader's nesting depth. A list goes on only while its scope is the innermost: not while a list opened after it is open, and not inside a list item of `readList`, a batch row of `readBatch`, a nullable value of `readNullable` or a record or union value begun after it. A cursor used anywhere else ends its list there, and `ensureEnd()` rejects the message with `.unfinishedList`, even if the inner list is ended later. Each such item, row and nullable value is an open list of its own while its closure runs, and must leave the reader's lists as it found them, or the message is rejected the same way; this holds when its closure throws too, so a codec that catches the error goes on at the level it had, unless the closure left a list open or misused one. A record or union value must leave the lists as it found them too, by a return or a throw, so a cursor opened inside a value cannot be used after it; a thrown error still leaves first. With every scope leaving the lists it found, a cursor's scope, the lists open outside it plus the depth, names only that cursor among the lists still open. A malformed value thrown out of the loop is reported instead, since `ensureEnd()` is not reached. A codec that does not call `ensureEnd()` gets no check, so call it for every message. Like `.insufficientStack`, `.unfinishedList` is a fault in a Swift codec, not a rule of the format, and no test vector names it. A nullable value needs no closure either: read its presence byte with `readPresence()` and the payload with its own codec. A list item or batch row that reads no bytes, and `readIndex(count:)` with a count below 1, are faults in a codec, not in the input: they stop the process, unless the codec has already misused a list, which is reported by `ensureEnd()` instead. A codec that a connection runs to decode a message reports the fault through the connection first, as the connection reports its own faults: once, to its port, on the thread where it was detected, as `Stream 4 failed during delivery: A list item must consume at least one byte.`, and then the connection stops. Only the codec the connection runs for the stream or member is reported so: code the connection calls out to, such as the port, an apply or a preview port's own readers and writers, runs outside it, even when a codec called it. A codec run on its own, with no connection, stops with the rule alone as its message. Either way the stop is a `fatalError`, so the message is kept in an optimized build, and it does not return, even after a test's stop that returns. The reader cannot be copied, so a codec cannot save one and restore it to go back: its offset, nesting depth and open lists are its own and always belong together, with no allocation besides the message. When a record or union value ends, `nested` checks that the reader in place is at the depth the value set; a codec that left the value on another reader is rejected there with `.unfinishedList`, and so is that reader's message. A reader dropped inside a value, as when a codec puts a new reader in place of its own inside one, is a fault in a codec too: only the reader's deinit sees it, so it is reported through the connection whose codec run drops it, as `Stream 4 failed during delivery: A reader was dropped inside a record or union value.`, and stops the process, or stops with the rule alone where no connection's codec is running. An error thrown inside values sets the depth back as it passes each one, so a reader it leaves is never dropped inside one. A codec that puts a different reader in place of its own is outside what these checks cover, the depth limit included.
 
@@ -189,6 +189,43 @@ In Swift, `readInstant()` and `writeInstant(_:)` use Foundation’s `Date`. An i
 A Swift `Date` is a `Double` of seconds since 2001-01-01T00:00:00Z. Across the valid range, neighbouring `Date` values are at most 2^-15 seconds apart, so every millisecond has its own nearest `Date`. To write a `Date`, take the nearest millisecond. If that millisecond converts back to the same `Date`, write it. Otherwise, write the millisecond rounded down. To read, convert the millisecond to the nearest `Date`.
 
 A Kotlin `kotlin.time.Duration` is exact to the nanosecond up to 4,611,686,018,426,999,999 nanoseconds, about ±146 years. Beyond that it holds whole milliseconds, cut towards zero, so up to 9,999 ticks are lost. `TimeSpan.MaxValue` and `TimeSpan.MinValue` arrive 5,807 and 5,808 ticks closer to zero. Two more traps: multiplying ticks by 100 to get nanoseconds overflows a `Long` beyond 92,233,720,368,547,758 ticks, about ±292 years, and `inWholeNanoseconds` saturates beyond about ±292 years. A Kotlin codec that must keep every tick keeps the count as a `Long`.
+
+## Days and times of day
+
+A day is a calendar day: a year, a month and a day of the month, with no time of day and no time zone. It is written as an `int`: the number of days since 1970-01-01. A negative value is a day before it.
+
+The calendar is the proleptic Gregorian calendar: the Gregorian rule for leap years applies to every year, including the years before 1582, when that calendar was introduced. So 1582-10-10 is a day, and 1500 is not a leap year.
+
+The valid days are those from 0001-01-01 to 9999-12-31: from -719,162 to 2,932,896 days. A reader rejects a value outside this range, even when the `int` itself is well formed.
+
+| Day | Days | Bytes |
+| --- | --- | --- |
+| 1970-01-01 | 0 | `00` |
+| 1970-01-02 | 1 | `02` |
+| 1969-12-31 | -1 | `01` |
+| 2024-02-29, a leap day | 19,782 | `8c b5 02` |
+| 0001-01-01, the earliest | -719,162 | `f3 e4 57` |
+| 9999-12-31, the latest | 2,932,896 | `c0 82 e6 02` |
+
+A time of day is a reading of a clock, from midnight to the last tick before the next midnight, with no day and no time zone. It is written as a `long`: the number of ticks of 100 nanoseconds since midnight, the tick of a duration. There is no 24:00 and no leap second.
+
+The valid times of day are those from 0 to 863,999,999,999 ticks. A reader rejects a value outside this range, even when the `long` itself is well formed.
+
+| Time of day | Ticks | Bytes |
+| --- | --- | --- |
+| 00:00, midnight | 0 | `00` |
+| One tick after midnight | 1 | `02` |
+| 09:15 | 333,000,000,000 | `80 88 c6 85 b1 13` |
+| 12:00, noon | 432,000,000,000 | `80 80 a7 d3 92 19` |
+| 23:59:59.9999999, the latest | 863,999,999,999 | `fe ff cd a6 a5 32` |
+
+Neither is a point in time. The instant at which a day starts, or at which a clock shows a time of day, depends on a time zone, and the format carries none. A value that means a point in time is an [instant](#instants-and-durations).
+
+In C#, `OahuWriter.WriteDay` takes a `DateOnly`, and `OahuReader.ReadDay` returns one. `OahuWriter.WriteTime` and `OahuReader.ReadTime` use a `TimeOnly`, whose ticks are exactly the wire value. Every `DateOnly` and every `TimeOnly` is in the valid range, so the writer never writes one that a reader rejects, and each round-trips exactly.
+
+In Swift, a day is an `OahuDay` and a time of day is an `OahuTime`, both in `OahuRuntime`. Each holds only a value in the valid range, so `writeDay(_:)` and `writeTime(_:)` refuse nothing. `readDay()` and `readTime()` throw `OahuFormatError` with reason `.dayOutOfRange` or `.timeOutOfRange` for a value outside the range, and leave the reader at the start of the field. `OahuDay` counts days itself and does not use a Foundation `Calendar`: Foundation's Gregorian calendar follows the Julian calendar before 1582-10-15, so it counts 719,164 days from 0001-01-01 to 1970-01-01, two more than the format's 719,162.
+
+The [Kotlin runtime](../src/android/oahu-runtime) uses `java.time.LocalDate` and `java.time.LocalTime`, whose calendar is the proleptic Gregorian one. Its writer refuses a day outside years 0001 through 9999. A `LocalTime` holds nanoseconds, and the writer rounds a part of a tick down, so the last 1 to 99 nanoseconds of a time of day are not written.
 
 ## Colors
 
@@ -450,7 +487,7 @@ A row is never no bytes: its `Key` is a string, and a string is at least one byt
 
 The batch's `Count` getter, its indexer and the row's `Key` getter may inspect the writer. If any of them appends bytes, resets the writer, changes its nesting depth or faults it, `WriteBatch` throws `InvalidOperationException` as soon as the accessor returns. A failure in the count getter precedes the batch header. A failure in the indexer or key getter precedes the operation’s tag and row callback.
 
-In Kotlin, `OahuWriter.encode` creates a writer for one message. The writer refuses calls that try to write from a list or batch accessor or a row key callback. If a write fails and the codec catches the exception, `encode` still throws when asked to return the message. A new call to `encode` starts with a fresh writer.
+In Kotlin, `OahuWriter.encode` creates a writer for one message. The writer refuses calls that try to write from a list or batch accessor or a row key callback. A batch whose `size` is zero is refused with the reason `empty-batch` before any byte, whatever it iterates, as Swift refuses one with `.emptyBatch`. A list, or a batch whose `size` is above zero, whose iteration gives more or fewer items than its `size` is refused with `OahuEncodingException` and the reason `list-count-mismatch`, as Swift refuses one with `.listCountMismatch`. If a write fails and the codec catches the exception, `encode` still throws when asked to return the message. A new call to `encode` starts with a fresh writer.
 
 A reader checks only the bytes. It does not check that an index is in range for the list, that a move's indexes are, that an insert adds a key the list does not have, or that a replace keeps the key of the row it replaces. Those depend on the list the batch applies to, so whoever applies the batch checks them there, and refuses the whole batch if one fails, as [Batches](contracts.md#batches) says. A batch whose bytes are well formed is read, whatever its indexes and keys.
 
@@ -530,8 +567,11 @@ A reader rejects input that is not in the format. It never guesses at a value or
 - An `int` or a `long` is malformed in any of the ways a variable-length integer is, above.
 - An `int`'s zigzag value is larger than 4,294,967,295, so the value does not fit in 32 bits.
 - The input ends before a boolean, or inside a double.
-- An instant or a duration is malformed in any of the ways a `long` is, above.
+- An instant, a duration or a time of day is malformed in any of the ways a `long` is, above.
 - An instant is earlier than -62,135,596,800,000 or later than 253,402,300,799,999 milliseconds from the Unix epoch.
+- A day is malformed in any of the ways an `int` is, above.
+- A day is earlier than -719,162 or later than 2,932,896 days from 1970-01-01.
+- A time of day is less than 0 or more than 863,999,999,999 ticks.
 - The input ends inside a color.
 - A string's length is malformed in any of the ways a count is, above.
 - A string's length is larger than the number of bytes left after it. A length larger than 2,147,483,647 is rejected as a count that is too large instead, whatever follows.
