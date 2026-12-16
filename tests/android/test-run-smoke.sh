@@ -113,7 +113,7 @@ case "$*" in
             read -r snapshots < "$SNAPSHOT_COUNT_FILE"
             echo "$((snapshots + 1))" > "$SNAPSHOT_COUNT_FILE"
             case "$SMOKE_CASE:$snapshots" in
-                busy_log:0|busy_log:1)
+                busy_log:0|busy_log:1|unreadable_log:*)
                     echo 'logcat: failed to read the log' >&2
                     exit 1
                     ;;
@@ -445,7 +445,9 @@ SMOKE_TIMEOUT_SECONDS=3 check late_pass 1 'com.adamessenmacher.oahu.jnismoke did
 # Its am_proc_died arrives after the first read, and the failure report does not show it.
 SMOKE_TIMEOUT_SECONDS=3 check late_died 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
 # A new PASS arrives before every settle read.
-check never_settles 1 "Could not read the logs before launch: the app's earlier process was still logging."
+check never_settles 1 "Could not tell this run's entries before launch: the app's earlier process was still logging."
+# No read before the launch succeeds: the message names the read, not the earlier process.
+check unreadable_log 1 'Could not read the logs and write the marker before launch.' 'logcat: failed to read the log'
 # Every read holds an earlier run of the app, which the read before the launch also holds, here its FAIL, its process start and its kill,
 # and its crash log. The run passes on this run's PASS, and its output shows none of them.
 check uncleared_log 0 'com.adamessenmacher.oahu.jnismoke passed.'

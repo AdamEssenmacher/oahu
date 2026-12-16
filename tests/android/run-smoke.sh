@@ -108,9 +108,11 @@ entry_awk='
 # marker the script reads the logs once more, and if that read's new lines hold what an earlier run of this app
 # leaves, an entry under its tag, an activity manager entry that names its package or, with --ends-the-process, the
 # pass line under any tag, it takes the read before the launch and a marker under a new tag again. Left open: an
-# entry of the earlier process that arrives after a settle read that found none.
+# entry of the earlier process that arrives after a settle read that found none. When no attempt settles, the run
+# fails with the reason of the last one.
 settled=
 for _ in 1 2 3 4 5; do
+    unsettled='Could not read the logs and write the marker before launch.'
     mark_tag=
     until [[ -n $mark_tag && $mark_tag != "$tag" ]]; do
         mark_tag=OahuMark$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
@@ -119,6 +121,7 @@ for _ in 1 2 3 4 5; do
         run_adb 10 shell log -t "$mark_tag" start &&
         settle=$(run_adb 10 logcat -b main -b events -b crash -d -v epoch) &&
         { fresh=$(this_run <<< "$settle") || exit 1; } &&
+        unsettled="Could not tell this run's entries before launch: the app's earlier process was still logging." &&
         # The marker just written is this run's own, whatever its line, so it is not an entry of the earlier process.
         SMOKE_TAG=$tag SMOKE_MARK_TAG=$mark_tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process \
             SMOKE_PACKAGE=$package awk "$names_package_awk$entry_awk"'
@@ -132,7 +135,7 @@ for _ in 1 2 3 4 5; do
     sleep 1
 done
 if [[ -z $settled ]]; then
-    echo "Could not read the logs before launch: the app's earlier process was still logging." >&2
+    echo "$unsettled" >&2
     exit 1
 fi
 
