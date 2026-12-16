@@ -10,9 +10,9 @@ using Xunit;
 [assembly: TwiceFirstRegistration]
 [assembly: TwiceSecondRegistration]
 [assembly: UnreadableRegistration]
-[assembly: GarbledRegistration(Signature = "oahu 2 contract Garbled\nstream 0 sometimes Count: int")]
-[assembly: MismatchedRegistration(Signature = "oahu 2 contract Mismatched\nstream 0 state Count: int")]
-[assembly: SilentRegistration(Signature = "oahu 2 contract Silent\nstream 0 state Count: int")]
+[assembly: GarbledRegistration(Signature = "oahu 3 contract Garbled\nstream 0 sometimes Count: int")]
+[assembly: MismatchedRegistration(Signature = "oahu 3 contract Mismatched\nstream 0 state Count: int")]
+[assembly: SilentRegistration(Signature = "oahu 3 contract Silent\nstream 0 state Count: int")]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -369,6 +369,22 @@ public sealed class OahuPreviewsTests
         Assert.Equal(4, Mounting.Ids.Count);
         Assert.Single(Mounting.Ids.Distinct());
         Assert.True(Mounting.Ids[0] > 1L << 62);
+    }
+
+    // A day is its days since 1970-01-01 and a time of day its ticks since midnight, each as a zigzag varint.
+    [Fact]
+    public void A_day_and_a_time_of_day_are_captured_as_their_wire_bytes()
+    {
+        using var output = new MemoryStream();
+
+        OahuPreviews.Capture([typeof(Schedules)], output);
+
+        var hash = RegisteredContract.Read(typeof(IScheduleViewModel)).Model.Hash.ToString("x16", null);
+        var day = Base64([0x8c, 0xb5, 0x02]);
+        var time = Base64([0x80, 0x88, 0xc6, 0x85, 0xb1, 0x13]);
+        Assert.Equal(
+            $$"""{"version":1,"previews":[{"id":"ScheduleViewModel.Leap_day","title":"Leap day","name":"Leap_day","source":"AdamE.Oahu.Testing.Tests.Schedules.Leap_day","contract":{"name":"AdamE.Oahu.Testing.Previews.IScheduleViewModel","assembly":"AdamE.Oahu.Testing.Previews","hash":"{{hash}}"},"streams":[{"number":0,"value":"{{day}}"},{"number":1,"value":"{{time}}"}]}]}""" + "\n",
+            Encoding.UTF8.GetString(output.ToArray()));
     }
 
     // The streams of the tasks contract replay these messages: a nullable string as its presence byte then the
@@ -787,5 +803,18 @@ internal sealed class SilentExporter(string nativeName, ulong hash) : OahuExport
 
     protected override void CallMember(int member, ReadOnlySpan<byte> argument)
     {
+    }
+}
+
+internal static class Schedules
+{
+    [OahuPreview]
+    public static IScheduleViewModel Leap_day() => new Schedule();
+
+    private sealed class Schedule : IScheduleViewModel
+    {
+        public IOahuState<DateOnly> Day { get; } = new StateSource<DateOnly>(new DateOnly(2024, 2, 29));
+
+        public IOahuState<TimeOnly> Time { get; } = new StateSource<TimeOnly>(new TimeOnly(9, 15));
     }
 }
