@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
+    <!-- A small fixtures library, as an app's would be: a contract, its generated exporter, and preview fixtures of
+         its view model. The testing package's tests capture this whole assembly, and its other contracts give the
+         tests' own fixtures, which are captured by type, a registered contract to return. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+</Project>
