@@ -21,7 +21,9 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// list; <c>subscribeKeyedList</c> and its batch callback; read on any thread.</description></item>
 /// <item><term>method</term><description><c>fun x()</c> or <c>fun x(value: T)</c>, returning nothing; <c>call</c>;
 /// on the UI thread, without waiting for asynchronous work to finish: a method's task, its failure and its
-/// cancellation stay in C#.</description></item>
+/// cancellation stay in C#. A method that returns a <c>Task</c> has a second function of the same parameter,
+/// <c>suspend fun awaitX</c>, as <see cref="AwaitedName"/> names it, which runs the member with <c>callAwaited</c> and
+/// returns when the call's work has ended or the screen has closed, with no value; on the UI thread.</description></item>
 /// <item><term>model</term><description>the constructor, of the port, opens every stream in stream order through one
 /// <c>OahuConnection</c>; <c>_close()</c> closes it; both on the UI thread.</description></item>
 /// </list>
@@ -240,7 +242,8 @@ internal static class KotlinModel
             if (!first)
                 body.Append('\n');
             first = false;
-            Doc(body, Body, method.Value is null ? $"Answers each call of {method.Name} with handler." : $"Answers each call of {method.Name} with handler, given the call's value.");
+            var answers = method.Value is null ? $"Answers each call of {method.Name} with handler." : $"Answers each call of {method.Name} with handler, given the call's value.";
+            Doc(body, Body, method.ReturnsTask ? $"{answers} {AwaitedName(method.Name)} returns once the handler has run." : answers);
             body.Append(Body).Append("public fun on").Append(KotlinNames.Capitalized(method.Name));
             if (method.Value is not { } value)
             {
@@ -311,20 +314,50 @@ internal static class KotlinModel
         }
     }
 
+    /// <summary>
+    /// The name of a <c>Task</c> method's suspend form: <c>await</c> and the contract's name with its first letter in
+    /// upper case, as a preview's <c>on</c> is built, so <c>Save</c> is <c>awaitSave</c> and <c>URLLoad</c>
+    /// <c>awaitURLLoad</c>. A prefix and an upper-case letter never spell a keyword.
+    /// </summary>
+    internal static string AwaitedName(string method) => "await" + KotlinNames.Capitalized(method);
+
+    // A method's function, and for a method that returns a Task a second, suspend one of the same parameter, awaitX,
+    // which awaits the call's completion. Both are one call of the connection, whose writer is a lambda: a lambda is
+    // compiled to a method, and the suspend call is the function's last, so the compiler makes no class of either.
     private static void Method(StringBuilder body, KotlinValueTypes.Codec codec, MemberModel member)
     {
         var name = KotlinNames.Escaped(KotlinNames.Member(member.Name));
-        body.Append(Indent).Append("/** Calls ").Append(member.Name).Append(" on the view model without waiting for asynchronous work to finish. */\n")
-            .Append(Indent).Append("public fun ").Append(name).Append('(');
+        body.Append(Indent).Append("/** Calls ").Append(member.Name).Append(" on the view model without waiting for asynchronous work to finish. */\n");
+        Function(body, codec, member, $"public fun {name}", "call");
+        if (!member.ReturnsTask)
+            return;
+
+        body.Append('\n');
+        Doc(
+            body,
+            Indent,
+            $"Calls {member.Name} on the view model and waits until this call's work has ended, whatever its outcome, or until " +
+            "the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI " +
+            "thread.",
+            "Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method " +
+            "that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or " +
+            "the screen has closed.");
+        Function(body, codec, member, $"public suspend fun {AwaitedName(member.Name)}", "callAwaited");
+    }
+
+    // A function of a method's member: its header, and the connection's call of the member with the writer of its value.
+    private static void Function(StringBuilder body, KotlinValueTypes.Codec codec, MemberModel member, string header, string call)
+    {
+        body.Append(Indent).Append(header).Append('(');
         if (member.Value is not { } value)
         {
-            body.Append(") {\n").Append(Indent + Indent).Append("_connection.call(").Append(Number(member.Number)).Append(")\n");
+            body.Append(") {\n").Append(Indent + Indent).Append("_connection.").Append(call).Append('(').Append(Number(member.Number)).Append(")\n");
         }
         else
         {
             var parameter = KotlinNames.Escaped(KotlinNames.Member(value.Name));
             body.Append(parameter).Append(": ").Append(KotlinValueTypes.Spell(codec.Imports, value.Type)).Append(") {\n")
-                .Append(Indent + Indent).Append("_connection.call(").Append(Number(member.Number)).Append(") { _writer -> ")
+                .Append(Indent + Indent).Append("_connection.").Append(call).Append('(').Append(Number(member.Number)).Append(") { _writer -> ")
                 .Append(codec.Write(value.Type, parameter)).Append(" }\n");
         }
 

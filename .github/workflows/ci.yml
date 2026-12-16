@@ -199,23 +199,26 @@ jobs:
         id: smoke-apk
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-x64 -flp:"verbosity=normal;logfile=$RUNNER_TEMP/smoke-x64.log"
 
-      # The ARM64 build left the Kotlin jars current, so the x86-64 build must not start Gradle again.
-      - name: Verify the second smoke build skipped Gradle
+      # The ARM64 build left the binding's Kotlin jars current, so the x86-64 build must not start the binding's Gradle
+      # again. The smoke app's own jar and screen providers are one set for each runtime identifier, so that an
+      # overlapping build for one never replaces the other's while it reads them: the x86-64 build builds its own.
+      - name: Verify the second smoke build skipped the binding's Gradle
         run: |
           log="$RUNNER_TEMP/smoke-x64.log"
           grep -F 'Skipping target "BuildKotlinRuntime" because all output files are up-to-date' "$log"
-          grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$log"
-          if grep -F 'gradlew' "$log"; then echo 'The x86-64 smoke build started Gradle.'; exit 1; fi
+          if grep -F 'gradlew :oahu-runtime:jniAbiJar' "$log"; then echo 'The x86-64 smoke build started the binding'"'"'s Gradle.'; exit 1; fi
+          grep -F './gradlew :oahu-runtime:jniSmokeJar' "$log"
 
       # Each configuration keeps its own Kotlin jars and record, so a Release clean of the smoke app, which also
-      # cleans the binding it references, must leave both Debug jar targets current. Nothing has built Release yet.
+      # cleans the binding it references, must leave both Debug jar targets current, the smoke app's for the x86-64
+      # build. Nothing has built Release yet.
       - name: Verify a Release clean leaves the Debug Kotlin jars current
         run: |
           set -o pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           dotnet clean "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -nologo
           dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-after-clean.log"
-          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-after-clean.log"
+          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -p:RuntimeIdentifier=android-x64 -v:n -nologo | tee "$RUNNER_TEMP/probe-after-clean.log"
           grep -F 'Skipping target "BuildKotlinRuntime" because all output files are up-to-date' "$RUNNER_TEMP/runtime-after-clean.log"
           grep -F 'Skipping target "BuildKotlinProbe" because all output files are up-to-date' "$RUNNER_TEMP/probe-after-clean.log"
           if grep -F 'gradlew' "$RUNNER_TEMP/runtime-after-clean.log" "$RUNNER_TEMP/probe-after-clean.log"; then echo 'A Debug jar target started Gradle after the Release clean.'; exit 1; fi
@@ -232,19 +235,21 @@ jobs:
           echo '// changed by CI' >> "$source"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:BuildKotlinRuntime -v:n -nologo | tee "$RUNNER_TEMP/runtime-changed.log"
-          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -v:n -nologo | tee "$RUNNER_TEMP/probe-changed.log"
+          dotnet msbuild "$SMOKE_PROJECT" -t:BuildKotlinProbe -p:RuntimeIdentifier=android-x64 -v:n -nologo | tee "$RUNNER_TEMP/probe-changed.log"
           grep -F './gradlew :oahu-runtime:jniAbiJar :oahu-runtime:publishAllPublicationsToOahuRepository' "$RUNNER_TEMP/runtime-changed.log"
           grep -F './gradlew :oahu-runtime:jniSmokeJar' "$RUNNER_TEMP/probe-changed.log"
 
-      # A clean deletes only the stamp and the input list: a build for another runtime identifier may already have
-      # accepted the jars, the binding's Maven repository and the providers' AAR and POM, which it reads later. The
-      # clean targets run alone, so the Debug APKs stay; after the step above the Debug stamps are stale anyway.
-      - name: Verify a clean keeps the Kotlin jars
+      # The binding's clean deletes only the stamp and the input list: a build for another runtime identifier may
+      # already have accepted its jars and Maven repository, which it reads later. The smoke app's are its runtime
+      # identifier's alone, so its clean deletes them too, and leaves the other identifier's. The clean targets run
+      # alone, so the Debug APKs stay; after the step above the Debug stamps are stale anyway.
+      - name: Verify a clean keeps the binding's Kotlin jars and only the other identifier's smoke jars
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           dotnet msbuild src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -t:CleanKotlinRuntime -nologo
-          dotnet msbuild "$SMOKE_PROJECT" -t:CleanKotlinProbe -nologo
-          runtime=src/android/AdamE.Oahu.Android/obj/Debug smoke=tests/android/AdamE.Oahu.Android.Smoke/obj/Debug
+          dotnet msbuild "$SMOKE_PROJECT" -t:CleanKotlinProbe -p:RuntimeIdentifier=android-x64 -nologo
+          runtime=src/android/AdamE.Oahu.Android/obj/Debug smoke=tests/android/AdamE.Oahu.Android.Smoke/obj/Debug/android-x64
+          other=tests/android/AdamE.Oahu.Android.Smoke/obj/Debug/android-arm64
           # One test per line: bash -e does not stop at a failure before the last command of a && list.
           test ! -e "$runtime/kotlin-runtime.stamp"
           test ! -e "$runtime/kotlin-runtime-inputs.txt"
@@ -253,9 +258,12 @@ jobs:
           ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-runtime/*/oahu-runtime-*.jar > /dev/null
           ls "$runtime"/kotlin/maven/com/adamessenmacher/oahu/oahu-compose/*/oahu-compose-*.aar > /dev/null
           test -s "$runtime/kotlin/oahu-runtime-abi.jar"
-          test -s "$smoke/kotlin/oahu-runtime-smoke.jar"
-          test -s "$smoke/kotlin/screens/oahu-smoke-screens-release.aar"
-          test -s "$smoke/kotlin/screens/oahu-smoke-screens.pom"
+          test ! -e "$smoke/kotlin/oahu-runtime-smoke.jar"
+          test ! -e "$smoke/kotlin/screens"
+          test -s "$other/kotlin-probe.stamp"
+          test -s "$other/kotlin/oahu-runtime-smoke.jar"
+          test -s "$other/kotlin/screens/oahu-smoke-screens-release.aar"
+          test -s "$other/kotlin/screens/oahu-smoke-screens.pom"
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.

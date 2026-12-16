@@ -26,7 +26,7 @@ A contract has **streams**, which carry values from the view model to the screen
 | `IOahuEvents<T>` | Occurrences with no current value. Nothing is replayed, except that `EventSource<T>` can hold what is published before its first observer, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. |
 | `IOahuKeyedList<T>` | A list of rows with stable keys, sent as inserts, removes, moves, replacements and clears. |
 
-A member is a **method**, returning `void` or `Task` and taking at most one value, or an **edit** to an editable. A `Task` method may also take a trailing `CancellationToken`. [Methods](contracts.md#methods) gives the rules for methods. Members return nothing to the screen. A screen learns the result of a call the way it learns everything else: from the streams. In generated Swift a screen can also await a call to a `Task` method, as [Awaiting a call](contracts.md#awaiting-a-call) says. It is then told when the member's work has completed, as [the path of one change](#the-path-of-one-change) says, and nothing more: no value, no outcome.
+A member is a **method**, returning `void` or `Task` and taking at most one value, or an **edit** to an editable. A `Task` method may also take a trailing `CancellationToken`. [Methods](contracts.md#methods) gives the rules for methods. Members return nothing to the screen. A screen learns the result of a call the way it learns everything else: from the streams. In generated Swift and Kotlin a screen can also await a call to a `Task` method, as [Awaiting a call](contracts.md#awaiting-a-call) says. It is then told when the member's work has completed, as [the path of one change](#the-path-of-one-change) says, and nothing more: no value, no outcome.
 
 The values in a contract are immutable: booleans, the numbers `int`, `long` and `double`, strings, instants (`DateTimeOffset`), durations (`TimeSpan`), colors (`OahuColor`), enums, records, unions of records, nullable values and lists of these, which are Oahu's own list type, `OahuList<T>`. Two values are equal when C# says they are: a record compares field by field and a list item by item, as [Equality](contracts.md#equality) says. [Contracts](contracts.md) lists them and the rules they follow.
 
@@ -388,7 +388,7 @@ If an operation fails, the port receives the stream number, the zero-based posit
 
 A generated model lives in the app's own Gradle module, so what it calls in the runtime is public, in two tiers. A screen can use `OahuColor`, `OahuPreviewPort`, `ListOp` and `OahuFormatException`, and the public types of the [Compose library](#presenting-a-screen-in-compose). What only generated code calls is marked with [`OahuGeneratedApi`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuGeneratedApi.kt), an opt-in that is an error to leave out: the connection with `subscribe`, `openSubscription`, `bindEdit`, `call` and `callAwaited`, the extensions `subscribeEvents` and `subscribeKeyedList`, `OahuReader`, `OahuWriter`, and the preview port's members that take a reader or a writer, with `updateList`, which takes a list's operations by stream number. Every generated file starts with `@file:OptIn(OahuGeneratedApi::class)`. A hand-written screen that calls the connection does not compile, and the error says that the API is for generated code.
 
-A generated model keeps each state, editable and keyed list in Compose snapshot state, so a composable reads a plain property. The runtime itself has no Compose or Android dependency. For a state or an editable the model opens a subscription that must replay, creates its snapshot state from the replayed value and sets it on each later message, and binds the editable's edit member with `bindEdit`. For a keyed list it takes the replayed rows from the flow `subscribeKeyedList` returns, and each later snapshot from the batch callback. Events stay a `Flow`. The runtime's public surface is pinned by a checked-in ABI dump, so a change to it is a visible diff.
+A generated model keeps each state, editable and keyed list in Compose snapshot state, so a composable reads a plain property. The runtime itself has no Compose or Android dependency. For a state or an editable the model opens a subscription that must replay, creates its snapshot state from the replayed value and sets it on each later message, and binds the editable's edit member with `bindEdit`. For a keyed list it takes the replayed rows from the flow `subscribeKeyedList` returns, and each later snapshot from the batch callback. Events stay a `Flow`. A method is a function that runs its member with `call`. A method that returns `Task` has a second one of the same parameter, `suspend fun awaitX`, `await` and the method's name with its first letter in upper case, which runs the member with `callAwaited`, as [Awaiting a call](contracts.md#awaiting-a-call) says. Its one suspend call is its last, so the compiler makes no class for it. A stream or a method named as one, such as a method `AwaitSave` beside a `Task` method `Save`, is refused as `OAHU231`. The runtime's public surface is pinned by a checked-in ABI dump, so a change to it is a visible diff.
 
 #### Collecting events in Kotlin
 
@@ -430,6 +430,43 @@ The [Compose library](../src/android/oahu-compose) supplies an `OahuComposeScree
 For container saved state, set `handle.view.id` to a distinct resource ID for each logical placement under the same saved-state owner, before attaching it. Reuse that ID when recreating the placement. While the composition is retained, it stays registered with the original saved-state owner. Moving the view under a different owner in the same window can leave edits visible on screen, but the new owner cannot restore them after activity recreation. To move between owners, persist any state you need to carry over and create a new screen for the destination owner. When replacing it with another container that uses the same ID, close the old container before attaching the replacement. If that close reports a failure, or an earlier disposal of the container's composition threw, close still unregisters each saved-state provider that the container's compositions registered under its ID and that is still registered there. It leaves any other view's provider in place.
 
 The host unregisters a mount and then closes the handle. Closing also drops a still-registered mount. Close is terminal as soon as it starts. It attempts each cleanup step and invokes the provider's close action once, including when that action reenters or throws. The first failure reaches the caller with any later failures attached as suppressed exceptions. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
+
+#### Text fields in Compose
+
+A Compose text field bound to an editable uses the Compose library's [`rememberOahuTextFieldState`](../src/android/oahu-compose/src/main/kotlin/com/adamessenmacher/oahu/compose/OahuTextFieldState.kt). Pass it the editable's property, or a function that reads the value and one that proposes a text, and give the field both parts of what it returns:
+
+```kotlin
+val name = rememberOahuTextFieldState(model::name)
+OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation, label = { Text("Name") })
+```
+
+An app uses the state-based fields, those that take a `TextFieldState`, such as `BasicTextField`, `TextField` and `OutlinedTextField` with `state`. The fields that take a value and an `onValueChange` callback are not supported: the callback runs after the field has applied the edit, so such a field shows the typed text until the next composition gives it the settled one.
+
+On Android a proposal settles before the setter returns, on the UI thread, and a refused one writes nothing. The binding relies on that, and keeps these promises:
+
+1. Each edit the user makes is proposed as it is made, during a composition too, once for each edit: the same text typed again is proposed again. An edit that changes only the selection or the composition proposes nothing.
+2. An edit the model settles as typed leaves the text, the caret and the composition as they are.
+3. An edit the model changes or refuses is replaced by the settled value in the same edit, so the field never shows the text the user typed. The caret keeps its place in the text around it.
+4. A change the model makes on its own is shown at once, with the same caret rule, whether the field has focus or not.
+5. A text written to the state past the input transformation, by undo or redo or by the app's own code, is proposed too, once the code that wrote it has run, and the field then shows what the model settled on. The binding proposes the text the field then holds, so of several such writes made in one go the model gets only the last. A clear button is one line:
+
+```kotlin
+TextButton(onClick = { name.state.clearText() }) { Text("Clear") }
+```
+
+The caret rule compares the two texts in graphemes, the characters a user sees, so no offset splits an emoji or a letter with its combining mark. With the common prefix and the common suffix that does not overlap it, an offset in the prefix stays where it is, one in the suffix keeps its distance from the end, and one inside the part that changed goes to the end of the part that replaced it. The prefix wins a tie, so text the model adds at the caret comes after it: "5" with the caret after it, settled as "5.00", keeps the caret after the "5". Each end of a selection is mapped on its own.
+
+The binding rewrites a composition the model changed, which ends it, as Compose's own input transformations do, a length limit for example, and the keyboard starts again from the field's text. SwiftUI differs: a SwiftUI field does not take a value set while it has focus, and a value pushed into its marked text ends the composition the keyboard is still building, so [`OahuSettled`](#text-fields-in-swiftui) shows a settled value 50 ms after the last keystroke and keeps it out of a composition. A Compose input transformation runs inside the edit, before the field or the keyboard sees the text, so the binding needs no hold and no timer.
+
+Its state is remembered, not saved, so when a screen is created again the field shows the model's value, with the caret at its end. One state binds one model: its text, its undo history and the keyboard's composition are that model's. Given another property, or the same property of another model, the property form makes a new state in the composition that gives it. The field keeps the focus, and the keyboard starts again on the new state. The field shows the new model's value with the caret at its end, not at a place mapped from the old text, and undo brings back nothing of the old model's. A key the keyboard sends before it starts again, or a clear written to the old state before that composition, goes to the old model, and nothing of the old model's text reaches the new one. A write to the old state from that composition on is proposed to neither, as for any field that leaves the screen. The two-function form cannot tell that its functions belong to another model: it binds one model and uses the latest functions it is given, and another value is a change of that model's, shown with the caret rule and kept in the undo history. For another record, give the state its own identity with `key`, and the field that takes it keeps the focus:
+
+```kotlin
+val name = key(recordId) { rememberOahuTextFieldState({ record.name }, { record.name = it }) }
+```
+
+If the model and the field both changed before the binding saw either, the model's value wins.
+
+A proposal that throws is not caught, and where it is raised depends on the path. A typed edit is proposed inside the input transformation, so the exception reaches the keyboard's call, as one thrown by any input transformation does. A text written past the transformation, by undo, redo, `clearText()` or other app code, is proposed by the binding's effect, so the exception is raised in the composition's coroutine. A caller cannot catch it around `clearText()`.
 
 ## The native code generator
 

@@ -13,17 +13,18 @@
 // stream 10 list List: Box
 // stream 11 state State: Companion?
 // stream 12 events Publish: Companion?
-// member 0 method Return()
+// member 0 method Return() task
 // member 1 edit Is: stream 1
 // member 2 edit IsOpen: stream 2
-// member 3 method Call(when: KProperty)
+// member 3 method Call(when: KProperty) task
 // member 4 edit Lasts: stream 8
 // member 5 method Close(port: OahuPort?)
-// member 6 method SubscribeEvents(value: list<duration?>)
+// member 6 method SubscribeEvents(value: list<duration?>) task
 // member 7 method MutableStateOf(value: int)
 // member 8 method CheckNotNull(value: string?)
 // member 9 method Edit(value: string)
 // member 10 method Method()
+// member 11 method CallAwaited(value: Flow) task
 @file:OptIn(RuntimeOahuGeneratedApi::class)
 
 package conformance.names
@@ -137,9 +138,35 @@ public class Members(port: AbiOahuPort) {
         _connection.call(0)
     }
 
+    /**
+     * Calls Return on the view model and waits until this call's work has ended, whatever its outcome, or until the
+     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
+     * thread.
+     *
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
+     */
+    public suspend fun awaitReturn() {
+        _connection.callAwaited(0)
+    }
+
     /** Calls Call on the view model without waiting for asynchronous work to finish. */
     public fun call(`when`: KProperty) {
         _connection.call(3) { _writer -> KPropertyCodec.write(_writer, `when`) }
+    }
+
+    /**
+     * Calls Call on the view model and waits until this call's work has ended, whatever its outcome, or until the
+     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
+     * thread.
+     *
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
+     */
+    public suspend fun awaitCall(`when`: KProperty) {
+        _connection.callAwaited(3) { _writer -> KPropertyCodec.write(_writer, `when`) }
     }
 
     /** Calls Close on the view model without waiting for asynchronous work to finish. */
@@ -150,6 +177,19 @@ public class Members(port: AbiOahuPort) {
     /** Calls SubscribeEvents on the view model without waiting for asynchronous work to finish. */
     public fun subscribeEvents(value: CollectionsList<TimeDuration?>) {
         _connection.call(6) { _writer -> _writer.writeList(value) { _, _item1 -> _writer.writeNullable(_item1) { _, _item2 -> _writeDuration(_writer, _item2) } } }
+    }
+
+    /**
+     * Calls SubscribeEvents on the view model and waits until this call's work has ended, whatever its outcome, or
+     * until the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On
+     * the UI thread.
+     *
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
+     */
+    public suspend fun awaitSubscribeEvents(value: CollectionsList<TimeDuration?>) {
+        _connection.callAwaited(6) { _writer -> _writer.writeList(value) { _, _item1 -> _writer.writeNullable(_item1) { _, _item2 -> _writeDuration(_writer, _item2) } } }
     }
 
     /** Calls MutableStateOf on the view model without waiting for asynchronous work to finish. */
@@ -170,6 +210,24 @@ public class Members(port: AbiOahuPort) {
     /** Calls Method on the view model without waiting for asynchronous work to finish. */
     public fun method() {
         _connection.call(10)
+    }
+
+    /** Calls CallAwaited on the view model without waiting for asynchronous work to finish. */
+    public fun callAwaited(value: Flow) {
+        _connection.call(11) { _writer -> FlowCodec.write(_writer, value) }
+    }
+
+    /**
+     * Calls CallAwaited on the view model and waits until this call's work has ended, whatever its outcome, or until
+     * the screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the
+     * UI thread.
+     *
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
+     */
+    public suspend fun awaitCallAwaited(value: Flow) {
+        _connection.callAwaited(11) { _writer -> FlowCodec.write(_writer, value) }
     }
 
     /** Closes the model: every stream ends, and no call reaches the port after it. On the UI thread. */
@@ -327,12 +385,14 @@ public class Members(port: AbiOahuPort) {
             _port.publish(12) { _writer -> _writer.writeNullable(value) { _, _item1 -> CompanionCodec.write(_writer, _item1) } }
         }
 
-        /** Answers each call of Return with handler. */
+        /** Answers each call of Return with handler. awaitReturn returns once the handler has run. */
         public fun onReturn(handler: () -> KotlinUnit) {
             _port.onMethod(0) { { handler() } }
         }
 
-        /** Answers each call of Call with handler, given the call's value. */
+        /**
+         * Answers each call of Call with handler, given the call's value. awaitCall returns once the handler has run.
+         */
         public fun onCall(handler: (KProperty) -> KotlinUnit) {
             _port.onMethod(3) { _reader ->
                 val _value = KPropertyCodec.read(_reader)
@@ -350,7 +410,10 @@ public class Members(port: AbiOahuPort) {
             }
         }
 
-        /** Answers each call of SubscribeEvents with handler, given the call's value. */
+        /**
+         * Answers each call of SubscribeEvents with handler, given the call's value. awaitSubscribeEvents returns once
+         * the handler has run.
+         */
         public fun onSubscribeEvents(handler: (CollectionsList<TimeDuration?>) -> KotlinUnit) {
             _port.onMethod(6) { _reader ->
                 val _value = _reader.readList { _reader.readNullable { _readDuration(_reader) } }
@@ -389,6 +452,18 @@ public class Members(port: AbiOahuPort) {
         /** Answers each call of Method with handler. */
         public fun onMethod(handler: () -> KotlinUnit) {
             _port.onMethod(10) { { handler() } }
+        }
+
+        /**
+         * Answers each call of CallAwaited with handler, given the call's value. awaitCallAwaited returns once the
+         * handler has run.
+         */
+        public fun onCallAwaited(handler: (Flow) -> KotlinUnit) {
+            _port.onMethod(11) { _reader ->
+                val _value = FlowCodec.read(_reader)
+                val _action: () -> KotlinUnit = { handler(_value) }
+                _action
+            }
         }
     }
 

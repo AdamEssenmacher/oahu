@@ -17,6 +17,7 @@ GROUP_PATH = "maven/com/adamessenmacher/oahu"
 RUN_ON = (
     "Xamarin.Kotlin.StdLib",
     "Xamarin.KotlinX.Coroutines.Core",
+    "Xamarin.AndroidX.Compose.Foundation",
     "Xamarin.KotlinX.Coroutines.Android",
     "Xamarin.AndroidX.Compose.Runtime",
     "Xamarin.AndroidX.Compose.Runtime.Saveable",
