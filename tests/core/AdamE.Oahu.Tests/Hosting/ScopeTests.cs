@@ -409,12 +409,51 @@ public sealed class ScopeTests
         owner.Build(_ => first);
         var called = false;
 
-        Assert.Throws<InvalidOperationException>(() => owner.Build(_ =>
+        var thrown = Assert.Throws<InvalidOperationException>(() => owner.Build(_ =>
         {
             called = true;
             return new Cleanup(() => { });
         }));
 
+        Assert.Equal(DoneMessage, thrown.Message);
+        Assert.False(called);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void A_Build_after_a_factory_that_threw_throws_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        Assert.Throws<FormatException>(() => owner.Build<object>(_ => throw new FormatException()));
+        var called = false;
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => owner.Build(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.Equal(DoneMessage, thrown.Message);
+        Assert.False(called);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void A_Build_after_a_factory_that_returned_null_throws_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        Assert.Throws<InvalidOperationException>(() => owner.Build<object>(_ => null!));
+        var called = false;
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => owner.Build(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.Equal(DoneMessage, thrown.Message);
         Assert.False(called);
         owner.Dispose();
     }
@@ -437,7 +476,8 @@ public sealed class ScopeTests
             return new object();
         });
 
-        Assert.IsType<InvalidOperationException>(nested);
+        Assert.Equal(
+            "The scope's view model is still being built.", Assert.IsType<InvalidOperationException>(nested).Message);
         Assert.False(called);
         owner.Dispose();
     }
@@ -476,6 +516,119 @@ public sealed class ScopeTests
         Assert.Equal(["resource", "view model"], log);
         owner.Dispose();
         Assert.Equal(["resource", "view model"], log);
+    }
+
+    // The close disposes the view model as a held resource, and Build finds it disposed already.
+    [Fact]
+    public void A_view_model_the_factory_added_and_then_closed_the_scope_on_is_disposed_once_and_Build_throws()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var model = new Cleanup(() => disposals++);
+
+        Assert.Throws<ObjectDisposedException>(() => owner.Build(scope =>
+        {
+            scope.Add(model);
+            owner.Dispose();
+            return model;
+        }));
+
+        Assert.Equal(1, disposals);
+        Assert.False(owner.Scope.KeepsDisposed);
+    }
+
+    [Fact]
+    public void A_view_model_the_factory_added_after_closing_the_scope_is_disposed_once_and_Build_throws()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var model = new Cleanup(() => disposals++);
+        Exception? refused = null;
+
+        Assert.Throws<ObjectDisposedException>(() => owner.Build(scope =>
+        {
+            owner.Dispose();
+            refused = Record.Exception(() => scope.Add(model));
+            return model;
+        }));
+
+        Assert.IsType<ObjectDisposedException>(refused);
+        Assert.Equal(1, disposals);
+        Assert.False(owner.Scope.KeepsDisposed);
+    }
+
+    // The older resource's disposal adds the newer again; the close has disposed it by then, and does not again.
+    [Fact]
+    public void A_held_resource_another_adds_again_after_the_close_disposed_it_is_disposed_once()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        Cleanup? newer = null;
+        Exception? refused = null;
+        owner.Scope.Add(new Cleanup(() => refused = Record.Exception(() => owner.Scope.Add(newer!))));
+        newer = owner.Scope.Add(new Cleanup(() => disposals++));
+
+        owner.Dispose();
+
+        Assert.IsType<ObjectDisposedException>(refused);
+        Assert.Equal(1, disposals);
+    }
+
+    // The older resource is still held when the newer's disposal adds it, which disposes it once, and the walk then
+    // skips it.
+    [Fact]
+    public void A_held_resource_another_adds_again_before_the_close_reaches_it_is_disposed_once()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var older = owner.Scope.Add(new Cleanup(() => disposals++));
+        owner.Scope.Add(new Cleanup(() => Record.Exception(() => owner.Scope.Add(older))));
+
+        owner.Dispose();
+
+        Assert.Equal(1, disposals);
+    }
+
+    [Fact]
+    public void A_closed_scope_keeps_nothing_it_disposed_and_an_Add_after_the_close_disposes_what_it_is_given()
+    {
+        using var host = new LoopHarness();
+        var disposals = 0;
+        var owner = new OahuScopeOwner();
+        var resource = owner.Scope.Add(new Cleanup(() => disposals++));
+
+        owner.Dispose();
+
+        Assert.False(owner.Scope.KeepsDisposed);
+        Assert.Throws<ObjectDisposedException>(() => owner.Scope.Add(resource));
+        Assert.Equal(2, disposals);
+    }
+
+    // The close inside the factory keeps what it disposed for Build, which lets it go when the factory ends, also when
+    // the factory throws.
+    [Fact]
+    public void A_close_begun_inside_a_factory_that_throws_keeps_nothing_once_the_factory_ends()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var broke = new FormatException();
+        bool? keptInside = null;
+
+        var thrown = Record.Exception(() => owner.Build<object>(scope =>
+        {
+            scope.Add(new Cleanup(() => { }));
+            owner.Dispose();
+            keptInside = owner.Scope.KeepsDisposed;
+            throw broke;
+        }));
+
+        Assert.Same(broke, thrown);
+        Assert.True(keptInside);
+        Assert.False(owner.Scope.KeepsDisposed);
     }
 
     [Fact]
@@ -575,6 +728,8 @@ public sealed class ScopeTests
         source.Subscribe(new CountingObserver<int>());
         return Assert.IsType<OahuFaultException>(OtherThread.Catch(() => source.Set(1)));
     }
+
+    private const string DoneMessage = "The scope's owner has run a factory already. An owner runs one.";
 
     private static void ThrowBroke() => throw new FormatException("Broke.");
 
