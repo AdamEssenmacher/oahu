@@ -222,7 +222,9 @@
                 A file's URI encodes its path, as %20 for a space and %C3%A9 for an é; and a Windows path is file:///C:/…,
                 whose / before the drive is not the path's. Each path is made in the item's own Include, from its own
                 line: a later update of the items would batch them by path, which MSBuild compares ignoring case, and
-                give Foo.kt's error FOO.kt's path. Lines are distinct by case too, for the same reason.
+                give Foo.kt's error FOO.kt's path. Two errors whose whole lines differ only in case, the same place and
+                message in Foo.kt and in FOO.kt, are still one batch, and one of them is shown. The build fails all the
+                same, and shows the other once the first is fixed.
             -->
             <_OahuGradleError Include="@(_OahuGradleLogLine->DistinctWithCase())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuKotlinUriError)'))">
                 <Path>$([System.Text.RegularExpressions.Regex]::Replace($([System.Uri]::UnescapeDataString($([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinUriError)', '$1')))), '^/([A-Za-z]:)', '$1'))</Path>
