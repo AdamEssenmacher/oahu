@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.compose
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -16,9 +17,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -73,7 +81,9 @@ class OahuPresentationTest {
         val id = ui.runOnIdle { OahuMounts.register(handle) }
         var active by mutableLongStateOf(id)
         ui.setContent {
-            CompositionLocalProvider(destination provides "Detail") { OahuMount(active) }
+            CompositionLocalProvider(destination provides "Detail") {
+                Box(Modifier.testTag("mount")) { OahuMount(active) }
+            }
         }
         ui.onNodeWithText("Detail 0").performClick()
         ui.onNodeWithText("Detail 1").assertExists()
@@ -88,9 +98,33 @@ class OahuPresentationTest {
         }
         ui.onNodeWithText("Detail 1").assertExists()
         ui.runOnIdle { active = 0 }
-        ui.onNodeWithText("Detail 1").assertDoesNotExist()
+        assertNothingIsDrawn()
         ui.runOnIdle { active = id }
-        ui.onNodeWithText("Detail 1").assertDoesNotExist()
+        assertNothingIsDrawn()
+    }
+
+    // An ID that resolves to no screen draws nothing and takes no space: 0, a negative ID, a positive one never issued,
+    // and one no longer registered.
+    @Test
+    fun aMountOfAnIdThatIsNotRegisteredDrawsNothing() {
+        val handle = OahuComposeScreen(ui.activity, {}) { BasicText("Shown") }
+        val gone = ui.runOnIdle { OahuMounts.register(handle).also { handle.close() } }
+        // IDs are issued in increasing order, so the one after the last issued has not been.
+        val unissued = gone + 1
+        var target by mutableLongStateOf(0)
+        ui.setContent { Box(Modifier.testTag("mount")) { OahuMount(target) } }
+        for (id in listOf(0L, -1L, Long.MIN_VALUE, unissued, gone)) {
+            ui.runOnIdle {
+                assertFalse(OahuMounts.isRegistered(id))
+                target = id
+            }
+            assertNothingIsDrawn()
+        }
+    }
+
+    private fun assertNothingIsDrawn() {
+        ui.onNodeWithTag("mount").onChildren().assertCountEquals(0)
+        ui.onNodeWithTag("mount").assertWidthIsEqualTo(0.dp).assertHeightIsEqualTo(0.dp)
     }
 
     @Test
