@@ -41,6 +41,8 @@ internal sealed class ContractValues
         CancellationToken = framework.GetTypeByMetadataName("System.Threading.CancellationToken");
         DateTimeOffset = framework.GetTypeByMetadataName("System.DateTimeOffset");
         TimeSpan = framework.GetTypeByMetadataName("System.TimeSpan");
+        DateOnly = framework.GetTypeByMetadataName("System.DateOnly");
+        TimeOnly = framework.GetTypeByMetadataName("System.TimeOnly");
     }
 
     // The framework's own types are looked up in the assembly that defines object. A compilation looks a name up in
@@ -153,6 +155,10 @@ internal sealed class ContractValues
     internal INamedTypeSymbol? DateTimeOffset { get; }
 
     internal INamedTypeSymbol? TimeSpan { get; }
+
+    internal INamedTypeSymbol? DateOnly { get; }
+
+    internal INamedTypeSymbol? TimeOnly { get; }
 
     /// <summary>
     /// The compilation's values, or null when it does not reference the core. A compilation the analyzer reads, or one

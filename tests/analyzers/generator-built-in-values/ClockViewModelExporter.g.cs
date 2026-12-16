@@ -23,12 +23,12 @@ namespace App.Screens
 
         private readonly global::App.Screens.IClockViewModel _viewModel;
 
-        internal const string OahuSignature = "oahu 2 contract ClockViewModel\nstream 0 state Count: int\nstream 1 editable Title: string\nstream 2 events Refreshed: unit\nstream 3 state Running: bool\nstream 4 state Ticks: long\nstream 5 state Fraction: double\nstream 6 state Started: instant\nstream 7 editable Interval: duration\nstream 8 state Tint: color\nstream 9 events Messages: string\nmember 0 edit Title: stream 1\nmember 1 edit Interval: stream 7\nmember 2 method Reset()\nmember 3 method Add(amount: int)\nmember 4 method Refresh() task\nmember 5 method Load(name: string) task\nmember 6 method Sync() task\nmember 7 method Find(text: string) task";
+        internal const string OahuSignature = "oahu 3 contract ClockViewModel\nstream 0 state Count: int\nstream 1 editable Title: string\nstream 2 events Refreshed: unit\nstream 3 state Running: bool\nstream 4 state Ticks: long\nstream 5 state Fraction: double\nstream 6 state Started: instant\nstream 7 editable Interval: duration\nstream 8 state Tint: color\nstream 9 state Due: day\nstream 10 editable Alarm: time\nstream 11 events Messages: string\nmember 0 edit Title: stream 1\nmember 1 edit Interval: stream 7\nmember 2 edit Alarm: stream 10\nmember 3 method Reset()\nmember 4 method Add(amount: int)\nmember 5 method Refresh() task\nmember 6 method Load(name: string) task\nmember 7 method Sync() task\nmember 8 method Find(text: string) task\nmember 9 method Skip(day: day?)";
 
         /// <summary>Creates the exporter of a view model.</summary>
         /// <param name="viewModel">The view model whose streams are sent and whose members are called.</param>
         public ClockViewModelExporter(global::App.Screens.IClockViewModel viewModel)
-            : base("ClockViewModel", 0xc3eedf0af5e07affUL)
+            : base("ClockViewModel", 0x9947cfb51177219eUL)
         {
             _viewModel = viewModel ?? throw new global::System.ArgumentNullException("viewModel");
         }
@@ -65,7 +65,13 @@ namespace App.Screens
                 case 8: // Tint
                     return Forward<global::AdamE.Oahu.OahuColor>(stream, _viewModel.Tint,
                         static (writer, value) => writer.WriteColor(value));
-                case 9: // Messages
+                case 9: // Due
+                    return Forward<global::System.DateOnly>(stream, _viewModel.Due,
+                        static (writer, value) => writer.WriteDay(value));
+                case 10: // Alarm
+                    return Forward<global::System.TimeOnly>(stream, _viewModel.Alarm,
+                        static (writer, value) => writer.WriteTime(value));
+                case 11: // Messages
                     return Forward<string>(stream, _viewModel.Messages,
                         static (writer, value) => writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value, "Stream Messages's value")));
                 default:
@@ -88,29 +94,39 @@ namespace App.Screens
                         static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadDuration(),
                         7, _viewModel.Interval);
                     break;
-                case 2: // Reset
+                case 2: // Alarm's edit
+                    CallEdit<global::System.TimeOnly>(argument,
+                        static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadTime(),
+                        10, _viewModel.Alarm);
+                    break;
+                case 3: // Reset
                     Call(argument, _viewModel.Reset);
                     break;
-                case 3: // Add
+                case 4: // Add
                     Call<int>(argument,
                         static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadInt(),
                         _viewModel.Add);
                     break;
-                case 4: // Refresh
+                case 5: // Refresh
                     CallTask(argument, _viewModel.Refresh);
                     break;
-                case 5: // Load
+                case 6: // Load
                     CallTask<string>(argument,
                         static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadString(),
                         _viewModel.Load);
                     break;
-                case 6: // Sync
+                case 7: // Sync
                     CallTask(argument, _viewModel.Sync);
                     break;
-                case 7: // Find
+                case 8: // Find
                     CallTask<string>(argument,
                         static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadString(),
                         _viewModel.Find);
+                    break;
+                case 9: // Skip
+                    Call<global::System.DateOnly?>(argument,
+                        static (ref global::AdamE.Oahu.Wire.OahuReader reader) => reader.ReadPresence() ? reader.ReadDay() : default(global::System.DateOnly?),
+                        _viewModel.Skip);
                     break;
                 default:
                     break;
@@ -122,12 +138,14 @@ namespace App.Screens
         {
             0 => "title",
             1 => "interval",
-            2 => "reset",
-            3 => "add",
-            4 => "refresh",
-            5 => "load",
-            6 => "sync",
-            7 => "find",
+            2 => "alarm",
+            3 => "reset",
+            4 => "add",
+            5 => "refresh",
+            6 => "load",
+            7 => "sync",
+            8 => "find",
+            9 => "skip",
             _ => null,
         };
 
@@ -143,7 +161,9 @@ namespace App.Screens
             6 => "started",
             7 => "interval",
             8 => "tint",
-            9 => "messages",
+            9 => "due",
+            10 => "alarm",
+            11 => "messages",
             _ => null,
         };
     }

@@ -52,6 +52,7 @@ file Row.swift
 file Runtime.swift
 file Same.swift
 file Sampler.swift
+file Schedule.swift
 file Screen.swift
 file Sendable.swift
 file Shape.swift

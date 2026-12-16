@@ -618,6 +618,8 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [String](wire-format.md#strings) | `string` |
 | [Instant](wire-format.md#instants-and-durations) | `DateTimeOffset`, to the millisecond, without its offset |
 | [Duration](wire-format.md#instants-and-durations) | `TimeSpan` |
+| [Day](wire-format.md#days-and-times-of-day) | `DateOnly` |
+| [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly` |
 | [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct`, or one with no state and no parameter list, as **One primary constructor** in [Rules for values](#rules-for-values) says |

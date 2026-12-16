@@ -1,4 +1,5 @@
 using System.CodeDom.Compiler;
+using System.Globalization;
 using System.Reflection;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
@@ -16,11 +17,14 @@ namespace AdamE.Oahu.Generated.Tests;
 public sealed class BuiltInValuesExporterTests
 {
     // The numbers the contract's declaration order gives, as docs/contract-model.md numbers them.
-    private const int Count = 0, Title = 1, Refreshed = 2, Running = 3, Ticks = 4, Fraction = 5, Started = 6, Interval = 7, Tint = 8, Messages = 9;
+    private const int Count = 0, Title = 1, Refreshed = 2, Running = 3, Ticks = 4, Fraction = 5, Started = 6, Interval = 7, Tint = 8, Due = 9, Alarm = 10, Messages = 11;
 
-    private const int EditTitle = 0, EditInterval = 1, Reset = 2, Add = 3, Refresh = 4, Load = 5, Sync = 6, Find = 7;
+    private const int EditTitle = 0, EditInterval = 1, EditAlarm = 2, Reset = 3, Add = 4, Refresh = 5, Load = 6, Sync = 7, Find = 8,
+        Skip = 9;
 
     private static readonly DateTimeOffset AnInstant = new(2026, 12, 4, 10, 30, 0, TimeSpan.Zero);
+
+    private static readonly DateOnly ADay = new(2024, 2, 29);
 
     [Fact]
     public void Each_state_replays_its_value_as_the_wire_format_writes_it()
@@ -29,7 +33,7 @@ public sealed class BuiltInValuesExporterTests
 
         screen.Loop.Run(() =>
         {
-            foreach (var stream in new[] { Count, Title, Running, Ticks, Fraction, Started, Interval, Tint })
+            foreach (var stream in new[] { Count, Title, Running, Ticks, Fraction, Started, Interval, Tint, Due, Alarm })
                 screen.Exporter.Subscribe(stream);
         });
 
@@ -41,6 +45,8 @@ public sealed class BuiltInValuesExporterTests
         Assert.Equal(Bytes(writer => writer.WriteInstant(AnInstant)), Assert.Single(screen.Sink.Of(Started)));
         Assert.Equal(Bytes(writer => writer.WriteDuration(TimeSpan.FromSeconds(90))), Assert.Single(screen.Sink.Of(Interval)));
         Assert.Equal(Bytes(writer => writer.WriteColor(new OahuColor(1, 2, 3, 4))), Assert.Single(screen.Sink.Of(Tint)));
+        Assert.Equal(Bytes(writer => writer.WriteDay(ADay)), Assert.Single(screen.Sink.Of(Due)));
+        Assert.Equal(Bytes(writer => writer.WriteTime(new TimeOnly(9, 15))), Assert.Single(screen.Sink.Of(Alarm)));
         screen.Loop.Finish();
     }
 
@@ -83,10 +89,16 @@ public sealed class BuiltInValuesExporterTests
             screen.Exporter.Run(Load, Bytes(writer => writer.WriteString("a file")));
             screen.Exporter.Run(Sync, []);
             screen.Exporter.Run(Find, Bytes(writer => writer.WriteString("needle")));
+            screen.Exporter.Run(Skip, Bytes(writer =>
+            {
+                writer.WritePresence(true);
+                writer.WriteDay(ADay);
+            }));
+            screen.Exporter.Run(Skip, Bytes(writer => writer.WritePresence(false)));
         });
 
         Assert.Equal(
-            ["Reset", "Add -3", "Refresh", "Load a file", "Sync with a token", "Find needle with a token"],
+            ["Reset", "Add -3", "Refresh", "Load a file", "Sync with a token", "Find needle with a token", "Skip 2024-02-29", "Skip no day"],
             screen.ViewModel.Calls);
         screen.Loop.Finish();
     }
@@ -100,10 +112,12 @@ public sealed class BuiltInValuesExporterTests
         {
             screen.Exporter.Run(EditTitle, Bytes(writer => writer.WriteString("Timer")));
             screen.Exporter.Run(EditInterval, Bytes(writer => writer.WriteDuration(TimeSpan.FromMinutes(5))));
+            screen.Exporter.Run(EditAlarm, Bytes(writer => writer.WriteTime(TimeOnly.MaxValue)));
         });
 
         Assert.Equal("Timer", screen.ViewModel.TitleSource.Current);
         Assert.Equal(TimeSpan.FromMinutes(5), screen.ViewModel.IntervalSource.Current);
+        Assert.Equal(TimeOnly.MaxValue, screen.ViewModel.AlarmSource.Current);
         screen.Loop.Finish();
     }
 
@@ -115,7 +129,7 @@ public sealed class BuiltInValuesExporterTests
 
         screen.Loop.Run(() =>
         {
-            foreach (var stream in new[] { Count, Title, Running, Ticks, Fraction, Started, Interval, Tint })
+            foreach (var stream in new[] { Count, Title, Running, Ticks, Fraction, Started, Interval, Tint, Due, Alarm })
                 screen.Exporter.Subscribe(stream);
         });
         screen.Loop.Run(() => screen.Exporter.Run(EditTitle, Bytes(writer => writer.WriteString("Timer"))));
@@ -133,9 +147,9 @@ public sealed class BuiltInValuesExporterTests
     {
         using var screen = new Screen();
 
-        var fault = Fault(screen, () => screen.Exporter.Subscribe(10));
+        var fault = Fault(screen, () => screen.Exporter.Subscribe(12));
 
-        Assert.StartsWith("OpenStream returned null for stream 10 of ClockViewModel:", fault.Message);
+        Assert.StartsWith("OpenStream returned null for stream 12 of ClockViewModel:", fault.Message);
         Assert.Empty(screen.Sink.Messages);
     }
 
@@ -144,9 +158,9 @@ public sealed class BuiltInValuesExporterTests
     {
         using var screen = new Screen();
 
-        var fault = Fault(screen, () => screen.Exporter.Run(8, []));
+        var fault = Fault(screen, () => screen.Exporter.Run(10, []));
 
-        Assert.StartsWith("CallMember called no method for member 8 of ClockViewModel:", fault.Message);
+        Assert.StartsWith("CallMember called no method for member 10 of ClockViewModel:", fault.Message);
         Assert.Empty(screen.ViewModel.Calls);
     }
 
@@ -173,7 +187,7 @@ public sealed class BuiltInValuesExporterTests
         Assert.Equal("ClockViewModel", screen.Exporter.ContractName);
 
         // The hash in the expected text of this contract's exporter, which the analyzers' tests compare with the model's.
-        Assert.Equal(0xc3eedf0af5e07affUL, screen.Exporter.ContractHash);
+        Assert.Equal(0x9947cfb51177219eUL, screen.Exporter.ContractHash);
     }
 
     [Fact]
@@ -275,6 +289,8 @@ public sealed class BuiltInValuesExporterTests
 
         public EditableSource<TimeSpan> IntervalSource { get; } = new(TimeSpan.FromSeconds(90));
 
+        public EditableSource<TimeOnly> AlarmSource { get; } = new(new TimeOnly(9, 15));
+
         public EventSource<string> MessagesSource { get; } = new();
 
         public IOahuState<int> Count => CountSource;
@@ -294,6 +310,10 @@ public sealed class BuiltInValuesExporterTests
         public IOahuEditable<TimeSpan> Interval => IntervalSource;
 
         public IOahuState<OahuColor> Tint { get; } = new StateSource<OahuColor>(new OahuColor(1, 2, 3, 4));
+
+        public IOahuState<DateOnly> Due { get; } = new StateSource<DateOnly>(ADay);
+
+        public IOahuEditable<TimeOnly> Alarm => AlarmSource;
 
         public IOahuEvents<string> Messages => MessagesSource;
 
@@ -324,6 +344,9 @@ public sealed class BuiltInValuesExporterTests
             Calls.Add(cancellation.CanBeCanceled ? $"Find {text} with a token" : $"Find {text} with no token");
             return Task.CompletedTask;
         }
+
+        public void Skip(DateOnly? day) =>
+            Calls.Add(day is { } found ? $"Skip {found.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "Skip no day");
     }
 
     private sealed class NestedViewModel : App.Outer.Screens.INestedViewModel
