@@ -82,6 +82,7 @@ public interface IBoardViewModel
     void Fail();
     Task Save();
     Task Break();
+    Task Reject();
     Task Load(CancellationToken cancellation);
 }
 
@@ -133,6 +134,9 @@ public sealed class BoardViewModel(IOahuKeyedList<CardRow>? cards = null) : IBoa
         throw new InvalidOperationException("The save broke.");
     }
 
+    // Throws before it returns a task.
+    public Task Reject() => throw new InvalidOperationException("The board refused.");
+
     public async Task Load(CancellationToken cancellation)
     {
         LoadToken = cancellation;
@@ -167,5 +171,39 @@ public sealed class ScriptedCards : IOahuKeyedList<CardRow>
     private sealed class Unsubscribe(Action unsubscribe) : IDisposable
     {
         public void Dispose() => unsubscribe();
+    }
+}
+
+/// <summary>An internal contract.</summary>
+[OahuContract]
+internal interface IHiddenViewModel
+{
+    IOahuState<int> Count { get; }
+
+    void Increment();
+}
+
+/// <summary>The view model of <see cref="IHiddenViewModel"/>.</summary>
+internal sealed class HiddenViewModel : IHiddenViewModel
+{
+    private readonly StateSource<int> _count = new(0);
+
+    public IOahuState<int> Count => _count;
+
+    public void Increment() => _count.Set(_count.Current + 1);
+}
+
+/// <summary>An internal class with a contract nested in it.</summary>
+internal static class Panels
+{
+    [OahuContract]
+    internal interface IPanelViewModel
+    {
+        IOahuState<string> Name { get; }
+    }
+
+    internal sealed class PanelViewModel : IPanelViewModel
+    {
+        public IOahuState<string> Name { get; } = new StateSource<string>("panel");
     }
 }

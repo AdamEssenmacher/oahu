@@ -233,6 +233,111 @@ public sealed class OahuTestScreenTests
         test.Finish();
     }
 
+    [Fact]
+    public void A_new_observer_that_changes_its_state_as_it_receives_the_first_value_sees_both_once_in_order()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+        var seen = new List<int>();
+        int[]? whenTheCallReturned = null;
+
+        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(value =>
+        {
+            seen.Add(value);
+            if (value != 0)
+                return;
+            screen.Model.Increment();
+            whenTheCallReturned = [.. seen];
+        }));
+
+        // The change crossed during the call, and is applied once the first value's delivery has returned.
+        Assert.Equal([0], whenTheCallReturned!);
+        Assert.Equal([0, 1], seen);
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_new_observer_that_changes_its_keyed_list_as_it_receives_the_replay_sees_both_once_in_order()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+        var batches = new List<IReadOnlyList<ListOp<CardRow>>>();
+
+        using var subscription = screen.Model.Cards.Subscribe(new Observer<IReadOnlyList<ListOp<CardRow>>>(batch =>
+        {
+            batches.Add(batch);
+            if (batches.Count == 1)
+                screen.Model.Add("First");
+        }));
+
+        Assert.Equal(2, batches.Count);
+        Assert.Equal([new ListOp<CardRow>.Clear()], batches[0]);
+        Assert.Equal([new ListOp<CardRow>.Insert(0, new CardRow("c0", "First"))], batches[1]);
+        screen.Close();
+        test.Finish();
+    }
+
+    // As for the core's sources: disposing a subscription stops delivery to it at once, later in the same delivery too.
+    [Fact]
+    public void An_observer_disposed_by_an_earlier_one_in_a_delivery_is_not_called_with_it()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+        var second = new List<int>();
+        IDisposable? secondSubscription = null;
+        using var first = screen.Model.Count.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                secondSubscription!.Dispose();
+        }));
+        secondSubscription = screen.Model.Count.Subscribe(new Observer<int>(second.Add));
+
+        test.Run(() => screen.Model.Increment());
+
+        Assert.Equal([0], second);
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_contract_that_is_internal_or_nested_in_an_internal_class_opens()
+    {
+        using var test = new OahuTestLoop();
+        using var hidden = test.Open<IHiddenViewModel>(new HiddenViewModel());
+        using var panel = test.Open<Panels.IPanelViewModel>(new Panels.PanelViewModel());
+
+        test.Run(() => hidden.Model.Increment());
+
+        Assert.Equal(1, hidden.Model.Count.Current);
+        Assert.Equal("panel", panel.Model.Name.Current);
+        hidden.Close();
+        panel.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Members_called_after_an_await_and_a_task_method_that_throws_at_once_report_their_failures()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+
+        test.Run(async () =>
+        {
+            await Task.Yield();
+            screen.Model.Fail();
+            var rejected = screen.Model.Reject();
+            Assert.True(rejected.IsCompletedSuccessfully);
+            await rejected;
+        });
+
+        Assert.Collection(test.TakeFailures(),
+            failure => Assert.Equal("The board broke.", failure.Message),
+            failure => Assert.Equal("The board refused.", failure.Message));
+        screen.Close();
+        test.Finish();
+    }
+
     // Faults.
 
     [Fact]

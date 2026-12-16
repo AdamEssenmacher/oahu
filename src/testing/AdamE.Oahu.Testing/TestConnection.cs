@@ -214,6 +214,18 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         Apply(() => Return(call));
     }
 
+    /// <summary>
+    /// Gives a new observer its first value in the order of applying: at once unless a message is being applied, and
+    /// after it if one is. Once the screen has closed or faulted, at once.
+    /// </summary>
+    internal void Deliver(Action first)
+    {
+        if (IsClosed || _faulted)
+            first();
+        else
+            Apply(first);
+    }
+
     // Applies in arrival order, one at a time: what arrives while one is applied waits for it.
     private void Apply(Action apply)
     {

@@ -23,50 +23,112 @@ internal abstract class ClientStream(TestConnection connection, StreamBinding bi
     public abstract void End();
 }
 
-/// <summary>The observers of a stream, called in the order they subscribed.</summary>
+/// <summary>
+/// The observers of a stream, called in the order they subscribed, as the core's sources call theirs: a delivery goes
+/// to the observers subscribed when it starts, and disposing a subscription stops delivery to it at once, even later
+/// in a delivery already running.
+/// </summary>
 internal sealed class Observers<T>
 {
-    private readonly List<IObserver<T>> _observers = [];
+    private readonly List<Subscription> _subscriptions = [];
+    private int _delivering;
 
     public bool Ended { get; private set; }
 
+    /// <summary>Subscribes an observer that receives what crosses from now on.</summary>
     public IDisposable Add(IObserver<T> observer)
     {
         ArgumentNullException.ThrowIfNull(observer);
         if (Ended)
         {
             observer.OnCompleted();
-            return Unsubscriber.None;
+            return Subscription.None;
         }
 
-        _observers.Add(observer);
-        return new Unsubscriber(() => _observers.Remove(observer));
+        var subscription = new Subscription(this, observer) { Live = true };
+        _subscriptions.Add(subscription);
+        return subscription;
     }
 
-    // A snapshot: an observer may subscribe or unsubscribe as it is called.
+    /// <summary>
+    /// Subscribes an observer whose first value is given in the connection's order of applying, by
+    /// <paramref name="deliver"/>: a message that crosses while it receives that value is applied after it, and
+    /// reaches it then. Once the screen has closed, the observer receives the first value and is ended at once.
+    /// </summary>
+    public IDisposable Add(IObserver<T> observer, Func<T> first, Action<Action> deliver)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        if (Ended)
+        {
+            observer.OnNext(first());
+            observer.OnCompleted();
+            return Subscription.None;
+        }
+
+        var subscription = new Subscription(this, observer);
+        _subscriptions.Add(subscription);
+        deliver(() =>
+        {
+            if (subscription.Observer is not { } live)
+                return;
+            subscription.Live = true;
+            live.OnNext(first());
+        });
+        return subscription;
+    }
+
     public void Next(T value)
     {
-        foreach (var observer in _observers.ToArray())
-            observer.OnNext(value);
+        var count = _subscriptions.Count;
+        _delivering++;
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var subscription = _subscriptions[i];
+                if (subscription is { Live: true, Observer: { } observer })
+                    observer.OnNext(value);
+            }
+        }
+        finally
+        {
+            if (--_delivering == 0)
+                _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
+        }
     }
 
     public void End()
     {
         Ended = true;
-        var ended = _observers.ToArray();
-        _observers.Clear();
-        foreach (var observer in ended)
-            observer.OnCompleted();
+        var ended = _subscriptions.ToArray();
+        _subscriptions.Clear();
+        foreach (var subscription in ended)
+        {
+            if (subscription.Observer is { } observer)
+            {
+                subscription.Observer = null;
+                observer.OnCompleted();
+            }
+        }
     }
 
-    private sealed class Unsubscriber(Action? unsubscribe) : IDisposable
+    private sealed class Subscription(Observers<T>? owner, IObserver<T>? observer) : IDisposable
     {
-        public static Unsubscriber None { get; } = new(null);
+        public static Subscription None { get; } = new(null, null);
+
+        public IObserver<T>? Observer { get; set; } = observer;
+
+        // Whether it has received its first value, and so receives what crosses after it.
+        public bool Live { get; set; }
 
         public void Dispose()
         {
-            unsubscribe?.Invoke();
-            unsubscribe = null;
+            if (Observer is null)
+                return;
+
+            Observer = null;
+            if (owner is { _delivering: 0 })
+                owner._subscriptions.Remove(this);
         }
     }
 }
@@ -81,9 +143,7 @@ internal class ClientState<T>(TestConnection connection, StreamBinding binding)
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
-        ArgumentNullException.ThrowIfNull(observer);
-        observer.OnNext(Current);
-        return _observers.Add(observer);
+        return _observers.Add(observer, () => Current, Connection.Deliver);
     }
 
     public override (Action?, string?) Decode(ReadOnlySpan<byte> message, bool first)
@@ -144,9 +204,9 @@ internal sealed class ClientKeyedList<T>(TestConnection connection, StreamBindin
     // A new observer is given the rows as a replay is: a clear, then an insert of each row at the end.
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
     {
-        ArgumentNullException.ThrowIfNull(observer);
-        observer.OnNext([new ListOp<T>.Clear(), .. _rows.Select((row, index) => new ListOp<T>.Insert(index, row))]);
-        return _observers.Add(observer);
+        return _observers.Add(observer,
+            () => [new ListOp<T>.Clear(), .. _rows.Select((row, index) => new ListOp<T>.Insert(index, row))],
+            Connection.Deliver);
     }
 
     public override (Action?, string?) Decode(ReadOnlySpan<byte> message, bool first)

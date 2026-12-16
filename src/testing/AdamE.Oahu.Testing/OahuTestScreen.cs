@@ -39,9 +39,11 @@ public sealed class OahuTestScreen<TContract> : IDisposable
     /// <para>
     /// A state, an editable and a keyed list hold the value or rows that crossed last, from the replay on, so a state's
     /// <see cref="IOahuState{T}.Current"/> has its value as soon as the screen is open. Subscribing to one gives the
-    /// observer that value at once, or the rows as a clear and an insert of each, and then each later one; events give
-    /// each occurrence that crosses while the observer is subscribed, and replay nothing. The streams are not sources
-    /// of the core's and bind to no loop.
+    /// observer that value, or the rows as a clear and an insert of each, and then each later one, once each and in
+    /// order: at once, or, while another message is being applied, after it. Events give each occurrence that crosses
+    /// while the observer is subscribed, and replay nothing. A delivery goes to the observers subscribed when it
+    /// starts, and disposing a subscription stops delivery to it at once, as for the core's sources. The streams are
+    /// not sources of the core's and bind to no loop.
     /// </para>
     /// <para>
     /// Messages are applied in the order they cross, one at a time: what crosses while an observer is being called, as
