@@ -95,7 +95,8 @@ internal sealed class AppBuild : IDisposable
         // A test of the targets alone sets the app's platform as a global property, -p:TargetPlatformIdentifier=android,
         // for a project of no platform's framework. With that, the SDK imports the Android workload, and a build that
         // resolves references, as generation does, fails with NETSDK1147 where none is installed, as in CI's build job.
-        // So the workload's resolver is off for it, and the platform taken as supported, with a version for restore: the
+        // So the workload's resolver is off for it, and the platform and its version taken as supported, the version
+        // Android's API level 37, which restore needs and Clean checks against SupportedOSPlatformVersion: the
         // targets run with no Android SDK on every machine. The contracts library builds for no platform. An app of a
         // platform's framework, as net11.0-android, is untouched.
         File.WriteAllText(Path.Combine(Root, "Directory.Build.props"), """
@@ -103,7 +104,8 @@ internal sealed class AppBuild : IDisposable
               <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
                 <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
                 <TargetPlatformSupported>true</TargetPlatformSupported>
-                <TargetPlatformVersion>1.0</TargetPlatformVersion>
+                <TargetPlatformVersion>37.0</TargetPlatformVersion>
+                <TargetPlatformVersionSupported>true</TargetPlatformVersionSupported>
               </PropertyGroup>
             </Project>
             """);

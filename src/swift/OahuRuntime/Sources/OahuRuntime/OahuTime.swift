@@ -47,8 +47,8 @@ public struct OahuTime: Hashable, Comparable, Sendable {
     /// with a part of a tick rounded down, towards the start of the day. The zone's offset from GMT is the one it has at
     /// the start of the whole second the date falls in, as for an `OahuDay`.
     ///
-    /// A `Date` near the present holds steps of about 119 nanoseconds, coarser than a tick, so most ticks of such a
-    /// date's second are not any `Date`'s reading.
+    /// A `Date` near the present holds steps of about 119 nanoseconds, coarser than a tick, so about one in six of the
+    /// ticks in such a date's second is not any `Date`'s reading.
     public init?(_ date: Date, in zone: TimeZone) {
         let seconds = date.timeIntervalSinceReferenceDate
         guard seconds.isFinite else { return nil }
