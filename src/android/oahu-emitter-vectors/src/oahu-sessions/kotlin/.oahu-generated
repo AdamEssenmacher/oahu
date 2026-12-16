@@ -1,0 +1,9 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language kotlin
+file conformance/sessions/Entry.kt
+file conformance/sessions/Notice.kt
+file conformance/sessions/Query.kt
+file conformance/sessions/Reading.kt
+file conformance/sessions/SessionViewModel.kt
+file conformance/sessions/Shade.kt

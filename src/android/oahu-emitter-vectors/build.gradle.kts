@@ -27,6 +27,7 @@ kotlin {
         kotlin.srcDir("src/oahu/kotlin")
         kotlin.srcDir("src/oahu-names/kotlin")
         kotlin.srcDir("src/oahu-nested/kotlin")
+        kotlin.srcDir("src/oahu-sessions/kotlin")
     }
 }
 
@@ -37,8 +38,25 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)
+    // Sets Dispatchers.Main, where an awaited call resumes, to a test's dispatcher.
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The shared wire vectors, found from this module so that another Gradle root that includes it finds them too. A
+// missing file fails the task when it reads its sources: Gradle skips a missing source and would copy nothing.
+val wireVectors = layout.projectDirectory.file("../../../tests/conformance/wire-format/vectors.json").asFile
 tasks.processTestResources {
-    from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
+    from(provider { wireVectors.also { check(it.isFile) { "The shared wire vectors are missing: $it" } } })
+}
+
+// The session player reads the recorded sessions in place, and the signature lines of the files generated for its contract.
+tasks.test {
+    // Found from this module, as the wire vectors are, so that another Gradle root that includes it finds them too.
+    val sessions = layout.projectDirectory.dir("../../../tests/conformance/sessions").asFile
+    val generated = file("src/oahu-sessions/kotlin/conformance/sessions")
+    inputs.dir(sessions).withPropertyName("sessions")
+    // Compiling a header comment's change can leave the classes as they were, so the test reads the files themselves.
+    inputs.dir(generated).withPropertyName("sessionSources")
+    systemProperty("oahu.sessions", sessions.absolutePath)
+    systemProperty("oahu.sessions.generated", generated.absolutePath)
 }

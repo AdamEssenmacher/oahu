@@ -459,6 +459,28 @@ public sealed class OahuWriter
     /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
     public void WriteDuration(TimeSpan value) => WriteLong(value.Ticks);
 
+    /// <summary>
+    /// Writes <paramref name="value"/> as the number of days since 1970-01-01, written as for <see cref="WriteInt"/>.
+    /// </summary>
+    /// <remarks>
+    /// The calendar is the proleptic Gregorian one. Every <see cref="DateOnly"/> is in the format's range, so every one
+    /// is written exactly.
+    /// </remarks>
+    /// <param name="value">The day to write.</param>
+    /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
+    public void WriteDay(DateOnly value) => WriteInt(value.DayNumber - OahuFormat.UnixEpochDayNumber);
+
+    /// <summary>
+    /// Writes <paramref name="value"/> as its count of 100-nanosecond ticks since midnight, written as for
+    /// <see cref="WriteLong"/>.
+    /// </summary>
+    /// <remarks>
+    /// Every <see cref="TimeOnly"/> is in the format's range and holds whole ticks, so every one is written exactly.
+    /// </remarks>
+    /// <param name="value">The time of day to write.</param>
+    /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
+    public void WriteTime(TimeOnly value) => WriteLong(value.Ticks);
+
     /// <summary>Writes <paramref name="value"/> as four bytes: its red, green, blue and alpha components, in that order.</summary>
     /// <remarks>
     /// The components are written unchanged, so a transparent color keeps its red, green and blue. A color is always four

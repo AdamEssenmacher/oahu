@@ -666,6 +666,170 @@ public sealed class ConnectedKeyedListTests
         Assert.Empty(store.Log);
     }
 
+    [Fact]
+    public void A_settle_hook_runs_before_a_read_on_the_loops_thread_while_connected_and_not_otherwise()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+
+        // While it has no subscription it is not connected, and there is no hook.
+        Assert.Equal([A], source.Items);
+        Assert.Equal(0, store.Settles);
+
+        var subscription = source.Subscribe(new RecordingObserver<Batch>());
+        var connected = store.Settles;
+        store.Pending = B;
+        Assert.Equal([A, B], source.Items);
+        Assert.Equal(connected + 1, store.Settles);
+        store.Pending = C;
+        Assert.Equal(2, source.IndexOf("c"));
+        Assert.Equal(connected + 2, store.Settles);
+
+        // A read on another thread gives the rows as they are.
+        IReadOnlyList<Row>? rows = null;
+        Assert.Null(OtherThread.Catch(() => rows = source.Items));
+        Assert.Equal(connected + 2, store.Settles);
+
+        subscription.Dispose();
+        _ = source.Items;
+        Assert.Equal(connected + 2, store.Settles);
+        host.Dispatcher.RunPosted();
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void The_hook_runs_before_a_second_subscribers_replay_and_what_it_applies_is_in_that_replay()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+        var first = new RecordingObserver<Batch>();
+        using var firstSubscription = source.Subscribe(first);
+
+        store.Pending = B;
+        var second = new RecordingObserver<Batch>();
+        using var secondSubscription = source.Subscribe(second);
+
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A), new Op.Insert(1, B)], Assert.Single(second.Values));
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Insert(1, B)], first.Values[1]);
+        Assert.Single(second.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void What_the_hook_throws_before_a_second_subscribers_replay_goes_to_it_and_the_first_subscription_stays()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+        using var first = source.Subscribe(new RecordingObserver<Batch>());
+
+        store.Throws = true;
+        var second = new RecordingObserver<Batch>();
+        Assert.Throws<ReadFailed>(() => source.Subscribe(second));
+
+        Assert.Empty(second.Values);
+        Assert.Equal((1, 1), (source.ObserverCount, source.SubscriptionCount));
+        Assert.Equal((1, 0), (store.Connects, store.Stops));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void What_the_hook_throws_for_the_first_subscriber_goes_to_it_and_what_connect_returned_is_disposed()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A) { Throws = true };
+        var source = store.Source();
+        var observer = new RecordingObserver<Batch>();
+
+        Assert.Throws<ReadFailed>(() => source.Subscribe(observer));
+
+        Assert.Empty(observer.Values);
+        Assert.Equal((0, 0), (source.ObserverCount, source.SubscriptionCount));
+        Assert.Equal((1, 1), (store.Connects, store.Stops));
+
+        store.Throws = false;
+        using var subscription = source.Subscribe(observer);
+        Assert.Equal((2, 1), (store.Connects, store.Stops));
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], Assert.Single(observer.Values));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void In_the_delivery_the_hook_runs_before_the_batch_is_built_and_what_it_applies_rides_in_that_delivery()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+        var first = new RecordingObserver<Batch>();
+        var second = new RecordingObserver<Batch>();
+        using var firstSubscription = source.Subscribe(first);
+        using var secondSubscription = source.Subscribe(second);
+
+        store.Add(B);
+        store.Pending = C;
+        var before = store.Settles;
+        host.Dispatcher.RunPosted();
+
+        // One delivery, which ran the hook once, and each observer received its batch once.
+        Assert.Equal(before + 1, store.Settles);
+        Assert.Equal([new Op.Insert(1, B), new Op.Insert(2, C)], first.Values[1]);
+        Assert.Equal([new Op.Insert(1, B), new Op.Insert(2, C)], second.Values[1]);
+        Assert.Equal((2, 2), (first.Values.Count, second.Values.Count));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void What_the_hook_throws_in_the_delivery_is_a_fault_and_the_source_is_no_longer_queued()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+
+        store.Add(B);
+        store.Throws = true;
+        host.Dispatcher.RunPosted();
+
+        Assert.IsType<ReadFailed>(Assert.Single(host.Sink.Faults));
+        Assert.Single(observer.Values);
+
+        // It can be claimed again: the delivery that threw did not leave it marked as queued.
+        Assert.Same(source, source.ClaimDelivery());
+    }
+
+    [Fact]
+    public void A_claim_gives_the_source_once_while_it_has_an_observer_and_a_batch_after_it_queues_no_second_entry()
+    {
+        using var host = new LoopHarness();
+        var store = new Settling(A);
+        var source = store.Source();
+        Assert.Null(source.ClaimDelivery());
+
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var claimed = source.ClaimDelivery();
+        Assert.Same(source, claimed);
+        Assert.Null(source.ClaimDelivery());
+
+        // The claimer queues what it claimed. A batch applied after the claim rides in that delivery.
+        host.Loop.Enqueue(claimed);
+        store.Add(B);
+        Assert.Null(source.ClaimDelivery());
+        var before = store.Settles;
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(before + 1, store.Settles);
+        Assert.Equal([new Op.Insert(1, B)], observer.Values[1]);
+        Assert.Equal(2, observer.Values.Count);
+        Assert.Same(source, source.ClaimDelivery());
+        Assert.Empty(host.Sink.Faults);
+    }
+
     public sealed record Row(string Key, string Text) : IOahuKeyed;
 
     private sealed class ReadFailed : Exception;
@@ -706,6 +870,56 @@ public sealed class ConnectedKeyedListTests
             var action = _first;
             _first = null;
             action?.Invoke();
+        }
+    }
+
+    // Rows held elsewhere whose connection sets a settle hook: the hook counts its calls, applies a pending row, or
+    // throws.
+    private sealed class Settling(params Row[] rows)
+    {
+        private KeyedListSource<Row>.Connection? _connection;
+
+        public List<Row> Rows { get; } = [.. rows];
+
+        public int Settles { get; private set; }
+
+        public int Connects { get; private set; }
+
+        public int Stops { get; private set; }
+
+        public bool Throws { get; set; }
+
+        // A row the next settle adds.
+        public Row? Pending { get; set; }
+
+        public KeyedListSource<Row> Source() => KeyedListSource<Row>.FromConnection(() => [.. Rows], connection =>
+        {
+            Connects++;
+            _connection = connection;
+            connection.Settle = Settle;
+            return new Stop(() =>
+            {
+                Stops++;
+                _connection = null;
+            });
+        });
+
+        public void Add(Row row)
+        {
+            Rows.Add(row);
+            _connection?.Apply([new Op.Insert(Rows.Count - 1, row)]);
+        }
+
+        private void Settle()
+        {
+            Settles++;
+            if (Throws)
+                throw new ReadFailed();
+            if (Pending is { } row)
+            {
+                Pending = null;
+                Add(row);
+            }
         }
     }
 

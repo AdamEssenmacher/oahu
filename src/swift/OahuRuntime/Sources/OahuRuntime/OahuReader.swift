@@ -32,6 +32,10 @@ public struct OahuFormatError: Error, Equatable {
         case invalidUTF8
         /// The instant fell outside UTC years 0001 through 9999.
         case instantOutOfRange
+        /// The day fell outside 0001-01-01 through 9999-12-31.
+        case dayOutOfRange
+        /// The time of day fell outside 0 through 863,999,999,999 ticks.
+        case timeOutOfRange
         /// Fewer than four bytes remained for the color.
         case truncatedColor
         /// A nullable field's presence byte was missing or outside 0...1.
@@ -288,6 +292,30 @@ public struct OahuReader: ~Copyable {
     /// so only a malformed `long` is refused.
     public mutating func readDuration() throws(OahuFormatError) -> Duration {
         WireDuration.duration(try readLong())
+    }
+
+    /// Reads a day, as days since 1970-01-01, from 0001-01-01 through 9999-12-31.
+    @inlinable
+    public mutating func readDay() throws(OahuFormatError) -> OahuDay {
+        let start = offset
+        let days = try readInt()
+        guard OahuDay.range.contains(days) else {
+            offset = start
+            throw OahuFormatError(reason: .dayOutOfRange, offset: start)
+        }
+        return OahuDay(unchecked: days)
+    }
+
+    /// Reads a time of day, as ticks of 100 nanoseconds since midnight, from 0 through 863,999,999,999.
+    @inlinable
+    public mutating func readTime() throws(OahuFormatError) -> OahuTime {
+        let start = offset
+        let ticks = try readLong()
+        guard OahuTime.range.contains(ticks) else {
+            offset = start
+            throw OahuFormatError(reason: .timeOutOfRange, offset: start)
+        }
+        return OahuTime(unchecked: ticks)
     }
 
     /// Reads four straight-alpha sRGB bytes in red, green, blue, alpha order.

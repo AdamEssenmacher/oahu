@@ -22,6 +22,8 @@ public sealed record Everything(
     string Text,
     DateTimeOffset At,
     TimeSpan Lasts,
+    DateOnly On,
+    TimeOnly Opens,
     OahuColor Tint,
     int? MaybeCount,
     string? MaybeText,

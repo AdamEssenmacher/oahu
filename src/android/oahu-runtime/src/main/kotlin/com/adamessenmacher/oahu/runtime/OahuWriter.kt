@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 /** A value the wire format cannot represent. */
 @PublishedApi
@@ -93,6 +95,16 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
 
     public fun writeDurationTicks(ticks: Long): Unit = writeLong(ticks)
 
+    /** Writes a day as days since 1970-01-01. Refuses a day outside years 0001 through 9999. */
+    public fun writeDay(value: LocalDate): Unit = writing {
+        val days = value.toEpochDay()
+        if (days !in epochDays) throw OahuEncodingException("day-range")
+        writeInt(days.toInt())
+    }
+
+    /** Writes a time of day as 100 ns ticks since midnight, rounding a part of a tick down. */
+    public fun writeTime(value: LocalTime): Unit = writeLong(value.toNanoOfDay() / 100)
+
     public fun writeColor(value: OahuColor): Unit = writing {
         output.write(value.red)
         output.write(value.green)
@@ -132,13 +144,27 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
         if (value != null) write(this, value)
     }
 
+    /**
+     * Writes the count, then each item with [write]. A list that iterates more or fewer items than its size is refused
+     * with the reason `list-count-mismatch`, and the message with it.
+     */
     public inline fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit): Unit = composite {
         val count = readAccessor { items.size }
         writeCount(count)
-        if (count > 0) {
-            val iterator = readAccessor { items.iterator() }
-            repeat(count) { writeItem(readAccessor { iterator.next() }, write) }
-        }
+        val iterator = readAccessor { items.iterator() }
+        repeat(count) { writeItem(nextCounted(iterator), write) }
+        endCounted(iterator)
+    }
+
+    // The count is written before the items, so a collection that disagrees with its count is found only while it is
+    // iterated. Each is called inside a composite, which records the refusal for the message.
+    @PublishedApi internal fun <T> nextCounted(iterator: Iterator<T>): T {
+        if (!readAccessor { iterator.hasNext() }) throw OahuEncodingException("list-count-mismatch")
+        return readAccessor { iterator.next() }
+    }
+
+    @PublishedApi internal fun endCounted(iterator: Iterator<*>) {
+        if (readAccessor { iterator.hasNext() }) throw OahuEncodingException("list-count-mismatch")
     }
 
     @PublishedApi internal inline fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
@@ -147,6 +173,10 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
         check(output.size() > before) { "A list item must occupy at least one byte." }
     }
 
+    /**
+     * Writes a batch. A size of zero is refused with the reason `empty-batch` before any byte, whatever the operations
+     * iterate. Operations that iterate more or fewer than a size above zero are refused as [writeList] refuses a list.
+     */
     internal inline fun <T : Any> writeBatch(operations: List<ListOp<T>>, noinline key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = composite {
         val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
@@ -162,7 +192,7 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
     ) = composite {
         val iterator = readAccessor { operations.iterator() }
         repeat(count) {
-            when (val op = readAccessor { iterator.next() }) {
+            when (val op = nextCounted(iterator)) {
                 is ListOp.Insert -> writeBatchRow(0, op.index, op.item, key, writeRow)
                 is ListOp.Remove -> {
                     output.write(1)
@@ -177,6 +207,7 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
                 ListOp.Clear -> output.write(4)
             }
         }
+        endCounted(iterator)
     }
 
     private inline fun <T : Any> writeBatchRow(

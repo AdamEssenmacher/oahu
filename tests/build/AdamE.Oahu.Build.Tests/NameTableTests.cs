@@ -32,7 +32,7 @@ public sealed class NameTableTests
     [Fact]
     public void A_name_the_scope_reserves_is_reported_on_its_origin()
     {
-        var emitted = Run(new FakeEmitter(), Set(("App.IOahuViewModel", "oahu 2 contract Oahu\nstream 0 state Title: string")));
+        var emitted = Run(new FakeEmitter(), Set(("App.IOahuViewModel", "oahu 3 contract Oahu\nstream 0 state Title: string")));
 
         Assert.Equal(
             [new NativeDiagnostic(EmitRules.ReservedName, NativeSeverity.Error, "[swift] contract App.IOahuViewModel: the generated name Oahu is reserved in module App", HandPath)],
@@ -96,7 +96,7 @@ public sealed class NameTableTests
     [Fact]
     public void A_type_two_contracts_share_is_declared_once()
     {
-        var alarm = "oahu 2 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Hour: int, Zone: Zone}\ntype Zone = enum {Utc, Local}";
+        var alarm = "oahu 3 contract Alarm\nstream 0 state Next: Time\ntype Time = record {Hour: int, Zone: Zone}\ntype Zone = enum {Utc, Local}";
 
         var emitted = Run(new FakeEmitter(), Set(("App.IAlarmViewModel", alarm), ("App.IClockViewModel", Clock)));
 
@@ -118,9 +118,9 @@ public sealed class NameTableTests
                 }
             }),
             Set(
-                ("App.IAlphaViewModel", "oahu 2 contract Alpha\nstream 0 state URLString: string"),
-                ("App.IBetaViewModel", "oahu 2 contract Beta\nstream 0 state UrlString: string"),
-                ("App.IGammaViewModel", "oahu 2 contract Gamma\nstream 0 state Init: string")));
+                ("App.IAlphaViewModel", "oahu 3 contract Alpha\nstream 0 state URLString: string"),
+                ("App.IBetaViewModel", "oahu 3 contract Beta\nstream 0 state UrlString: string"),
+                ("App.IGammaViewModel", "oahu 3 contract Gamma\nstream 0 state Init: string")));
 
         Assert.Equal(
             [

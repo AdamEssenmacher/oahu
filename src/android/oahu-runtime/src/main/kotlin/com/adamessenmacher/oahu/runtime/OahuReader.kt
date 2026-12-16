@@ -5,9 +5,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 // The range of DateTimeOffset, down to whole UTC milliseconds.
 internal val instantMilliseconds = -62_135_596_800_000L..253_402_300_799_999L
+// The days from 0001-01-01 to 9999-12-31, and the 100 ns ticks of one day, as in C# DateOnly and TimeOnly.
+internal val epochDays = -719_162L..2_932_896L
+internal val timeTicks = 0L..863_999_999_999L
 @PublishedApi internal const val MAX_NESTING_DEPTH: Int = 64
 
 /** A malformed message. The offset is relative to the start of the message. */
@@ -114,6 +119,28 @@ public class OahuReader internal constructor(message: ByteBuffer) {
 
     /** A signed count of 100 ns ticks. Kotlin Duration loses precision for large values. */
     public fun readDurationTicks(): Long = readLong()
+
+    /** A day of the proleptic Gregorian calendar, from 0001-01-01 to 9999-12-31. */
+    public fun readDay(): LocalDate {
+        val start = input.position()
+        val days = readInt()
+        if (days.toLong() !in epochDays) {
+            cursor.position(start)
+            throw OahuFormatException("day-range", start)
+        }
+        return LocalDate.ofEpochDay(days.toLong())
+    }
+
+    /** A time of day, from 100 ns ticks since midnight. */
+    public fun readTime(): LocalTime {
+        val start = input.position()
+        val ticks = readLong()
+        if (ticks !in timeTicks) {
+            cursor.position(start)
+            throw OahuFormatException("time-range", start)
+        }
+        return LocalTime.ofNanoOfDay(ticks * 100)
+    }
 
     public fun readColor(): OahuColor {
         if (remaining < 4) throw OahuFormatException("color-truncated", input.position())

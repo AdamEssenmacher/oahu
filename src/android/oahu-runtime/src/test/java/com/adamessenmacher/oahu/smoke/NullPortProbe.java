@@ -13,4 +13,9 @@ public final class NullPortProbe {
     public static void runNull(OahuPort port) {
         port.run(0, null);
     }
+
+    /** Runs member 0 awaited with a null argument and answers what the port did. */
+    public static boolean runAwaitedNull(OahuPort port) {
+        return port.runAwaited(0, 1L, null);
+    }
 }
