@@ -25,11 +25,12 @@ import UIKit
 /// `Trace`). The app shows, below the screen, the edits UIKit made to any text field (see `KeyLog`). Each wrapped
 /// title's binding, as `OahuSettled` is given it and as it gives it to the field, is traced. `Caret 1` and `Caret 2`
 /// put the focused field's caret at that offset and `Select 1-3` selects from offset 1 to 3, through UIKit's
-/// `selectedTextRange`; `Paste xy` puts "xy" on the general pasteboard and sends `paste(_:)` to the first responder,
-/// UIKit's own paste path, which raises no permission prompt for the app's own pasteboard (iOS 17.5 and 27.2). `Leave
-/// on key` moves the focus to the subtitle's field, in the default form, one main-queue turn after the next edit UIKit
-/// makes, sooner than a test can: a tap of the subtitle right after `typeText` came about 350 ms after the key (iOS
-/// 27.2).
+/// `selectedTextRange`, after turning off the field's smart insertion for the paste; `Paste xy` puts "xy" on the
+/// general pasteboard and sends `paste(_:)` to the first responder, UIKit's own paste path, which raises no permission
+/// prompt for the app's own pasteboard (iOS 17.5 and 27.2). `Leave on key`, shown in the default form alone, the one
+/// whose subtitle field has a focus binding, moves the focus to that field one main-queue turn after the next edit
+/// UIKit makes, sooner than a test can: a tap of the subtitle right after `typeText` came about 350 ms after the key
+/// (iOS 27.2).
 struct NoteScreen: View {
     @Bindable var model: Note
     let native: NativeNote?
@@ -116,6 +117,9 @@ struct NoteScreen: View {
                         }
                     }
                     OahuSettled(subtitle) { subtitleField(text: $0) }
+                    // Only this form binds the subtitle's focus, so only here can the button move it.
+                    Button("Leave on key") { KeyLog.shared.afterNextEdit = { subtitleFocused = true } }
+                        .accessibilityIdentifier("leaveOnKey")
                 }
                 controls
             }
@@ -150,11 +154,13 @@ struct NoteScreen: View {
                 .accessibilityIdentifier("serverSubtitle")
             Button("Done") { endEditing() }.accessibilityIdentifier("done")
         }
-        Button("Leave on key") { KeyLog.shared.afterNextEdit = { subtitleFocused = true } }
-            .accessibilityIdentifier("leaveOnKey")
         HStack {
             Button("Caret 1") { select(from: 1, to: 1) }.accessibilityIdentifier("caret1")
-            Button("Select 1-3") { select(from: 1, to: 3) }.accessibilityIdentifier("select13")
+            Button("Select 1-3") {
+                turnOffSmartInsertion()
+                select(from: 1, to: 3)
+            }
+            .accessibilityIdentifier("select13")
             Button("Paste xy") { paste("xy") }.accessibilityIdentifier("pasteXY")
         }
         HStack {
@@ -235,13 +241,18 @@ struct NoteScreen: View {
             + "title=\(title.wrappedValue)"
     }
 
-    /// Selects the focused field's text from offset `start` to `end`; equal offsets put the caret there. It also turns
-    /// off the field's smart insertion, so that a paste after it inserts the pasted text alone: with it, UIKit puts a
-    /// space on each side of a word pasted between letters, and turning it off in the paste's own action came too late
-    /// for that paste (measured on iOS 27.2: "xy" over the "bc" of "abcd" gave "a xy d" both times).
-    private func select(from start: Int, to end: Int) {
+    /// Turns off the focused field's smart insertion and deletion, for `Select 1-3`, so that `Paste xy` after it
+    /// inserts the pasted text alone: with it, UIKit puts a space on each side of a word pasted between letters, and
+    /// turning it off in the paste's own action came too late for that paste (measured on iOS 27.2: "xy" over the "bc"
+    /// of "abcd" gave "a xy d" both times). `Caret 1` and `Caret 2` leave it on, so the tests that tap them type into
+    /// the field as UIKit makes it.
+    private func turnOffSmartInsertion() {
         (FirstResponder.find() as? UITextField)?.smartInsertDeleteType = .no
         (FirstResponder.find() as? UITextView)?.smartInsertDeleteType = .no
+    }
+
+    /// Selects the focused field's text from offset `start` to `end`; equal offsets put the caret there.
+    private func select(from start: Int, to end: Int) {
         input { field in
             guard let from = field.position(from: field.beginningOfDocument, offset: start),
                 let to = field.position(from: field.beginningOfDocument, offset: end)
@@ -277,12 +288,18 @@ struct NoteScreen: View {
 ///
 /// Each edit is traced with the field's caret after it. `afterNextEdit`, when set, runs once, one main-queue turn after
 /// the next edit.
+///
+/// It also records the text of each field whose editing ended, from the field's end-of-editing notification, which
+/// UIKit posts as the field resigns first responder: the `ended` label is `<count> [<field's text at each>|…]`, and
+/// each is traced. So a test can tell what the field held at the moment focus left it, not only what it shows later.
 @MainActor
 @Observable
 final class KeyLog {
     static let shared = KeyLog()
     private(set) var label = "0 []"
+    private(set) var endedLabel = "0 []"
     @ObservationIgnored private var texts: [String] = []
+    @ObservationIgnored private var endedTexts: [String] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private let stall: Int? = {
         let arguments = ProcessInfo.processInfo.arguments
@@ -306,6 +323,23 @@ final class KeyLog {
                     }
                 })
         }
+        for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+            observers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                    // As above: posted on the main thread, and the field is read inside the isolated block.
+                    nonisolated(unsafe) let object = note.object
+                    MainActor.assumeIsolated {
+                        KeyLog.shared.recordEnd(object as? UITextInput)
+                    }
+                })
+        }
+    }
+
+    private func recordEnd(_ field: UITextInput?) {
+        let text = Self.text(of: field)
+        endedTexts.append(text)
+        Trace.shared.record("UIKit editing ended \(Trace.quoted(text))")
+        endedLabel = "\(endedTexts.count) [\(endedTexts.joined(separator: "|"))]"
     }
 
     private func record(_ field: UITextInput?) {
@@ -348,6 +382,13 @@ struct KeyLogLabel: View {
     var body: some View {
         Text(verbatim: KeyLog.shared.label).accessibilityIdentifier("keys")
             .overlay(alignment: .topLeading) { TraceLabel() }
+            .overlay(alignment: .topTrailing) {
+                // One point in size, as the trace is: it takes no room, and reaches the tests through accessibility.
+                Text(verbatim: KeyLog.shared.endedLabel)
+                    .accessibilityIdentifier("ended")
+                    .frame(width: 1, height: 1)
+                    .clipped()
+            }
     }
 }
 

@@ -357,10 +357,12 @@ final class TextEditingUITests: XCTestCase {
     }
 
     /// Focus leaves the title one main-queue turn after "a", inside the hold of its upper-cased answer (`Leave on
-    /// key`): in both wrapped forms the title field ends showing "A", the model holds "A", and the model received the
-    /// key's edit alone, after the one the focusing tap makes, so leaving neither loses the settled value nor proposes
-    /// it back (measured on iOS 17.5 and 27.2). A native model on a plain binding is left out, as it differs by OS: on
-    /// iOS 27.2 its field showed "A" and set "A" back twice as editing ended, and on iOS 17.5 it kept "a".
+    /// key`): in both wrapped forms the title still held "a" when UIKit reported its editing ended (the `ended`
+    /// label), so focus left inside the hold and not after it; the title field ends showing "A", the model holds "A",
+    /// and the model received the key's edit alone, after the one the focusing tap makes, so leaving neither loses the
+    /// settled value nor proposes it back (measured on iOS 17.5 and 27.2). A native model on a plain binding is left
+    /// out, as it differs by OS: on iOS 27.2 its field showed "A" and set "A" back twice as editing ended, and on iOS
+    /// 17.5 it kept "a".
     func testLeavingTheFieldInsideAHoldShowsTheSettledValueAndProposesNothingMore() {
         for (name, form) in Self.forms where name != "native plain" {
             launch("uppercase", form)
@@ -371,6 +373,8 @@ final class TextEditingUITests: XCTestCase {
             let focused = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
             XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, name)
+            // UIKit reports the end of the title's editing before the subtitle has focus.
+            XCTAssertEqual(app.staticTexts["ended"].firstMatch.label, "1 [a]", name)
             waitFor(field, toShow: "A")
             XCTAssertEqual(state(), "field= caret=0 marked=false title=A", name)
             XCTAssertEqual(app.staticTexts["proposals"].label, "2 [|a]", name)
