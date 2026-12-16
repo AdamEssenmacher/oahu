@@ -8,8 +8,8 @@ set -Eeuo pipefail
 # 2. again with nothing changed: no Gradle runs, and no capture;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
 # 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
-#    and passes once the screen, the app's C# and the fixtures follow, with the new model and catalog in the APK and
-#    not the old;
+#    and passes once the screen and the app's C# follow, with the new model and catalog in the APK and not the old;
+#    the preview fixtures follow with the contract;
 # 5. a generation error: the build fails with the generator's error, runs no Gradle and leaves the module's AAR;
 # 6. a Kotlin error: the build fails with the error at its file, line and column, and with the error naming the log;
 # 7. a Release build: Gradle builds the release variant, the APK holds the screen's class and no preview catalog, and
@@ -233,7 +233,8 @@ sync_sources
 
 step '4. A renamed contract' rename
 contract=$copy/GradleModuleApp/Contracts/Contract.cs
-perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$contract"
+# The fixtures follow with the contract: the build builds them, and captures them, before it generates.
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$contract" "$fixtures"
 if build Debug; then
     fail 'The build after the rename succeeded with a screen that names the old model.'
 fi
@@ -242,7 +243,7 @@ fi
 LC_ALL=C grep -F "$screen(" "$log" | LC_ALL=C grep -qF ": error : Unresolved reference 'CounterViewModel'" ||
     fail "The build gave no error at the screen for the old model's name."
 # The app's C# follows too: Gradle builds before the C# compiles, so the build failed at the screen first.
-perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen" "$app"/*.cs "$fixtures"
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen" "$app"/*.cs
 mv "$screen" "$screens/TallyViewModelScreen.kt"
 log=$copy/logs/rename-followed.log
 build Debug || fail 'The build after the screen followed the rename failed.'
