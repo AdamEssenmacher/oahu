@@ -5,9 +5,11 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// <summary>
 /// The class files the Kotlin compiler writes for each file the emitter generates, by name, as a build writes them to a
 /// folder before it packages them: each top-level class, and each nested class as the outer class's name, <c>$</c> and
-/// its own. A lambda is compiled to a method, not a class, and no generated <c>when</c> is over an enum of another
-/// class, so the compiler adds no class of its own. The JVM conformance module lists the class files its build wrote
-/// and compares them with these, so the prediction cannot drift from the compiler.
+/// its own. A lambda is compiled to a method, not a class; a <c>Task</c> method's suspend form makes one suspend call,
+/// its last, which the compiler calls in its place with the form's own continuation, so it has no continuation class;
+/// and no generated <c>when</c> is over an enum of another class. So the compiler adds no class of its own. The JVM
+/// conformance module lists the class files its build wrote and compares them with these, so the prediction cannot
+/// drift from the compiler.
 /// </summary>
 internal static class KotlinClassFiles
 {

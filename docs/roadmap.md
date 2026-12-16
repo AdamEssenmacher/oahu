@@ -73,7 +73,7 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
 
   The [Kotlin reader and writer](../src/android/oahu-runtime) cover every value kind and keyed-list batch. CI runs the [shared wire vectors](../tests/conformance/wire-format/README.md) on the JVM. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
 
-  The [Kotlin connection](architecture.md#the-kotlin-connection) routes messages by stream number and calls members through a port. JVM tests cover synchronous state and list replay, edits, nested calls, close and atomic rejection of a keyed-list batch. [Native event flows](architecture.md#collecting-events-in-kotlin) support late and concurrent collectors. The [preview port](architecture.md#previewing-a-kotlin-screen-without-net) exercises the same connection and codecs with no managed host. The [Compose container and mount](architecture.md#presenting-a-screen-in-compose) support presentation in an Android view or a parent composition. The [Android JNI smoke test](../tests/android/README.md) runs the port and sink against a managed exporter on an emulator.
+  The [Kotlin connection](architecture.md#the-kotlin-connection) routes messages by stream number and calls members through a port. JVM tests cover synchronous state and list replay, edits, nested calls, close and atomic rejection of a keyed-list batch. [Native event flows](architecture.md#collecting-events-in-kotlin) support late and concurrent collectors. The [preview port](architecture.md#previewing-a-kotlin-screen-without-net) exercises the same connection and codecs with no managed host. The [Compose container and mount](architecture.md#presenting-a-screen-in-compose) support presentation in an Android view or a parent composition. The Compose library's [text-field binding](architecture.md#text-fields-in-compose) shows the settled value as the user types and keeps the caret in place, tested through the input connection a keyboard uses on the JVM. The [Android JNI smoke test](../tests/android/README.md) runs the port and sink against a managed exporter on an emulator.
 
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 
@@ -84,6 +84,7 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
   The emitter's own output at the [longest names it accepts](../tests/conformance/kotlin/longest-names/README.md) is compiled to loose class files and each class is loaded and used from them, on Linux and on each supported Windows build platform, where the sources are checked out at paths of at least 260 characters: a record, an enum and a union whose source file stems are 200 characters, two union cases whose class files have names of 255 characters, and a model of 186 characters, the longest its screen provider's source file stem allows. The fixture neither writes nor compiles the provider's file at its 200-character stem: `KotlinLongestNamesFixture` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
 
 - [ ] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package.
+- [ ] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait.
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## Not scheduled
@@ -96,7 +97,7 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Recording and playing back sessions
 - Localization and culture
 - Previews generated from C# fixtures
-- Text fields inside keyed-list rows, and a text field that handles input methods
+- Text fields inside keyed-list rows
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications

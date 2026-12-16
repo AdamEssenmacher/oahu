@@ -3,6 +3,7 @@ package conformance.longest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -62,6 +63,9 @@ class LongestNamesTest {
         assertEquals("SECOND", model.title)
         model.ping(5)
         assertEquals(listOf(5), pings)
+        // The preview runs an awaited call as it runs any, and its work is over when the handler returns.
+        runBlocking { model.awaitPing(6) }
+        assertEquals(listOf(5, 6), pings)
         model._close()
     }
 

@@ -24,6 +24,7 @@ BINDING = ROOT / "src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj"
 UPSTREAM = {
     "Xamarin.Kotlin.StdLib": lambda catalog: catalog["versions"]["kotlin"],
     "Xamarin.KotlinX.Coroutines.Core": lambda catalog: catalog["versions"]["coroutines"],
+    "Xamarin.AndroidX.Compose.Foundation": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.KotlinX.Coroutines.Android": lambda catalog: catalog["versions"]["coroutines"],
     "Xamarin.AndroidX.Compose.Runtime": lambda catalog: catalog["versions"]["compose"],
     "Xamarin.AndroidX.Compose.Runtime.Saveable": lambda catalog: catalog["versions"]["compose"],
