@@ -14,6 +14,10 @@ public static class OahuPreviews
 {
     private const string NoId = "no ID";
 
+    // Each fixture's test loop issues mount IDs from here, so that a capture is the same bytes each time. Above the
+    // random start of the Swift and Kotlin registries, below 2^62, so a captured ID names no screen of an app.
+    private const long LastMountIdBeforeCapture = 3L << 61;
+
     private static readonly MethodInfo CreateExporter =
         typeof(OahuExporter).GetMethod(nameof(OahuExporter.Create), BindingFlags.Public | BindingFlags.Static)!;
 
@@ -28,9 +32,11 @@ public static class OahuPreviews
     /// IDs. Each has a new <see cref="OahuTestLoop"/>. The fixture is called, inside a run when it takes no parameter;
     /// the posted work is run; the exporter registered for the method's return type is created, as
     /// <see cref="OahuExporter.Create{TContract}"/> finds it, and opened as a screen whose stand-in native side
-    /// subscribes every stream once; the screen is closed; the view model is disposed if it is
-    /// <see cref="IDisposable"/>; and the test loop ends. Work still posted and a task still running then are
-    /// allowed. A fault, a failure the loop reported, and anything thrown fail the fixture.
+    /// subscribes every stream once; the screen is closed, and then the view model is disposed if it is
+    /// <see cref="IDisposable"/>, each inside a run; and the test loop ends. Work still posted and a task still
+    /// running then are allowed. A fault, a failure the loop reported, and anything thrown fail the fixture. Each
+    /// fixture's test loop issues the same mount IDs, in the order of its mounts, so that a capture is the same each
+    /// time.
     /// </para>
     /// <para>
     /// The streams' numbers and kinds are those of the signature the registration records. Each state, editable and
@@ -45,9 +51,10 @@ public static class OahuPreviews
     /// <param name="output">Where the capture is written.</param>
     /// <exception cref="ArgumentNullException"><paramref name="fixtures"/> or <paramref name="output"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// One fixture or more could not be captured. The message names each, by its type and method and its ID, and
-    /// says why: its shape, its contract, an ID another fixture has, or what went wrong as it ran. What each threw is
-    /// the inner exception, or in an <see cref="AggregateException"/> if several threw.
+    /// The calling thread has a loop. Or one fixture or more could not be captured: the message names each, by its
+    /// type and method and its ID when known, and says why: its shape, a signature that cannot be read, its contract,
+    /// an ID another fixture has, or what went wrong as it ran. What each threw is the inner exception, or in an
+    /// <see cref="AggregateException"/> if several threw.
     /// </exception>
     [RequiresDynamicCode("Calls fixtures and creates exporters for contracts found by reflection.")]
     [RequiresUnreferencedCode("Finds fixtures and contracts' registrations by reflection.")]
@@ -77,7 +84,8 @@ public static class OahuPreviews
     [RequiresUnreferencedCode("Finds fixtures and contracts' registrations by reflection.")]
     internal static void Capture(IEnumerable<Type> types, Stream output)
     {
-        var problems = new List<Problem>();
+        CheckThread();
+
         var fixtures = new List<Fixture>();
         foreach (var type in types)
         {
@@ -86,110 +94,138 @@ public static class OahuPreviews
             foreach (var method in type.GetMethods(Declared))
             {
                 if (method.GetCustomAttribute<OahuPreviewAttribute>() is { } preview)
-                    Read(method, preview, fixtures, problems);
+                    fixtures.Add(Read(method, preview));
             }
         }
 
-        foreach (var same in fixtures.GroupBy(fixture => fixture.Id, StringComparer.Ordinal).Where(group => group.Count() > 1))
+        // Every fixture whose ID is known takes part, whatever else is wrong with it.
+        foreach (var same in fixtures.Where(fixture => fixture.Id is not null)
+                     .GroupBy(fixture => fixture.Id, StringComparer.Ordinal).Where(group => group.Count() > 1))
         {
             foreach (var fixture in same)
             {
-                var others = string.Join(", ", same.Where(other => other != fixture).Select(other => other.Source));
-                problems.Add(new(fixture.Source, fixture.Id, $"its ID is also the ID of {others}.", null));
-                fixture.Duplicate = true;
+                var others = same.Where(other => other != fixture).Select(other => other.Source)
+                    .Order(StringComparer.Ordinal);
+                fixture.Fail($"its ID is also the ID of {string.Join(", ", others)}");
             }
         }
 
-        var captured = new List<Captured>();
-        foreach (var fixture in fixtures.Where(each => !each.Duplicate).OrderBy(each => each.Id, StringComparer.Ordinal))
-        {
-            var streams = Run(fixture, problems);
-            if (streams is not null)
-                captured.Add(new(fixture, streams));
-        }
+        foreach (var fixture in fixtures.Where(each => each.Reasons.Count == 0).OrderBy(each => each.Id, StringComparer.Ordinal))
+            Run(fixture);
 
-        if (problems.Count > 0)
-            throw Failed(problems);
+        if (fixtures.Any(fixture => fixture.Reasons.Count > 0))
+            throw Failed(fixtures.Where(fixture => fixture.Reasons.Count > 0));
 
-        Write(captured, output);
+        Write(fixtures.OrderBy(fixture => fixture.Id, StringComparer.Ordinal), output);
     }
 
-    // Checks the method's shape and reads its contract. A fixture that passes is added to fixtures, and each reason
-    // one does not is a problem.
+    // Each fixture creates a loop on this thread, so the thread must have none. Checked once, before anything runs.
+    private static void CheckThread()
+    {
+        try
+        {
+            new OahuTestLoop().Dispose();
+        }
+        catch (InvalidOperationException hasALoop)
+        {
+            throw new InvalidOperationException(
+                "Previews cannot be captured on this thread, because it already has an Oahu loop or is creating one. " +
+                "Capture them on a thread that has no loop.",
+                hasALoop);
+        }
+    }
+
+    // Checks the method's shape and reads its contract and its ID. Each reason it cannot run is the fixture's.
     [RequiresDynamicCode("Reads a contract's registration by a generic type made at run time.")]
     [RequiresUnreferencedCode("Reads a contract's registration and its signature by reflection.")]
-    private static void Read(MethodInfo method, OahuPreviewAttribute preview, List<Fixture> fixtures, List<Problem> problems)
+    private static Fixture Read(MethodInfo method, OahuPreviewAttribute preview)
     {
-        var source = method.DeclaringType!.FullName + "." + method.Name;
-        var reasons = new List<string>();
-        if (!method.IsPublic)
-            reasons.Add("it is not public");
-        if (!method.IsStatic)
-            reasons.Add("it is not static");
-        if (method.ContainsGenericParameters)
-            reasons.Add("it is generic or declared in a generic type");
-
-        var parameters = method.GetParameters();
-        var takesLoop = parameters is [{ ParameterType: var only }] && only == typeof(OahuTestLoop);
-        if (parameters.Length > 0 && !takesLoop)
-            reasons.Add("it takes parameters other than none or one OahuTestLoop");
-
-        var contract = method.ReturnType;
-        RegisteredContract? registered = null;
-        if (!contract.IsInterface || contract.ContainsGenericParameters)
+        var fixture = new Fixture(method, method.DeclaringType!.FullName + "." + method.Name)
         {
-            reasons.Add($"it returns '{contract}', which is not a contract interface");
+            Id = preview.Id is "" ? null : preview.Id,
+            Title = preview.Title ?? method.Name.Replace('_', ' '),
+        };
+        if (!method.IsPublic)
+            fixture.Fail("it is not public");
+        if (!method.IsStatic)
+            fixture.Fail("it is not static");
+
+        Type? contract = null;
+        try
+        {
+            // The types the signature names are loaded here, and one whose assembly is missing throws.
+            if (method.ContainsGenericParameters)
+                fixture.Fail("it is generic or declared in a generic type");
+
+            var parameters = method.GetParameters();
+            fixture.TakesLoop = parameters is [{ ParameterType: var only }] && only == typeof(OahuTestLoop);
+            if (parameters.Length > 0 && !fixture.TakesLoop)
+                fixture.Fail("it takes parameters other than none or one OahuTestLoop");
+
+            contract = method.ReturnType;
+        }
+        catch (Exception unreadable)
+        {
+            fixture.Fail($"its signature could not be read: {unreadable.GetType()}: {unreadable.Message}", unreadable);
+        }
+
+        if (contract is null)
+        {
+            // The signature could not be read, so neither can its contract.
+        }
+        else if (!contract.IsInterface || contract.ContainsGenericParameters)
+        {
+            fixture.Fail($"it returns '{contract}', which is not a contract interface");
         }
         else
         {
             try
             {
-                registered = RegisteredContract.Read(contract);
+                fixture.Contract = RegisteredContract.Read(contract);
+                if (preview.Id is null)
+                    fixture.Id = fixture.Contract.Model.NativeName + "." + method.Name;
             }
             catch (InvalidOperationException notRegistered)
             {
-                reasons.Add(Sentence(notRegistered.Message));
+                fixture.Fail(notRegistered.Message, notRegistered.InnerException);
             }
         }
 
         if (preview.Id is "")
-            reasons.Add("its ID is empty");
+            fixture.Fail("its ID is empty");
 
-        var id = preview.Id is { Length: > 0 } given ? given : registered is null ? NoId : registered.Model.NativeName + "." + method.Name;
-        if (reasons.Count > 0)
-        {
-            problems.Add(new(source, id, string.Join("; ", reasons) + ".", null));
-            return;
-        }
-
-        fixtures.Add(new(method, source, id, preview.Title ?? method.Name.Replace('_', ' '), takesLoop, registered!));
+        return fixture;
     }
 
-    // Runs one fixture on its own test loop: returns the replays of its streams, or null after adding the problem.
+    // Runs one fixture on its own test loop, and keeps the replays of its streams or the reason it failed.
     [RequiresDynamicCode("Creates the exporter of a contract found by reflection.")]
     [RequiresUnreferencedCode("Creates the exporter of a contract found by reflection.")]
-    private static List<(int Number, byte[] Value)>? Run(Fixture fixture, List<Problem> problems)
+    private static void Run(Fixture fixture)
     {
         OahuTestLoop? loop = null;
         object? viewModel = null;
         OahuScreen<StandIn>? screen = null;
-        var step = "it was called";
+        var step = "its test loop was created";
         try
         {
-            loop = new OahuTestLoop();
+            loop = new OahuTestLoop(LastMountIdBeforeCapture);
+            step = "it was called";
             if (fixture.TakesLoop)
                 viewModel = Call(fixture, loop);
             else
                 loop.Run(() => viewModel = Call(fixture, null));
 
             if (viewModel is null)
-                return Fail("it returned null.", null);
+            {
+                fixture.Fail("it returned null");
+                return;
+            }
 
             step = "its posted work ran";
             loop.RunPosted();
 
             step = "its screen was opened";
-            var model = fixture.Contract.Model;
+            var model = fixture.Contract!.Model;
             StandIn? standIn = null;
             loop.Run(() =>
             {
@@ -213,59 +249,72 @@ public static class OahuPreviews
             {
                 if (!standIn!.Replays.TryGetValue(stream.Number, out var replay))
                 {
-                    return Fail(string.Create(CultureInfo.InvariantCulture,
-                        $"its stream {stream.Number}, {stream.Name}, sent no value when it was subscribed."), null);
+                    fixture.Fail(string.Create(CultureInfo.InvariantCulture,
+                        $"its stream {stream.Number}, {stream.Name}, sent no value when it was subscribed"));
+                    return;
                 }
 
                 replays.Add((stream.Number, replay));
             }
 
+            // Inside runs, so that code after an await in a close or a disposal resumes on the loop.
             step = "its screen was closed";
-            var opened = screen!;
-            screen = null;
-            opened.Dispose();
+            loop.Run(() =>
+            {
+                var opened = screen!;
+                screen = null;
+                opened.Dispose();
+            });
 
             step = "its view model was disposed";
-            var disposable = viewModel as IDisposable;
-            viewModel = null;
-            disposable?.Dispose();
+            loop.Run(() =>
+            {
+                var disposable = viewModel as IDisposable;
+                viewModel = null;
+                disposable?.Dispose();
+            });
 
             if (loop.Loop.GetFirstFault() is { } fault)
-                return Fail($"the loop faulted: {fault.Message}", fault);
+            {
+                fixture.Fail($"the loop faulted: {fault.Message}", fault);
+                return;
+            }
+
             if (loop.TakeFailures() is { Count: > 0 } failures)
             {
-                return Fail(
+                fixture.Fail(
                     "the loop reported a failure: a method or a close threw, or a task failed. " +
                     string.Join(" ", failures.Select(failure => $"{failure.GetType()}: {failure.Message}")),
                     failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                return;
             }
 
-            return replays;
+            fixture.Streams = replays;
         }
         catch (Exception thrown)
         {
-            return Fail($"it threw {thrown.GetType()} as {step}: {thrown.Message}", thrown);
+            fixture.Fail($"it threw {thrown.GetType()} as {step}: {thrown.Message}", thrown);
         }
         finally
         {
-            // After a failure, what is left is closed as far as it can be. Its own exceptions are not reported over
-            // the failure's.
-            try
+            // After a failure, what is left is closed in a run as far as the loop still runs. Its own exceptions are
+            // not reported over the failure's.
+            if (loop is not null && (screen is not null || viewModel is not null))
             {
-                screen?.Dispose();
-                (viewModel as IDisposable)?.Dispose();
-            }
-            catch (Exception)
-            {
+                try
+                {
+                    loop.Run(() =>
+                    {
+                        screen?.Dispose();
+                        (viewModel as IDisposable)?.Dispose();
+                    });
+                }
+                catch (Exception)
+                {
+                }
             }
 
             loop?.Dispose();
-        }
-
-        List<(int, byte[])>? Fail(string why, Exception? exception)
-        {
-            problems.Add(new(fixture.Source, fixture.Id, why, exception));
-            return null;
         }
     }
 
@@ -274,14 +323,16 @@ public static class OahuPreviews
         fixture.Method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, loop is null ? [] : [loop],
             CultureInfo.InvariantCulture);
 
-    private static InvalidOperationException Failed(List<Problem> problems)
+    // One line for each fixture, with all its reasons, in ordinal order of the fixture. What was thrown is in the
+    // same order.
+    private static InvalidOperationException Failed(IEnumerable<Fixture> failed)
     {
-        var sorted = problems.OrderBy(problem => problem.Source, StringComparer.Ordinal)
-            .ThenBy(problem => problem.Id, StringComparer.Ordinal).ToList();
-        var lines = sorted.Select(problem => $"{problem.Source} ({problem.Id}): {problem.Why}");
+        var sorted = failed.OrderBy(fixture => fixture.Source, StringComparer.Ordinal)
+            .ThenBy(fixture => fixture.Id ?? NoId, StringComparer.Ordinal).ToList();
+        var lines = sorted.Select(fixture => $"{fixture.Source} ({fixture.Id ?? NoId}): {string.Join("; ", fixture.Reasons)}.");
         var message = string.Create(CultureInfo.InvariantCulture, $"{sorted.Count} preview fixture(s) could not be captured:") +
             "\n" + string.Join("\n", lines);
-        var thrown = sorted.Where(problem => problem.Exception is not null).Select(problem => problem.Exception!).ToList();
+        var thrown = sorted.SelectMany(fixture => fixture.Exceptions).ToList();
         return thrown.Count switch
         {
             0 => new InvalidOperationException(message),
@@ -290,7 +341,7 @@ public static class OahuPreviews
         };
     }
 
-    private static void Write(List<Captured> captured, Stream output)
+    private static void Write(IEnumerable<Fixture> captured, Stream output)
     {
         var options = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         using (var json = new Utf8JsonWriter(output, options))
@@ -298,9 +349,9 @@ public static class OahuPreviews
             json.WriteStartObject();
             json.WriteNumber("version", 1);
             json.WriteStartArray("previews");
-            foreach (var (fixture, streams) in captured)
+            foreach (var fixture in captured)
             {
-                var contract = fixture.Contract.Contract;
+                var contract = fixture.Contract!.Contract;
                 json.WriteStartObject();
                 json.WriteString("id", fixture.Id);
                 json.WriteString("title", fixture.Title);
@@ -312,7 +363,7 @@ public static class OahuPreviews
                 json.WriteString("hash", ContractSignature.HashText(fixture.Contract.Model.Hash));
                 json.WriteEndObject();
                 json.WriteStartArray("streams");
-                foreach (var (number, value) in streams)
+                foreach (var (number, value) in fixture.Streams!)
                 {
                     json.WriteStartObject();
                     json.WriteNumber("number", number);
@@ -331,19 +382,38 @@ public static class OahuPreviews
         output.WriteByte((byte)'\n');
     }
 
-    // A message as the end of a sentence that starts with the fixture: its first letter in lower case, with no full stop.
-    private static string Sentence(string message) =>
-        message.Length == 0 ? message : char.ToLowerInvariant(message[0]) + message[1..].TrimEnd('.');
-
-    private sealed record Fixture(
-        MethodInfo Method, string Source, string Id, string Title, bool TakesLoop, RegisteredContract Contract)
+    // A fixture and what is known of it: its ID, null until known, and each reason it cannot be captured, as the end
+    // of a sentence that starts with the fixture, with what was thrown for it.
+    private sealed class Fixture(MethodInfo method, string source)
     {
-        public bool Duplicate { get; set; }
+        public MethodInfo Method => method;
+
+        public string Source => source;
+
+        public string? Id { get; set; }
+
+        public required string Title { get; init; }
+
+        public bool TakesLoop { get; set; }
+
+        public RegisteredContract? Contract { get; set; }
+
+        public List<(int Number, byte[] Value)>? Streams { get; set; }
+
+        public List<string> Reasons { get; } = [];
+
+        public List<Exception> Exceptions { get; } = [];
+
+        // The reason on one line, as a message can have several, with its first letter in lower case and no full
+        // stop at its end: the line has one.
+        public void Fail(string reason, Exception? exception = null)
+        {
+            reason = reason.ReplaceLineEndings(" ").Trim();
+            Reasons.Add(reason.Length == 0 ? reason : char.ToLowerInvariant(reason[0]) + reason[1..].TrimEnd('.'));
+            if (exception is not null)
+                Exceptions.Add(exception);
+        }
     }
-
-    private sealed record Captured(Fixture Fixture, List<(int Number, byte[] Value)> Streams);
-
-    private sealed record Problem(string Source, string Id, string Why, Exception? Exception);
 
     // The native side of a captured screen: it connects its sink as the screen is created, subscribes each stream in
     // its own native call, and keeps the first message a stream sends while it is subscribed, which is its replay.

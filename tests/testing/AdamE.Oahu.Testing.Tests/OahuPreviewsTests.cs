@@ -1,6 +1,18 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.Loader;
 using System.Text;
+using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing.Previews;
+using AdamE.Oahu.Testing.Tests;
 using Xunit;
+
+[assembly: TwiceFirstRegistration]
+[assembly: TwiceSecondRegistration]
+[assembly: UnreadableRegistration]
+[assembly: GarbledRegistration(Signature = "oahu 2 contract Garbled\nstream 0 sometimes Count: int")]
+[assembly: MismatchedRegistration(Signature = "oahu 2 contract Mismatched\nstream 0 state Count: int")]
+[assembly: SilentRegistration(Signature = "oahu 2 contract Silent\nstream 0 state Count: int")]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -65,7 +77,7 @@ public sealed class OahuPreviewsTests
         Assert.Equal(
             Header(1) + "AdamE.Oahu.Testing.Tests.LeavesFailure.Closes_badly (CounterViewModel.Closes_badly): the " +
             "loop reported a failure: a method or a close threw, or a task failed. " +
-            "System.AggregateException: Closing the hosted screen failed. (The resource broke.)",
+            "System.AggregateException: Closing the hosted screen failed. (The resource broke.).",
             thrown.Message);
         Assert.IsType<AggregateException>(thrown.InnerException);
     }
@@ -186,6 +198,172 @@ public sealed class OahuPreviewsTests
         Assert.True(Counts.ClosedBeforeDisposal);
     }
 
+    [Fact]
+    public void A_fixture_of_a_contract_with_several_registrations_is_reported()
+    {
+        var thrown = Fails(typeof(Registrations));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations.Twice (no ID): 2 exporters are registered for " +
+            "contract 'AdamE.Oahu.Testing.Tests.ITwice': 'AdamE.Oahu.Testing.Tests.TwiceFirstRegistrationAttribute', " +
+            "'AdamE.Oahu.Testing.Tests.TwiceSecondRegistrationAttribute'.",
+            thrown.Message);
+    }
+
+    // What the registration threw is kept as the cause.
+    [Fact]
+    public void A_fixture_whose_contract_registrations_cannot_be_read_is_reported_with_the_cause()
+    {
+        var thrown = Fails(typeof(Registrations.Unreadable));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+Unreadable.Fixture (no ID): the exporter " +
+            "registrations for contract 'AdamE.Oahu.Testing.Tests.IUnreadable' could not be read.",
+            thrown.Message);
+        Assert.Same(UnreadableRegistrationAttribute.Thrown, thrown.InnerException);
+    }
+
+    [Fact]
+    public void A_fixture_whose_registration_records_a_signature_that_cannot_be_read_is_reported()
+    {
+        var thrown = Fails(typeof(Registrations.Garbled));
+
+        Assert.StartsWith(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+Garbled.Fixture (no ID): exporter registration " +
+            "'AdamE.Oahu.Testing.Tests.GarbledRegistrationAttribute' for contract " +
+            "'AdamE.Oahu.Testing.Tests.IGarbled' records a signature this testing package cannot read, at line 2:",
+            thrown.Message);
+    }
+
+    [Fact]
+    public void A_fixture_with_an_empty_ID_is_reported_with_no_ID()
+    {
+        var thrown = Fails(typeof(EmptyId));
+
+        Assert.Equal(Header(1) + "AdamE.Oahu.Testing.Tests.EmptyId.Blank (no ID): its ID is empty.", thrown.Message);
+    }
+
+    [Fact]
+    public void A_fixture_whose_exporter_has_another_hash_than_its_signature_is_reported()
+    {
+        var thrown = Fails(typeof(Registrations.Mismatched));
+
+        var hash = RegisteredContract.Read(typeof(IMismatched)).Model.Hash;
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+Mismatched.Fixture (Mismatched.Fixture): it threw " +
+            "System.InvalidOperationException as its screen was opened: Its exporter has hash 0000000000000001, and " +
+            $"the signature its registration records has hash {hash:x16}.",
+            thrown.Message);
+        Assert.IsType<InvalidOperationException>(thrown.InnerException);
+    }
+
+    [Fact]
+    public void A_fixture_whose_stream_sends_no_value_is_reported()
+    {
+        var thrown = Fails(typeof(Registrations.Silent));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+Silent.Fixture (Silent.Fixture): its stream 0, " +
+            "Count, sent no value when it was subscribed.",
+            thrown.Message);
+    }
+
+    // A fixture whose return type's assembly is missing: its signature cannot be read, and its ID, given, is still
+    // checked against the others'. The other fixture of its type is checked too.
+    [Fact]
+    public void A_fixture_whose_signature_cannot_be_read_is_reported_and_the_others_are_checked()
+    {
+        using var output = new MemoryStream();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => OahuPreviews.Capture(FixturesOfAMissingContract(), output));
+
+        var lines = thrown.Message.Split('\n');
+        Assert.Equal(Header(2).TrimEnd('\n'), lines[0]);
+        Assert.StartsWith(
+            "Missing.Previews.Fixtures.Gone (missing): its signature could not be read: " +
+            "System.IO.FileNotFoundException: Could not load file or assembly 'Missing.Contracts",
+            lines[1]);
+        Assert.EndsWith("; its ID is also the ID of Missing.Previews.Fixtures.Hidden.", lines[1]);
+        Assert.Equal(
+            "Missing.Previews.Fixtures.Hidden (missing): it is not public; its ID is also the ID of " +
+            "Missing.Previews.Fixtures.Gone.",
+            lines[2]);
+        Assert.IsType<FileNotFoundException>(thrown.InnerException);
+        Assert.Equal(0, output.Length);
+    }
+
+    // A fixture that fails for another reason still takes part in the check of IDs, and neither of the pair runs.
+    [Fact]
+    public void A_fixture_with_another_problem_is_also_reported_for_its_ID()
+    {
+        DuplicatesWithProblems.Calls = 0;
+
+        var thrown = Fails(typeof(DuplicatesWithProblems));
+
+        Assert.Equal(
+            Header(2) +
+            "AdamE.Oahu.Testing.Tests.DuplicatesWithProblems.Hidden (again): it is not public; its ID is also the ID " +
+            "of AdamE.Oahu.Testing.Tests.DuplicatesWithProblems.Shown.\n" +
+            "AdamE.Oahu.Testing.Tests.DuplicatesWithProblems.Shown (again): its ID is also the ID of " +
+            "AdamE.Oahu.Testing.Tests.DuplicatesWithProblems.Hidden.",
+            thrown.Message);
+        Assert.Equal(0, DuplicatesWithProblems.Calls);
+    }
+
+    [Fact]
+    public void A_capture_on_a_thread_that_has_a_loop_is_refused_before_any_fixture_runs()
+    {
+        using var loop = new OahuTestLoop();
+        using var output = new MemoryStream();
+        Duplicates.Calls = 0;
+
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            OahuPreviews.Capture([typeof(Duplicates), typeof(Throws), typeof(ReturnsNull)], output));
+
+        Assert.Equal(
+            "Previews cannot be captured on this thread, because it already has an Oahu loop or is creating one. " +
+            "Capture them on a thread that has no loop.",
+            thrown.Message);
+        Assert.IsType<InvalidOperationException>(thrown.InnerException);
+        Assert.Equal(0, output.Length);
+    }
+
+    // The view model's disposal awaits, and the code after the await resumes on the loop, in the capture's run.
+    [Fact]
+    public void Code_after_an_await_in_the_view_models_disposal_resumes_on_the_loop()
+    {
+        using var output = new MemoryStream();
+        AsyncDisposal.SavedOn = null;
+
+        OahuPreviews.Capture([typeof(AsyncDisposal)], output);
+
+        Assert.Equal(Environment.CurrentManagedThreadId, AsyncDisposal.SavedOn);
+    }
+
+    // Each fixture mounts a child and shows its ID. Every capture is the same bytes, every fixture's ID is the same,
+    // and it is above the IDs the native registries issue, which start below 2^62.
+    [Fact]
+    public void Mount_IDs_are_the_same_in_every_capture_and_name_no_native_screen()
+    {
+        using var first = new MemoryStream();
+        using var second = new MemoryStream();
+        Mounting.Ids.Clear();
+
+        OahuPreviews.Capture([typeof(Mounting)], first);
+        using (var between = new OahuTestLoop())
+        {
+            between.Mount<IChild>(new Child()).Dispose();
+            between.Finish();
+        }
+
+        OahuPreviews.Capture([typeof(Mounting)], second);
+
+        Assert.Equal(first.ToArray(), second.ToArray());
+        Assert.Equal(4, Mounting.Ids.Count);
+        Assert.Single(Mounting.Ids.Distinct());
+        Assert.True(Mounting.Ids[0] > 1L << 62);
+    }
+
     // The streams of the tasks contract replay these messages: a nullable string as its presence byte then the
     // string, a string as its length and UTF-8 bytes, and a keyed list as one batch of a Clear, tag 4, and an Insert,
     // tag 0, of each row.
@@ -223,6 +401,39 @@ public sealed class OahuPreviewsTests
     private static string Base64(byte[] bytes) => Convert.ToBase64String(bytes);
 
     private static string Header(int count) => $"{count} preview fixture(s) could not be captured:\n";
+
+    // A fixtures assembly with a type whose method returns an interface of an assembly that is not there, and a
+    // private one of the same ID. It is loaded in a context of its own, and the contracts' assembly never is.
+    private static Assembly FixturesOfAMissingContract()
+    {
+        var contracts = new PersistedAssemblyBuilder(new AssemblyName("Missing.Contracts"), typeof(object).Assembly);
+        var gone = contracts.DefineDynamicModule("Missing.Contracts")
+            .DefineType("Missing.IGone", TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        gone.CreateType();
+
+        var fixtures = new PersistedAssemblyBuilder(new AssemblyName("Missing.Previews"), typeof(object).Assembly);
+        var type = fixtures.DefineDynamicModule("Missing.Previews").DefineType(
+            "Missing.Previews.Fixtures", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
+        var preview = new CustomAttributeBuilder(typeof(OahuPreviewAttribute).GetConstructor([typeof(string)])!, ["missing"]);
+        foreach (var (name, attributes, returns) in new[]
+                 {
+                     ("Gone", MethodAttributes.Public, (Type)gone),
+                     ("Hidden", MethodAttributes.Private, typeof(ICounterViewModel)),
+                 })
+        {
+            var method = type.DefineMethod(name, attributes | MethodAttributes.Static, returns, Type.EmptyTypes);
+            method.SetCustomAttribute(preview);
+            var il = method.GetILGenerator();
+            il.Emit(OpCodes.Ldnull);
+            il.Emit(OpCodes.Ret);
+        }
+
+        type.CreateType();
+        using var bytes = new MemoryStream();
+        fixtures.Save(bytes);
+        bytes.Position = 0;
+        return new AssemblyLoadContext("Missing.Previews", isCollectible: true).LoadFromStream(bytes);
+    }
 
     private static InvalidOperationException Fails(params Type[] types)
     {
@@ -337,8 +548,8 @@ internal static class InFlight
     // Never set: the view model's task is still waiting after the capture.
     public static TaskCompletionSource Resumed { get; } = new();
 
-    // The view model waits on a task that its disposal completes, so the code after the await is posted to a loop
-    // that is ending, and never runs; and it waits on one that never completes.
+    // The view model waits on a task that its disposal completes, so the code after the await runs in the disposal's
+    // run; and it waits on one that never completes, which is left waiting.
     [OahuPreview]
     public static ICounterViewModel Waiting()
     {
@@ -391,5 +602,169 @@ internal static class Counts
         {
             public void Dispose() => state._observers--;
         }
+    }
+}
+
+
+internal static class EmptyId
+{
+    [OahuPreview("")]
+    public static ICounterViewModel Blank() => new Counter(0);
+}
+
+internal static class DuplicatesWithProblems
+{
+    public static int Calls { get; set; }
+
+    [OahuPreview("again")]
+    public static ICounterViewModel Shown()
+    {
+        Calls++;
+        return new Counter(1);
+    }
+
+    [OahuPreview("again")]
+    private static ICounterViewModel Hidden()
+    {
+        Calls++;
+        return new Counter(2);
+    }
+}
+
+internal static class AsyncDisposal
+{
+    // The thread the code after the disposal's await ran on.
+    public static int? SavedOn { get; set; }
+
+    [OahuPreview]
+    public static ICounterViewModel Saves()
+    {
+        Counter? model = null;
+        model = new Counter(1, () => _ = Save(model!));
+        return model;
+    }
+
+    private static async Task Save(Counter model)
+    {
+        await Task.Yield();
+        model.Count.Set(2);
+        SavedOn = Environment.CurrentManagedThreadId;
+    }
+}
+
+internal static class Mounting
+{
+    // The mount ID each fixture's view model showed, in each capture.
+    public static List<long> Ids { get; } = [];
+
+    [OahuPreview]
+    public static ICounterViewModel First(OahuTestLoop loop) => Mounted(loop);
+
+    [OahuPreview]
+    public static ICounterViewModel Second(OahuTestLoop loop) => Mounted(loop);
+
+    // The ID's low bits are the count, so the capture holds it.
+    private static Counter Mounted(OahuTestLoop loop)
+    {
+        var mount = loop.Mount<IChild>(new Child());
+        Ids.Add(mount.Id);
+        return new Counter(unchecked((int)mount.Id), mount.Dispose);
+    }
+}
+
+/// <summary>Contracts whose registrations are written by hand, each wrong in one way, and a fixture of each.</summary>
+internal static class Registrations
+{
+    [OahuPreview]
+    public static ITwice Twice() => null!;
+
+    internal static class Unreadable
+    {
+        [OahuPreview]
+        public static IUnreadable Fixture() => null!;
+    }
+
+    internal static class Garbled
+    {
+        [OahuPreview]
+        public static IGarbled Fixture() => null!;
+    }
+
+    internal static class Mismatched
+    {
+        [OahuPreview]
+        public static IMismatched Fixture() => new Stub();
+    }
+
+    internal static class Silent
+    {
+        [OahuPreview]
+        public static ISilent Fixture() => new Stub();
+    }
+
+    private sealed class Stub : IMismatched, ISilent;
+}
+
+internal interface ITwice;
+
+internal interface IUnreadable;
+
+internal interface IGarbled;
+
+internal interface IMismatched;
+
+internal interface ISilent;
+
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class TwiceFirstRegistrationAttribute : OahuExporterRegistrationAttribute<ITwice>
+{
+    public override OahuExporter CreateExporter(ITwice viewModel) => throw new NotSupportedException();
+}
+
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class TwiceSecondRegistrationAttribute : OahuExporterRegistrationAttribute<ITwice>
+{
+    public override OahuExporter CreateExporter(ITwice viewModel) => throw new NotSupportedException();
+}
+
+/// <summary>A registration whose constructor throws, so it cannot be read.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class UnreadableRegistrationAttribute : OahuExporterRegistrationAttribute<IUnreadable>
+{
+    public UnreadableRegistrationAttribute() => throw Thrown;
+
+    public static InvalidOperationException Thrown { get; } = new("The registration cannot be made.");
+
+    public override OahuExporter CreateExporter(IUnreadable viewModel) => throw new NotSupportedException();
+}
+
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class GarbledRegistrationAttribute : OahuExporterRegistrationAttribute<IGarbled>
+{
+    public override OahuExporter CreateExporter(IGarbled viewModel) => throw new NotSupportedException();
+}
+
+/// <summary>A registration whose exporter has hash 1, which is not its signature's.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class MismatchedRegistrationAttribute : OahuExporterRegistrationAttribute<IMismatched>
+{
+    public override OahuExporter CreateExporter(IMismatched viewModel) => new SilentExporter("Mismatched", 1);
+}
+
+/// <summary>A registration whose exporter has its signature's hash, and sends nothing when a stream opens.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+internal sealed class SilentRegistrationAttribute : OahuExporterRegistrationAttribute<ISilent>
+{
+    public override OahuExporter CreateExporter(ISilent viewModel) =>
+        new SilentExporter("Silent", RegisteredContract.Read(typeof(ISilent)).Model.Hash);
+}
+
+/// <summary>An exporter that opens each stream and sends nothing on it.</summary>
+internal sealed class SilentExporter(string nativeName, ulong hash) : OahuExporter(nativeName, hash)
+{
+    protected override IDisposable? OpenStream(int stream) => new Owned();
+
+    protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+    {
     }
 }
