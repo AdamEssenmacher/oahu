@@ -332,19 +332,21 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/android/GradleModuleApp/check-build.sh "$RUNNER_TEMP/android-package" "$RUNNER_TEMP/gradle-module-app"
 
       - name: Enable KVM for the emulator
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
       # the first line that fails: a failed smoke run must not keep the probe from running. Each smoke APK also runs
-      # once in its foreign-run mode, which must end the process with the run connector's fail-fast line.
-      - name: Run the smoke activity and the registration probe on Android API 28
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success') }}
+      # once in its foreign-run mode, which must end the process with the run connector's fail-fast line. The Gradle
+      # module app's run is its Release APK, which check-build.sh built from the packed packages and left in its copy.
+      - name: Run the smoke activity, the registration probe and the Gradle module app on Android API 28
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           SMOKE_APK_BUILT: ${{ steps.smoke-apk.outcome }}
           SMOKE_RELEASE_APK_BUILT: ${{ steps.smoke-release-apk.outcome }}
           PROBE_APK_BUILT: ${{ steps.probe-apk.outcome }}
+          GRADLE_MODULE_APP_BUILT: ${{ steps.gradle-module-app.outcome }}
         with:
           api-level: 28
           arch: x86_64
@@ -369,6 +371,11 @@ jobs:
             echo 'Registration probe run';
             bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
+            fi;
+            if [ "$GRADLE_MODULE_APP_BUILT" = success ]; then
+            echo 'Gradle module app run';
+            bash tests/android/run-smoke.sh "$RUNNER_TEMP/gradle-module-app/GradleModuleApp/App/bin/Release/net11.0-android/android-x64/com.adamessenmacher.oahu.gradlemoduleapp-Signed.apk"
+            com.adamessenmacher.oahu.gradlemoduleapp .ChecksActivity GradleModuleApp "PASS the counter's screen ran over its view model" || status=1;
             fi;
             exit $status
 

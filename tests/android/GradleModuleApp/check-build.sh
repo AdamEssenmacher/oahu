@@ -7,14 +7,15 @@ set -Eeuo pipefail
 # 2. again with nothing changed: no Gradle runs;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
 # 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
-#    and passes once the screen follows, with the new model in the APK and not the old;
+#    and passes once the screen and the app's C# follow, with the new model in the APK and not the old;
 # 5. a generation error: the build fails with the generator's error, runs no Gradle and leaves the module's AAR;
 # 6. a Kotlin error: the build fails with the error at its file, line and column, and with the error naming the log;
 # 7. a Release build: Gradle builds the release variant, and the APK holds the screen's class;
 # 8. a module that compiles no Kotlin, as com.android.library alone on the Android Gradle plugin 8: the build fails
 #    with the init script's error, which names the plugin to apply;
 # 9. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
-# The app it last builds is the copy as it is checked in, Debug, which an emulator can run.
+# The app it last builds is the copy as it is checked in, Debug, which an emulator can run. The Release APK of step 7,
+# built from the copy as it is checked in, stays in place for CI's emulator to run.
 #
 # Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and
 # AdamE.Oahu.Android, packed at one version; the builds restore them from it alone, into a packages folder of the
@@ -231,7 +232,8 @@ fi
     fail 'The rename did not replace CounterViewModel.kt with TallyViewModel.kt.'
 LC_ALL=C grep -F "$screen(" "$log" | LC_ALL=C grep -qF ": error : Unresolved reference 'CounterViewModel'" ||
     fail "The build gave no error at the screen for the old model's name."
-perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen"
+# The app's C# follows too: Gradle builds before the C# compiles, so the build failed at the screen first.
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$screen" "$app"/*.cs
 mv "$screen" "$screens/TallyViewModelScreen.kt"
 log=$copy/logs/rename-followed.log
 build Debug || fail 'The build after the screen followed the rename failed.'

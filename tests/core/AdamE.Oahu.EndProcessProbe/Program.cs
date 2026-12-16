@@ -85,6 +85,31 @@ if (scenario == "an observable collection")
     return 0;
 }
 
+if (scenario == "a collection of row states")
+{
+    // A keyed list over a collection whose items give their rows as derived states takes delegates only, so it runs as
+    // it is after trimming.
+    var first = new Card("a");
+    var cards = new ObservableCollection<Card> { first };
+    var received = new List<string>();
+    var list = OahuKeyedList.FromCollection(cards, card => card.Row);
+    using (list.Subscribe(new BatchObserver(batch => received.Add(string.Join(" ", batch)))))
+    {
+        cards.Add(new Card("b"));
+        dispatcher.RunPosted();
+        first.Name.Set("c");
+        received.Add(string.Join(" ", list.Items));
+        dispatcher.RunPosted();
+    }
+
+    // Disconnected, a change reaches no batch, and a read maps the states afresh.
+    first.Name.Set("d");
+    dispatcher.RunPosted();
+    received.Add(string.Join(" ", list.Items));
+    Output.Say(string.Join(", ", received));
+    return 0;
+}
+
 if (scenario == "a collection property")
 {
     // A keyed list over a collection property that is replaced whole takes delegates only, so it runs as it is after
@@ -515,6 +540,20 @@ internal sealed class Tag(string name) : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
         }
     }
+}
+
+// An item view model that holds its name in a state source, and gives its row as a state derived from it.
+internal sealed class Card
+{
+    public Card(string name)
+    {
+        Name = new StateSource<string>(name);
+        Row = OahuState.Derive(Name, value => new Row(value));
+    }
+
+    public StateSource<string> Name { get; }
+
+    public IOahuState<Row> Row { get; }
 }
 
 // A view model that replaces its collection whole.
