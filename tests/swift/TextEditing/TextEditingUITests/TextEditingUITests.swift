@@ -513,6 +513,26 @@ final class TextEditingUITests: XCTestCase {
         checkAnUppercasedKeyInTheMiddle(["-editor"]) { field }
     }
 
+    /// A backspace after the "b" of "abcd" is refused (`refuseDeletions`): in both wrapped forms the field shows "abcd"
+    /// again with the caret back after the "b", at 2, where it was before the key, and not at 1, where the key left
+    /// it, nor at the end, where SwiftUI's write alone puts it.
+    func testARefusedBackspaceInTheMiddleLeavesTheCaretWhereItWasInEachWrappedForm() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("refuseDeletions", form)
+            focus()
+            field.typeText("abcd")
+            app.buttons["caret2"].tap()
+            guard let before = Self.edits(in: keysLabel.label)?.count else {
+                XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
+                continue
+            }
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            waitForKeys(before + 1)
+            waitFor(field, toShow: "abcd")
+            XCTAssertEqual(state(), "field=abcd caret=2 marked=false title=abcd", name)
+        }
+    }
+
     // MARK: The plain binding, without OahuSettled
 
     /// Before iOS 18, a focused SwiftUI `TextField` on a plain binding keeps what was typed after editing ends, while

@@ -207,8 +207,9 @@ struct SettledTextTests {
             input.write(shown, nested: nested)
         }
 
-        /// The user types `text` into the field, which shows `field` with the selection `selection` after it: one
-        /// keystroke as SwiftUI and UIKit report it.
+        /// One keystroke, as SwiftUI and UIKit report it, after which the field's whole text is `field` and its
+        /// selection `selection`, in UTF-16 offsets. `field` is not the key typed: passing one character replaces the
+        /// field's whole text with it.
         func key(_ field: String, selection: Range<Int>) {
             fieldText = field
             input.selection = selection
@@ -1188,6 +1189,159 @@ struct SettledTextTests {
         harness.fieldText = nil
         _ = harness.shown
         #expect(harness.input.watchingWrites == 0)
+    }
+
+    // A refused backspace of the "c" of "abc": the caret, at 2 in "ab", goes back after the "c", where it was before
+    // the key, as the text the model added is put before it.
+    @available(macOS 14, *)
+    @Test func theWriteOfARefusedBackspacePutsTheCaretBackAfterTheCharacter() {
+        let harness = Harness()
+        harness.answer = { $0.count < 3 ? harness.value : $0 }
+        harness.value = "abc"
+        harness.key("ab", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "abc")
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // A model that keeps a "$" in front: the field cleared settles as "$", and the caret goes after it.
+    @available(macOS 14, *)
+    @Test func theWriteOfAPrefixTheModelAddedToAnEmptyFieldPutsTheCaretAfterIt() {
+        let harness = Harness()
+        harness.answer = { "$" + $0.filter { $0 != "$" } }
+        harness.value = "$"
+        harness.key("", selection: 0..<0)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "$")
+        #expect(harness.input.selection == 1..<1)
+    }
+
+    // A model that adds a "/" after two digits: "12" settles as "12/", and the caret goes after the "/".
+    @available(macOS 14, *)
+    @Test func theWriteOfASeparatorTheModelAddedAtTheCaretPutsTheCaretAfterIt() {
+        let harness = Harness()
+        harness.answer = { $0.count == 2 ? $0 + "/" : $0 }
+        harness.value = "1"
+        harness.key("12", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "12/")
+        #expect(harness.input.selection == 3..<3)
+    }
+
+    // MARK: Which write keeps the selection
+
+    // raf:03fdd5aa8f: "1" typed into the middle of "ab" is refused, and a backspace 20 ms later gives "ab", accepted,
+    // which retires the hold; its release still opens the window at 50 ms. A change of the model's own to "abcd" at 60
+    // ms is not the value the last edit settled on, so its write leaves the caret at the end.
+    @available(macOS 14, *)
+    @Test func aModelChangeInTheWindowOfAHoldRetiredByAnAcceptedEditPutsTheCaretAtTheEnd() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.value = "ab"
+        harness.key("a1b", selection: 2..<2)
+        harness.advance(milliseconds: 20)
+        harness.key("ab", selection: 1..<1)
+        #expect(harness.settled.held == nil)
+        harness.advance(milliseconds: 30)
+        #expect(harness.input.watchingWrites == 1)
+        harness.advance(milliseconds: 10)
+        harness.value = "abcd"
+        harness.writeShown()
+        #expect(harness.input.text == "abcd")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 4..<4)
+    }
+
+    // raf:54191da775: "Abc", caret 1, is released as "ABC", and inside the window the view is reused for another
+    // binding, whose value "Axyz" SwiftUI writes: it is not the value the last edit settled on, so the caret goes to
+    // the end, and not to 1, after the common "A".
+    @available(macOS 14, *)
+    @Test func anotherBindingsValueWrittenInTheWindowPutsTheCaretAtTheEnd() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.key("Abc", selection: 1..<1)
+        harness.advance(milliseconds: 50)
+        #expect(harness.input.watchingWrites == 1)
+        harness.input.write(harness.settled.read("Axyz"))
+        #expect(harness.input.text == "Axyz")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 4..<4)
+    }
+
+    // The same rebinding during the hold: the field is given the held text until the release, and the release then
+    // writes the other binding's value, with the caret at the end.
+    @available(macOS 14, *)
+    @Test func anotherBindingsValueReadDuringTheHoldIsWrittenWithTheCaretAtTheEnd() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.key("Abc", selection: 1..<1)
+        harness.advance(milliseconds: 20)
+        #expect(harness.settled.read("Axyz") == "Abc")
+        harness.advance(milliseconds: 30)
+        harness.input.write(harness.settled.read("Axyz"))
+        #expect(harness.input.text == "Axyz")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 4..<4)
+    }
+
+    // The view model changes the value by itself during the hold of "AbC": the release writes that value, which is
+    // not the one the edit settled on, with the caret at the end.
+    @available(macOS 14, *)
+    @Test func aModelChangeDuringTheHoldIsWrittenWithTheCaretAtTheEnd() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        harness.advance(milliseconds: 20)
+        harness.value = "SERVER"
+        harness.advance(milliseconds: 30)
+        harness.writeShown()
+        #expect(harness.input.text == "SERVER")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 6..<6)
+    }
+
+    // The field did not take the first release, so the check holds its own text and releases again: the write of the
+    // value the edit settled on, at the second release, keeps the caret.
+    @available(macOS 14, *)
+    @Test func aReleaseTheCheckMakesAgainKeepsTheCaret() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        harness.value = "AC"
+        harness.key("AbC", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.advance(milliseconds: 50)
+        #expect(harness.settled.held == "AbC")
+        harness.advance(milliseconds: 50)
+        #expect(harness.input.watchingWrites == 1)
+        harness.writeShown()
+        #expect(harness.input.text == "ABC")
+        #expect(harness.input.selection == 2..<2)
+    }
+
+    // A composition of "abcd" proposes it, held over the model's cut to "abc"; the commit sets the text last marked,
+    // with the caret after the "a". The release after the commit writes the value the edit settled on, and keeps the
+    // caret.
+    @available(macOS 14, *)
+    @Test func theWriteAfterACommitOfMarkedTextKeepsTheCaret() {
+        let harness = Harness()
+        harness.answer = { String($0.prefix(3)) }
+        harness.composing = "abcd"
+        harness.type("abcd")
+        harness.advance(milliseconds: 100)
+        #expect(harness.input.watchingWrites == 0)
+        harness.composing = nil
+        harness.fieldText = "abcd"
+        harness.input.selection = 1..<1
+        harness.type("abcd")
+        #expect(harness.proposals == ["abcd"])
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "abc")
+        #expect(harness.input.selection == 1..<1)
     }
 
     // MARK: A key during a hold over a model that only added text

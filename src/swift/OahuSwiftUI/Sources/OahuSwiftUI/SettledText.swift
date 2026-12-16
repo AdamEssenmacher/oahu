@@ -34,6 +34,10 @@ final class SettledText {
     @ObservationIgnored private(set) var proposal: String?
     /// The model's value at the last read.
     @ObservationIgnored private var model: String?
+    /// The value the last edit settled on, read from the model right after it proposed: the only text whose write
+    /// keeps the selection (see `writeEnded`). It is not the value at the last read, which a binding the view is
+    /// reused for replaces; nil before the first edit and after a reset.
+    @ObservationIgnored private var settledByLastEdit: String?
     /// What the next check does, the number of the check that counts (an older one does nothing), and the releases
     /// made since the last set.
     @ObservationIgnored private(set) var phase = Phase.idle
@@ -201,6 +205,7 @@ final class SettledText {
         }
         let settled = model()
         self.model = settled
+        settledByLastEdit = settled
         if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
@@ -221,6 +226,7 @@ final class SettledText {
         held = nil
         proposal = nil
         model = nil
+        settledByLastEdit = nil
         forgetField()
         candidate?.stop()
         candidate = nil
@@ -301,12 +307,17 @@ final class SettledText {
         write = (captured.text, captured.selection)
     }
 
-    /// Code wrote the field's text. After the outermost write, if the field still has focus, does not compose and
-    /// shows another text than before, each end of the selection recorded is mapped from the text before to the text
-    /// after (see `TextDifference.map`), and the field's selection set there: the caret keeps its place in the text
-    /// before and after the part that changed, and one inside that part goes to the end of what replaced it. A write
-    /// that changed nothing sets nothing. A write that comes another way, which no watch sees, sets nothing either,
-    /// and the caret goes where UIKit puts it, at the end; nothing else is tried.
+    /// Code wrote the field's text. After the outermost write, if the field still has focus, does not compose, shows
+    /// another text than before, and that text is the value the last edit settled on, each end of the selection
+    /// recorded is mapped from the text before to the text after (see `TextDifference.map`), and the field's selection
+    /// set there: the caret keeps its place in the text before and after the part that changed, and one inside that
+    /// part goes to the end of what replaced it. A write that changed nothing sets nothing. A write of another text
+    /// sets nothing either, and the caret goes to the end, as without the view: in the window such a write is not the
+    /// settled value's but a value the view model changed to by itself, during the hold or the window, another
+    /// binding's value when the view is reused for it, or the value left by an apply that finished after the edit
+    /// read the model. A hold that an accepted edit retired still opens the window at its release, and this check is
+    /// what keeps an unrelated change in it from moving the caret. A write that comes another way, which no watch
+    /// sees, sets nothing, and the caret goes where UIKit puts it, at the end; nothing else is tried.
     private func writeEnded() {
         guard writes > 0 else { return }
         writes -= 1
@@ -314,7 +325,7 @@ final class SettledText {
         self.write = nil
         guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
         let text = captured.text
-        guard text != write.text else { return }
+        guard text != write.text, text == settledByLastEdit else { return }
         captured.select(TextDifference.map(selection, from: write.text, to: text))
     }
 

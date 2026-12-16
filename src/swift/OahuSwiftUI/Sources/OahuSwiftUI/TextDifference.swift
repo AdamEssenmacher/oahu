@@ -1,8 +1,8 @@
 /// How one text differs from another, as one contiguous replacement: what `OahuSettled` uses to apply a change the user
-/// made to a held text to the model's value instead, and to keep the caret where it was when the field shows a
+/// made to a held text to the model's value instead, and to keep the caret's place in the text when the field shows a
 /// settled value. Texts are compared by `Character`, so a replacement never splits a grapheme: an emoji with a modifier
-/// or a joiner, or a letter with a combining mark, is one unit. Offsets count characters, except where a function
-/// says it takes UTF-16 offsets, as UIKit's selection does.
+/// or a joiner, or a letter with a combining mark, is one unit. Offsets count characters, except where a function says
+/// it takes UTF-16 offsets, as UIKit's selection does.
 enum TextDifference {
     /// The length of the longest common prefix of `x` and `y`, and of the longest common suffix that does not overlap
     /// it in either text. `x[prefix ..< x.count - suffix]` is then replaced by `y[prefix ..< y.count - suffix]`, and
@@ -17,13 +17,21 @@ enum TextDifference {
         return (prefix, suffix)
     }
 
-    /// Where offset `offset` of `x` is in `y`: an offset in the common prefix is the same, one in the common suffix
-    /// keeps its distance from the end, and one strictly inside the part of `x` that differs goes to the end of the
-    /// part of `y` that replaces it.
+    /// Where offset `offset` of `x` is in `y`: an offset in the common suffix keeps its distance from the end, one in
+    /// the common prefix is the same, and one strictly inside the part of `x` that differs goes to the end of the part
+    /// of `y` that replaces it. The suffix is tested first. The two meet only where the part of `x` that differs is
+    /// empty, as when `y` only added text to `x`, and an offset at that place goes after the added text: a refused
+    /// backspace, "abc" with the caret at 3 giving "ab", settled as "abc", puts the caret back at 3; "" settled as "$"
+    /// puts it after the "$"; "12" settled as "12/" after the "/"; and at the end of a text it goes to the end, as
+    /// UIKit puts it. One case is wrong, and the texts cannot tell it: a refused forward delete, "ab|cd" giving "ab|d",
+    /// settled as "abcd", puts the caret at 3 where it was at 2, as a refused backspace from "abc|d" gives the same two
+    /// texts and the same caret, and there 3 is right. Only the selection before the edit could tell the two apart,
+    /// and the view first learns of an edit after it. The backspace is preferred, as it is the key the software
+    /// keyboard has.
     static func map(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
         let (prefix, suffix) = affixes(x, y)
-        if offset <= prefix { return offset }
         if offset >= x.count - suffix { return y.count - (x.count - offset) }
+        if offset <= prefix { return offset }
         return y.count - suffix
     }
 
@@ -65,6 +73,8 @@ enum TextDifference {
     /// So a key typed at the end of "ab" held over the model's "abc" proposes the field's text "abc", not "abcc"; a
     /// clear of it proposes "", not "c"; and "5" typed into an empty held text over the model's "$" proposes "5", not
     /// "5$". A change elsewhere is still made to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345".
+    /// An end at an empty part that differs never reaches `map`, so the order in which `map` tests the prefix and the
+    /// suffix, which differs only there, does not change what is proposed.
     static func rebase(_ typed: String, from base: String, onto model: String) -> String? {
         if typed == base { return nil }
         let base = Array(base), typed = Array(typed), model = Array(model)

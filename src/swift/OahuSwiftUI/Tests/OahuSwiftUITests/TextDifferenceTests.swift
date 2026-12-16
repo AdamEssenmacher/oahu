@@ -48,13 +48,20 @@ struct TextDifferenceTests {
     static let maps: [Map] = [
         .init(label: "equal texts, start", offset: 0, x: "abc", y: "abc", mapped: 0),
         .init(label: "equal texts, end", offset: 3, x: "abc", y: "abc", mapped: 3),
-        .init(label: "empty x", offset: 0, x: "", y: "ab", mapped: 0),
+        .init(label: "empty x, the added text comes before the offset", offset: 0, x: "", y: "ab", mapped: 2),
         .init(label: "in the prefix", offset: 1, x: "ab1", y: "ab", mapped: 1),
         .init(label: "at the end of the prefix", offset: 2, x: "ab1", y: "ab", mapped: 2),
         .init(label: "at the start of the suffix", offset: 3, x: "ab1c", y: "abc", mapped: 2),
         .init(label: "at the end, after a refused digit", offset: 4, x: "ab1c", y: "abc", mapped: 3),
         .init(label: "strictly inside the part that differs", offset: 2, x: "abcd", y: "aXd", mapped: 2),
-        .init(label: "x a prefix of y, at the end of x", offset: 2, x: "ab", y: "abc", mapped: 2),
+        .init(label: "x a prefix of y, at the end of x", offset: 2, x: "ab", y: "abc", mapped: 3),
+        .init(label: "a refused backspace of the \"c\" of \"abc\"", offset: 2, x: "ab", y: "abc", mapped: 3),
+        .init(label: "an empty text settled as \"$\"", offset: 0, x: "", y: "$", mapped: 1),
+        .init(label: "\"12\" settled as \"12/\"", offset: 2, x: "12", y: "12/", mapped: 3),
+        .init(
+            label: "\"ab|d\" settled as \"abcd\": right after a refused backspace from \"abc|d\", one too far after a "
+                + "refused forward delete from \"ab|cd\"", offset: 2, x: "abd", y: "abcd", mapped: 3),
+        .init(label: "text added in the middle, before the offset", offset: 1, x: "ab", y: "aXb", mapped: 2),
         .init(label: "y a prefix of x, at the end of x", offset: 3, x: "abc", y: "ab", mapped: 2),
         .init(label: "after an emoji that lost its skin tone", offset: 2, x: "a👍🏽b", y: "a👍b", mapped: 2),
         .init(label: "before an emoji that lost its skin tone", offset: 1, x: "a👍🏽b", y: "a👍b", mapped: 1),
@@ -65,6 +72,36 @@ struct TextDifferenceTests {
     @Test(arguments: maps)
     func anOffsetIsMappedThroughTheCommonPrefixOrSuffix(_ row: Map) {
         #expect(TextDifference.map(row.offset, from: Array(row.x), to: Array(row.y)) == row.mapped)
+    }
+
+    // `map` tests the common suffix before the common prefix. For every x and y of up to four characters from "ab"
+    // and up to three from "abc", and every offset of x, it gives what testing the prefix first gave, except where the
+    // part of x that differs is empty and x and y differ, at that part: there it gives the end of the text y added.
+    @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
+    func testingTheSuffixFirstChangesOnlyAnOffsetWhereTextWasAdded(_ alphabet: [Character], _ length: Int) {
+        func prefixFirst(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
+            let (prefix, suffix) = TextDifference.affixes(x, y)
+            if offset <= prefix { return offset }
+            if offset >= x.count - suffix { return y.count - (x.count - offset) }
+            return y.count - suffix
+        }
+        let texts = Self.texts(of: alphabet, upTo: length).map(Array.init)
+        var failures: [String] = []
+        var changed = 0
+        for x in texts {
+            for y in texts {
+                let (prefix, suffix) = TextDifference.affixes(x, y)
+                let added = x != y && prefix + suffix == x.count
+                for offset in 0...x.count {
+                    let mapped = TextDifference.map(offset, from: x, to: y)
+                    let expected = added && offset == prefix ? y.count - suffix : prefixFirst(offset, from: x, to: y)
+                    if added && offset == prefix { changed += 1 }
+                    if mapped != expected { failures.append("\(String(x))|\(offset) to \(String(y)): \(mapped)") }
+                }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.count) cases, first \(failures.prefix(5))")
+        #expect(changed > 0)
     }
 
     struct Rebase: CustomTestStringConvertible, Sendable {
@@ -197,8 +234,8 @@ struct TextDifferenceTests {
             label: "a selection over the part that changed", selection: 1..<2, x: "abc", y: "aXYZc",
             mapped: 1..<4),
         .init(
-            label: "text the model inserted at the caret comes after it", selection: 2..<2, x: "1234", y: "12-34",
-            mapped: 2..<2),
+            label: "text the model inserted at the caret comes before it", selection: 2..<2, x: "1234", y: "12-34",
+            mapped: 3..<3),
         .init(label: "equal texts", selection: 1..<2, x: "abc", y: "abc", mapped: 1..<2),
         .init(label: "all of the text replaced", selection: 3..<3, x: "abc", y: "", mapped: 0..<0),
         .init(
