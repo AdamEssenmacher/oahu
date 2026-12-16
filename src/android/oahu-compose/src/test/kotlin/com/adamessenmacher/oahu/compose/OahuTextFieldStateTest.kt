@@ -97,6 +97,8 @@ class OahuTextFieldStateTest {
 
     private fun backspace() = ui.runOnIdle { input.deleteSurroundingText(1, 0) }
 
+    private fun forwardDelete() = ui.runOnIdle { input.deleteSurroundingText(0, 1) }
+
     private fun select(start: Int, end: Int = start) = ui.runOnIdle { input.setSelection(start, end) }
 
     private fun assertShows(text: String, selection: TextRange) = ui.runOnIdle {
@@ -191,6 +193,145 @@ class OahuTextFieldStateTest {
         backspace()
         assertShows("A", TextRange(1))
         assertEquals(listOf("a", "Ab", "A"), model.proposals)
+    }
+
+    // A refused edit: the model settles on the text from before it, so the field shows that text with the selection
+    // from before it, rather than a caret mapped from the typed text.
+
+    @Test
+    fun aRefusedBackspaceAtTheEndLeavesTheCaretAtTheEnd() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(3)
+        backspace()
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("ab"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedBackspaceInTheMiddleLeavesTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(2)
+        backspace()
+        assertShows("abc", TextRange(2))
+        assertEquals(listOf("ac"), model.proposals)
+    }
+
+    @Test
+    fun threeRefusedBackspacesInARowLeaveTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(3)
+        backspace()
+        backspace()
+        backspace()
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("ab", "ab", "ab"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedForwardDeleteInTheMiddleLeavesTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        forwardDelete()
+        assertShows("abc", TextRange(1))
+        assertEquals(listOf("ac"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedForwardDeleteAtTheStartLeavesTheCaretAtTheStart() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(0)
+        forwardDelete()
+        assertShows("abc", TextRange(0))
+        assertEquals(listOf("bc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyTypedOverASelectionLeavesItSelected() {
+        val model = Model("abc", noDigits)
+        show(model)
+        select(1, 3)
+        type("1")
+        assertShows("abc", TextRange(1, 3))
+        assertEquals(listOf("a1"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyTypedOverAReversedSelectionLeavesItReversed() {
+        val model = Model("abc", noDigits)
+        show(model)
+        // Only the selection changes, so nothing is proposed.
+        ui.runOnIdle { field.state.edit { selection = TextRange(3, 1) } }
+        assertShows("abc", TextRange(3, 1))
+        type("1")
+        assertShows("abc", TextRange(3, 1))
+        assertEquals(listOf("a1"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedEditNextToAnEmojiOfSeveralCodePointsKeepsTheCaretAfterIt() {
+        val model = Model("a👍🏽b", refuseAll)
+        show(model)
+        select(5)
+        type("1")
+        assertShows("a👍🏽b", TextRange(5))
+        backspace()
+        assertShows("a👍🏽b", TextRange(5))
+        forwardDelete()
+        assertShows("a👍🏽b", TextRange(5))
+        assertEquals(3, model.proposals.size)
+    }
+
+    @Test
+    fun aRefusedKeyDuringACompositionEndsItAndRestoresTheCaret() {
+        val model = Model("ab", noDigits)
+        show(model)
+        select(2)
+        ui.runOnIdle { input.setComposingText("n", 1) }
+        ui.runOnIdle { assertEquals(TextRange(2, 3), field.state.composition) }
+        ui.runOnIdle { input.setComposingText("n1", 1) }
+        ui.runOnIdle {
+            assertEquals("abn", field.state.text.toString())
+            assertNull(field.state.composition)
+            assertEquals(TextRange(3), field.state.selection)
+            assertEquals(listOf("abn", "abn1"), model.proposals)
+        }
+    }
+
+    // Text the model adds exactly at the caret comes before it: the caret's offset is in the common suffix, and that
+    // wins over the prefix.
+
+    @Test
+    fun digitsTheModelAddsAtTheCaretComeBeforeIt() {
+        val model = Model("") { _, p -> if (p.isNotEmpty() && '.' !in p) "$p.00" else p }
+        show(model)
+        type("5")
+        assertShows("5.00", TextRange(4))
+        assertEquals(listOf("5"), model.proposals)
+    }
+
+    @Test
+    fun aSeparatorTheModelAddsAtTheCaretComesBeforeIt() {
+        val model = Model("1") { _, p -> if (p.length == 2 && p.all(Char::isDigit)) "$p/" else p }
+        show(model)
+        select(1)
+        type("2")
+        assertShows("12/", TextRange(3))
+        assertEquals(listOf("12"), model.proposals)
+    }
+
+    @Test
+    fun aKeyTheModelChangesToAThirdTextPutsTheCaretAfterWhatReplacedIt() {
+        val model = Model("abcd") { c, p -> if (p == "abXcd") "abYYcd" else c }
+        show(model)
+        select(2)
+        type("X")
+        assertShows("abYYcd", TextRange(4))
+        assertEquals(listOf("abXcd"), model.proposals)
     }
 
     @Test
@@ -343,8 +484,9 @@ class OahuTextFieldStateTest {
         val model = Model("abc", notEmpty)
         show(model)
         ui.runOnIdle { field.state.clearText() }
-        // The caret rule maps the end of "" to the start of "abc".
-        assertShows("abc", TextRange(0))
+        // A clear is written past the input transformation, so there is no selection from before it to restore: the
+        // caret rule maps the end of "", which is in the common suffix, to the end of "abc".
+        assertShows("abc", TextRange(3))
         assertEquals("abc", model.text)
         assertEquals(listOf(""), model.proposals)
     }
@@ -408,8 +550,9 @@ class OahuTextFieldStateTest {
         type("a", "b")
         ui.runOnIdle { model.rule = refuseAll }
         ui.runOnIdle { field.state.undoState.undo() }
-        // Compose undoes both keys as one; the caret rule maps the end of "" to the start of "ab".
-        assertShows("ab", TextRange(0))
+        // Compose undoes both keys as one. An undo is written past the input transformation, so the caret rule maps
+        // the end of "", which is in the common suffix, to the end of "ab".
+        assertShows("ab", TextRange(2))
         assertEquals("ab", model.text)
         assertEquals(listOf("a", "ab", ""), model.proposals)
     }
@@ -505,7 +648,7 @@ class OahuTextFieldStateTest {
             field.state.clearText()
             model.change("zz")
         }
-        assertShows("zz", TextRange(0))
+        assertShows("zz", TextRange(2))
         assertEquals(emptyList<String>(), model.proposals)
     }
 
@@ -517,7 +660,7 @@ class OahuTextFieldStateTest {
             model.change("zz")
             field.state.clearText()
         }
-        assertShows("zz", TextRange(0))
+        assertShows("zz", TextRange(2))
         assertEquals(emptyList<String>(), model.proposals)
     }
 

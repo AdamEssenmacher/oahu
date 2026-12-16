@@ -19,8 +19,10 @@ import kotlin.reflect.KMutableProperty0
  * A text field's state bound to a model's editable text: pass [state] and [inputTransformation] to a state-based text
  * field, such as `OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation)`. The field
  * shows the value the model settled on. Each edit the user makes is proposed to the model as it is made, during a
- * composition too, and when the model settles on another text, because it changed the proposal or refused it, the
- * field shows that text in the same edit, with the caret where it was relative to the text around it. A text written to
+ * composition too, and when the model settles on another text, the field shows that text in the same edit. If the
+ * model refused the edit, settling on the text from before it, the field shows the selection from before it too, its
+ * direction included; if it changed the proposal, the caret keeps its place relative to the text around it, by
+ * [TextDifference.map]. A text written to
  * [state] past the input transformation, by undo or by the app's own code, is proposed once the code that wrote it has
  * run, and the field then shows what the model settled on. A change the model makes on its own is shown at once,
  * focused or not.
@@ -54,8 +56,9 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     public val state: TextFieldState = TextFieldState(initial)
 
     /**
-     * Proposes each change the user makes to the text, then shows the model's value in its place if it differs. A call
-     * in which only the selection or the composition changed proposes nothing.
+     * Proposes each change the user makes to the text, then shows the model's value in its place if it differs: with
+     * the selection from before the edit when the model refused it, and with the selection mapped by
+     * [TextDifference.map] otherwise. A call in which only the selection or the composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
@@ -64,7 +67,15 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         if (originalText.contentEquals(typed)) return
         propose(typed)
         val settled = value()
-        if (settled != typed) replaceWith(typed, settled)
+        if (originalText.contentEquals(settled)) {
+            // The model refused the edit: the field shows the text from before it, with the selection from before it,
+            // its direction included, rather than one mapped from the typed text.
+            val before = originalSelection
+            replace(0, length, settled)
+            selection = before
+        } else if (settled != typed) {
+            replaceWith(typed, settled)
+        }
         // The field now shows the model's value. Agreeing on it here, not when the effect next runs, keeps a model
         // change or an app's write made before the effect runs from being judged against the text before this edit.
         agreed = settled

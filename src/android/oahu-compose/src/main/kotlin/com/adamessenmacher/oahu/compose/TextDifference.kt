@@ -28,17 +28,18 @@ internal object TextDifference {
     }
 
     /**
-     * Where unit offset [offset] of [x] is in [y]: an offset in the common prefix is the same, one in the common suffix
-     * keeps its distance from the end, and one strictly inside the part of [x] that differs goes to the end of the part
-     * of [y] that replaces it. The prefix wins where both hold, so text added exactly at the offset comes after it.
+     * Where unit offset [offset] of [x] is in [y]: an offset in the common suffix keeps its distance from the end, one
+     * in the common prefix is the same, and one strictly inside the part of [x] that differs goes to the end of the part
+     * of [y] that replaces it. The suffix wins where both hold, which is where [x] has nothing in the part that
+     * differs, so text added exactly at the offset comes before it: "5" at 1 is "5.00" at 4.
      */
     fun map(offset: Int, x: List<String>, y: List<String>): Int = map(offset, affixes(x, y), x.size, y.size)
 
     /** [map] with the [affixes] of texts of [xSize] and [ySize] units already found. */
     private fun map(offset: Int, affixes: Affixes, xSize: Int, ySize: Int): Int {
         val (prefix, suffix) = affixes
-        if (offset <= prefix) return offset
         if (offset >= xSize - suffix) return ySize - (xSize - offset)
+        if (offset <= prefix) return offset
         return ySize - suffix
     }
 
