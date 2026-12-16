@@ -28,7 +28,7 @@ internal sealed record SignatureProblem(int Line, string Message)
 internal static partial class ContractSignature
 {
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
-    internal const int Version = 2;
+    internal const int Version = 3;
 
     /// <summary>The start of the reason a signature of another version is refused, which names that version next.</summary>
     /// <remarks>
@@ -57,6 +57,8 @@ internal static partial class ContractSignature
         (ValueKind.String, "string"),
         (ValueKind.Instant, "instant"),
         (ValueKind.Duration, "duration"),
+        (ValueKind.Day, "day"),
+        (ValueKind.Time, "time"),
         (ValueKind.Color, "color"),
         (ValueKind.Unit, "unit"),
     ];

@@ -85,6 +85,10 @@ internal sealed class VectorFile
                 return DateTimeOffset.FromUnixTimeMilliseconds(Long(json));
             case "duration":
                 return new TimeSpan(Long(json));
+            case "day":
+                return DateOnly.FromDayNumber(DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber + json.GetInt32());
+            case "time":
+                return new TimeOnly(Long(json));
             case "color":
                 return new OahuColor(
                     json.GetProperty("red").GetByte(), json.GetProperty("green").GetByte(), json.GetProperty("blue").GetByte(), json.GetProperty("alpha").GetByte());

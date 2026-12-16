@@ -116,7 +116,7 @@ public final class SmokeScreens: NSObject {
     }
 }
 
-// oahu 2 contract SmokeGreeting
+// oahu 3 contract SmokeGreeting
 // stream 0 state Greeting: string
 // member 0 method Hold() task
 @MainActor
@@ -160,8 +160,8 @@ final class SmokeGreetingScreenProvider: SmokeCountedProvider, OahuScreenProvide
         MainActor.assumeIsolated { SmokeScreens.providers += 1 }
     }
 
-    // 0x6f4d388f269de187
-    var contractHash: UInt64 { 0x6f4d_388f_269d_e187 }
+    // 0x52b2314747e31ae8
+    var contractHash: UInt64 { 0x52b2_3147_47e3_1ae8 }
 
     func createScreen(port: OahuPort) -> OahuScreenHandle {
         let model = SmokeGreetingModel(port: port)
@@ -202,9 +202,9 @@ struct SmokePlacement: View {
     }
 }
 
-// oahu 2 contract SmokeMismatch
+// oahu 3 contract SmokeMismatch
 // stream 0 state Count: int
-// The contract's hash is 0xe26031dc6396f897. This provider has another, so the host never asks it for a screen.
+// The contract's hash is 0x0f1133c39567b073. This provider has another, so the host never asks it for a screen.
 @objc(OAHUSmokeMismatchScreenProvider)
 final class SmokeMismatchScreenProvider: SmokeCountedProvider, OahuScreenProvider {
     var contractHash: UInt64 { 0x0123_4567_89ab_cdef }
@@ -215,12 +215,12 @@ final class SmokeMismatchScreenProvider: SmokeCountedProvider, OahuScreenProvide
     }
 }
 
-// oahu 2 contract SmokeNotProvider
+// oahu 3 contract SmokeNotProvider
 // A class with a provider's name that does not adopt the provider protocol.
 @objc(OAHUSmokeNotProviderScreenProvider)
 final class SmokeNotProviderScreenProvider: NSObject {}
 
-// oahu 2 contract SmokeInherited
+// oahu 3 contract SmokeInherited
 // stream 0 state Count: int
 // A provider that inherits its conformance from a base class, which Swift's cast to the protocol's type accepts.
 class SmokeInheritedBase: SmokeCountedProvider, OahuScreenProvider {
@@ -228,8 +228,8 @@ class SmokeInheritedBase: SmokeCountedProvider, OahuScreenProvider {
         super.init()
     }
 
-    // 0xa8d630823ee4138a
-    var contractHash: UInt64 { 0xa8d6_3082_3ee4_138a }
+    // 0x31cf8471f08fcc42
+    var contractHash: UInt64 { 0x31cf_8471_f08f_cc42 }
 
     func createScreen(port: OahuPort) -> OahuScreenHandle {
         let connection = OahuConnection(port: port)

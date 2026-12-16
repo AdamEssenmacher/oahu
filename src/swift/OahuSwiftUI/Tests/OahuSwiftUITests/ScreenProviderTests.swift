@@ -17,7 +17,7 @@ final class ProviderProbeScreenProvider: NSObject, OahuScreenProvider {
         super.init()
     }
 
-    var contractHash: UInt64 { 0x6f4d_388f_269d_e187 }
+    var contractHash: UInt64 { 0x52b2_3147_47e3_1ae8 }
 
     func createScreen(port: OahuPort) -> OahuScreenHandle {
         let connection = OahuConnection(port: port)
@@ -47,7 +47,7 @@ struct ScreenProviderTests {
         let second = type.init()
         #expect(ProviderProbeScreenProvider.created == before + 2)
         #expect(first !== second)
-        #expect(first.contractHash == 0x6f4d_388f_269d_e187)
+        #expect(first.contractHash == 0x52b2_3147_47e3_1ae8)
     }
 
     @Test func theProviderConnectsAScreenOnThePortItIsGiven() throws {

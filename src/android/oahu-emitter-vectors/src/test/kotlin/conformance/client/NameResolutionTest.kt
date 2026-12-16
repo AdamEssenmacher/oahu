@@ -148,6 +148,23 @@ class NameResolutionTest {
         assertEquals(kind, roundTrip(kind, conformance.names.OahuReaderCodec::read, conformance.names.OahuReaderCodec::write))
     }
 
+    // Types named as java.time's LocalDate and LocalTime, beside a day and a time of day of java.time's own.
+    @Test
+    fun typesNamedAsJavaTimesDayAndTimeStandApart() {
+        val days: conformance.names.LocalDate = conformance.names.LocalDate(
+            java.time.LocalDate.of(2024, 2, 29),
+            java.time.LocalTime.of(9, 15),
+            conformance.names.LocalTime.Late,
+        )
+        val on: java.time.LocalDate = days.on
+        val at: java.time.LocalTime = days.at
+        val clock: conformance.names.LocalTime? = days.clock
+        assertEquals(listOf<Any?>(19_782L, 33_300_000_000_000L, conformance.names.LocalTime.Late), listOf(on.toEpochDay(), at.toNanoOfDay(), clock))
+        for (value in listOf(days, days.copy(clock = null))) {
+            assertEquals(value, roundTrip(value, conformance.names.LocalDateCodec::read, conformance.names.LocalDateCodec::write))
+        }
+    }
+
     private companion object {
         // Kotlin 2.4.0's keywords as its lexer lists them, hard ones first, then soft and modifier ones, then it.
         val KEYWORDS: kotlin.collections.List<kotlin.String> = listOf(
