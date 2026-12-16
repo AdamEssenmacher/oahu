@@ -72,7 +72,7 @@ public sealed class WireVectorTests
             (vector.Kind == "refuse" && vector.IsBatch && vector.Reason != "too-deep"),
             vector.Name));
         Assert.Equal(
-            ["bool", "double", "instant", "int", "long", "string"],
+            ["bool", "day", "double", "instant", "int", "long", "string", "time"],
             VectorFile.Current.Vectors.Where(IsInScope).Select(vector => vector.Type).Where(type => type.All(char.IsAsciiLetterLower) && type is not ("unit" or "color" or "duration")).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains(VectorFile.Current.Vectors, vector => IsInScope(vector) && vector is { Kind: "refuse", IsBatch: true });
     }
@@ -80,7 +80,8 @@ public sealed class WireVectorTests
     [Fact]
     public void Every_type_the_vectors_have_a_value_of_has_its_stream_and_its_method_in_the_contract()
     {
-        foreach (var vector in VectorFile.Current.Vectors.Where(vector => vector.Type is not ("varuint" or "count")))
+        foreach (var vector in VectorFile.Current.Vectors.Where(vector =>
+            vector.Type is not ("varuint" or "count")))
         {
             Assert.Contains(Streams, stream => stream.Name == "Send" + NameOf(vector.Type));
             if (IsReceived(vector))

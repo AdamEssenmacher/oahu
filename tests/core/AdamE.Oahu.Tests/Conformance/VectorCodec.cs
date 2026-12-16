@@ -103,6 +103,12 @@ internal static class VectorCodec
             case Primitive.Duration:
                 writer.WriteDuration(new TimeSpan(VectorValues.ToLong(value)));
                 break;
+            case Primitive.Day:
+                writer.WriteDay(DateOnly.FromDayNumber(VectorValues.ToDay(value) - VectorValues.MinDay));
+                break;
+            case Primitive.Time:
+                writer.WriteTime(new TimeOnly(VectorValues.ToTime(value)));
+                break;
             case Primitive.Double:
                 writer.WriteDouble(VectorValues.ToDouble(value));
                 break;
@@ -210,6 +216,10 @@ internal static class VectorCodec
                 return Decimal(instant.ToUnixTimeMilliseconds());
             case Primitive.Duration:
                 return Decimal(reader.ReadDuration().Ticks);
+            case Primitive.Day:
+                return JsonValue.Create(reader.ReadDay().DayNumber + VectorValues.MinDay);
+            case Primitive.Time:
+                return Decimal(reader.ReadTime().Ticks);
             case Primitive.Double:
                 return JsonValue.Create(VectorValues.DoubleBits(reader.ReadDouble()));
             case Primitive.Color:

@@ -66,7 +66,7 @@ internal sealed class SwiftScreenProvider(ContractModel model)
         return file.Append('\n').Append(w).ToString();
     }
 
-    // The hash as a Swift hexadecimal literal, its sixteen digits grouped by four: 0x2964_a149_8dd3_0a1a.
+    // The hash as a Swift hexadecimal literal, its sixteen digits grouped by four: 0xa84e_f7b0_245c_e3cf.
     private static string Grouped(ulong hash)
     {
         var digits = hash.ToString("x16", CultureInfo.InvariantCulture);

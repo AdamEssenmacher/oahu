@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        An Android app with its own Gradle module, built from the packed packages of OahuPackageVersion as an app that
+        installs them is built: AdamE.Oahu.Android, which brings AdamE.Oahu and the runtime's Maven repository, and
+        AdamE.Oahu.Build, whose targets generate the module's Kotlin and build it with Gradle. Nothing of the checkout is
+        built. The restore must find the packages: check-build.sh gives a NuGet.config with their folder as a source and
+        a packages folder of its own, so that no package of that version is taken from another cache.
+
+        The folder is the Gradle build's root, with the settings script of docs/architecture.md. Its wrapper and its
+        version catalog are links to src/android's, so the app builds with the Gradle, the Android plugin, Kotlin and
+        Compose the runtime is built with, and no second list of them can drift.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.gradlemoduleapp</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <OahuGradleModule Include="Screens" Package="com.example.gradlemoduleapp" />
+        <ProjectReference Include="../Contracts/GradleModuleApp.Contracts.csproj" />
+        <PackageVersion Include="AdamE.Oahu.Android;AdamE.Oahu.Build" Version="$(OahuPackageVersion)" />
+        <PackageReference Include="AdamE.Oahu.Android" />
+        <PackageReference Include="AdamE.Oahu.Build" />
+    </ItemGroup>
+
+</Project>

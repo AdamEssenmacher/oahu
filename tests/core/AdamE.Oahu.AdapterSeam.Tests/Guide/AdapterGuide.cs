@@ -208,3 +208,57 @@ public static class NoteRows
     }
 }
 // </store-adapter>
+
+// <board>
+public sealed record TaskRow(string Key, string Title, bool Starred) : IOahuKeyed;
+
+// A task of the board, which is also the view model of its own detail screen. It holds its values in state sources.
+public sealed class TaskEntry
+{
+    public TaskEntry(string id, string title)
+    {
+        Id = id;
+        Title = new StateSource<string>(title);
+        Starred = new StateSource<bool>(false);
+        Row = OahuState.Derive(Title, Starred, (text, starred) => new TaskRow(id, text, starred));
+    }
+
+    public string Id { get; }
+
+    public StateSource<string> Title { get; }
+
+    public StateSource<bool> Starred { get; }
+
+    // What the board shows of the task: a state over the task's own states, made once.
+    public IOahuState<TaskRow> Row { get; }
+
+    // The detail screen's own change: it calls nothing on the board.
+    public void Rename(string title) => Title.Set(title.Trim());
+}
+
+public sealed class BoardViewModel
+{
+    private readonly ObservableCollection<TaskEntry> _entries = [];
+    private int _next;
+
+    public BoardViewModel() => Tasks = OahuKeyedList.FromCollection(_entries, entry => entry.Row);
+
+    public IOahuKeyedList<TaskRow> Tasks { get; }
+
+    public TaskEntry Add(string title)
+    {
+        var entry = new TaskEntry("t" + _next++, title);
+        _entries.Add(entry);
+        return entry;
+    }
+
+    public void Remove(TaskEntry entry) => _entries.Remove(entry);
+
+    public void MoveToTop(TaskEntry entry)
+    {
+        var index = _entries.IndexOf(entry);
+        if (index > 0)
+            _entries.Move(index, 0);
+    }
+}
+// </board>

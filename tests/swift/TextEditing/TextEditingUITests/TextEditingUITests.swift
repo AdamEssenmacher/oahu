@@ -374,8 +374,13 @@ final class TextEditingUITests: XCTestCase {
             let focused = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
             XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, name)
-            // UIKit reports the end of the title's editing before the subtitle has focus.
-            XCTAssertEqual(app.staticTexts["ended"].firstMatch.label, "1 [a]", name)
+            // UIKit reports the end of the title's editing before the subtitle has focus, but SwiftUI may draw the
+            // label after it. The wait only waits: the text is checked on one reading after it.
+            let ended = app.staticTexts["ended"].firstMatch
+            let reported = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label.integerValue >= 1"), object: ended)
+            _ = XCTWaiter.wait(for: [reported], timeout: 15)
+            XCTAssertEqual(ended.label, "1 [a]", name)
             waitFor(field, toShow: "A")
             XCTAssertEqual(state(), "field= caret=0 marked=false title=A", name)
             XCTAssertEqual(app.staticTexts["proposals"].label, "2 [|a]", name)

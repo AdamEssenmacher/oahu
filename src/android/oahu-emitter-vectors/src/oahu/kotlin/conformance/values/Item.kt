@@ -27,7 +27,7 @@ internal object ItemCodec {
             reader.readString(),
             reader.readInt(),
             reader.readBool(),
-            reader.readNullable { reader.readDouble() },
+            readValue0(reader),
         )
     }
 
@@ -36,7 +36,14 @@ internal object ItemCodec {
             writer.writeString(value.name)
             writer.writeInt(value.quantity)
             writer.writeBool(value.done)
-            writer.writeNullable(value.weight) { _, item1 -> writer.writeDouble(item1) }
+            writeValue0(writer, value.weight)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): Double? =
+        reader.readNullable { reader.readDouble() }
+
+    private fun writeValue0(writer: OahuWriter, value: Double?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeDouble(item1) }
     }
 }

@@ -14,7 +14,7 @@ public sealed class KotlinModelTests
 
         Assert.Contains("\npublic class Board(port: OahuPort) {\n    private val _connection: OahuConnection = OahuConnection(port)\n", text, StringComparison.Ordinal);
         Assert.Contains("\n    public fun _close() {\n        _connection.close()\n    }\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n// oahu 2 contract Board\n// stream 0 state Title: string\n@file:OptIn(OahuGeneratedApi::class)\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n// oahu 3 contract Board\n// stream 0 state Title: string\n@file:OptIn(OahuGeneratedApi::class)\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class KotlinModelTests
         var spelled = KotlinEmitterTests.HardKeywords.Contains(keyword) ? $"`{keyword}`" : keyword;
         var state = keyword == "class" ? "Other" : name;
         var emitted = Run(
-            $"oahu 2 contract Words\nstream 0 state {state}: int\nmember 0 method {name}x({keyword}: int)");
+            $"oahu 3 contract Words\nstream 0 state {state}: int\nmember 0 method {name}x({keyword}: int)");
 
         Assert.Empty(emitted.Diagnostics);
         var text = Model(emitted, "Words");
@@ -115,6 +115,124 @@ public sealed class KotlinModelTests
         Assert.Equal(setter, KotlinNames.Setter(property));
     }
 
+    // A Task method has two functions of its parameter: the one a void method has, unchanged, and a suspend awaitX, which
+    // runs the member awaited; a void method has no awaitX.
+    [Fact]
+    public void A_Task_method_has_a_suspend_form_that_runs_its_member_awaited()
+    {
+        var text = Model(Run("oahu 3 contract Feed\nstream 0 state Busy: bool\nmember 0 method Refresh() task\nmember 1 method Search(text: string) task\nmember 2 method Stop()"), "Feed");
+
+        Assert.Contains(
+            "\n    /** Calls Refresh on the view model without waiting for asynchronous work to finish. */\n    public fun refresh() {\n        _connection.call(0)\n    }\n\n" +
+            "    /**\n" +
+            "     * Calls Refresh on the view model and waits until this call's work has ended, whatever its outcome, or until the\n" +
+            "     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI\n" +
+            "     * thread.\n" +
+            "     *\n" +
+            "     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method\n" +
+            "     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or\n" +
+            "     * the screen has closed.\n" +
+            "     */\n" +
+            "    public suspend fun awaitRefresh() {\n        _connection.callAwaited(0)\n    }\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("\n    public fun search(text: String) {\n        _connection.call(1) { _writer -> _writer.writeString(text) }\n    }\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n    public suspend fun awaitSearch(text: String) {\n        _connection.callAwaited(1) { _writer -> _writer.writeString(text) }\n    }\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n    public fun stop() {\n        _connection.call(2)\n    }\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("awaitStop", text, StringComparison.Ordinal);
+        Assert.Equal(2, text.Split("suspend fun").Length - 1);
+        // The preview's one handler answers both forms, and awaiting returns once it has run.
+        Assert.Contains("/** Answers each call of Refresh with handler. awaitRefresh returns once the handler has run. */", text, StringComparison.Ordinal);
+        Assert.Contains("/** Answers each call of Stop with handler. */", text, StringComparison.Ordinal);
+        Assert.Empty(KotlinConformanceSourcesTests.UnusedImports(text));
+    }
+
+    // The suspend form is await and the contract's name with its first letter in upper case, as a preview's on is.
+    [Theory]
+    [InlineData("Save", "awaitSave")]
+    [InlineData("save", "awaitSave")]
+    [InlineData("URLLoad", "awaitURLLoad")]
+    [InlineData("x", "awaitX")]
+    [InlineData("Fun", "awaitFun")]
+    public void A_suspend_form_s_name_is_await_and_the_capitalized_name(string method, string expected)
+    {
+        Assert.Equal(expected, KotlinModel.AwaitedName(method));
+        var text = Model(Run($"oahu 3 contract Feed\nmember 0 method {method}() task"), "Feed");
+        Assert.Contains($"\n    public suspend fun {expected}() {{\n", text, StringComparison.Ordinal);
+    }
+
+    // A stream or a method of the model named as a Task method's suspend form is a clash, told on the Task method, whose
+    // form is declared after every name of the contract, and the model is not generated. Kotlin would compile some of
+    // these: a property beside a function of its name, and an overload of other parameters, awaitSave(times: Int)
+    // beside a suspend awaitSave(); C# and Swift have no awaitSave, so the contracts' rules see two names. Kotlin refuses
+    // a function beside a suspend function of the same parameters. Letter case: AWAITSave is awaitSave in lower camel
+    // case, and AwaitURLLoad awaitURLLoad, so each clashes; Await_Save and AwaitSAVE are other names, which compile.
+    [Theory]
+    [InlineData("Save()", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AwaitSave() task", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AwaitSave(times: int)", "awaitSave", "AwaitSave")]
+    [InlineData("Save(times: int)", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method AWAITSave()", "awaitSave", "AWAITSave")]
+    [InlineData("save()", "member 1 method AwaitSave()", "awaitSave", "AwaitSave")]
+    [InlineData("URLLoad()", "member 1 method AwaitURLLoad()", "awaitURLLoad", "AwaitURLLoad")]
+    [InlineData("Save()", "stream 0 state AwaitSave: int", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 events AwaitSave: unit", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 list AwaitSave: Row", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "stream 0 editable AwaitSave: string\nmember 1 edit AwaitSave: stream 0", "awaitSave", "AwaitSave")]
+    [InlineData("Save()", "member 1 method Await_Save()", null, null)]
+    [InlineData("Save()", "member 1 method AwaitSAVE()", null, null)]
+    [InlineData("Save()", "stream 0 state AwaitSaved: int", null, null)]
+    public void A_name_of_a_Task_method_s_suspend_form_is_a_clash_on_the_Task_method(string task, string other, string? clash, string? origin)
+    {
+        var lines = other.Split('\n');
+        var stream = lines[0].StartsWith("stream", StringComparison.Ordinal) ? lines[0] + "\n" : "";
+        var members = string.Join("", lines.Where(line => line.StartsWith("member", StringComparison.Ordinal)).Select(line => "\n" + line));
+        var row = other.Contains(" list ", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 3 contract Screen\n{stream}member 0 method {task} task{members}{row}"));
+
+        if (clash is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            Assert.Contains(emitted.Files, file => file.Path.Stem == "Screen");
+            return;
+        }
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        var diagnostic = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, diagnostic.Id);
+        var name = task.Split('(')[0];
+        Assert.Equal(
+            $"[kotlin] contract App.IScreenViewModel, {name}: the name {clash} of the suspend form of method {name} is, in model com.example.app.Screen, " +
+            $"the name {clash} too, generated for contract App.IScreenViewModel, {origin}",
+            diagnostic.Message);
+    }
+
+    // A Task method whose own name clashes declares no suspend form, so that one clash is one diagnostic.
+    [Fact]
+    public void A_Task_method_whose_name_clashes_declares_no_suspend_form()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 3 contract Screen\nmember 0 method Save() task\nmember 1 method save() task"));
+
+        Assert.Empty(emitted.Files);
+        Assert.Equal(
+            "[kotlin] contract App.IScreenViewModel, save: the generated name save is, in model com.example.app.Screen, the name save too, generated for contract App.IScreenViewModel, Save",
+            Assert.Single(emitted.Diagnostics).Message);
+    }
+
+    // A Task method GetTitle whose JVM method clashes with a state Title's getter is told once: its suspend form
+    // awaitGetTitle, which a method AwaitGetTitle would clash with too, is not declared.
+    [Fact]
+    public void A_Task_method_whose_JVM_name_clashes_declares_no_suspend_form()
+    {
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel",
+            "oahu 3 contract Screen\nstream 0 state Title: string\nmember 0 method GetTitle() task\nmember 1 method AwaitGetTitle()"));
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        Assert.Equal(
+            "[kotlin] contract App.IScreenViewModel, GetTitle: the generated name getTitle is, in the JVM methods of com.example.app.Screen, the name getTitle too, generated for contract App.IScreenViewModel, Title",
+            Assert.Single(emitted.Diagnostics).Message);
+    }
+
     // A state's getter is getTitle() on the JVM, as is a method GetTitle: the class file cannot have both.
     [Theory]
     [InlineData("state Title: string", "GetTitle()", "getTitle", "Title")]
@@ -124,7 +242,7 @@ public sealed class KotlinModelTests
     public void A_method_named_as_a_stream_s_JVM_accessor_is_a_clash_of_names(string stream, string method, string? jvm, string? origin)
     {
         var edit = stream.StartsWith("editable", StringComparison.Ordinal) ? "member 0 edit " + stream.Split(' ')[1].TrimEnd(':') + ": stream 0\nmember 1" : "member 0";
-        var emitted = Run($"oahu 2 contract Screen\nstream 0 {stream}\n{edit} method {method}");
+        var emitted = Run($"oahu 3 contract Screen\nstream 0 {stream}\n{edit} method {method}");
 
         if (jvm is null)
         {
@@ -137,6 +255,30 @@ public sealed class KotlinModelTests
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Equal(
             $"[kotlin] contract App.IScreenViewModel, {method.Split('(')[0]}: the generated name {jvm} is, in the JVM methods of com.example.app.Screen, the name {jvm} too, generated for contract App.IScreenViewModel, {origin}",
+            clash.Message);
+    }
+
+    // Two streams whose accessors are one JVM method: Kotlin names an editable IsOpen's setter setOpen, as it does an
+    // editable Open's. Their getters, isOpen and getOpen, differ, so two states of those names are no clash.
+    [Theory]
+    [InlineData("editable", "setOpen")]
+    [InlineData("state", null)]
+    public void Two_streams_whose_accessors_are_one_JVM_method_are_a_clash_of_names(string kind, string? jvm)
+    {
+        var edits = kind == "editable" ? "\nmember 0 edit IsOpen: stream 0\nmember 1 edit Open: stream 1" : "";
+        var emitted = Run($"oahu 3 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
+
+        if (jvm is null)
+        {
+            Assert.Empty(emitted.Diagnostics);
+            return;
+        }
+
+        Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
+        var clash = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Equal(
+            $"[kotlin] contract App.IScreenViewModel, Open: the generated name {jvm} is, in the JVM methods of com.example.app.Screen, the name {jvm} too, generated for contract App.IScreenViewModel, IsOpen",
             clash.Message);
     }
 
@@ -155,7 +297,7 @@ public sealed class KotlinModelTests
     public void A_member_named_as_a_method_of_every_JVM_object_is_reserved(string member, string jvm, string origin)
     {
         var line = member.StartsWith("state", StringComparison.Ordinal) ? $"stream 0 {member}" : $"member 0 {member}";
-        var emitted = Run($"oahu 2 contract Screen\n{line}");
+        var emitted = Run($"oahu 3 contract Screen\n{line}");
 
         Assert.Empty(emitted.Files);
         var reserved = Assert.Single(emitted.Diagnostics);
@@ -167,7 +309,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_named_as_a_type_in_other_letter_case_is_a_clash_and_not_generated()
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IClockViewModel", "oahu 2 contract Clock\nstream 0 state Now: CLOCK\ntype CLOCK = record {Hour: int}"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IClockViewModel", "oahu 3 contract Clock\nstream 0 state Now: CLOCK\ntype CLOCK = record {Hour: int}"));
 
         Assert.Equal(["com/example/app/CLOCK.kt"], emitted.Files.Select(file => file.Path.Relative));
         var clash = Assert.Single(emitted.Diagnostics);
@@ -180,7 +322,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_whose_type_is_not_generated_is_not_generated()
     {
-        var emitted = Run("oahu 2 contract Steps\nstream 0 state Mode: Mode\ntype Mode = enum {name}");
+        var emitted = Run("oahu 3 contract Steps\nstream 0 state Mode: Mode\ntype Mode = enum {name}");
 
         Assert.Empty(emitted.Files);
         Assert.Equal(EmitRules.ReservedName, Assert.Single(emitted.Diagnostics).Id);
@@ -252,7 +394,7 @@ public sealed class KotlinModelTests
     public void A_preview_updates_a_keyed_list_by_a_batch_of_operations_on_its_stream()
     {
         var board = Model(Run(Vector("keyed-lists-and-unions")), "BoardViewModel");
-        var second = Model(Run("oahu 2 contract Screen\nstream 0 state Title: string\nstream 1 list Rows: Row\ntype Row = keyed record {Key: string}"), "Screen");
+        var second = Model(Run("oahu 3 contract Screen\nstream 0 state Title: string\nstream 1 list Rows: Row\ntype Row = keyed record {Key: string}"), "Screen");
 
         Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp\n", board, StringComparison.Ordinal);
         Assert.Contains(
@@ -275,7 +417,7 @@ public sealed class KotlinModelTests
     public void A_type_named_ListOp_is_the_contract_s_and_the_runtime_s_is_imported_under_an_alias()
     {
         var text = Model(
-            Run("oahu 2 contract Screen\nstream 0 state Last: ListOp\nstream 1 list Rows: Row\ntype ListOp = record {Size: int}\ntype Row = keyed record {Key: string}"),
+            Run("oahu 3 contract Screen\nstream 0 state Last: ListOp\nstream 1 list Rows: Row\ntype ListOp = record {Size: int}\ntype Row = keyed record {Key: string}"),
             "Screen");
 
         Assert.Contains("\nimport com.adamessenmacher.oahu.runtime.ListOp as RuntimeListOp\n", text, StringComparison.Ordinal);
@@ -287,7 +429,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_duration_s_helpers_are_in_the_companion_object()
     {
-        var text = Model(Run("oahu 2 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
+        var text = Model(Run("oahu 3 contract Timer\nstream 0 editable Left: duration\nmember 0 edit Left: stream 0"), "Timer");
 
         var companion = text[text.IndexOf("\n    public companion object {\n", StringComparison.Ordinal)..text.IndexOf("\n    public class Preview ", StringComparison.Ordinal)];
         Assert.Contains("\n        private fun _readDuration(_reader: OahuReader): Duration {\n", companion, StringComparison.Ordinal);
@@ -296,12 +438,25 @@ public sealed class KotlinModelTests
         Assert.Contains("_port.setState(0) { _writer -> _writeDuration(_writer, value) }", text, StringComparison.Ordinal);
     }
 
+    // A day and a time of day are read and written by the runtime's own calls, with no helper.
+    [Fact]
+    public void A_day_and_a_time_of_day_are_the_runtime_s_reads_and_writes()
+    {
+        var text = Model(Run("oahu 3 contract Booking\nstream 0 editable On: day\nmember 0 edit On: stream 0\nmember 1 method Open(at: time?)"), "Booking");
+
+        Assert.Contains("\nimport java.time.LocalDate\nimport java.time.LocalTime\n", text, StringComparison.Ordinal);
+        Assert.Contains("{ _reader -> _reader.readDay() }) { _writer, _value -> _writer.writeDay(_value) }", text, StringComparison.Ordinal);
+        Assert.Contains("_port.setState(0) { _writer -> _writer.writeDay(value) }", text, StringComparison.Ordinal);
+        Assert.Contains("_writer.writeNullable(at) { _, _item1 -> _writer.writeTime(_item1) }", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("_readDuration", text, StringComparison.Ordinal);
+    }
+
     // The nested classes Preview and Companion hide a type of the package of their names in the model's class.
     [Fact]
     public void A_type_named_as_a_nested_class_of_the_model_is_imported_under_an_alias()
     {
         var text = Model(
-            Run("oahu 2 contract Screen\nstream 0 state Shown: Preview\nstream 1 state Kind: Companion\ntype Preview = record {Size: int}\ntype Companion = enum {One}"),
+            Run("oahu 3 contract Screen\nstream 0 state Shown: Preview\nstream 1 state Kind: Companion\ntype Preview = record {Size: int}\ntype Companion = enum {One}"),
             "Screen");
 
         Assert.Contains("\nimport com.example.app.Companion as AppCompanion\n", text, StringComparison.Ordinal);
@@ -317,7 +472,7 @@ public sealed class KotlinModelTests
     public void A_preview_s_function_is_its_prefix_and_the_contract_s_name(string stream, string expected)
     {
         var row = stream.Contains("Row", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
-        var (model, problem) = ContractSignature.Parse($"oahu 2 contract Screen\nstream 0 {stream}\nmember 0 method Go(){row}");
+        var (model, problem) = ContractSignature.Parse($"oahu 3 contract Screen\nstream 0 {stream}\nmember 0 method Go(){row}");
 
         Assert.Null(problem);
 
@@ -329,7 +484,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void Two_names_that_are_one_name_of_the_preview_are_a_clash_of_names()
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 2 contract Screen\nstream 0 state uRLString: string\nstream 1 state URLString: string"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 3 contract Screen\nstream 0 state uRLString: string\nstream 1 state URLString: string"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -347,7 +502,7 @@ public sealed class KotlinModelTests
     [InlineData("member 0 method Save(a: int)\nmember 1 method save(a: int)", "save", "Save")]
     public void Two_members_of_one_Kotlin_name_are_one_clash(string lines, string second, string first)
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 2 contract Screen\n{lines}"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 3 contract Screen\n{lines}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -363,10 +518,10 @@ public sealed class KotlinModelTests
     public void A_model_whose_type_lost_a_clash_is_not_generated()
     {
         var emitted = KotlinEmitterTests.Unchecked(
-            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
-            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
+            ("App.IOneViewModel", "oahu 3 contract One\nstream 0 state Where: Point\ntype Point = record {X: int}"),
+            ("App.ITwoViewModel", "oahu 3 contract Two\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"));
 
-        Assert.Equal(["com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
+        Assert.Equal(["com/adamessenmacher/oahu/screens/OneScreenProvider.kt", "com/example/app/One.kt", "com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
         Assert.Equal(EmitRules.NameClash, Assert.Single(emitted.Diagnostics).Id);
     }
 
@@ -374,7 +529,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_model_of_events_and_methods_alone_imports_only_what_it_uses()
     {
-        var text = Model(Run("oahu 2 contract Feed\nstream 0 events Said: string\nmember 0 method Say(text: string)\nmember 1 method Stop()"), "Feed");
+        var text = Model(Run("oahu 3 contract Feed\nstream 0 events Said: string\nmember 0 method Say(text: string)\nmember 1 method Stop()"), "Feed");
 
         Assert.Empty(KotlinConformanceSourcesTests.UnusedImports(text));
         Assert.DoesNotContain("import com.adamessenmacher.oahu.runtime.OahuReader", text, StringComparison.Ordinal);
@@ -390,7 +545,7 @@ public sealed class KotlinModelTests
     private static Emitted Run(string signature) =>
         EmitContext.Run(
             new KotlinEmitter(),
-            EmitContextTests.Set(("App.I" + signature.Split('\n')[0]["oahu 2 contract ".Length..].Replace("ViewModel", "", StringComparison.Ordinal) + "ViewModel", signature)),
+            EmitContextTests.Set(("App.I" + signature.Split('\n')[0]["oahu 3 contract ".Length..].Replace("ViewModel", "", StringComparison.Ordinal) + "ViewModel", signature)),
             KotlinEmitterTests.App,
             TestContext.Current.CancellationToken);
 

@@ -3,6 +3,7 @@
     <!-- Only this assembly and its named test assembly see the port and the sink. The exporter's port is the one
          managed implementation the run connector accepts, and it needs no managed peer for the buffer. -->
     <attr path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface" name="visibility">internal</attr>
-    <!-- The native Run callback borrows its buffer. Its binding lives in OahuPort.Run.cs. -->
+    <!-- The native Run and RunAwaited callbacks borrow their buffer. Their bindings live in OahuPort.Run.cs. -->
     <remove-node path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface[@name='OahuPort']/method[@name='run']" />
+    <remove-node path="/api/package[@name='com.adamessenmacher.oahu.abi']/interface[@name='OahuPort']/method[@name='runAwaited']" />
 </metadata>

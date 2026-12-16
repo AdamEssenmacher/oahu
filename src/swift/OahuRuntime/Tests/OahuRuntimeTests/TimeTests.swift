@@ -74,4 +74,76 @@ struct TimeTests {
             try reader.ensureEnd()
         }
     }
+
+    @Test func daysAndTimesOfDayAreWrittenAsTheirCounts() throws {
+        guard let day = OahuDay(year: 2024, month: 2, day: 29), let time = OahuTime(hour: 9, minute: 15) else {
+            Issue.record("2024-02-29 and 09:15 are valid")
+            return
+        }
+        let message = try OahuWriter.encode { writer throws(OahuWriteError) in
+            writer.writeDay(day)
+            writer.writeTime(time)
+        }
+        #expect(message == [0x8c, 0xb5, 0x02, 0x80, 0x88, 0xc6, 0x85, 0xb1, 0x13])
+        var reader = OahuReader(message)
+        #expect(try reader.readDay() == day)
+        #expect(try reader.readTime() == time)
+        try reader.ensureEnd()
+    }
+
+    // Each field follows a boolean, so the offset of its start is 1.
+    @Test(arguments: [
+        ([UInt8(1), 0xf5, 0xe4, 0x57], OahuFormatError.Reason.dayOutOfRange),
+        ([1, 0xc2, 0x82, 0xe6, 0x02], .dayOutOfRange),
+        ([1, 0xff, 0xff, 0xff, 0xff, 0x0f], .dayOutOfRange),
+        ([1, 0x80, 0x80, 0x80, 0x80, 0x10], .intOverflow),
+        ([1, 0x8c, 0xb5], .truncatedVarUInt),
+    ])
+    func aRejectedDayLeavesTheReaderAtItsStart(_ bytes: [UInt8], _ reason: OahuFormatError.Reason) throws {
+        var reader = OahuReader(bytes)
+        #expect(try reader.readBool())
+        do throws(OahuFormatError) {
+            _ = try reader.readDay()
+            Issue.record("Accepted \(bytes) as a day")
+        } catch {
+            #expect(error.reason == reason)
+            #expect(error.offset == 1)
+            #expect(reader.remaining == bytes.count - 1)
+        }
+    }
+
+    @Test(arguments: [
+        ([UInt8(1), 0x01], OahuFormatError.Reason.timeOutOfRange),
+        ([1, 0x80, 0x80, 0xce, 0xa6, 0xa5, 0x32], .timeOutOfRange),
+        ([1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01], .timeOutOfRange),
+        ([1, 0x80, 0x88, 0xc6], .truncatedVarUInt),
+    ])
+    func aRejectedTimeLeavesTheReaderAtItsStart(_ bytes: [UInt8], _ reason: OahuFormatError.Reason) throws {
+        var reader = OahuReader(bytes)
+        #expect(try reader.readBool())
+        do throws(OahuFormatError) {
+            _ = try reader.readTime()
+            Issue.record("Accepted \(bytes) as a time of day")
+        } catch {
+            #expect(error.reason == reason)
+            #expect(error.offset == 1)
+            #expect(reader.remaining == bytes.count - 1)
+        }
+    }
+
+    @Test func theBoundsAreReadAndWritten() throws {
+        let bounds: [[UInt8]] = [[0xf3, 0xe4, 0x57], [0xc0, 0x82, 0xe6, 0x02]]
+        for bytes in bounds {
+            var reader = OahuReader(bytes)
+            let day = try reader.readDay()
+            try reader.ensureEnd()
+            #expect(try OahuWriter.encode { writer throws(OahuWriteError) in writer.writeDay(day) } == bytes)
+        }
+        for bytes in [[0x00], [0xfe, 0xff, 0xcd, 0xa6, 0xa5, 0x32]] as [[UInt8]] {
+            var reader = OahuReader(bytes)
+            let time = try reader.readTime()
+            try reader.ensureEnd()
+            #expect(try OahuWriter.encode { writer throws(OahuWriteError) in writer.writeTime(time) } == bytes)
+        }
+    }
 }
