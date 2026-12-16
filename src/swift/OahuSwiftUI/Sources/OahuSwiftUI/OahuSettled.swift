@@ -88,29 +88,31 @@ import SwiftUI
 /// that changed goes to the end of what replaced it. At the place where the view model only added text, which is in
 /// both, a caret or the start of a selection goes after the added text, and the end of a selection stays before it, so
 /// a selection never grows over text the user did not select: "ab" all selected, settled as "abc", stays "ab" selected.
-/// A caret also goes after it anywhere in a run of equal characters the text may have been added in: "bo|ok" giving
-/// "b|ok", settled as "book", puts it back between the two "o"s.
+/// Where the edit was refused, the model settling on the value it held before, a caret also goes after it anywhere in
+/// a run of equal characters the text may have been added in: "bo|ok" giving "b|ok", settled as "book", puts it back
+/// between the two "o"s. An accepted edit keeps to the one place: "5|0" typed as "5.|0", settled as "5.00", leaves it
+/// after the ".".
 /// So a refused backspace of the "c" of "abc" puts the caret back after the "c", "" settled as "$" leaves it after the
 /// "$", "12" settled as "12/" after the "/", and a caret at the end of "5", settled as "5.00", goes to the end, as
 /// SwiftUI's write alone puts it. Two cases are wrong: a refused forward delete of the "c" of "abcd", with the caret
 /// after the "b", gives the same texts and the same caret as a refused backspace from after the "c", so the caret goes
-/// after the "c". Only the selection before the edit could tell the two apart, and the view first learns of an edit
-/// after it; the backspace is preferred, as it is the key the software keyboard has. And a model that settles "12" as
-/// "12/" makes a backspace after the "/" seem to do nothing, as it looks the same as a refused backspace; so it does
-/// without the view too. UIKit counts UTF-16 units and the mapping characters; an offset inside a character goes to its
-/// start. So "b" typed between the "A" and the "C" of "AC", settled as "ABC", leaves the caret after the "B", and "1"
-/// typed into the middle of "ab" and refused leaves it between the "a" and the "b". The observation saw SwiftUI's write
-/// of the settled value, and kept the caret, for `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor`
-/// and `.searchable` on iOS 17.5, 18.6 and 27.2; the write came in the turn of the release or a frame later, inside
-/// Core Animation's commit. The next main-queue turn and a run-loop observer came before the write in some runs, and a
-/// transaction's completion came after the user's next tap; none is used. A write that comes another way, which no
-/// observation sees, sets nothing, and the caret goes to the end; nothing else is tried. The value the last edit
-/// settled on is recorded when the edit reads it, and not taken from the binding's last read, which a rebound binding
-/// replaces. So a write of any other text in the window sets nothing, and replaces the text with the caret at the end,
-/// as without the view: a value the view model changes to by itself during the hold or the window, another binding's
-/// value when the view is reused for it, and the value left by an apply that finishes after the edit. Outside the
-/// window nothing is observed, so a value the view model changes by itself at another time does the same; and a view
-/// with no field observes nothing.
+/// after the "c"; and one of the first "o" of "book" puts it between the two "o"s. Only the selection before the edit
+/// could tell the two apart, and the view first learns of an edit after it; the backspace is preferred, as it is the
+/// key the software keyboard has. And a model that settles "12" as "12/" makes a backspace after the "/" seem to do
+/// nothing, as it looks the same as a refused backspace; so it does without the view too. UIKit counts UTF-16 units and
+/// the mapping characters; an offset inside a character goes to its start. So "b" typed between the "A" and the "C" of
+/// "AC", settled as "ABC", leaves the caret after the "B", and "1" typed into the middle of "ab" and refused leaves it
+/// between the "a" and the "b". The observation saw SwiftUI's write of the settled value, and kept the caret, for
+/// `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor` and `.searchable` on iOS 17.5, 18.6 and 27.2;
+/// the write came in the turn of the release or a frame later, inside Core Animation's commit. The next main-queue turn
+/// and a run-loop observer came before the write in some runs, and a transaction's completion came after the user's
+/// next tap; none is used. A write that comes another way, which no observation sees, sets nothing, and the caret goes
+/// to the end; nothing else is tried. The value the last edit settled on is recorded when the edit reads it, and not
+/// taken from the binding's last read, which a rebound binding replaces. So a write of any other text in the window
+/// sets nothing, and replaces the text with the caret at the end, as without the view: a value the view model changes
+/// to by itself during the hold or the window, another binding's value when the view is reused for it, and the value
+/// left by an apply that finishes after the edit. Outside the window nothing is observed, so a value the view model
+/// changes by itself at another time does the same; and a view with no field observes nothing.
 ///
 /// Which field is this view's. A binding does not know its field, but when SwiftUI sets the binding because the user
 /// changed the text, the field being edited is UIKit's first responder at that moment, and UIKit reports the change:

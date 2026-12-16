@@ -42,10 +42,12 @@ enum TextDifference {
         return y.count - suffix
     }
 
-    /// Where a caret at offset `offset` of `x` is in `y`: as `map` puts it after added text, except that where `y`
-    /// only added text to `x` it goes after it at any of the `insertions`, as inserting the text there makes `y`.
-    static func caret(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
-        if let added = insertions(x, y), added.contains(offset) { return y.count - (x.count - offset) }
+    /// Where a caret at offset `offset` of `x` is in `y`: as `map` puts it after added text, except that after a
+    /// `refused` edit, where `y` only added text to `x`, it goes after it at any of the `insertions`, as inserting the
+    /// text there makes `y`. Only a refusal says the text was there before the edit: "5|0" typed as "5.|0" and settled
+    /// as "5.00" gives texts that also allow 3, but the caret belongs at 2, before the zeros the model added.
+    static func caret(_ offset: Int, from x: [Character], to y: [Character], refused: Bool) -> Int {
+        if refused, let added = insertions(x, y), added.contains(offset) { return y.count - (x.count - offset) }
         return map(offset, from: x, to: y, afterAddedText: true)
     }
 
@@ -54,23 +56,25 @@ enum TextDifference {
     /// Where the model only added text exactly at an end, the start of a selection goes after the added text, and its
     /// end stays before it, so a selection never grows over text the user did not select: "ab" all selected, settled as
     /// "abc", stays "ab" selected, and the next key does not replace the "c". A caret is mapped once and stays a caret,
-    /// placed by `caret`, so after the added text wherever in `insertions` it is. So a refused backspace, "abc" with
-    /// the caret at 3 giving "ab", settled as "abc", puts the caret back at 3, and "bo|ok" giving "b|ok", settled as
-    /// "book", back at 2; "" settled as "$" puts it after the "$"; "12" settled as "12/" after the "/"; and at the end
-    /// of a text it goes to the end, as UIKit puts it. The ends of a selection keep to the one offset `affixes` gives,
-    /// as the range would collapse "bok" with the "o" selected, settled as "book". Two cases are wrong, and the texts
-    /// cannot tell them: a refused forward delete, "ab|cd" giving "ab|d", settled as "abcd", puts the caret at 3 where
-    /// it was at 2, as a refused backspace from "abc|d" gives the same two texts and the same caret, and there 3 is
-    /// right. Only the selection before the edit could tell the two apart, and the view first learns of an edit after
-    /// it; the backspace is preferred, as it is the key the software keyboard has. And a model that settles "12" as
-    /// "12/" makes a backspace after the "/" seem to do nothing, as "12" settled as "12/" looks the same as a refused
-    /// backspace; so it does without the view too, where the caret goes to the end.
-    static func map(_ selection: Range<Int>, from x: String, to y: String) -> Range<Int> {
+    /// placed by `caret`: after a `refused` edit it goes after the added text wherever in `insertions` it is. So a
+    /// refused backspace, "abc" with the caret at 3 giving "ab", settled as "abc", puts the caret back at 3, and
+    /// "bo|ok" giving "b|ok", settled as "book", back at 2; "" settled as "$" puts it after the "$"; "12" settled as
+    /// "12/" after the "/"; and at the end of a text it goes to the end, as UIKit puts it. The ends of a selection keep
+    /// to the one offset `affixes` gives, as the range would collapse "bok" with the "o" selected, settled as "book".
+    /// Two cases are wrong, and the texts cannot tell them: a refused forward delete, "ab|cd" giving "ab|d", settled as
+    /// "abcd", puts the caret at 3 where it was at 2, as a refused backspace from "abc|d" gives the same two texts and
+    /// the same caret, and there 3 is right; so does one in a run of equal characters, "b|ook" giving "b|ok", settled
+    /// as "book", which puts it at 2 where it was at 1. Only the selection before the edit could tell the two apart,
+    /// and the view first learns of an edit after it; the backspace is preferred, as it is the key the software
+    /// keyboard has. And a model that settles "12" as "12/" makes a backspace after the "/" seem to do nothing, as "12"
+    /// settled as "12/" looks the same as a refused backspace; so it does without the view too, where the caret goes to
+    /// the end.
+    static func map(_ selection: Range<Int>, from x: String, to y: String, refused: Bool) -> Range<Int> {
         let from = Array(x), to = Array(y)
         let lower = characters(utf16: selection.lowerBound, in: x)
         let upper = characters(utf16: selection.upperBound, in: x)
         let start = lower == upper
-            ? caret(lower, from: from, to: to) : map(lower, from: from, to: to, afterAddedText: true)
+            ? caret(lower, from: from, to: to, refused: refused) : map(lower, from: from, to: to, afterAddedText: true)
         let end = lower == upper ? start : max(start, map(upper, from: from, to: to, afterAddedText: false))
         return utf16(characters: start, in: y)..<utf16(characters: end, in: y)
     }

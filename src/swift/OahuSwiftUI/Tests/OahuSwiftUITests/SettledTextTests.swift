@@ -1206,8 +1206,9 @@ struct SettledTextTests {
     }
 
     // raf:3ad1ad571e: a refused backspace after the first "o" of "book" leaves "b|ok". The "o" the model keeps could
-    // have been added before or after the caret, and the caret goes back after it, between the two "o"s, where it was
-    // before the key, so an "x" typed next gives "boxok".
+    // have been added before or after the caret, and as the edit was refused it was there before, so the caret goes
+    // back after it, between the two "o"s, where it was before the key, and an "x" typed next gives "boxok". SwiftUI
+    // sets "bok" twice here, as for a keystroke, and once in the test after.
     @available(macOS 14, *)
     @Test func theWriteOfARefusedBackspaceInARunPutsTheCaretBackWhereItWas() throws {
         let harness = Harness()
@@ -1217,12 +1218,51 @@ struct SettledTextTests {
         harness.advance(milliseconds: 50)
         harness.writeShown()
         #expect(harness.input.text == "book")
+        try expectAKeyAtTheCaret("x", gives: "boxok", in: harness)
+    }
+
+    @available(macOS 14, *)
+    @Test func theWriteOfARefusedBackspaceInARunSetOnceByTheFieldPutsTheCaretBackWhereItWas() throws {
+        let harness = Harness()
+        harness.answer = { $0.count < harness.value.count ? harness.value : $0 }
+        harness.value = "book"
+        harness.fieldText = "bok"
+        harness.input.selection = 1..<1
+        harness.type("bok")
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "book")
+        try expectAKeyAtTheCaret("x", gives: "boxok", in: harness)
+    }
+
+    // A model that keeps two decimals: "." typed between the "5" and the "0" of "50" gives "5.|0", settled as "5.00".
+    // The texts allow the caret after either zero the model added, but the edit was not refused, so the caret stays
+    // right after the ".", and a "2" typed next gives "5.200" as typed, not "5.020".
+    @available(macOS 14, *)
+    @Test func theWriteOfDecimalsTheModelAddedLeavesTheCaretAfterTheKeyTyped() throws {
+        let harness = Harness()
+        harness.answer = { text in
+            guard let dot = text.firstIndex(of: ".") else { return text }
+            let decimals = text.distance(from: dot, to: text.endIndex) - 1
+            return decimals < 2 ? text + String(repeating: "0", count: 2 - decimals) : text
+        }
+        harness.value = "50"
+        harness.key("5.0", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "5.00")
+        try expectAKeyAtTheCaret("2", gives: "5.200", in: harness)
+    }
+
+    /// Types `key` at the field's caret, which must be a caret, and expects the model to hold `value`.
+    @available(macOS 14, *)
+    private func expectAKeyAtTheCaret(_ key: Character, gives value: String, in harness: Harness) throws {
         let caret = try #require(harness.input.selection)
-        #expect(caret == 2..<2)
+        #expect(caret.isEmpty)
         var text = harness.input.text
-        text.insert("x", at: text.index(text.startIndex, offsetBy: caret.lowerBound))
+        text.insert(key, at: text.index(text.startIndex, offsetBy: caret.lowerBound))
         harness.key(text, selection: (caret.lowerBound + 1)..<(caret.lowerBound + 1))
-        #expect(harness.value == "boxok")
+        #expect(harness.value == value)
     }
 
     // A model that keeps a "$" in front: the field cleared settles as "$", and the caret goes after it.

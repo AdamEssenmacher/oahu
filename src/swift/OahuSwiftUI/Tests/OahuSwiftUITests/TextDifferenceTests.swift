@@ -42,6 +42,8 @@ struct TextDifferenceTests {
         let x: String
         let y: String
         let mapped: Int
+        /// Whether the edit was refused, the model settling on the value it held before; nil for both.
+        var refused: Bool?
         var testDescription: String { label }
     }
 
@@ -69,7 +71,13 @@ struct TextDifferenceTests {
         .init(label: "after a letter that lost its combining mark", offset: 1, x: "e\u{301}x", y: "ex", mapped: 1),
         .init(
             label: "a refused backspace of \"bo|ok\", before the run the \"o\" was added in", offset: 1, x: "bok",
-            y: "book", mapped: 2),
+            y: "book", mapped: 2, refused: true),
+        .init(
+            label: "\"bok\" accepted as \"book\", before the run", offset: 1, x: "bok", y: "book", mapped: 1,
+            refused: false),
+        .init(
+            label: "\"5.|0\" settled as \"5.00\", before the zeros the model added", offset: 2, x: "5.0", y: "5.00",
+            mapped: 2, refused: false),
         .init(label: "\"bok\" settled as \"book\", after the run", offset: 2, x: "bok", y: "book", mapped: 3),
         .init(label: "\"bok\" settled as \"book\", at the start", offset: 0, x: "bok", y: "book", mapped: 0),
         .init(label: "\"bok\" settled as \"book\", at the end", offset: 3, x: "bok", y: "book", mapped: 4),
@@ -78,11 +86,15 @@ struct TextDifferenceTests {
 
     @Test(arguments: maps)
     func aCaretIsMappedThroughTheCommonPrefixOrSuffix(_ row: Map) {
-        #expect(TextDifference.caret(row.offset, from: Array(row.x), to: Array(row.y)) == row.mapped)
+        for refused in row.refused.map({ [$0] }) ?? [false, true] {
+            let mapped = TextDifference.caret(row.offset, from: Array(row.x), to: Array(row.y), refused: refused)
+            #expect(mapped == row.mapped, "refused \(refused)")
+        }
     }
 
-    // For every x and y as below, and every offset of x: where y is longer and inserting some text at the offset
-    // makes y, a caret there goes after that text; anywhere else it goes where `map` puts it after added text.
+    // For every x and y as below, and every offset of x: after a refused edit, where y is longer and inserting some
+    // text at the offset makes y, a caret there goes after that text; anywhere else, and after any edit not refused,
+    // it goes where `map` puts it after added text, as before `insertions`.
     @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
     func aCaretGoesAfterTextThatInsertedAtItMakesTheNewText(_ alphabet: [Character], _ length: Int) {
         let texts = Self.texts(of: alphabet, upTo: length).map(Array.init)
@@ -93,11 +105,14 @@ struct TextDifferenceTests {
                 for offset in 0...x.count {
                     let fits = y.count > x.count && y.starts(with: x[..<offset])
                         && y.reversed().starts(with: x[offset...].reversed())
-                    let old = TextDifference.map(offset, from: x, to: y, afterAddedText: true)
+                    let old = Self.suffixFirst(offset, from: x, to: y)
                     let expected = fits ? y.count - (x.count - offset) : old
                     if expected != old { moved += 1 }
-                    let caret = TextDifference.caret(offset, from: x, to: y)
-                    if caret != expected { failures.append("\(String(x))|\(offset) to \(String(y)): \(caret)") }
+                    let refused = TextDifference.caret(offset, from: x, to: y, refused: true)
+                    let accepted = TextDifference.caret(offset, from: x, to: y, refused: false)
+                    if refused != expected || accepted != old {
+                        failures.append("\(String(x))|\(offset) to \(String(y)): \(refused), \(accepted)")
+                    }
                 }
             }
         }
@@ -150,7 +165,8 @@ struct TextDifferenceTests {
         return y.count - suffix
     }
 
-    // For every x and y as above, and every selection of x: a caret maps as `caret` places it, and stays a caret; a
+    // For every x and y as above, every selection of x, and an edit refused or not: a caret maps as `caret` places
+    // it, and stays a caret; a
     // selection that is not empty starts where the suffix first places its start and ends where the prefix first
     // places its end, and its start never passes its end. So a selection never grows over text the model only added
     // at its end. The letters are ASCII, so UTF-16 offsets are character offsets.
@@ -163,13 +179,16 @@ struct TextDifferenceTests {
                 let from = Array(x), to = Array(y)
                 for lower in 0...x.count {
                     for upper in lower...x.count {
-                        let start = lower == upper
-                            ? TextDifference.caret(lower, from: from, to: to)
-                            : Self.suffixFirst(lower, from: from, to: to)
-                        let end = lower == upper ? start : Self.prefixFirst(upper, from: from, to: to)
-                        let mapped = TextDifference.map(lower..<upper, from: x, to: y)
-                        if start > end || mapped != start..<max(start, end) {
-                            failures.append("\(x) \(lower)..<\(upper) to \(y): \(mapped), not \(start) \(end)")
+                        for refused in [false, true] {
+                            let start = lower == upper
+                                ? TextDifference.caret(lower, from: from, to: to, refused: refused)
+                                : Self.suffixFirst(lower, from: from, to: to)
+                            let end = lower == upper ? start : Self.prefixFirst(upper, from: from, to: to)
+                            let mapped = TextDifference.map(lower..<upper, from: x, to: y, refused: refused)
+                            if start > end || mapped != start..<max(start, end) {
+                                let found = "\(mapped), not \(start) \(end)"
+                                failures.append("\(x) \(lower)..<\(upper) to \(y), refused \(refused): \(found)")
+                            }
                         }
                     }
                 }
@@ -301,6 +320,8 @@ struct TextDifferenceTests {
         let x: String
         let y: String
         let mapped: Range<Int>
+        /// Whether the edit was refused, the model settling on the value it held before; nil for both.
+        var refused: Bool?
         var testDescription: String { label }
     }
 
@@ -345,7 +366,10 @@ struct TextDifferenceTests {
             mapped: 2..<2),
         .init(
             label: "a refused backspace of \"bo|ok\" puts the caret back between the two \"o\"s", selection: 1..<1,
-            x: "bok", y: "book", mapped: 2..<2),
+            x: "bok", y: "book", mapped: 2..<2, refused: true),
+        .init(
+            label: "\"bok\" accepted as \"book\" leaves the caret before the run", selection: 1..<1, x: "bok",
+            y: "book", mapped: 1..<1, refused: false),
         .init(
             label: "the \"o\" of \"bok\" selected, settled as \"book\", stays one character", selection: 1..<2,
             x: "bok", y: "book", mapped: 1..<2),
@@ -354,7 +378,11 @@ struct TextDifferenceTests {
 
     @Test(arguments: selections)
     func eachEndOfASelectionIsMappedInUTF16Offsets(_ row: Selection) {
-        #expect(TextDifference.map(row.selection, from: row.x, to: row.y) == row.mapped)
+        for refused in row.refused.map({ [$0] }) ?? [false, true] {
+            #expect(
+                TextDifference.map(row.selection, from: row.x, to: row.y, refused: refused) == row.mapped,
+                "refused \(refused)")
+        }
     }
 
     /// Every text of up to `length` characters from `alphabet`.

@@ -38,6 +38,10 @@ final class SettledText {
     /// keeps the selection (see `writeEnded`). It is not the value at the last read, which a binding the view is
     /// reused for replaces; nil before the first edit and after a reset.
     @ObservationIgnored private var settledByLastEdit: String?
+    /// The model's value read just before the last edit proposed; nil before the first edit and after a reset. Where
+    /// it equals `settledByLastEdit`, the edit was refused (see `writeEnded`). A repeated set, which proposes nothing,
+    /// leaves it.
+    @ObservationIgnored private var valueBeforeLastEdit: String?
     /// What the next check does, the number of the check that counts (an older one does nothing), and the releases
     /// made since the last set.
     @ObservationIgnored private(set) var phase = Phase.idle
@@ -172,8 +176,8 @@ final class SettledText {
     /// with it. An edit is a change of the model's value, so the user's change from B to `typed`, found as one
     /// replacement, is made to M, read just before (see `TextDifference.rebase`). `typed` is proposed as it is when it
     /// equals B, as the user changed nothing of the held text, and when an end of the change has no place in M: it lies
-    /// strictly inside the part where B and M differ, or that part of B is empty, as when M only added text to B, and
-    /// the end is at it, where it cannot be told whether the change goes before or after the added text. This is done
+    /// strictly inside the part where B and M differ, or M only added text to B and the end is where it may have added
+    /// it, where it cannot be told whether the change goes before or after the added text. This is done
     /// for a set alone, not for a change the field reported: a report can come inside SwiftUI's update of the view,
     /// where the binding gives the value it cached when it was made, so M read there can be old (in the text-editing
     /// harness it gave "A" while the model held "AB", and a key was lost). The last proposal recorded is `typed`, which
@@ -194,11 +198,12 @@ final class SettledText {
         released = 0
         if typed != proposal {
             var proposed = typed
-            if setBySwiftUI, let base = held {
-                let current = model()
-                if current != base, let rebased = TextDifference.rebase(typed, from: base, onto: current) {
-                    proposed = rebased
-                }
+            let current = model()
+            valueBeforeLastEdit = current
+            if setBySwiftUI, let base = held, current != base,
+                let rebased = TextDifference.rebase(typed, from: base, onto: current)
+            {
+                proposed = rebased
             }
             propose(proposed)
             proposal = typed
@@ -227,6 +232,7 @@ final class SettledText {
         proposal = nil
         model = nil
         settledByLastEdit = nil
+        valueBeforeLastEdit = nil
         forgetField()
         candidate?.stop()
         candidate = nil
@@ -311,13 +317,15 @@ final class SettledText {
     /// another text than before, and that text is the value the last edit settled on, each end of the selection
     /// recorded is mapped from the text before to the text after (see `TextDifference.map`), and the field's selection
     /// set there: the caret keeps its place in the text before and after the part that changed, and one inside that
-    /// part goes to the end of what replaced it. A write that changed nothing sets nothing. A write of another text
-    /// sets nothing either, and the caret goes to the end, as without the view: in the window such a write is not the
-    /// settled value's but a value the view model changed to by itself, during the hold or the window, another
-    /// binding's value when the view is reused for it, or the value left by an apply that finished after the edit
-    /// read the model. A hold that an accepted edit retired still opens the window at its release, and this check is
-    /// what keeps an unrelated change in it from moving the caret. A write that comes another way, which no watch
-    /// sees, sets nothing, and the caret goes where UIKit puts it, at the end; nothing else is tried.
+    /// part goes to the end of what replaced it; where the edit was refused, the model settling on the value it held
+    /// before, a caret goes after text the model added anywhere it may have been added. A write that changed nothing
+    /// sets nothing. A write of another text sets nothing either, and the caret goes to the end, as without the view:
+    /// in the window such a write is not the settled value's but a value the view model changed to by itself, during
+    /// the hold or the window, another binding's value when the view is reused for it, or the value left by an apply
+    /// that finished after the edit read the model. A hold that an accepted edit retired still opens the window at its
+    /// release, and this check is what keeps an unrelated change in it from moving the caret. A write that comes
+    /// another way, which no watch sees, sets nothing, and the caret goes where UIKit puts it, at the end; nothing else
+    /// is tried.
     private func writeEnded() {
         guard writes > 0 else { return }
         writes -= 1
@@ -326,7 +334,8 @@ final class SettledText {
         guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
         let text = captured.text
         guard text != write.text, text == settledByLastEdit else { return }
-        captured.select(TextDifference.map(selection, from: write.text, to: text))
+        let refused = settledByLastEdit == valueBeforeLastEdit
+        captured.select(TextDifference.map(selection, from: write.text, to: text, refused: refused))
     }
 
     /// The view's field reported a change of its text; what that means is stated in the view's type comment.
