@@ -14,6 +14,8 @@ file conformance/names/Keyword.kt
 file conformance/names/Keywords.kt
 file conformance/names/Limits.kt
 file conformance/names/List.kt
+file conformance/names/LocalDate.kt
+file conformance/names/LocalTime.kt
 file conformance/names/Members.kt
 file conformance/names/Mode.kt
 file conformance/names/MutableState.kt

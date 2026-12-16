@@ -67,7 +67,7 @@ struct ScreenProviderTests {
         let digest = Swift.Array(SHA256.hash(data: Data(try signature().utf8)))
         let hash = digest.prefix(8).reduce(Swift.UInt64(0)) { $0 << 8 | Swift.UInt64($1) }
         #expect(type.init().contractHash == hash)
-        #expect(hash == 0xd853_9660_dd16_1d88)
+        #expect(hash == 0xfcdc_fe9b_bf63_42b6)
     }
 
     // The screen opens the model on the port, which subscribes the stream, and closing the handle closes the model,

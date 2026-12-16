@@ -1,4 +1,4 @@
-oahu 2 contract BoardViewModel
+oahu 3 contract BoardViewModel
 stream 0 list Tasks: TaskRow
 stream 1 list Board: BoardRow
 stream 2 state Selection: Shape

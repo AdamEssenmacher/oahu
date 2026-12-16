@@ -182,7 +182,7 @@ public sealed class ContractRulesTests
         { "an enum declared in a generic type, over two type arguments", "public sealed record Query(string Text);", "public sealed record Query(string Text, Outer<int>.Mode One, Outer<string>.Mode Two);\npublic static class Outer<T> { public enum Mode { A } }", ["OAHU023 Mode"] },
         { "a record declared in a generic type, over two type arguments", "public sealed record Query(string Text);", "public sealed record Query(string Text, Outer<int>.Inner One, Outer<string>.Inner Two);\npublic static class Outer<T> { public sealed record Inner(int Count); }", ["OAHU023 Inner"] },
         { "a generic case", "public sealed record Query(string Text);", "public sealed record Query(string Text, Result Outcome);\npublic abstract record Result { public sealed record Done<T>(int Count) : Result; }", ["OAHU023 Done"] },
-        { "a framework struct with a Deconstruct", "IOahuState<string> Title { get; }", "IOahuState<DateOnly> Title { get; }", ["OAHU019 Title"] },
+        { "a framework struct with a Deconstruct", "IOahuState<string> Title { get; }", "IOahuState<DateTime> Title { get; }", ["OAHU019 Title"] },
         { "a type with the contract's native name, and a second type of that name", "public sealed record Query(string Text);", "public sealed record Query(string Text, Screen One, SCREEN Two);\npublic sealed record Screen(int Count);\npublic enum SCREEN { One }", ["OAHU022 query", "OAHU022 query"] },
         { "a ninth list, one inside another", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<OahuList<OahuList<OahuList<OahuList<OahuList<OahuList<OahuList<OahuList<int>>>>>>>>> Deep);", ["OAHU044 Deep"] },
     };
