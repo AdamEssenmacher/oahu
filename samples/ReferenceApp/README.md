@@ -1,6 +1,6 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). The other Android destinations show smaller interactions with the shared models. The complete planner, tabs and walkthroughs are currently on iOS.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). The other Android destinations show smaller interactions with the shared models. The complete planner, tabs and walkthroughs are currently on iOS.
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
@@ -70,6 +70,7 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Interaction | Command |
 | --- | --- |
 | Counter and navigation | `python3 tests/android/ReferenceApp/check_counter.py emulator-5554` |
+| View cancellation and cleanup | `python3 tests/android/ReferenceApp/check_cancellation.py emulator-5554` |
 | Text settlement, saving and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |
 | Password confirmation with disposable input | `python3 tests/android/ReferenceApp/check_password.py emulator-5554` |
 | Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |

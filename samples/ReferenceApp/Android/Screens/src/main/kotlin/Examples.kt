@@ -22,31 +22,3 @@ fun InboxViewModelScreen(model: InboxViewModel) {
         Text(if (model.busy) "Refreshing…" else "Refresh inbox")
     }
 }
-
-@Composable
-fun LoadsViewModelScreen(model: LoadsViewModel) {
-    var visible by remember(model) { mutableStateOf(false) }
-    var returns by remember(model) { mutableIntStateOf(0) }
-    LaunchedEffect(model) { model.awaitLoadDetails() }
-    Text("Hide the preview during loading, then finish details to release cleanup.")
-    Text("Details: ${model.details}")
-    Button(onClick = model::finishDetails, enabled = model.details == LoadPhase.Loading) { Text("Finish details") }
-    Text("Preview: ${model.preview}")
-    Text("Preview calls returned: $returns")
-    Button(onClick = { visible = !visible },
-        enabled = visible || (model.preview != LoadPhase.CleaningUp && model.preview != LoadPhase.Loading)) {
-        Text(if (visible) "Hide preview" else "Show preview")
-    }
-    if (visible) {
-        LaunchedEffect(model) {
-            try {
-                model.awaitLoadPreview()
-            } finally {
-                returns++
-            }
-        }
-        OutlinedButton(onClick = model::finishPreview, enabled = model.preview == LoadPhase.Loading) {
-            Text("Finish preview")
-        }
-    }
-}

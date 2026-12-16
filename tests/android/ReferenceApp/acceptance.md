@@ -1,10 +1,11 @@
 # Android reference app acceptance
 
-[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the six Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
+[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
 
 | Example | Check | Expected behavior |
 | --- | --- | --- |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
+| [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, refuse edits, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
 | [Password form](../../../samples/ReferenceApp/Guides/password.md) | [check_password.py](check_password.py) | Check focus, matching, visibility controls, Submit, Reset and clearing across visits. |
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
@@ -61,4 +62,16 @@ Adding Check the proof to Favorites changed the gallery row to ★ Check the pro
 aa43acbe4a836ded97ee89c3fdd416c89198c1a5fed75851a95cb23bb58df605  AdamE.Oahu.0.0.0-local.nupkg
 4f76cb4fa886c9ea1e2e0b3aa6f2ff45bbcc4e2b5e810cb29e7e014c7d568a26  AdamE.Oahu.Android.0.0.0-local.nupkg
 8312a880e21f73e0598df75eb04a82c60851d5a696fadae9767bbcf49a8d4415  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## View cancellation · December 16, 2026 · API 36 · arm64
+
+The isolated Release APK ran on the Pixel emulator. Hiding a loading preview showed Cleaning up with zero calls returned. Show preview was disabled and details kept loading. Finish details changed details to Loaded and the preview to Cancelled with one return. A second preview showed Coastal trail with two returns. Hiding the completed preview kept that count.
+
+On the next visit the counter started at zero. Pressing Android Back during preview cleanup and reopening showed a cancelled preview, a fresh details load and zero returns for the new visit.
+
+```text
+fbcfc6765182c94e2a289d64f20dd98be98e05b50ca7e4730ed5199784c3588b  AdamE.Oahu.0.0.0-local.nupkg
+9d435fb5d310c21b36d053019491d9214ba5a1a9d51835aa08132059408c5457  AdamE.Oahu.Android.0.0.0-local.nupkg
+865bb6873da325dbcb00883593327730024e3fa1f75f625ca0c04e019abb3e87  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```
