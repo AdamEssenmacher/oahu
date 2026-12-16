@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
 using Xunit;
@@ -285,6 +286,43 @@ public sealed class CollectionStateRowTests
         Assert.Equal([[new Op.Remove(1)]], observer.Values.Skip(1));
         VerifyMatches(list, entries, NotifiedRow, check);
         test.Finish();
+    }
+
+    // Two changes before the turn: the second finds the list queued already, and claims nothing.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void A_connected_list_does_not_keep_a_removed_item_whose_row_changed(int changes)
+    {
+        using var test = new OahuTestLoop();
+        var entries = new ObservableCollection<Entry>();
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var subscription = list.Subscribe(new Recording<Batch>());
+
+        var removed = ChangeAndRemove(test, entries, changes);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(removed.IsAlive);
+        Assert.Empty(list.Items);
+        test.Finish();
+        GC.KeepAlive(entries);
+    }
+
+    // In a method of its own, so that no local of the test keeps the item.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ChangeAndRemove(OahuTestLoop test, ObservableCollection<Entry> entries, int changes)
+    {
+        var entry = new Entry("a");
+        test.Run(() => entries.Add(entry));
+        test.Run(() =>
+        {
+            for (var i = 0; i < changes; i++)
+                entry.Text.Set("A" + i);
+        });
+        test.Run(() => entries.Remove(entry));
+        return new WeakReference(entry);
     }
 
     [Fact]

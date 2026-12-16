@@ -594,8 +594,9 @@ public static class OahuKeyedList
         // their rows are read at the next settle. One may be here twice; its mark says whether it is still to read.
         private readonly Queue<Watcher> _stale = new();
 
-        // In the state form, the watcher that claims the source's place in the loop's queue for the change it was last
-        // collected for, and that change's number: the deepest watcher that change reached.
+        // In the state form, while a change is told, the watcher that claims the source's place in the loop's queue for
+        // it, the deepest the change has reached, and the change's number. Cleared as it claims, so that the connection
+        // does not keep an item the collection lets go.
         private Watcher? _claimer;
         private long _claimChange;
 
@@ -1576,7 +1577,7 @@ public static class OahuKeyedList
 
                 // The deepest watcher the change reaches claims, and of the deepest the last collected, which the
                 // stable sort puts last: the source is queued behind every row state the change reaches.
-                if (connection._claimChange != change || depth >= connection._claimer!.Depth)
+                if (connection._claimer is not { } claimer || connection._claimChange != change || depth >= claimer.Depth)
                 {
                     connection._claimChange = change;
                     connection._claimer = this;
@@ -1585,8 +1586,14 @@ public static class OahuKeyedList
 
             // Only the watcher that claims for the change: the others' deliveries would queue the source ahead of a
             // deeper row state of the same change.
-            public IOahuLoopEntry? TakeDelivery() =>
-                connection._claimer == this ? connection._source.ClaimDelivery() : null;
+            public IOahuLoopEntry? TakeDelivery()
+            {
+                if (connection._claimer != this)
+                    return null;
+
+                connection._claimer = null;
+                return connection._source.ClaimDelivery();
+            }
 
             // A state that is not Oahu's own delivered, as a derived state hears one. Its replay as it is watched marks
             // an item that is marked as it is followed in any case.
