@@ -60,6 +60,18 @@ public sealed class NativeToolKotlinTests : IDisposable
         {
             IOahuState<int> Shown { get; }
         }
+
+        public enum SaveStatus { Editing, Saving, Saved, Refused }
+
+        [OahuContract]
+        public interface IEditor
+        {
+            IOahuState<SaveStatus> Status { get; }
+
+            System.Threading.Tasks.Task Save();
+
+            System.Threading.Tasks.Task Load(System.Threading.CancellationToken cancellation);
+        }
         """;
 
     // The folder of the screen providers under a Kotlin output folder, which the JVM module's folders set aside.
@@ -170,14 +182,14 @@ public sealed class NativeToolKotlinTests : IDisposable
         var screens = _stamps.Build("Screens.Contracts", [Screens]).ImplementationPath;
         var read = StampReader.Read(screens);
         Assert.Equal(
-            [("Conformance.IContext", KotlinConformanceSourcesTests.Context), ("Conformance.IWelcome", KotlinConformanceSourcesTests.Welcome)],
+            [("Conformance.IContext", KotlinConformanceSourcesTests.Context), ("Conformance.IEditor", KotlinConformanceSourcesTests.Editor), ("Conformance.IWelcome", KotlinConformanceSourcesTests.Welcome)],
             read.Contracts.Select(contract => (contract.FullName, contract.Signature)).Order());
 
         var (exit, output, error) = Run("--assembly", screens, "--kotlin-out", "Out", "--kotlin-package", "conformance.screens");
 
         Assert.Equal(0, exit);
         Assert.Equal("", error);
-        Assert.Equal($"kotlin: 4 written, 0 deleted, 0 unchanged in {Out}\n", output);
+        Assert.Equal($"kotlin: 7 written, 0 deleted, 0 unchanged in {Out}\n", output);
         Assert.Equal(Generated(ScreensCheckedIn), Files(Out));
     }
 

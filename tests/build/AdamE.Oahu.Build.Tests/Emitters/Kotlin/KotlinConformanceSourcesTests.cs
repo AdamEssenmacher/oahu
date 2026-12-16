@@ -79,6 +79,8 @@ public sealed class KotlinConformanceSourcesTests
     /// Its preview's functions are named as what they call on the preview port: setState, setList, onEdit, onMethod and
     /// emitPublish, beside publish. Every value kind a stream or a method carries is
     /// here: unit, nullable, a list, a duration, a keyed union's rows, beside Names' Box, the same type.
+    /// Return, Call, SubscribeEvents and CallAwaited return a Task, so each has a suspend form, awaitX, of no value, of a
+    /// value, of a list and of a record; CallAwaited is named as what each suspend form calls on the connection.
     /// </summary>
     internal static readonly string Members = """
         oahu 2 contract Members
@@ -95,17 +97,18 @@ public sealed class KotlinConformanceSourcesTests
         stream 10 list List: Box
         stream 11 state State: Companion?
         stream 12 events Publish: Companion?
-        member 0 method Return()
+        member 0 method Return() task
         member 1 edit Is: stream 1
         member 2 edit IsOpen: stream 2
-        member 3 method Call(when: KProperty)
+        member 3 method Call(when: KProperty) task
         member 4 edit Lasts: stream 8
         member 5 method Close(port: OahuPort?)
-        member 6 method SubscribeEvents(value: list<duration?>)
+        member 6 method SubscribeEvents(value: list<duration?>) task
         member 7 method MutableStateOf(value: int)
         member 8 method CheckNotNull(value: string?)
         member 9 method Edit(value: string)
         member 10 method Method()
+        member 11 method CallAwaited(value: Flow) task
         type Flow = record {Value: int}
         type MutableState = enum {Set, Unset}
         type Box = keyed union {Companion {Key: string, Size: int, Is: bool}, Empty {Key: string}}
@@ -155,6 +158,14 @@ public sealed class KotlinConformanceSourcesTests
 
     internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
 
+    /// <summary>
+    /// The contract of the examples in docs/contracts.md's Awaiting a call and Cancelling an awaited call, whose
+    /// Kotlin the Compose module's tests compile against its generated model.
+    /// </summary>
+    internal static readonly string Editor =
+        "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
+        "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
+
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
 
     // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
@@ -195,7 +206,7 @@ public sealed class KotlinConformanceSourcesTests
         "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
         "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
         "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
-        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context)), "conformance.screens"),
+        _ => (EmitContextTests.Set(("Conformance.IWelcome", Welcome), ("Conformance.IContext", Context), ("Conformance.IEditor", Editor)), "conformance.screens"),
     };
 
     // The class files each conformance module's build writes for its generated folders, as KotlinClassFiles predicts

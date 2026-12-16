@@ -31,23 +31,28 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 ///
 /// (2) A model reads and writes each stream's value inline, in its constructor and its preview's functions, so its cost
 /// a stream grows with the value's depth. Of the shallowest values, its constructor fails first: 2,300 keyed lists
-/// compile, the constructor's last instruction at offset 64,288, and 2,350 fail as a method too large. Its constructor's
-/// bytes a stream: a keyed list 28, an editable and its edit 31 for the pair, a state 23, an event stream 19, and a
-/// method none. Its constants a counted stream or member, the model's and its preview's: a keyed list 18 and 17, an
-/// editable or its edit 9.5 and 8.5, a state 13 and 6, an event stream 9 and 6, a method, with a Task or without, 1 and
-/// 11. Of the deepest values, eight nullable lists of a nullable record of its own, no failure was measured, since
-/// compiling near one needs several times the memory a build has. Measured with an 8 GB Kotlin daemon: 250 editables
-/// with their edits, 500 counted, give the model 17,590 constants and a 7.5 KB constructor and its preview 21,328
-/// constants; 425 of each, 850 counted, compile too, the model 29,681 constants and a 12.9 KB constructor and its preview
-/// 36,056 constants. 500 keyed lists of such rows give the model 17,117 constants and a 13.9 KB constructor and its
-/// preview 19,603; 500 Task methods of such an argument, the model 17,767 and its preview 20,183. The preview's constants
-/// a counted unit, at that depth: an editable or its edit 42.7, a Task method 40.4, a keyed list 39.2; the model's are
-/// about 35 for each. Extrapolated, not measured, from the two points of editables: the preview's constants grow about 42
-/// a unit, and would reach 65,535 near 1,550 deepest editables and edits. The limit is kept at 500, which is measured to
-/// compile for each of these three kinds at the deepest value, where the nearest JVM limit, the preview's constants, is at about 33%
-/// (21,328 of 65,535); 500 is under a third of the extrapolated first failure and under a quarter, 21%, of the measured
-/// shallow one. It is the lower number because a limit can be raised later without breaking a contract that compiles
-/// today, and cannot be lowered.
+/// compile, the constructor's last instruction at offset 64,288, and 2,350 fail as a method too large. Its
+/// constructor's bytes a stream: a keyed list 28, an editable and its edit 31 for the pair, a state 23, an event stream
+/// 19, and a method none. Its constants a counted stream or member, the model's and its preview's: a keyed list 18 and
+/// 17, an editable or its edit 9.5 and 8.5, a state 13 and 6, an event stream 9 and 6, a method 1 and 11, and a Task
+/// method, whose suspend form awaitX is a second function of the model, 2 and 11. Of the deepest values, eight nullable
+/// lists of a nullable record of its own, no failure was measured, since compiling near one needs several times the
+/// memory a build has. Measured with an 8 GB Kotlin daemon: 250 editables with their edits, 500 counted, give the model
+/// 17,590 constants and a 7.5 KB constructor and its preview 21,328 constants; 425 of each, 850 counted, compile too,
+/// the model 29,681 constants and a 12.9 KB constructor and its preview 36,056 constants. 500 keyed lists of such rows
+/// give the model 17,117 constants and a 13.9 KB constructor and its preview 19,603; 500 methods of such an argument,
+/// each of a record of its own, the model 17,766 and its preview 20,183, and 500 Task methods, whose awaitX writes the
+/// argument a second time, the model 29,810 and its preview 20,184, the largest method a value's write of 6,693 bytes;
+/// the suspend form makes one suspend call, its last, so it adds no class. The preview's constants a counted unit, at
+/// that depth: an editable or its edit 42.7, a Task method 40.4, a keyed list 39.2; the model's are about 35 for each,
+/// but a Task method's, 59.6. Extrapolated, not measured, from the two points of editables: the preview's constants
+/// grow about 42 a unit, and would reach 65,535 near 1,550 deepest editables and edits; from the Task methods, the
+/// model's grow about 60 a unit, and would reach it near 1,100. The limit is kept at 500, which is measured to compile
+/// for each of these three kinds at the deepest value, where the nearest JVM limit is under 46% used: the model's
+/// constants with 500 Task methods (29,810 of 65,535, 45.5%), and the preview's with editables, about 33% (21,328). 500
+/// is under half of the first failure extrapolated for Task methods, under a third of that for editables, and under a
+/// quarter, 21%, of the measured shallow one. It is the lower number because a limit can be raised later without
+/// breaking a contract that compiles today, and cannot be lowered.
 ///
 /// (3) A class file holds each of its methods' descriptors, and each generic signature, as one constant of at most
 /// 65,535 bytes of modified UTF-8. The data class of a record or a union's case spells every field's JVM type in its
