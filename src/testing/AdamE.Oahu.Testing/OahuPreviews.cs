@@ -231,10 +231,12 @@ public static class OahuPreviews
             disposable?.Dispose();
 
             if (loop.Loop.GetFirstFault() is { } fault)
-                return Fail("the loop faulted.", fault);
+                return Fail($"the loop faulted: {fault.Message}", fault);
             if (loop.TakeFailures() is { Count: > 0 } failures)
             {
-                return Fail("the loop reported a failure: a method or a close threw, or a task failed.",
+                return Fail(
+                    "the loop reported a failure: a method or a close threw, or a task failed. " +
+                    string.Join(" ", failures.Select(failure => $"{failure.GetType()}: {failure.Message}")),
                     failures.Count == 1 ? failures[0] : new AggregateException(failures));
             }
 

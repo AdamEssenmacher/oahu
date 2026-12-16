@@ -64,7 +64,8 @@ public sealed class OahuPreviewsTests
 
         Assert.Equal(
             Header(1) + "AdamE.Oahu.Testing.Tests.LeavesFailure.Closes_badly (CounterViewModel.Closes_badly): the " +
-            "loop reported a failure: a method or a close threw, or a task failed.",
+            "loop reported a failure: a method or a close threw, or a task failed. " +
+            "System.AggregateException: Closing the hosted screen failed. (The resource broke.)",
             thrown.Message);
         Assert.IsType<AggregateException>(thrown.InnerException);
     }
