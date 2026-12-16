@@ -43,7 +43,7 @@ public sealed class AndroidBuildTests : IDisposable
                 """,
             appItems: """
                 <OahuGradleModule Include="Screens" Package="com.example.screens" />
-                <OahuPreviewProject Include="../Previews/Previews.csproj" Condition="'$(Previews)' == 'true'" />
+                <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" Condition="'$(Previews)' == 'true'" />
                 """);
         Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "Screens", "build.gradle.kts"), "plugins { }\n");

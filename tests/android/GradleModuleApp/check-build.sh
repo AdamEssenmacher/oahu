@@ -5,7 +5,8 @@ set -Eeuo pipefail
 # AdamE.Oahu.Android is built, with real Gradle, and checks the Gradle build's steps, each on the build before it:
 # 1. cold: Gradle builds the module, and the APK holds the screen's class, the generated model's and, from the
 #    debug source set, the preview catalog's, which the build captured from the app's preview project;
-# 2. again with nothing changed: no Gradle runs, and no capture;
+# 2. again with nothing changed: no Gradle runs, no capture, and the restore, now with the build package's targets
+#    imported, is up to date and leaves the app's assets as the first restore, without them, wrote them;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
 # 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
 #    and passes once the screen and the app's C# follow, with the new model and catalog in the APK and not the old;
@@ -211,12 +212,23 @@ fi
 read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
 defines Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
+assets=$app/obj/project.assets.json
+LC_ALL=C grep -qF 'AdamE.Oahu.Testing' "$assets" && fail "The app's assets hold the preview project's AdamE.Oahu.Testing."
+cp "$assets" "$copy/assets-cold.json"
 [[ -f $previews/CounterViewModelPreviews.kt ]] || fail 'The generator wrote no CounterViewModelPreviews.kt in the debug source set.'
 LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'The cold build captured no previews.'
 defines Debug "$types/CounterViewModelPreviews;" || fail 'The APK has no class of the preview catalog.'
 
 step '2. A build with nothing changed' again
+log=$copy/logs/restore-again.log
+(cd "$copy" && dotnet restore "$app" -r android-x64 "-p:OahuPackageVersion=$version" "-p:RestorePackagesPath=$copy/packages" -v:n) > "$log" 2>&1 ||
+    fail 'The restore with the build package'"'"'s targets failed.'
+LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail "The restore with the build package's targets restored again."
+cmp -s "$copy/assets-cold.json" "$assets" || fail "The restore with the build package's targets changed the app's assets."
+log=$copy/logs/again.log
 build Debug || fail 'The build with nothing changed failed.'
+LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail 'The build with nothing changed restored again.'
+cmp -s "$copy/assets-cold.json" "$assets" || fail "The restore with the build package's targets changed the app's assets."
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
 LC_ALL=C grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'

@@ -54,7 +54,7 @@ public sealed class PreviewBuildTests : IDisposable
 
     public PreviewBuildTests() => _app = new AppBuild(appItems: """
         <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
-        <OahuPreviewProject Include="../Previews/Previews.csproj" />
+        <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
         """);
 
     public void Dispose() => _app.Dispose();
@@ -191,7 +191,7 @@ public sealed class PreviewBuildTests : IDisposable
         _app.Dispose();
         using var app = new AppBuild(appItems: """
             <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
-            <OahuPreviewProject Include="../Previews/Previews.csproj" Condition="'$(NoPreviews)' != 'true'" />
+            <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" Condition="'$(NoPreviews)' != 'true'" />
             """);
         WritePreviews(app.Root);
         app.Build().Succeeded();
@@ -298,6 +298,29 @@ public sealed class PreviewBuildTests : IDisposable
         Assert.True(File.Exists(Catalog));
     }
 
+    // A preview reference whose assembly is referenced would bring the fixtures' packages into the app at its first
+    // restore, before the targets are there to say otherwise: an error, before any reference is built, that gives the
+    // line to write.
+    [Fact]
+    public void A_preview_reference_without_ReferenceOutputAssembly_false_is_an_error_that_gives_the_line()
+    {
+        _app.Dispose();
+        using var app = new AppBuild(appItems: """
+            <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
+            <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" />
+            """);
+        WritePreviews(app.Root);
+
+        var run = app.Build("-v:n");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(
+            "error OAHU261: The preview project ../Previews/Previews.csproj is a reference of the app's assembly, and the app's restore would bring its packages, AdamE.Oahu.Testing among them, into the app. Write it as <ProjectReference Include=\"../Previews/Previews.csproj\" OahuPreview=\"true\" ReferenceOutputAssembly=\"false\" />.",
+            run.Output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(app.Root, "Previews", "bin")));
+        Assert.False(Directory.Exists(app.Swift));
+    }
+
     // A capture that takes longer than the timeout is ended, is an error, and leaves no capture to take as current.
     [Fact]
     public void A_capture_past_its_timeout_is_ended_and_leaves_no_capture()
@@ -328,7 +351,7 @@ public sealed class KotlinPreviewBuildTests : IDisposable
     {
         _app = new AppBuild(appItems: """
             <OahuGradleModule Include="Android/Screens" Package="com.example.screens" />
-            <OahuPreviewProject Include="../Previews/Previews.csproj" GlobalPropertiesToRemove="TargetPlatformIdentifier" Condition="'$(NoPreviews)' != 'true'" />
+            <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="TargetPlatformIdentifier" Condition="'$(NoPreviews)' != 'true'" />
             """);
         Directory.CreateDirectory(Module);
         File.WriteAllText(Path.Combine(Module, "build.gradle.kts"), "plugins { }\n");

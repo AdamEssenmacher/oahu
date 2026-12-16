@@ -39,15 +39,15 @@ The contract is named by its full metadata name and its assembly's name, with it
 
 ## In an app's build
 
-An app keeps its fixtures in a project of their own, a `net11.0` library that references `AdamE.Oahu.Testing` and the app's contracts, and declares it in the app's project:
+An app keeps its fixtures in a project of their own, a `net11.0` library that references `AdamE.Oahu.Testing` and the app's contracts, and references it from the app's project, marked as its preview project:
 
 ```xml
 <ItemGroup>
-  <OahuPreviewProject Include="../App.Previews/App.Previews.csproj" />
+  <ProjectReference Include="../App.Previews/App.Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
 </ItemGroup>
 ```
 
-The project is restored and built with the app, and nothing of it is the app's: it is no reference of the app's compiler, and none of its assemblies, `AdamE.Oahu.Testing` among them, is in the app's output or package. It builds without the app's runtime identifier and self-contained settings.
+`ReferenceOutputAssembly="false"` is written in the project file so that the app's restore, even its first, before the build package's targets are there, brings none of the preview project's packages into the app; a preview reference without it is a build error, `OAHU261`, that gives the line to write. The project is restored and built with the app, and nothing of it is the app's: it is no reference of the app's compiler, and none of its assemblies, `AdamE.Oahu.Testing` among them, is in the app's output or package. It builds without the app's runtime identifier and self-contained settings.
 
 Each build of the app that generates native code, as an iOS or Android build does, captures the fixtures of each preview project before the generator runs, and the generator writes their catalogs: the Swift ones in the Swift folder, inside `#if DEBUG`, and the Kotlin ones in the Gradle module's `src/debug/kotlin/generated`, which only its debug variant compiles, or in the folder `OahuKotlinPreviewsFolder` names. Debug and Release builds write the same files. The capture is `oahu/previews/<assembly>.json` in the app's intermediate folder.
 
@@ -55,4 +55,4 @@ A build captures again only when an assembly or the dependencies file in the pre
 
 A fixture that fails is a build error, `OAHU260`, that names it by its type and method and its ID, and the build stops before the generator. A failed or ended capture leaves no capture, so the next build captures again.
 
-`OahuPreviews` set to `false` turns captures off, and the preview project is not built. A build without captures, so turned off or once the app has no preview project, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder. A design-time build captures nothing.
+`OahuPreviews` set to `false` turns captures off, and the preview project is not built, though the app's restore still restores it. A build without captures, so turned off or once the app has no preview reference, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder. A design-time build captures nothing.
