@@ -48,3 +48,12 @@ def launch():
         sys.exit("Install the reference APK first")
     adb("shell", "am", "start", "-S", "-W", "-n", activity)
     wait_for("Explore")
+
+
+def button(nodes, label, enabled=True):
+    for node in nodes:
+        if node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter()):
+            if (node.get("enabled") == "true") != enabled:
+                raise AssertionError(f"Expected {label} enabled={enabled}")
+            return node
+    raise AssertionError(f"Missing control {label}")

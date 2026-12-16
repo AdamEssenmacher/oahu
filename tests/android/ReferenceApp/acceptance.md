@@ -1,6 +1,6 @@
 # Android reference app acceptance
 
-[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the four Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
+[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the five Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
 
 | Example | Check | Expected behavior |
 | --- | --- | --- |
@@ -8,6 +8,7 @@
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, refuse edits, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
 | [Password form](../../../samples/ReferenceApp/Guides/password.md) | [check_password.py](check_password.py) | Check focus, matching, visibility controls, Submit, Reset and clearing across visits. |
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
+| [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -45,4 +46,16 @@ The play buttons disabled at one and five. Switching off hid the controls. Switc
 f7e9fa0356dcd6e101f7fd3cf1409f3b4d51f76fe084e49856c1a4c9d7390748  AdamE.Oahu.0.0.0-local.nupkg
 ed0898f25da780dde535dc8ad17a60467fcac2d0e6a5c57aab4657ba8c97851d  AdamE.Oahu.Android.0.0.0-local.nupkg
 ae075f3d7738a43a5aef3c5c7f287ede127f7e4f4051e09c7d4403331d7f6171  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Digest settings · December 16, 2026 · API 36 · arm64
+
+The isolated Release APK started with a saved weekly digest. Turning on Daily digest enabled Save frequency while the summary stayed weekly. Saving changed the summary to daily and disabled the button. Apply preset switched the form back to weekly, enabled Save and replaced Personal phone and Tablet with Desktop and Work phone.
+
+Updating the old collection changed only the Previous line. Updating the current collection renamed Work phone to New phone and added New watch after it. Saving weekly disabled Save. Reopening preserved both lists. Applying the preset again restored Personal phone and Tablet and moved the updated list to Previous. The dependent controls check also passed on this build.
+
+```text
+aa43acbe4a836ded97ee89c3fdd416c89198c1a5fed75851a95cb23bb58df605  AdamE.Oahu.0.0.0-local.nupkg
+4f76cb4fa886c9ea1e2e0b3aa6f2ff45bbcc4e2b5e810cb29e7e014c7d568a26  AdamE.Oahu.Android.0.0.0-local.nupkg
+8312a880e21f73e0598df75eb04a82c60851d5a696fadae9767bbcf49a8d4415  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

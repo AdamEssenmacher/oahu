@@ -2,18 +2,9 @@
 
 import re
 
-from emulator import adb, launch, screen, tap, tap_node
+from emulator import adb, button, launch, screen, tap, tap_node
 
 lower = "Lower maximum to 30%"
-
-
-def button(nodes, label, enabled=True):
-    for node in nodes:
-        if node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter()):
-            if (node.get("enabled") == "true") != enabled:
-                raise AssertionError(f"Expected {label} enabled={enabled}")
-            return node
-    raise AssertionError(f"Missing control {label}")
 
 
 def check(summary, allowed=True, maximum=100):

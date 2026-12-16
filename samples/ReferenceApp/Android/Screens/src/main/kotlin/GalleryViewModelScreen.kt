@@ -41,6 +41,9 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
                     ) {
                         Text(page.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                         OahuMount(page.mountId)
+                        if (page.mountId == model.digestId) {
+                            DigestDemoActions(model)
+                        }
                     }
                 }
             }

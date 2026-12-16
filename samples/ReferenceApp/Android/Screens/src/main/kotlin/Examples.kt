@@ -4,14 +4,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 
 @Composable
-fun DigestViewModelScreen(model: DigestViewModel) {
-    Text(model.summary)
-    Text("Daily digest")
-    Switch(checked = model.daily, onCheckedChange = { model.daily = it })
-    Button(onClick = model::save, enabled = model.canSave) { Text("Save") }
-}
-
-@Composable
 fun TaskDetailViewModelScreen(model: TaskDetailViewModel) {
     Button(onClick = model::toggleFavorite) {
         Text(if (model.isFavorite) "Remove from Favorites" else "Add to Favorites")
