@@ -845,7 +845,7 @@ Foundation has no type for either, so a screen converts at the control that need
   Text(model.due.gmtDate, format: Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
   ```
 
-  A time of day is the same with `OahuTime` and `.hourAndMinute`. A control or a format left in the user's zone shows the day before, or another hour, where that zone is behind UTC.
+  A time of day is the same with `OahuTime` and `.hourAndMinute`. A control or a format left in the user's zone shows the day before where that zone is behind UTC, and another hour wherever its offset is not zero.
 - **Before 1582-10-15**, Foundation's Gregorian calendar follows the Julian one, so a `Date` made from an earlier day is labelled up to ten days off. Show such a day from its `year`, `month` and `day`.
 
 In Kotlin, generated code holds a day as a `java.time.LocalDate`, whose calendar is the same one, and a time of day as a `java.time.LocalTime`.
