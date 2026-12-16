@@ -74,6 +74,5 @@ public sealed partial class ProjectTask : ITaskDetailViewModel
     public void ToggleFavorite()
     {
         _favorite.Set(!_favorite.Current);
-        _changed();
     }
 }

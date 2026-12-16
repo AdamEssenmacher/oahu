@@ -1,19 +1,28 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using AdamE.Oahu;
-using Op = AdamE.Oahu.ListOp<ReferenceApp.TaskRow>;
 
 namespace ReferenceApp;
 
 public sealed record TaskRow(string Key, string Title, bool IsFavorite, long MountId) : IOahuKeyed;
 public sealed record TaskMove(string Key, int To);
 
-public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuMount> mount) : IDisposable
+public sealed class TaskBoard : IDisposable
 {
-    private readonly KeyedListSource<TaskRow> _rows = new();
-    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
-
+    private readonly string _workspace;
+    private readonly Func<ITaskDetailViewModel, OahuMount> _mount;
+    private readonly Entries _entries = new();
+    private readonly KeyedListSource<TaskRow> _rows;
     private readonly StateSource<bool> _canUndoDelete = new(false);
     private readonly Stack<DeletedTask[]> _deletions = new();
     private sealed record DeletedTask(int Index, string Key, ProjectTask Task);
+
+    public TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuMount> mount)
+    {
+        _workspace = workspace;
+        _mount = mount;
+        _rows = OahuKeyedList.FromCollection(_entries, entry => entry.Row);
+    }
 
     public IOahuState<bool> CanUndoDelete => _canUndoDelete;
     public IOahuKeyedList<TaskRow> Tasks => _rows;
@@ -25,40 +34,29 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
         if (string.IsNullOrWhiteSpace(title))
             return;
 
-        var key = $"{workspace}-{id}";
-        var task = new ProjectTask(title.Trim(), () => Refresh(key));
-        var entry = new Entry(task, mount(task));
-        _entries.Add(key, entry);
-        _rows.Apply([new Op.Insert(_rows.Items.Count, entry.Row(key))]);
-    }
-
-    private void Refresh(string key)
-    {
-        int index = _rows.IndexOf(key);
-        if (index < 0)
-            return;
-
-        var row = _entries[key].Row(key);
-        if (row != _rows.Items[index])
-            _rows.Apply([new Op.Replace(index, row)]);
+        var key = $"{_workspace}-{id}";
+        if (_rows.IndexOf(key) >= 0)
+            throw new ArgumentException("Duplicate task key.", nameof(id));
+        var task = new ProjectTask(title.Trim());
+        _entries.Add(new Entry(key, task, _mount(task)));
     }
 
     public void ToggleFavorite(string key)
     {
-        if (_entries.TryGetValue(key, out var entry))
-            entry.Task.ToggleFavorite();
+        int index = _rows.IndexOf(key);
+        if (index >= 0)
+            _entries[index].Task.ToggleFavorite();
     }
 
     public void Move(TaskMove move)
     {
         int from = _rows.IndexOf(move.Key);
-        if (from >= 0 && from != move.To && move.To >= 0 && move.To < _rows.Items.Count)
-            _rows.Apply([new Op.Move(from, move.To)]);
+        if (from >= 0 && from != move.To && move.To >= 0 && move.To < _entries.Count)
+            _entries.Move(from, move.To);
     }
 
     public void Delete(OahuList<string> keys)
     {
-        // Each index is relative to the result of the preceding removal.
         var indices = keys.Distinct(StringComparer.Ordinal)
             .Select(_rows.IndexOf)
             .Where(i => i >= 0)
@@ -67,17 +65,16 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
         if (indices.Length == 0)
             return;
 
-        var removed = indices.Select(i =>
+        var removed = indices.Select(i => _entries[i]).ToArray();
+        _entries.ChangeTogether(items =>
         {
-            var key = _rows.Items[i].Key;
-            return new DeletedTask(i, key, _entries[key].Task);
-        }).ToArray();
-        _rows.Apply(indices.Select(i => new Op.Remove(i)).ToArray());
-        foreach (var item in removed)
-            if (_entries.Remove(item.Key, out var entry))
-                entry.Mount.Dispose();
+            foreach (int index in indices)
+                items.RemoveAt(index);
+        });
+        foreach (var entry in removed)
+            entry.Mount.Dispose();
 
-        _deletions.Push(removed);
+        _deletions.Push(indices.Zip(removed, (i, entry) => new DeletedTask(i, entry.Key, entry.Task)).ToArray());
         _canUndoDelete.Set(true);
     }
 
@@ -87,27 +84,41 @@ public sealed class TaskBoard(string workspace, Func<ITaskDetailViewModel, OahuM
             return;
 
         // Restore in ascending order. Keep domain identity but never reuse a retired mount.
-        var inserts = new List<Op>();
-        foreach (var item in removed.Reverse())
+        _entries.ChangeTogether(items =>
         {
-            var entry = new Entry(item.Task, mount(item.Task));
-            _entries.Add(item.Key, entry);
-            inserts.Add(new Op.Insert(item.Index, entry.Row(item.Key)));
-        }
-        _rows.Apply(inserts);
+            foreach (var item in removed.Reverse())
+                items.Insert(item.Index, new Entry(item.Key, item.Task, _mount(item.Task)));
+        });
         _canUndoDelete.Set(_deletions.Count > 0);
     }
 
     public void Dispose()
     {
-        foreach (var entry in _entries.Values)
+        foreach (var entry in _entries)
             entry.Mount.Dispose();
         _entries.Clear();
         _deletions.Clear();
     }
 
-    private sealed record Entry(ProjectTask Task, OahuMount Mount)
+    private sealed class Entry(string key, ProjectTask task, OahuMount mount)
     {
-        public TaskRow Row(string key) => new(key, Task.Title.Current, Task.IsFavorite.Current, Mount.Id);
+        public string Key => key;
+        public ProjectTask Task => task;
+        public OahuMount Mount => mount;
+        public IOahuState<TaskRow> Row { get; } = OahuState.Derive(task.Title, task.IsFavorite,
+            (title, favorite) => new TaskRow(key, title, favorite, mount.Id));
+    }
+
+    // Notify once per user action so the keyed list reconciles only the final order.
+    private sealed class Entries : ObservableCollection<Entry>
+    {
+        public void ChangeTogether(Action<IList<Entry>> change)
+        {
+            CheckReentrancy();
+            change(Items);
+            OnPropertyChanged(new(nameof(Count)));
+            OnPropertyChanged(new("Item[]"));
+            OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
+        }
     }
 }

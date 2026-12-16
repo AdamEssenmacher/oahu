@@ -74,5 +74,6 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Password confirmation with disposable input | `python3 tests/android/ReferenceApp/check_password.py emulator-5554` |
 | Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
 | Digest settings and device replacement | `python3 tests/android/ReferenceApp/check_digest.py emulator-5554` |
+| Task detail and gallery favorite state | `python3 tests/android/ReferenceApp/check_favorites.py emulator-5554` |
 
 The gallery belongs to the activity. Recreating the activity starts a new gallery with fresh example data.

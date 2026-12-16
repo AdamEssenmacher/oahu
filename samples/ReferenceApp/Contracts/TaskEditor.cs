@@ -10,13 +10,11 @@ public sealed partial class ProjectTask
     private readonly EditableSource<string> _draftTitle;
     private readonly EditableSource<int> _draftMinutes;
     private readonly StateSource<EditPhase> _phase = new(EditPhase.Idle);
-    private readonly Action _changed;
 
     private static bool CanEdit(EditPhase phase) => phase is EditPhase.Editing or EditPhase.Failed;
 
-    public ProjectTask(string title, Action changed)
+    public ProjectTask(string title)
     {
-        _changed = changed;
         _title = new(title);
         _draftTitle = new(title, (current, proposed) => CanEdit(_phase.Current) ? proposed : current);
         _draftMinutes = new(60, (current, proposed) =>
@@ -74,7 +72,6 @@ public sealed partial class ProjectTask
 
         _title.Set(title);
         _duration.Edit(TimeSpan.FromMinutes(minutes));
-        _changed();
         _phase.Set(EditPhase.Saved);
     }
 
