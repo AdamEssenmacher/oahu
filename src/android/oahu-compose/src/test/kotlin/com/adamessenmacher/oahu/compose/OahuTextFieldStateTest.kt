@@ -59,6 +59,7 @@ private val noDigits = { c: String, p: String -> if (p.any(Char::isDigit)) c els
 private val atMostFive = { _: String, p: String -> p.take(5) }
 private val notEmpty = { c: String, p: String -> p.ifEmpty { c } }
 private val refuseAll = { c: String, _: String -> c }
+private val atMostFour = { _: String, p: String -> p.take(4) }
 private val slashAfterTwoDigits = { _: String, p: String -> if (p.length == 2 && p.all(Char::isDigit)) "$p/" else p }
 
 /**
@@ -197,7 +198,8 @@ class OahuTextFieldStateTest {
     }
 
     // An edit the model settles back on the text from before it, as a refusal does: the field shows that text with the
-    // caret at the end of the selection from before the edit, collapsed, rather than a caret mapped from the typed text.
+    // caret at the end of the selection from before the edit, collapsed, rather than a caret mapped from the typed
+    // text.
 
     @Test
     fun aRefusedBackspaceAtTheEndLeavesTheCaretAtTheEnd() {
@@ -326,6 +328,119 @@ class OahuTextFieldStateTest {
             assertEquals(TextRange(3), field.state.selection)
             assertEquals(listOf("abn", "abn1"), model.proposals)
         }
+    }
+
+    // An edit the model settles back on the text from before it, where the typed text up to the caret starts that
+    // text: the caret stays where the edit put it, so a key a length limit cuts moves it over the character it equals.
+
+    /** raf:b29fe5bdc7. Each key moves the caret, so the next one lands after it. */
+    @Test
+    fun keysTypedOverAFieldAtItsLengthLimitEachMoveTheCaret() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(0)
+        type("0")
+        assertShows("0000", TextRange(1))
+        type("9", "3", "0")
+        assertShows("0930", TextRange(4))
+        assertEquals(listOf("00000", "09000", "09300", "09300"), model.proposals)
+    }
+
+    @Test
+    fun aKeyTypedInTheMiddleOfARunAtTheLengthLimitMovesTheCaretOverIt() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(2)
+        type("0")
+        assertShows("0000", TextRange(3))
+    }
+
+    @Test
+    fun aRefusedKeyEqualToTheNextCharacterStepsOverIt() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("b")
+        assertShows("abc", TextRange(2))
+        assertEquals(listOf("abbc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyOtherThanTheNextCharacterLeavesTheCaret() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("x")
+        assertShows("abc", TextRange(1))
+    }
+
+    @Test
+    fun aRefusedPasteThatStartsWithTheNextCharacterLeavesTheCaret() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("bz")
+        assertShows("abc", TextRange(1))
+        assertEquals(listOf("abzbc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyEqualToAnEmojiAfterTheCaretStepsOverItAndAPasteDoesNot() {
+        val model = Model("a👍🏽b", refuseAll)
+        show(model)
+        select(1)
+        type("👍🏽")
+        assertShows("a👍🏽b", TextRange(5))
+        select(1)
+        type("👍🏽z")
+        assertShows("a👍🏽b", TextRange(1))
+        assertEquals(listOf("a👍🏽👍🏽b", "a👍🏽z👍🏽b"), model.proposals)
+    }
+
+    /** A known limit: a paste the limit cuts goes back to where it started, not to where the kept part of it ends. */
+    @Test
+    fun aPasteALengthLimitCutsLeavesTheCaretWhereThePasteStarted() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(3)
+        type("0a")
+        assertShows("0000", TextRange(3))
+    }
+
+    /** A known limit: a model that changes a key and cuts the text in one step settles on a third text, mapped. */
+    @Test
+    fun aKeyTheModelChangesAndCutsInOneStepCanMisplaceTheCaret() {
+        val model = Model("00A") { _, p -> p.uppercase().take(3) }
+        show(model)
+        select(0)
+        type("a")
+        assertShows("A00", TextRange(3))
+    }
+
+    /**
+     * Every text of up to 4 characters over "01", every caret and every single key, under a model that keeps the first
+     * 4 characters: the caret is where the kept part of the typed text up to it ends.
+     */
+    @Test
+    fun eachKeyUnderALengthLimitPutsTheCaretAfterWhatItKept() {
+        val model = Model("", atMostFour)
+        show(model)
+        val texts = (0..4).flatMap { length ->
+            (0 until (1 shl length)).map { bits ->
+                (0 until length).joinToString("") { if (bits shr it and 1 == 1) "1" else "0" }
+            }
+        }
+        val wrong = mutableListOf<String>()
+        for (text in texts) for (caret in 0..text.length) for (key in listOf("0", "1")) {
+            ui.runOnIdle { model.change(text) }
+            select(caret)
+            type(key)
+            val typed = text.substring(0, caret) + key + text.substring(caret)
+            val expected = TextRange(minOf(caret + 1, 4))
+            val shown = ui.runOnIdle { field.state.text.toString() to field.state.selection }
+            if (shown != (typed.take(4) to expected)) wrong += "\"$text\" at $caret, $key: $shown"
+        }
+        assertEquals(emptyList<String>(), wrong)
     }
 
     // Text the model adds exactly at the caret comes before it: the caret's offset is in the common suffix, and that

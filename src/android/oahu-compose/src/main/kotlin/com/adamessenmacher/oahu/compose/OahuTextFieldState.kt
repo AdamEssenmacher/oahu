@@ -20,15 +20,17 @@ import kotlin.reflect.KMutableProperty0
  * A text field's state bound to a model's editable text: pass [state] and [inputTransformation] to a state-based text
  * field, such as `OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation)`. The field
  * shows the value the model settled on. Each edit the user makes is proposed to the model as it is made, during a
- * composition too, and when the model settles on another text, the field shows that text in the same edit. If the
- * model settled back on the text from before the edit, as when it refused it, the caret goes to the end of the
- * selection from before the edit, and nothing stays selected; if it settled on another text, the caret keeps its
- * place relative to the text around it, by [TextDifference.map]. A model that adds text back at once, as "12" to "12/",
- * makes a backspace after the added text do nothing, as that settles back on the text from before it: such a model
- * handles that deletion itself, or adds the text only with the next key. A text written to
- * [state] past the input transformation, by undo or by the app's own code, is proposed once the code that wrote it has
- * run, and the field then shows what the model settled on. A change the model makes on its own is shown at once,
- * focused or not.
+ * composition too, and when the model settles on another text, the field shows that text in the same edit. If the model
+ * settled back on the text from before the edit, as when it refused it, the caret stays where the edit put it when the
+ * edit moved it forward and the typed text up to it starts the settled text, as for "0" typed at the start of "0000"
+ * that a model keeps at 4 characters; otherwise it goes to the end of the selection from before the edit, and nothing
+ * stays selected. So a refused key equal to the character after the caret steps over it. If the model settled on
+ * another text, the caret keeps its place relative to the text around it, by [TextDifference.map]. A model that adds
+ * text back at once, as "12" to "12/", makes a backspace after the added text do nothing, as that settles back on the
+ * text from before it: such a model handles that deletion itself, or adds the text only with the next key. A text
+ * written to [state] past the input transformation, by undo or by the app's own code, is proposed once the code that
+ * wrote it has run, and the field then shows what the model settled on. A change the model makes on its own is shown at
+ * once, focused or not.
  *
  * Get one from [rememberOahuTextFieldState]. One state binds one model: its text, undo history and composition are that
  * model's. The state is remembered, not saved: when a screen is created again, the model is the source of the text.
@@ -59,10 +61,11 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     public val state: TextFieldState = TextFieldState(initial)
 
     /**
-     * Proposes each change the user makes to the text, then shows the model's value in its place if it differs: with
-     * the caret at the end of the selection from before the edit when the model settled back on the text from before
-     * it, and with the selection mapped by [TextDifference.map] otherwise. A call in which only the selection or the
-     * composition changed proposes nothing.
+     * Proposes each change the user makes to the text, then shows the model's value in its place if it differs. When
+     * the model settled back on the text from before the edit, the caret stays where the edit put it if the edit moved
+     * it forward and the typed text up to it starts the settled text, and goes to the end of the selection from before
+     * the edit otherwise; when it settled on another text, the selection is mapped by [TextDifference.map]. A call in
+     * which only the selection or the composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
@@ -72,12 +75,17 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         propose(typed)
         val settled = value()
         if (originalText.contentEquals(settled)) {
-            // The model settled back on the text from before the edit. The field shows it with the caret at the end of
-            // the selection from before the edit, collapsed: where a plain caret was, and after a selected range. That
-            // the model refused a key typed over a selection cannot be told from its normalizing the key back to the
-            // replaced text, as an upper-casing model does for "a" typed over "A", so nothing stays selected, and the
-            // next key goes after it. TextDifference.map is not used: deleting the first "ab" of "abab" maps to 0.
-            val end = originalSelection.max
+            // The model settled back on the text from before the edit. If the edit moved the caret forward and the
+            // typed text up to it starts the settled text, the caret stays there: a key a length limit cut, as "0"
+            // typed at the start of "0000" kept at 4 characters, moves the caret over the "0" it equals. Otherwise the
+            // caret goes to the end of the selection from before the edit, collapsed: where a plain caret was, and
+            // after a selected range. That the model refused a key typed over a selection cannot be told from its
+            // normalizing the key back to the replaced text, as an upper-casing model does for "a" typed over "A", so
+            // nothing stays selected, and the next key goes after it. TextDifference.map is not used: deleting the
+            // first "ab" of "abab" maps to 0.
+            val caret = selection.max
+            val kept = caret > originalSelection.min && settled.startsWith(typed.substring(0, caret))
+            val end = if (kept) caret else originalSelection.max
             replace(0, length, settled)
             selection = TextRange(end)
         } else if (settled != typed) {
