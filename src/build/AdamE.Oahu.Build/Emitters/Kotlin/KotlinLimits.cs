@@ -197,7 +197,7 @@ internal static class KotlinLimits
 
     // A string's length in the modified UTF-8 of a class file's constants: a NUL takes two bytes, as does each character
     // to U+07FF, and each UTF-16 unit above that, a surrogate of a pair included, three.
-    private static int ModifiedUtf8Length(string text) =>
+    internal static int ModifiedUtf8Length(string text) =>
         text.Sum(character => character switch
         {
             '\0' => 2,

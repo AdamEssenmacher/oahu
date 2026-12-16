@@ -74,8 +74,53 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal("swift", Assert.Single(request.Languages).Language);
     }
 
+    [Fact]
+    public void Previews_are_read_as_paths_made_absolute_and_the_kotlin_previews_folder_goes_with_the_kotlin_output()
+    {
+        var request = Read(
+            "--assembly", "App.dll", "--previews", "obj/previews.json", $"--previews={Other}",
+            "--kotlin-out", "Kotlin", "--kotlin-package", "app.model", "--kotlin-previews-out", "Debug/Kotlin",
+            "--swift-out", "Swift", "--swift-module", "App");
+
+        Assert.Equal([Path.Combine(Here, "obj", "previews.json"), Other], request.Previews);
+        Assert.Equal(Path.Combine(Here, "Debug", "Kotlin"), request.Languages[0].PreviewsFolder);
+        Assert.Null(request.Languages[1].PreviewsFolder);
+    }
+
+    // A previews folder with no previews is the run that deletes the catalogs of previews that are gone.
+    [Fact]
+    public void A_kotlin_previews_folder_is_taken_without_previews()
+    {
+        var request = Read("--assembly", "App.dll", "--kotlin-out", "Kotlin", "--kotlin-package", "app", "--kotlin-previews-out", "Debug");
+
+        Assert.Empty(request.Previews);
+        Assert.Equal(Path.Combine(Here, "Debug"), Assert.Single(request.Languages).PreviewsFolder);
+    }
+
+    [Fact]
+    public void Previews_with_swift_alone_need_no_other_folder()
+    {
+        var request = Read("--assembly", "App.dll", "--previews", "p.json", "--swift-out", "Swift", "--swift-module", "App");
+
+        Assert.Null(Assert.Single(request.Languages).PreviewsFolder);
+    }
+
     [Theory]
-    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --reference, --swift-module, --swift-out.")]
+    [InlineData(
+        new[] { "--assembly", "A.dll", "--previews", "p.json", "--kotlin-out", "K", "--kotlin-package", "a" },
+        "The option --previews is given with --kotlin-out and without --kotlin-previews-out: the Kotlin preview catalogs are written to a folder of their own, meant to be src/debug/kotlin/generated.")]
+    [InlineData(
+        new[] { "--assembly", "A.dll", "--kotlin-previews-out", "D", "--swift-out", "O", "--swift-module", "M" },
+        "The option --kotlin-previews-out is given without --kotlin-out: it is the folder of the Kotlin output's preview catalogs.")]
+    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--previews" }, "The option --previews needs a value.")]
+    [InlineData(
+        new[] { "--assembly", "A.dll", "--kotlin-out", "K", "--kotlin-package", "a", "--kotlin-previews-out", "D", "--kotlin-previews-out", "E" },
+        "The option --kotlin-previews-out is given twice.")]
+    public void A_preview_option_out_of_place_is_an_error(string[] arguments, string error) =>
+        Assert.Equal([error], Errors(arguments));
+
+    [Theory]
+    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module" }, "The option --swift-module needs a value.")]
     [InlineData(new[] { "--assembly", "B.dll", "--assembly", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
     [InlineData(new[] { "--assembly=", "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
@@ -98,7 +143,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --reference, --swift-module, --swift-out.",
+                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out.",
                 "The option --swift-out is given without --swift-module: the swift output needs both.",
             ],
             Errors("--assembly", "A.dll", "--swift-out", "O", "--Swift-Module", "M"));
@@ -109,7 +154,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --reference, --swift-module, --swift-out.",
+                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out.",
                 "The option --swift-module needs a value.",
                 "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage,
             ],

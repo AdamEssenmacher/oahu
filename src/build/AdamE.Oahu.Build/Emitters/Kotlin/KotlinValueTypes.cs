@@ -408,7 +408,7 @@ internal static class KotlinValueTypes
                 ValueKind.Duration => Durations($"{helpers}readDuration({reader})"),
                 ValueKind.Color => $"{reader}.readColor()",
                 ValueKind.List => $"{reader}.readList {{ {ReadInline(value.Item!)} }}",
-                ValueKind.Named => $"{Name(value.Name!)}.read({reader})",
+                ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.read({reader})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
             return value.IsNullable ? $"{reader}.readNullable {{ {single} }}" : single;
@@ -435,14 +435,14 @@ internal static class KotlinValueTypes
                 ValueKind.Duration => Durations($"{helpers}writeDuration({writer}, {expression})"),
                 ValueKind.Color => $"{writer}.writeColor({expression})",
                 ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {WriteInline(value.Item!, Item(depth), depth + 1)} }}",
-                ValueKind.Named => $"{Name(value.Name!)}.write({writer}, {expression})",
+                ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.write({writer}, {expression})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
             };
         }
 
         // The codec's private helpers, after its read and write: each list or nullable value's functions, and those for
-        // a duration when a value holds one.
-        internal void Helpers(StringBuilder body, string indent = Indent)
+        // a duration when a value holds one; with writes false, for a file that only reads, the reads alone.
+        internal void Helpers(StringBuilder body, string indent = Indent, bool writes = true)
         {
             for (var index = 0; index < (_values?.Count ?? 0); index++)
             {
@@ -470,7 +470,10 @@ internal static class KotlinValueTypes
                 .Append(indent + Indent).Append("val ticks = ").Append(reader).Append(".readDurationTicks()\n")
                 .Append(indent + Indent).Append("return ").Append(duration).Append(".ofSeconds(").Append(math).Append(".floorDiv(ticks, 10_000_000L), ")
                 .Append(math).Append(".floorMod(ticks, 10_000_000L) * 100L)\n")
-                .Append(indent).Append("}\n\n")
+                .Append(indent).Append("}\n");
+            if (!writes)
+                return;
+            body.Append('\n')
                 .Append(indent).Append("// A part of a tick is rounded down, and a duration of more ticks than a Long holds is refused.\n")
                 .Append(indent).Append("private fun ").Append(helpers).Append("writeDuration(").Append(writer).Append(": ").Append(Writer).Append(", value: ").Append(duration).Append(") {\n")
                 .Append(indent + Indent).Append("val seconds = value.seconds\n")

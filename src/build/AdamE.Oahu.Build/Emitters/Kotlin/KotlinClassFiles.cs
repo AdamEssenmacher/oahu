@@ -52,6 +52,9 @@ internal static class KotlinClassFiles
         yield return (type.Name + "Codec" + Extension, null);
     }
 
+    /// <summary>A preview catalog's class files: its enum alone, as no entry has a body.</summary>
+    internal static IEnumerable<string> OfCatalog(ContractModel model) => [KotlinCatalog.Name(model.NativeName) + Extension];
+
     /// <summary>A model's class files: the model, its companion object, its preview and the holders its streams use.</summary>
     internal static IEnumerable<string> Of(ContractModel model)
     {

@@ -15,7 +15,7 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 /// own named as one of them; <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
 /// the handle it holds, in a module of its own; and <c>Sources/Sessions/Generated</c>, the contract of the recorded
 /// sessions of <c>tests/conformance/sessions</c>, from <see cref="SessionsSignature"/>, which the package plays them
-/// through. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
+/// through. <c>EmitterVectors</c> also holds the contract of <see cref="CatalogConformance"/> and its preview catalog. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
 /// contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
 /// change; under CI, where the variable could only hide a difference, it fails instead of writing.
 /// </summary>
@@ -167,12 +167,14 @@ public sealed class SwiftConformanceSourcesTests
         var set = target switch
         {
             "EmitterVectors" => EmitContextTests.Set(
-                ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile)),
+                ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile),
+                (CatalogConformance.FullName, CatalogConformance.Signature)),
             "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
             "PreviewModel" => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
             _ => EmitContextTests.Set(("Sessions.ISessionViewModel", SessionsSignature())),
         };
-        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken);
+        var previews = target == "EmitterVectors" ? CatalogConformance.Previews(set) : [];
+        var emitted = EmitContext.Run(new SwiftEmitter(), set, new Dictionary<string, string> { ["module"] = target }, TestContext.Current.CancellationToken, previews);
         Assert.Empty(emitted.Diagnostics);
 
         var folder = Path.Combine(Root, "tests", "swift", "EmitterConformance", "Sources", target, "Generated");

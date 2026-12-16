@@ -3,7 +3,9 @@
 // union and enum of the wire format's vector file, whose value vectors the tests here run through the generated codecs;
 // and src/oahu-names/kotlin, for contracts whose names hide what generated code refers to, which the tests name by full
 // names, and a model of every member kind, which the tests drive through the runtime's preview port; and
-// src/oahu-nested/kotlin, for models named as a model's nested classes, Preview and Companion. On the JVM,
+// src/oahu-nested/kotlin, for models named as a model's nested classes, Preview and Companion; and src/oahu-catalog/kotlin
+// with src/oahu-catalog-previews/kotlin, a contract of every value kind and its preview catalog, in the folder of its
+// own an app's debug source set compiles, which the tests here build each preview's model from. On the JVM,
 // against the runtime as a module that depends on it sees it, and Compose's runtime, whose snapshot state a model
 // holds. Not shipped.
 plugins {
@@ -28,6 +30,8 @@ kotlin {
         kotlin.srcDir("src/oahu-names/kotlin")
         kotlin.srcDir("src/oahu-nested/kotlin")
         kotlin.srcDir("src/oahu-sessions/kotlin")
+        kotlin.srcDir("src/oahu-catalog/kotlin")
+        kotlin.srcDir("src/oahu-catalog-previews/kotlin")
     }
 }
 

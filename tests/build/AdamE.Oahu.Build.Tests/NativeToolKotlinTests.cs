@@ -1,3 +1,4 @@
+using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Build.Tests.Emitters.Kotlin;
 using Xunit;
 
@@ -292,6 +293,80 @@ public sealed class NativeToolKotlinTests : IDisposable
         Assert.Equal(2, exit);
         Assert.Equal("", output);
         Assert.StartsWith("oahu-native : error OAHU205: [kotlin] the option package cannot be \"kotlin.app\": ", error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Out));
+    }
+
+    private string PreviewsOut => Path.Combine(_directory.FullName, "Previews");
+
+    // A capture of one preview of ICompanion, of the hash its assembly has, or of the one given.
+    private string Capture(string? hash = null)
+    {
+        var set = ContractSet.Read([Assembly], TestContext.Current.CancellationToken);
+        var companion = set.Contracts.Single(contract => contract.Stamp.FullName == "Conformance.ICompanion");
+        var preview = new System.Text.Json.Nodes.JsonObject
+        {
+            ["id"] = "companion-draft",
+            ["title"] = "Draft",
+            ["name"] = "Draft",
+            ["source"] = "Conformance.CompanionPreviews.Draft",
+            ["contract"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = "Conformance.ICompanion",
+                ["assembly"] = companion.Stamp.Assembly,
+                ["hash"] = hash ?? ContractSignature.HashText(companion.Stamp.Model.Hash),
+            },
+            ["streams"] = new System.Text.Json.Nodes.JsonArray(PreviewCapturesTests.Stream(0, "AA==")),
+        };
+        var path = Path.Combine(_directory.FullName, "previews.json");
+        File.WriteAllText(path, PreviewCapturesTests.Capture(preview));
+        return path;
+    }
+
+    // The catalogs are written to the previews folder, owned as kotlinpreviews, with a line of their own; a check covers
+    // them; and a run whose previews are gone deletes the catalog it no longer plans.
+    [Fact]
+    public void Catalogs_are_written_checked_and_deleted_in_the_previews_folder()
+    {
+        var capture = Capture();
+        var catalog = Path.Combine(PreviewsOut, "conformance", "nested", "CompanionPreviews.kt");
+
+        var written = Write("--previews", capture, "--kotlin-previews-out", "Previews");
+        var check = Write("--previews", capture, "--kotlin-previews-out", "Previews", "--check");
+        File.AppendAllText(catalog, "// changed\n");
+        var changed = Write("--previews", capture, "--kotlin-previews-out", "Previews", "--check");
+        var gone = Write("--kotlin-previews-out", "Previews");
+
+        Assert.Equal((0, $"kotlin: 7 written, 0 deleted, 0 unchanged in {Out}\nkotlinpreviews: 1 written, 0 deleted, 0 unchanged in {PreviewsOut}\n", ""), written);
+        Assert.Contains("language kotlinpreviews\n", File.ReadAllText(Path.Combine(PreviewsOut, OwnedFolder.Marker)), StringComparison.Ordinal);
+        Assert.Equal(0, check.Exit);
+        Assert.Equal(1, changed.Exit);
+        Assert.Contains("CompanionPreviews.kt", changed.Output, StringComparison.Ordinal);
+        Assert.Equal((0, $"kotlin: 0 written, 0 deleted, 7 unchanged in {Out}\nkotlinpreviews: 0 written, 1 deleted, 0 unchanged in {PreviewsOut}\n", ""), gone);
+        Assert.False(File.Exists(catalog));
+    }
+
+    // A stale capture is OAHU229, and neither folder is written.
+    [Fact]
+    public void A_stale_capture_is_OAHU229_and_writes_nothing()
+    {
+        var (exit, output, error) = Write("--previews", Capture("0000000000000000"), "--kotlin-previews-out", "Previews");
+
+        Assert.Equal(2, exit);
+        Assert.Equal("", output);
+        Assert.Contains("error OAHU229: ", error, StringComparison.Ordinal);
+        Assert.Contains("is stale: it was captured from another version of contract Conformance.ICompanion", error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Out));
+        Assert.False(Directory.Exists(PreviewsOut));
+    }
+
+    // The previews folder is one more owned folder: it may not be the Kotlin output's own.
+    [Fact]
+    public void A_previews_folder_that_is_the_kotlin_folder_is_refused()
+    {
+        var (exit, _, error) = Write("--kotlin-previews-out", "Out");
+
+        Assert.Equal(2, exit);
+        Assert.Contains("error OAHU2", error, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Out));
     }
 }

@@ -227,6 +227,71 @@ The source reads the store and connects at its first subscription, and disconnec
 
 `Apply` with the store's own operations saves comparing the whole list at each change, which is worth it for a long list that changes often. It then requires that each notice reaches the source in the order the changes were made, with nothing changing the store between a change and its notice, and a way back after a batch the source refuses, such as a reconcile to the store's rows, as the rows are then one change behind the store. [Writing an adapter](loop.md#writing-an-adapter) gives every rule, and what to do for a store changed on another thread.
 
+## A model built from Oahu's own states
+
+A list often shows rows of models the view model holds already, as a board of tasks where each task is also the view model of its own detail screen. A model that holds its values in `StateSource<T>`s raises no `PropertyChanged`, so the list over a collection above cannot hear that a row's inputs changed. Each item then gives its row as a state, usually one made with `OahuState.Derive` over the item's own states, and `OahuKeyedList.FromCollection(collection, row)` with a `row` that returns that state follows it.
+
+```csharp
+public sealed record TaskRow(string Key, string Title, bool Starred) : IOahuKeyed;
+
+// A task of the board, which is also the view model of its own detail screen. It holds its values in state sources.
+public sealed class TaskEntry
+{
+    public TaskEntry(string id, string title)
+    {
+        Id = id;
+        Title = new StateSource<string>(title);
+        Starred = new StateSource<bool>(false);
+        Row = OahuState.Derive(Title, Starred, (text, starred) => new TaskRow(id, text, starred));
+    }
+
+    public string Id { get; }
+
+    public StateSource<string> Title { get; }
+
+    public StateSource<bool> Starred { get; }
+
+    // What the board shows of the task: a state over the task's own states, made once.
+    public IOahuState<TaskRow> Row { get; }
+
+    // The detail screen's own change: it calls nothing on the board.
+    public void Rename(string title) => Title.Set(title.Trim());
+}
+
+public sealed class BoardViewModel
+{
+    private readonly ObservableCollection<TaskEntry> _entries = [];
+    private int _next;
+
+    public BoardViewModel() => Tasks = OahuKeyedList.FromCollection(_entries, entry => entry.Row);
+
+    public IOahuKeyedList<TaskRow> Tasks { get; }
+
+    public TaskEntry Add(string title)
+    {
+        var entry = new TaskEntry("t" + _next++, title);
+        _entries.Add(entry);
+        return entry;
+    }
+
+    public void Remove(TaskEntry entry) => _entries.Remove(entry);
+
+    public void MoveToTop(TaskEntry entry)
+    {
+        var index = _entries.IndexOf(entry);
+        if (index > 0)
+            _entries.Move(index, 0);
+    }
+}
+```
+
+- **Membership and order are the collection's.** The board adds, removes and moves tasks in its `ObservableCollection<T>`, and each `CollectionChanged` is a batch, as for the list over a collection above.
+- **A task's change is its row's change.** While the list is observed, it watches each task's row state, so a rename on the task's own screen replaces the task's row on the board. The board's `Items` has the new row at the next read on the UI thread, also inside the call that renamed it, and the list's delivery keeps its place in the order, ahead of an event the screen publishes after the change. A task removed from the collection is no longer watched, and its changes change nothing.
+- **Nothing calls back into the board.** Without this form, the task calls back into the board after each change a row shows, and the board finds the row's index, builds the row again, compares it and applies a `Replace`. A change that forgets the call leaves a correct detail screen and a stale row, and nothing fails. The list now does all of that, and a change that leaves the row equal, as one of an input the row does not show, delivers nothing.
+- **`Row` is made once.** The list keeps the state it gets for a task as it starts to follow it, and reads the row from that state until it lets the task go, so `row` gives the same state for a task each time: a property set in the constructor, not a new state at each call.
+
+Use this form for an item that holds its values in Oahu's states, and the list over a collection above for one that raises `PropertyChanged`. An item that does both is followed only through its state, so what its row shows of a property that raises `PropertyChanged` comes into the state through `OahuState.FromProperty`. The rules are in [Writing an adapter](loop.md#writing-an-adapter).
+
 ## Threads
 
 A view model's events reach the adapter on the thread that raises them, and the adapter does not move them. An event that changes what a screen shows, raised on another thread than the loop's, is a [fault](loop.md#faults), thrown to the code that raised it:
@@ -235,9 +300,10 @@ A view model's events reach the adapter on the thread that raises them, and the 
 - a `CanExecuteChanged` of a command a state follows;
 - a `CollectionChanged` of a followed collection, and a `PropertyChanged` of one of its items;
 - a `PropertyChanged` for a collection property a keyed list follows;
+- a delivery of an item's row state that is not Oahu's own, in a list that follows its items' row states;
 - an `Apply` or `Reconcile` of a connection, live or dead, once the source is bound.
 
-An edit from a screen of another loop is a fault too, before the setter runs. A view model whose work finishes on another thread sets its properties on the UI thread, as it already does for a XAML binding.
+An item's row state of Oahu's own is changed through its sources, and a set of a source a list watches, on another thread, is a fault as for any source. A read of such a list's `Items` on another thread gives the rows as they are, which can be stale: a row whose state changed is read on the UI thread. An edit from a screen of another loop is a fault too, before the setter runs. A view model whose work finishes on another thread sets its properties on the UI thread, as it already does for a XAML binding.
 
 ## What is not followed or caught
 
@@ -248,6 +314,10 @@ An edit from a screen of another loop is a fault too, before the setter runs. A 
 - **A plain list changed in place.** A collection property that holds a `List<T>`, or any collection that does not raise `CollectionChanged`, is followed through a copy of its items. A change made in place is seen only when the collection is mapped again, as when the property is raised.
 - **How often an accessor is called when it ends the subscription.** An item's, the collection's or the owner's `add` or `remove` accessor whose own code disposes the list's last subscription leaves no handler on anything once the calls under way have returned, if an `add` had stored the handler before it did so. The list may still add the handlers of a collection it was switching to and remove them straight after, and may call that `remove` a second time. An `add` that disposes the subscription first and stores the handler after is left with that one handler, which does nothing.
 - **A row function that does more than read.** The row function maps an item to its row. One that changes the view model, raises an event or replaces the collection runs inside the list's handling of a change; the list then gives way to what that change caused, but the function must still only read.
+- **An item's own event, in a list over row states.** A list that follows its items' row states does not listen to their `PropertyChanged`. A value the row shows comes into the row's state, as through `OahuState.FromProperty`.
+- **A new state at each call of `row`.** A list over row states keeps the state it got as it started to follow an item, reads the row from it until it lets the item go, and does not call `row` for that item again meanwhile. So `row` gives the same state for an item each time, made once, as the board's `Row` is.
+- **A row state that changes what it reads.** A state's function only reads, as for any [derived state](loop.md#derived-state). One that sets its own input as it is read is read again at the next read of the list, not in the same one, so it holds neither the read nor the delivery, and the rows show its value one read late.
+- **A collection property over row states.** The list over a collection property replaced whole has no form that follows row states: a view model whose items give their rows as states keeps one collection, and changes it in place.
 
 ## Testing an adapter
 

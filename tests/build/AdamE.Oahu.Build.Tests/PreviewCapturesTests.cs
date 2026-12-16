@@ -1,0 +1,201 @@
+using System.Text.Json.Nodes;
+using AdamE.Oahu.Analyzers.Model;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests;
+
+/// <summary>
+/// The capture files a run reads with <c>--previews</c>: each preview joined to its contract by full name and assembly
+/// and checked against its hash, and every capture that cannot be read, or is stale, one OAHU229 naming the file, never
+/// a crash.
+/// </summary>
+public sealed class PreviewCapturesTests : IDisposable
+{
+    internal const string Signature = """
+        oahu 2 contract Tasks
+        stream 0 state Title: string
+        stream 1 events Done: unit
+        stream 2 list Rows: TaskRow
+        type TaskRow = keyed record {Key: string}
+        """;
+
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-captures-");
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private static ContractSet Set() => EmitContextTests.Set(("App.ITasks", Signature));
+
+    internal static string Hash(ContractSet set) => ContractSignature.HashText(set.Contracts[0].Stamp.Model.Hash);
+
+    // One preview of the contract of Set, as an exporter writes it: a title of "" ("AA==") and no rows (one clear).
+    internal static JsonObject Preview(ContractSet set, string id = "tasks-empty", string name = "Empty", string? hash = null, string assembly = "App") =>
+        new()
+        {
+            ["id"] = id,
+            ["title"] = "No tasks",
+            ["name"] = name,
+            ["source"] = $"App.TaskPreviews.{name}",
+            ["contract"] = new JsonObject { ["name"] = "App.ITasks", ["assembly"] = assembly, ["hash"] = hash ?? Hash(set) },
+            ["streams"] = new JsonArray(Stream(0, "AA=="), Stream(2, "AQQ=")),
+        };
+
+    internal static JsonObject Stream(int number, string value) => new() { ["number"] = number, ["value"] = value };
+
+    internal static string Capture(params JsonObject[] previews) =>
+        new JsonObject { ["version"] = 1, ["previews"] = new JsonArray([.. previews]) }.ToJsonString();
+
+    private string File(string text, string name = "previews.json")
+    {
+        var path = Path.Combine(_directory.FullName, name);
+        System.IO.File.WriteAllText(path, text);
+        return path;
+    }
+
+    private static (System.Collections.Immutable.ImmutableArray<CapturedPreview> Previews, string[] Messages) Read(ContractSet set, params string[] paths)
+    {
+        var (previews, diagnostics) = PreviewCaptures.Read(paths, set, TestContext.Current.CancellationToken);
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal(NativeRules.PreviewsInvalid, diagnostic.Id);
+            Assert.Equal(NativeSeverity.Error, diagnostic.Severity);
+            Assert.DoesNotContain('\n', diagnostic.ToString());
+        });
+        return (previews, [.. diagnostics.Select(diagnostic => diagnostic.Message)]);
+    }
+
+    [Fact]
+    public void A_capture_is_its_previews_joined_to_their_contract_with_each_stream_s_bytes()
+    {
+        var set = Set();
+        var path = File(Capture(Preview(set, "tasks-b", "B"), Preview(set, "tasks-a", "A")));
+
+        var (previews, messages) = Read(set, path);
+
+        Assert.Empty(messages);
+        Assert.Equal(["tasks-a", "tasks-b"], previews.Select(preview => preview.Id));
+        var first = previews[0];
+        Assert.Same(set.Contracts[0], first.Contract);
+        Assert.Equal(("No tasks", "A", "App.TaskPreviews.A", path), (first.Title, first.Name, first.Source, first.File));
+        Assert.Equal([(0, new byte[] { 0 }), (2, new byte[] { 1, 4 })], first.Streams.Select(stream => (stream.Number, stream.Bytes.ToArray())));
+    }
+
+    [Theory]
+    [InlineData("{", "is not JSON")]
+    [InlineData("[]", "is not a capture: it is no object with a version")]
+    [InlineData("""{"version":2,"previews":[]}""", "is of version 2, and this build tool reads version 1. Build the previews with the AdamE.Oahu.Testing of this AdamE.Oahu.Build's version.")]
+    [InlineData("""{"version":1}""", "has no array of previews")]
+    public void A_capture_that_cannot_be_read_is_one_diagnostic_naming_it(string text, string says)
+    {
+        var path = File(text);
+
+        var (previews, messages) = Read(Set(), path);
+
+        Assert.Empty(previews);
+        var message = Assert.Single(messages);
+        Assert.Contains(path, message, StringComparison.Ordinal);
+        Assert.Contains(says, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_capture_that_is_not_there_is_a_diagnostic()
+    {
+        var (_, messages) = Read(Set(), Path.Combine(_directory.FullName, "missing.json"));
+
+        Assert.Contains("missing.json", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("AA=", "stream 0, whose value is not base64")]
+    [InlineData("A A==", "stream 0, whose value is not base64")]
+    [InlineData("AB==", "stream 0, whose value is not base64")]
+    public void A_value_that_is_not_canonical_base64_is_a_diagnostic(string value, string says)
+    {
+        var set = Set();
+        var preview = Preview(set);
+        preview["streams"] = new JsonArray(Stream(0, value), Stream(2, "AQQ="));
+
+        var (previews, messages) = Read(set, File(Capture(preview)));
+
+        Assert.Empty(previews);
+        Assert.Contains(says, Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_preview_of_another_version_of_its_contract_is_stale_and_says_both_hashes()
+    {
+        var set = Set();
+
+        var path = File(Capture(Preview(set, hash: "0123456789abcdef")));
+
+        var (previews, messages) = Read(set, path);
+
+        Assert.Empty(previews);
+        Assert.Equal(
+            $"The preview App.TaskPreviews.Empty of the capture {path} is stale: it was captured from another version of contract App.ITasks, " +
+            $"of hash 0123456789abcdef, and the run's is of hash {Hash(set)}. Build the app again, so that its previews are captured again.",
+            Assert.Single(messages));
+    }
+
+    [Fact]
+    public void A_preview_of_a_contract_the_run_does_not_have_is_stale()
+    {
+        var set = Set();
+
+        var (_, messages) = Read(set, File(Capture(Preview(set, assembly: "Other"))));
+
+        Assert.Contains("is stale: it was captured from contract App.ITasks, of assembly Other, which is not one of the run's contracts.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_preview_without_a_stream_its_contract_seeds_or_with_an_events_stream_is_a_diagnostic()
+    {
+        var set = Set();
+        var preview = Preview(set);
+        preview["streams"] = new JsonArray(Stream(0, "AA=="), Stream(1, "AA=="));
+
+        var (_, messages) = Read(set, File(Capture(preview)));
+
+        Assert.Contains("has streams 1, which are not states, editables or keyed lists of its contract, and no stream 2.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_previews_of_one_id_across_captures_are_a_diagnostic_naming_both()
+    {
+        var set = Set();
+        var first = File(Capture(Preview(set, "tasks", "A")), "a.json");
+        var second = File(Capture(Preview(set, "tasks", "B")), "b.json");
+
+        var (previews, messages) = Read(set, second, first);
+
+        Assert.Equal(
+            $"The preview App.TaskPreviews.B has the ID \"tasks\", as the preview App.TaskPreviews.A of {first} has. Each preview's ID is unique in the app: give one of them another.",
+            Assert.Single(messages));
+        Assert.Equal("A", Assert.Single(previews).Name);
+    }
+
+    [Theory]
+    [InlineData("1Seeded")]
+    [InlineData("Seed-ed")]
+    [InlineData("")]
+    public void A_method_name_no_case_can_be_is_a_diagnostic(string name)
+    {
+        var set = Set();
+
+        var (_, messages) = Read(set, File(Capture(Preview(set, name: name))));
+
+        Assert.Contains("rename the method", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_preview_missing_its_fields_says_which()
+    {
+        var set = Set();
+        var preview = Preview(set);
+        preview.Remove("title");
+        preview.Remove("streams");
+
+        var (_, messages) = Read(set, File(Capture(preview)));
+
+        Assert.Contains("has no title, no streams of the kind the format gives.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+}
