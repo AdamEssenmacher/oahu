@@ -49,6 +49,8 @@ internal sealed class SwiftCodec(SwiftWriter w, string owner, IReadOnlySet<strin
             ValueKind.String => w.Qualified(SwiftNames.SwiftModule, "String"),
             ValueKind.Instant => w.Qualified(SwiftNames.FoundationModule, "Date"),
             ValueKind.Duration => w.Qualified(SwiftNames.SwiftModule, "Duration"),
+            ValueKind.Day => w.Qualified(SwiftNames.RuntimeModule, "OahuDay"),
+            ValueKind.Time => w.Qualified(SwiftNames.RuntimeModule, "OahuTime"),
             ValueKind.Color => w.Qualified(SwiftNames.RuntimeModule, "OahuColor"),
             ValueKind.Unit => w.Qualified(SwiftNames.SwiftModule, "Void"),
             ValueKind.List => "[" + Spell(value.Item!) + "]",
@@ -80,6 +82,8 @@ internal sealed class SwiftCodec(SwiftWriter w, string owner, IReadOnlySet<strin
         ValueKind.String => "try reader.readString()",
         ValueKind.Instant => "try reader.readInstant()",
         ValueKind.Duration => "try reader.readDuration()",
+        ValueKind.Day => "try reader.readDay()",
+        ValueKind.Time => "try reader.readTime()",
         ValueKind.Color => "try reader.readColor()",
         ValueKind.Named => $"try {Named(value.Name!)}._read(&reader)",
         _ => throw new InvalidOperationException($"A value of {value.Kind} is not read as an expression in {owner}."),
@@ -183,6 +187,12 @@ internal sealed class SwiftCodec(SwiftWriter w, string owner, IReadOnlySet<strin
                 break;
             case ValueKind.Duration:
                 w.Line($"try writer.writeDuration({expression})");
+                break;
+            case ValueKind.Day:
+                w.Line($"writer.writeDay({expression})");
+                break;
+            case ValueKind.Time:
+                w.Line($"writer.writeTime({expression})");
                 break;
             case ValueKind.Color:
                 w.Line($"writer.writeColor({expression})");

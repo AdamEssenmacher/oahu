@@ -9,13 +9,18 @@ import java.lang.reflect.Modifier
 import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the vectors do not show of the generated value types: their shapes, the rows and the duration's edges. */
+/**
+ * What the vectors do not show of the generated value types: their shapes, the rows, the duration's edges and what a
+ * day and a time of day cannot hold.
+ */
 class GeneratedValuesTest {
     @Test
     fun everyDeclaredTypeHasItsCodecInTheVectorSuite() {
@@ -102,6 +107,28 @@ class GeneratedValuesTest {
             val refused = VectorPort.write { SamplerCodec.write(it, sample(duration)) }.exceptionOrNull()
             assertTrue("$duration: $refused", refused is ArithmeticException)
         }
+    }
+
+    // A time of day's part of a tick is rounded down, as a duration's is, so its last 1 to 99 nanoseconds are not written.
+    @Test
+    fun aTimeOfDaysPartOfATickIsRoundedDown() {
+        for ((nanos, ticks) in listOf(0L to "00", 99L to "00", 100L to "02", 199L to "02", 86_399_999_999_999L to "feffcda6a532")) {
+            assertArrayEquals("$nanos ns", "00${ticks}00".hexToByteArray(), write(Schedule(null, LocalTime.ofNanoOfDay(nanos), emptyList())) { w, v -> ScheduleCodec.write(w, v) })
+        }
+    }
+
+    // A LocalDate holds years a day cannot, and the codec refuses one outside years 0001 through 9999, wherever it is.
+    @Test
+    fun aDayOutsideTheValidYearsIsRefused() {
+        for (schedule in listOf(
+            Schedule(LocalDate.of(0, 12, 31), LocalTime.MIDNIGHT, emptyList()),
+            Schedule(null, LocalTime.MIDNIGHT, listOf(LocalDate.of(1, 1, 1), LocalDate.of(10_000, 1, 1))),
+        )) {
+            val refused = VectorPort.write { ScheduleCodec.write(it, schedule) }.exceptionOrNull()
+            assertTrue("$schedule: $refused", refused is IllegalArgumentException)
+            assertEquals("day-range", refused!!.message)
+        }
+        assertArrayEquals("01f3e4570000".hexToByteArray(), write(Schedule(LocalDate.of(1, 1, 1), LocalTime.MIDNIGHT, emptyList())) { w, v -> ScheduleCodec.write(w, v) })
     }
 
     private fun <T : Any> roundTrip(value: T, read: (OahuReader) -> T, write: (OahuWriter, T) -> Unit): Any? =

@@ -65,7 +65,7 @@ public sealed class SwiftStemLimitFixture
         string[] types = [.. Reserved, longest];
         var signature = string.Join(
             "\n",
-            ["oahu 2 contract Long", .. types.Select((type, index) => $"stream {index} state S{index}: {type}"), .. types.Select(type => $"type {type} = record {{Value: int}}")]);
+            ["oahu 3 contract Long", .. types.Select((type, index) => $"stream {index} state S{index}: {type}"), .. types.Select(type => $"type {type} = record {{Value: int}}")]);
         return EmitContext.Run(
             new SwiftEmitter(), EmitContextTests.Set(("App.ILong", signature)), new Dictionary<string, string> { ["module"] = Module },
             TestContext.Current.CancellationToken);

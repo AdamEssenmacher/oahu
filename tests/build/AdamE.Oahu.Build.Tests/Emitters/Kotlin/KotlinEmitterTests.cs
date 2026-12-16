@@ -325,7 +325,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_record_with_no_fields_is_a_data_object_and_counts_a_level_of_nesting()
     {
-        var emitted = Run("oahu 2 contract Marks\nstream 0 state Mark: Mark\ntype Mark = record {}");
+        var emitted = Run("oahu 3 contract Marks\nstream 0 state Mark: Mark\ntype Mark = record {}");
 
         Assert.Equal(
             """
@@ -348,7 +348,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_union_of_one_case_reads_its_index_and_then_the_case()
     {
-        var emitted = Run("oahu 2 contract Wraps\nstream 0 state Wrap: Wrapper\ntype Wrapper = union {Only {Value: int}}");
+        var emitted = Run("oahu 3 contract Wraps\nstream 0 state Wrap: Wrapper\ntype Wrapper = union {Only {Value: int}}");
 
         Assert.Contains("    fun read(reader: OahuReader): Wrapper = reader.nested {\n        reader.readIndex(1)\n        Wrapper.Only(reader.readInt())\n    }\n", File(emitted, "Wrapper"), StringComparison.Ordinal);
         Assert.Contains("                is Wrapper.Only -> {\n                    writer.writeIndex(0, 1)\n                    writer.writeInt(value.value)\n", File(emitted, "Wrapper"), StringComparison.Ordinal);
@@ -370,6 +370,8 @@ public sealed class KotlinEmitterTests
             ("text", "String", "reader.readString()", "writer.writeString(value.text)"),
             ("at", "Instant", "reader.readInstant()", "writer.writeInstant(value.at)"),
             ("lasts", "Duration", "readDuration(reader)", "writeDuration(writer, value.lasts)"),
+            ("on", "LocalDate", "reader.readDay()", "writer.writeDay(value.on)"),
+            ("opens", "LocalTime", "reader.readTime()", "writer.writeTime(value.opens)"),
             ("tint", "OahuColor", "reader.readColor()", "writer.writeColor(value.tint)"),
             ("maybeCount", "Int?", "reader.readNullable { reader.readInt() }", "writer.writeNullable(value.maybeCount) { _, item1 -> writer.writeInt(item1) }"),
             ("maybeText", "String?", "reader.readNullable { reader.readString() }", "writer.writeNullable(value.maybeText) { _, item1 -> writer.writeString(item1) }"),
@@ -404,7 +406,7 @@ public sealed class KotlinEmitterTests
 
         Assert.Equal(6, owned);
 
-        Assert.Contains("import java.time.Duration\nimport java.time.Instant\n", everything, StringComparison.Ordinal);
+        Assert.Contains("import java.time.Duration\nimport java.time.Instant\nimport java.time.LocalDate\nimport java.time.LocalTime\n", everything, StringComparison.Ordinal);
         Assert.Contains("import com.adamessenmacher.oahu.runtime.OahuColor\n", everything, StringComparison.Ordinal);
         Assert.Contains("import kotlin.collections.List\n", everything, StringComparison.Ordinal);
         Assert.Contains("    private fun readDuration(reader: OahuReader): Duration {\n", everything, StringComparison.Ordinal);
@@ -415,7 +417,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Fields_of_one_list_or_nullable_type_share_its_functions()
     {
-        var text = File(Run("oahu 2 contract Shared\nstream 0 state Row: Row\ntype Row = record {A: list<int>, B: int?, C: list<int>, D: list<int>?, E: int?}"), "Row");
+        var text = File(Run("oahu 3 contract Shared\nstream 0 state Row: Row\ntype Row = record {A: list<int>, B: int?, C: list<int>, D: list<int>?, E: int?}"), "Row");
 
         Assert.Contains("        Row(\n            readValue0(reader),\n            readValue1(reader),\n            readValue0(reader),\n            readValue2(reader),\n            readValue1(reader),\n        )\n", text, StringComparison.Ordinal);
         Assert.Contains("            writeValue0(writer, value.c)\n", text, StringComparison.Ordinal);
@@ -445,10 +447,14 @@ public sealed class KotlinEmitterTests
         Assert.Contains("\nimport java.time.Duration as TimeDuration\nimport java.time.Instant as TimeInstant\n", instant, StringComparison.Ordinal);
         Assert.Contains("    @JvmJvmField public val mark: JvmField,\n", instant, StringComparison.Ordinal);
 
+        var day = File(emitted, "LocalDate");
+        Assert.Contains("\nimport java.time.LocalDate as TimeLocalDate\nimport java.time.LocalTime as TimeLocalTime\n", day, StringComparison.Ordinal);
+        Assert.Contains("    @JvmJvmField public val on: TimeLocalDate,\n    @JvmJvmField public val at: TimeLocalTime,\n    @JvmJvmField public val clock: LocalTime?,\n", day, StringComparison.Ordinal);
+
         // No import is of a name the package generates, and no package is written before a name outside an import.
         Assert.All(emitted.Files, file => Assert.DoesNotContain(
             file.Text.Split('\n').Where(line => line.StartsWith("import ", StringComparison.Ordinal) && !line.Contains(" as ", StringComparison.Ordinal)),
-            line => new[] { "String", "List", "Duration", "Instant", "OahuReader", "OahuGeneratedApi", "JvmField", "Box", "Destination" }.Any(name => line.EndsWith("." + name, StringComparison.Ordinal))));
+            line => new[] { "String", "List", "Duration", "Instant", "LocalDate", "LocalTime", "OahuReader", "OahuGeneratedApi", "JvmField", "Box", "Destination" }.Any(name => line.EndsWith("." + name, StringComparison.Ordinal))));
         Assert.All(emitted.Files, file => Assert.DoesNotContain(
             file.Text.Split('\n').Where(line => !line.StartsWith("import ", StringComparison.Ordinal) && !line.StartsWith("package ", StringComparison.Ordinal) && !line.StartsWith("//", StringComparison.Ordinal)),
             line => line.Contains("kotlin.", StringComparison.Ordinal) || line.Contains("java.", StringComparison.Ordinal) || line.Contains("com.", StringComparison.Ordinal) || line.Contains("conformance.", StringComparison.Ordinal)));
@@ -472,7 +478,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_case_named_as_its_union_is_a_case_of_it()
     {
-        var box = File(Unchecked(("App.IBoxesViewModel", "oahu 2 contract Boxes\nstream 0 state Box: Box\ntype Box = union {Box {Size: int}, Empty {}}")), "Box");
+        var box = File(Unchecked(("App.IBoxesViewModel", "oahu 3 contract Boxes\nstream 0 state Box: Box\ntype Box = union {Box {Size: int}, Empty {}}")), "Box");
 
         Assert.Contains("\nimport com.example.app.Box as AppBox\n", box, StringComparison.Ordinal);
         Assert.Contains("public sealed interface Box {\n    public data class Box(@JvmField public val size: Int) : AppBox\n\n    public data object Empty : AppBox\n", box, StringComparison.Ordinal);
@@ -487,7 +493,7 @@ public sealed class KotlinEmitterTests
     public void An_alias_a_generated_name_has_takes_underscores()
     {
         var emitted = Run("""
-            oahu 2 contract Clash
+            oahu 3 contract Clash
             stream 0 state Text: String
             stream 1 state Other: KotlinString
             stream 2 state Third: Text
@@ -541,7 +547,7 @@ public sealed class KotlinEmitterTests
     public void A_field_named_as_a_hard_keyword_is_escaped(string keyword)
     {
         var field = char.ToUpperInvariant(keyword[0]) + keyword[1..];
-        var emitted = Run($"oahu 2 contract Words\nstream 0 state Word: Word\ntype Word = record {{{field}: int}}");
+        var emitted = Run($"oahu 3 contract Words\nstream 0 state Word: Word\ntype Word = record {{{field}: int}}");
 
         var spelled = HardKeywords.Contains(keyword) ? $"`{keyword}`" : keyword;
         var text = File(emitted, "Word");
@@ -552,7 +558,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_field_named_as_a_soft_keyword_or_a_member_of_a_data_class_is_not_escaped()
     {
-        var emitted = Run("oahu 2 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int, Equals: int, HashCode: int, ToString: int, Companion: int}");
+        var emitted = Run("oahu 3 contract Words\nstream 0 state Word: Word\ntype Word = record {Value: int, Data: int, Copy: int, Component1: int, Field: int, Equals: int, HashCode: int, ToString: int, Companion: int}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains(
@@ -568,7 +574,7 @@ public sealed class KotlinEmitterTests
     [MemberData(nameof(EveryKeyword))]
     public void An_enum_entry_named_as_a_keyword_is_escaped(string keyword)
     {
-        var emitted = Run($"oahu 2 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
+        var emitted = Run($"oahu 3 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {{{keyword}, Other}}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains($"public enum class Mode {{\n    `{keyword}`,\n    Other,\n}}\n", File(emitted, "Mode"), StringComparison.Ordinal);
@@ -577,7 +583,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void An_enum_entry_named_as_an_enum_s_function_or_its_enum_is_written_as_it_is()
     {
-        var emitted = Run("oahu 2 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, Value}");
+        var emitted = Run("oahu 3 contract Modes\nstream 0 state Mode: Mode\ntype Mode = enum {values, valueOf, compareTo, Companion, Mode, Value}");
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains("public enum class Mode {\n    values,\n    valueOf,\n    compareTo,\n    Companion,\n    Mode,\n    Value,\n}\n", File(emitted, "Mode"), StringComparison.Ordinal);
@@ -591,7 +597,7 @@ public sealed class KotlinEmitterTests
     [InlineData("ordinal")]
     public void An_enum_entry_named_as_an_enum_s_own_property_is_reserved(string entry)
     {
-        var emitted = Run($"oahu 2 contract Modes\nstream 0 state Mode: Mode\nstream 1 state Point: Point\ntype Mode = enum {{One, {entry}}}\ntype Point = record {{X: int}}");
+        var emitted = Run($"oahu 3 contract Modes\nstream 0 state Mode: Mode\nstream 1 state Point: Point\ntype Mode = enum {{One, {entry}}}\ntype Point = record {{X: int}}");
 
         Assert.Equal(["com/example/app/Point.kt"], emitted.Files.Select(file => file.Path.Relative));
         var reserved = Assert.Single(emitted.Diagnostics);
@@ -604,8 +610,8 @@ public sealed class KotlinEmitterTests
     public void A_type_two_contracts_share_is_one_file()
     {
         var emitted = Run(
-            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
-            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
+            ("App.IOneViewModel", "oahu 3 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
+            ("App.ITwoViewModel", "oahu 3 contract Two\nstream 0 state At: Point\ntype Point = record {X: int, Y: int}"));
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Equal(
@@ -618,8 +624,8 @@ public sealed class KotlinEmitterTests
     public void Two_types_of_one_name_and_other_lines_are_a_clash_of_names()
     {
         var emitted = Unchecked(
-            ("App.IOneViewModel", "oahu 2 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
-            ("App.ITwoViewModel", "oahu 2 contract Two\nstream 0 state At: Point\ntype Point = record {X: double, Y: double}"));
+            ("App.IOneViewModel", "oahu 3 contract One\nstream 0 state Where: Point\ntype Point = record {X: int, Y: int}"),
+            ("App.ITwoViewModel", "oahu 3 contract Two\nstream 0 state At: Point\ntype Point = record {X: double, Y: double}"));
 
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
@@ -631,7 +637,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_type_named_as_another_type_s_codec_is_a_clash_of_names()
     {
-        var emitted = Run("oahu 2 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: OrderCodec\ntype Order = record {Id: int}\ntype OrderCodec = enum {One}");
+        var emitted = Run("oahu 3 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: OrderCodec\ntype Order = record {Id: int}\ntype OrderCodec = enum {One}");
 
         var clash = Assert.Single(emitted.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
@@ -643,7 +649,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_type_named_as_another_type_s_codec_in_other_letter_case_is_a_clash_of_names()
     {
-        var emitted = Run("oahu 2 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: Ordercodec\ntype Order = record {Id: int}\ntype Ordercodec = enum {One}");
+        var emitted = Run("oahu 3 contract Orders\nstream 0 state Order: Order\nstream 1 state Codec: Ordercodec\ntype Order = record {Id: int}\ntype Ordercodec = enum {One}");
 
         Assert.Equal(["com/example/app/Order.kt"], emitted.Files.Select(file => file.Path.Relative));
         var clash = Assert.Single(emitted.Diagnostics);
@@ -658,7 +664,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Two_cases_of_one_name_in_other_letter_case_are_a_clash_of_names()
     {
-        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {}, DONE {}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 3 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {}, DONE {}}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -673,7 +679,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_case_whose_name_clashes_declares_nothing_more()
     {
-        var emitted = Unchecked(("App.IStepsViewModel", "oahu 2 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", "oahu 3 contract Steps\nstream 0 state Step: Step\ntype Step = union {Done {Count: int}, DONE {Count: int, count: int}}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -686,7 +692,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void Two_fields_of_one_Kotlin_name_are_a_clash_of_names()
     {
-        var emitted = Unchecked(("App.IShapesViewModel", "oahu 2 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
+        var emitted = Unchecked(("App.IShapesViewModel", "oahu 3 contract Shapes\nstream 0 state Shape: Shape\ntype Shape = record {Fun: int, fun: int}"));
 
         Assert.Empty(emitted.Files);
         var clash = Assert.Single(emitted.Diagnostics);
@@ -705,7 +711,7 @@ public sealed class KotlinEmitterTests
     {
         var union = "U" + new string('n', 199);
         var @case = "C" + new string('c', caseLength - 1);
-        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{{@case} {{}}, Done {{}}}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 3 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{{@case} {{}}, Done {{}}}}"));
 
         var name = $"{union}${@case}.class";
         Assert.Equal(accepted ? 255 : 256, name.Length);
@@ -732,7 +738,7 @@ public sealed class KotlinEmitterTests
     {
         var union = "U" + new string('n', 199);
         var tail = new string('c', 60);
-        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{Ca{tail} {{}}, CA{tail} {{}}}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 3 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{Ca{tail} {{}}, CA{tail} {{}}}}"));
 
         Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == union);
         Assert.Equal([EmitRules.NameClash], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
@@ -744,7 +750,7 @@ public sealed class KotlinEmitterTests
     public void A_record_that_refers_to_a_refused_union_is_held_to_the_name_scan_without_the_union_s_names()
     {
         var @case = "C" + new string('C', 242);
-        var emitted = Run($"oahu 2 contract Steps\nstream 0 state Value: T\ntype T = record {{Value: Choice}}\ntype Choice = union {{{@case} {{}}, Done {{}}}}");
+        var emitted = Run($"oahu 3 contract Steps\nstream 0 state Value: T\ntype T = record {{Value: Choice}}\ntype Choice = union {{{@case} {{}}, Done {{}}}}");
 
         Assert.Equal([KotlinRules.ClassFileNameTooLong], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
         Assert.Contains(emitted.Files, file => file.Path.Stem == "T");
@@ -757,7 +763,7 @@ public sealed class KotlinEmitterTests
     public void A_type_whose_source_file_name_is_too_long_is_not_also_a_class_file_name_too_long()
     {
         var union = "U" + new string('n', 200);
-        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 2 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{C{new string('c', 60)} {{}}}}"));
+        var emitted = Unchecked(("App.IStepsViewModel", $"oahu 3 contract Steps\nstream 0 state Step: {union}\ntype {union} = union {{C{new string('c', 60)} {{}}}}"));
 
         Assert.Equal([EmitRules.StemTooLong], emitted.Diagnostics.Select(diagnostic => diagnostic.Id));
     }
@@ -788,8 +794,8 @@ public sealed class KotlinEmitterTests
     public void A_data_class_of_more_parameter_slots_than_the_JVM_loads_is_reported(string fields, int slots, bool loads)
     {
         var count = fields.Split(", ").Length;
-        var record = Run($"oahu 2 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = record {{{fields}}}\ntype Point = record {{X: int}}");
-        var union = Run($"oahu 2 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = union {{Wide {{{fields}}}, Narrow {{}}}}\ntype Point = record {{X: int}}");
+        var record = Run($"oahu 3 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = record {{{fields}}}\ntype Point = record {{X: int}}");
+        var union = Run($"oahu 3 contract Wide\nstream 0 state Row: Row\nstream 1 state Point: Point\ntype Row = union {{Wide {{{fields}}}, Narrow {{}}}}\ntype Point = record {{X: int}}");
 
         Assert.Equal(slots, KotlinValueTypes.ParameterSlots(Assert.Single(Assert.Single(record.Contracts.Contracts).Stamp.Model.Types, type => type.Name == "Row").Fields));
         if (loads)
@@ -843,7 +849,7 @@ public sealed class KotlinEmitterTests
         var tuned = "Q" + new string('q', last - 1);
         var fields = string.Join(", ", Enumerable.Range(0, 244).Select(index => $"F{index}: {Spelled(wide)}").Append($"G: {Spelled(tuned)}"));
         var type = @case ? $"union {{C {{{fields}}}, D {{}}}}" : $"record {{{fields}}}";
-        var emitted = Run($"oahu 2 contract Wide\nstream 0 state S: T\ntype T = {type}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}", package);
+        var emitted = Run($"oahu 3 contract Wide\nstream 0 state S: T\ntype T = {type}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}", package);
 
         var bytes = KotlinLimits.Constants(
             package.Replace('.', '/') + (@case ? "/T$C" : "/T"),
@@ -873,7 +879,7 @@ public sealed class KotlinEmitterTests
 
         EquatableArray<FieldModel> Fields()
         {
-            var parsed = ContractSignature.Parse($"oahu 2 contract Wide\nstream 0 state S: T\ntype T = record {{{fields}}}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}").Model!;
+            var parsed = ContractSignature.Parse($"oahu 3 contract Wide\nstream 0 state S: T\ntype T = record {{{fields}}}\ntype {wide} = record {{X: int}}\ntype {tuned} = record {{X: int}}").Model!;
             return Assert.Single(parsed.Types, each => each.Name == "T").Fields;
         }
     }
@@ -884,7 +890,7 @@ public sealed class KotlinEmitterTests
     public void A_data_class_s_constants_spell_each_kind_of_field_as_the_compiler_does()
     {
         var model = ContractSignature.Parse(
-            "oahu 2 contract Wide\nstream 0 state S: T\n" +
+            "oahu 3 contract Wide\nstream 0 state S: T\n" +
             "type T = record {A: list<int>, B: list<int?>, C: list<string>, D: list<U>, E: list<list<R>>, F: list<E>, G: list<color>, " +
             "H: list<instant>, I: list<duration>, J: list<R?>, K: list<list<int>>?, L: int?, M: R, N: list<bool>, O: list<long?>, P: list<double>, " +
             "Q: U, S: list<list<U>>}\ntype U = union {X {}, Y {Z: int}}\ntype R = record {X: int}\ntype E = enum {One, Two}").Model!;
@@ -892,6 +898,19 @@ public sealed class KotlinEmitterTests
 
         Assert.Equal(
             [("constructor", "descriptor", 280), ("copy", "descriptor", 288), ("copy$default", "descriptor", 316), ("constructor", "signature", 626), ("copy", "signature", 634)],
+            KotlinLimits.Constants("com/a/T", "com.a", kinds, Assert.Single(model.Types, type => type.Name == "T").Fields));
+    }
+
+    // A day is a java.time.LocalDate and a time of day a java.time.LocalTime, final classes, so a list of either has no
+    // wildcard: the four fields' descriptors are 21, 21, 16 and 21 bytes, and the list's signature is 39.
+    [Fact]
+    public void A_data_class_s_constants_spell_a_day_and_a_time_of_day()
+    {
+        var model = ContractSignature.Parse("oahu 3 contract Wide\nstream 0 state S: T\ntype T = record {A: day, B: time, C: list<day>, D: time?}").Model!;
+        var kinds = model.Types.ToDictionary(type => type.Name, type => type.Kind, StringComparer.Ordinal);
+
+        Assert.Equal(
+            [("constructor", "descriptor", 82), ("copy", "descriptor", 90), ("copy$default", "descriptor", 118), ("constructor", "signature", 105), ("copy", "signature", 113)],
             KotlinLimits.Constants("com/a/T", "com.a", kinds, Assert.Single(model.Types, type => type.Name == "T").Fields));
     }
 
@@ -947,7 +966,7 @@ public sealed class KotlinEmitterTests
     public void A_contract_or_a_type_past_a_size_limit_is_one_diagnostic()
     {
         var wide = string.Join(", ", Numbered("I", "int", 246));
-        var union = Unchecked(("App.IBigViewModel", $"oahu 2 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
+        var union = Unchecked(("App.IBigViewModel", $"oahu 3 contract Big\nstream 0 state S: T\ntype T = union {{Wide {{{wide}}}, {Union(1900, 1)[7..^1]}}}"));
         var model = Run(Lists(500).Replace("\ntype Row", "\nstream 500 state Title: string\nmember 0 method GetTitle()\ntype Row", StringComparison.Ordinal));
 
         Assert.Equal([KotlinRules.TooLarge], union.Diagnostics.Select(diagnostic => diagnostic.Id));
@@ -957,15 +976,15 @@ public sealed class KotlinEmitterTests
     private static Func<int, string> Name(string prefix) => index => string.Create(CultureInfo.InvariantCulture, $"{prefix}{index}");
 
     private static string Lists(int count) =>
-        "oahu 2 contract Big\n" + string.Join("\n", Enumerable.Range(0, count).Select(Name("stream "))
+        "oahu 3 contract Big\n" + string.Join("\n", Enumerable.Range(0, count).Select(Name("stream "))
             .Select((stream, index) => string.Create(CultureInfo.InvariantCulture, $"{stream} list L{index}: Row"))) + "\ntype Row = keyed record {Key: string}";
 
     private static string Edits(int count) =>
-        "oahu 2 contract Big\n" +
+        "oahu 3 contract Big\n" +
         string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"stream {index} editable E{index}: int"))) + "\n" +
         string.Join("\n", Enumerable.Range(0, count).Select(index => string.Create(CultureInfo.InvariantCulture, $"member {index} edit E{index}: stream {index}")));
 
-    private static string Typed(string type) => $"oahu 2 contract Big\nstream 0 state S: T\ntype T = {type}";
+    private static string Typed(string type) => $"oahu 3 contract Big\nstream 0 state S: T\ntype T = {type}";
 
     // A union of cases named C0, C1 and on, the first `filled` of them with fields of an int each, the rest empty.
     private static string Union(int cases, int fields, int? filled = null) =>
@@ -985,7 +1004,7 @@ public sealed class KotlinEmitterTests
     {
         foreach (var declaration in new[] { "record {Value: int}", "enum {One}", "union {Case {Value: int}}" })
         {
-            var emitted = Run($"oahu 2 contract Devices\nstream 0 state Port: {name}\ntype {name} = {declaration}");
+            var emitted = Run($"oahu 3 contract Devices\nstream 0 state Port: {name}\ntype {name} = {declaration}");
 
             var refused = Assert.Single(emitted.Diagnostics);
             Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
@@ -1006,7 +1025,7 @@ public sealed class KotlinEmitterTests
     [MemberData(nameof(DeviceNames))]
     public void A_model_named_for_a_device_is_refused(string name)
     {
-        var emitted = Run(($"App.I{name}", $"oahu 2 contract {name}\nstream 0 state Shown: int"), ("App.IOtherViewModel", "oahu 2 contract Other\nstream 0 state Shown: int"));
+        var emitted = Run(($"App.I{name}", $"oahu 3 contract {name}\nstream 0 state Shown: int"), ("App.IOtherViewModel", "oahu 3 contract Other\nstream 0 state Shown: int"));
 
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal((KotlinRules.DeviceName, NativeSeverity.Error), (refused.Id, refused.Severity));
@@ -1027,7 +1046,7 @@ public sealed class KotlinEmitterTests
     public void A_name_that_is_no_file_s_device_name_is_generated()
     {
         var emitted = Run(
-            "oahu 2 contract Auxiliary\nstream 0 state Aux: Com10\nstream 1 state Con: Lpt\nstream 2 state Prn: Nul1\nstream 3 state Lpt1: Com0\n" +
+            "oahu 3 contract Auxiliary\nstream 0 state Aux: Com10\nstream 1 state Con: Lpt\nstream 2 state Prn: Nul1\nstream 3 state Lpt1: Com0\n" +
             "member 0 method Nul(com1: int)\n" +
             "type Com10 = record {Aux: int, Lpt9: string}\ntype Lpt = enum {Aux, Con, Nul}\ntype Nul1 = union {Aux {Com1: int}, Prn {}}\ntype Com0 = record {Value: int}");
 
@@ -1047,7 +1066,7 @@ public sealed class KotlinEmitterTests
     [InlineData("Nul", "NUL")]
     public void A_package_with_a_device_s_name_is_refused(string package, string device)
     {
-        var emitted = Run("oahu 2 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
+        var emitted = Run("oahu 3 contract Home\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}", package);
 
         var refused = Assert.Single(emitted.Diagnostics);
         Assert.Equal(NativeRules.OptionInvalid, refused.Id);
@@ -1063,7 +1082,7 @@ public sealed class KotlinEmitterTests
     [Fact]
     public void A_package_whose_segment_only_begins_with_a_device_s_name_is_accepted()
     {
-        Assert.Empty(Run("oahu 2 contract Home\nstream 0 state Shown: int", "com.auxiliary.com10").Diagnostics);
+        Assert.Empty(Run("oahu 3 contract Home\nstream 0 state Shown: int", "com.auxiliary.com10").Diagnostics);
     }
 
     // The part of a file's name before its first dot is compared with each device's name, with the ASCII mapping of
@@ -1160,7 +1179,7 @@ public sealed class KotlinEmitterTests
             .SelectMany(match => new[] { match.Groups[1].Value, match.Groups[1].Value + "Codec" })
             .ToHashSet(StringComparer.Ordinal);
 
-    private static string Contract(string signature) => signature.Split('\n')[0]["oahu 2 contract ".Length..];
+    private static string Contract(string signature) => signature.Split('\n')[0]["oahu 3 contract ".Length..];
 
     private static string Vector(string name) =>
         System.IO.File.ReadAllText(System.IO.Path.Combine(SignatureTexts.VectorsDirectory, name, "signature.txt")).TrimEnd('\n');
