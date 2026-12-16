@@ -19,28 +19,38 @@ enum TextDifference {
 
     /// Where offset `offset` of `x` is in `y`: an offset in the common suffix keeps its distance from the end, one in
     /// the common prefix is the same, and one strictly inside the part of `x` that differs goes to the end of the part
-    /// of `y` that replaces it. The suffix is tested first. The two meet only where the part of `x` that differs is
-    /// empty, as when `y` only added text to `x`, and an offset at that place goes after the added text: a refused
-    /// backspace, "abc" with the caret at 3 giving "ab", settled as "abc", puts the caret back at 3; "" settled as "$"
-    /// puts it after the "$"; "12" settled as "12/" after the "/"; and at the end of a text it goes to the end, as
-    /// UIKit puts it. One case is wrong, and the texts cannot tell it: a refused forward delete, "ab|cd" giving "ab|d",
-    /// settled as "abcd", puts the caret at 3 where it was at 2, as a refused backspace from "abc|d" gives the same two
-    /// texts and the same caret, and there 3 is right. Only the selection before the edit could tell the two apart,
-    /// and the view first learns of an edit after it. The backspace is preferred, as it is the key the software
-    /// keyboard has.
-    static func map(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
+    /// of `y` that replaces it. The two affixes meet only where the part of `x` that differs is empty, as when `y` only
+    /// added text to `x`, and there `afterAddedText` says which wins: the suffix, which puts the offset after the added
+    /// text, or the prefix, which leaves it before. A caret and the start of a selection go after it (see the
+    /// selection's `map`); the end of a selection stays before it.
+    static func map(_ offset: Int, from x: [Character], to y: [Character], afterAddedText: Bool) -> Int {
         let (prefix, suffix) = affixes(x, y)
-        if offset >= x.count - suffix { return y.count - (x.count - offset) }
-        if offset <= prefix { return offset }
+        let inSuffix = offset >= x.count - suffix, inPrefix = offset <= prefix
+        if inSuffix && (afterAddedText || !inPrefix) { return y.count - (x.count - offset) }
+        if inPrefix { return offset }
         return y.count - suffix
     }
 
     /// Where the selection `selection` of `x` is in `y`, in UTF-16 offsets, as UIKit counts them: each end is turned
     /// into characters, mapped by `map`, and turned back, and an end that would come before the start is put at it.
+    /// Where the model only added text exactly at an end, a caret, and the start of a selection, go after the added
+    /// text, and the end of a selection stays before it, so a selection never grows over text the user did not select:
+    /// "ab" all selected, settled as "abc", stays "ab" selected, and the next key does not replace the "c". A caret is
+    /// mapped once and stays a caret. So a refused backspace, "abc" with the caret at 3 giving "ab", settled as "abc",
+    /// puts the caret back at 3; "" settled as "$" puts it after the "$"; "12" settled as "12/" after the "/"; and at
+    /// the end of a text it goes to the end, as UIKit puts it. Two cases are wrong, and the texts cannot tell them: a
+    /// refused forward delete, "ab|cd" giving "ab|d", settled as "abcd", puts the caret at 3 where it was at 2, as a
+    /// refused backspace from "abc|d" gives the same two texts and the same caret, and there 3 is right. Only the
+    /// selection before the edit could tell the two apart, and the view first learns of an edit after it; the backspace
+    /// is preferred, as it is the key the software keyboard has. And a model that settles "12" as "12/" makes a
+    /// backspace after the "/" seem to do nothing, as "12" settled as "12/" looks the same as a refused backspace; so
+    /// it does without the view too, where the caret goes to the end.
     static func map(_ selection: Range<Int>, from x: String, to y: String) -> Range<Int> {
         let from = Array(x), to = Array(y)
-        let start = map(characters(utf16: selection.lowerBound, in: x), from: from, to: to)
-        let end = max(start, map(characters(utf16: selection.upperBound, in: x), from: from, to: to))
+        let lower = characters(utf16: selection.lowerBound, in: x)
+        let upper = characters(utf16: selection.upperBound, in: x)
+        let start = map(lower, from: from, to: to, afterAddedText: true)
+        let end = lower == upper ? start : max(start, map(upper, from: from, to: to, afterAddedText: false))
         return utf16(characters: start, in: y)..<utf16(characters: end, in: y)
     }
 
@@ -73,8 +83,8 @@ enum TextDifference {
     /// So a key typed at the end of "ab" held over the model's "abc" proposes the field's text "abc", not "abcc"; a
     /// clear of it proposes "", not "c"; and "5" typed into an empty held text over the model's "$" proposes "5", not
     /// "5$". A change elsewhere is still made to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345".
-    /// An end at an empty part that differs never reaches `map`, so the order in which `map` tests the prefix and the
-    /// suffix, which differs only there, does not change what is proposed.
+    /// An end at an empty part that differs never reaches `map`, so which side wins a tie there, `afterAddedText`, does
+    /// not change what is proposed.
     static func rebase(_ typed: String, from base: String, onto model: String) -> String? {
         if typed == base { return nil }
         let base = Array(base), typed = Array(typed), model = Array(model)
@@ -87,8 +97,8 @@ enum TextDifference {
                 || (differs.isEmpty && base != model && end == differs.lowerBound)
         }
         if ends.contains(where: noPlace) { return nil }
-        let start = map(ends[0], from: base, to: model)
-        let end = max(start, map(ends[1], from: base, to: model))
+        let start = map(ends[0], from: base, to: model, afterAddedText: true)
+        let end = max(start, map(ends[1], from: base, to: model, afterAddedText: true))
         return String(model[..<start]) + String(typed[prefix..<(typed.count - suffix)]) + String(model[end...])
     }
 }

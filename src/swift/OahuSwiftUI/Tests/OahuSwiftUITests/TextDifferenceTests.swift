@@ -71,20 +71,17 @@ struct TextDifferenceTests {
 
     @Test(arguments: maps)
     func anOffsetIsMappedThroughTheCommonPrefixOrSuffix(_ row: Map) {
-        #expect(TextDifference.map(row.offset, from: Array(row.x), to: Array(row.y)) == row.mapped)
+        // As a caret is mapped: a tie goes after the added text.
+        let mapped = TextDifference.map(row.offset, from: Array(row.x), to: Array(row.y), afterAddedText: true)
+        #expect(mapped == row.mapped)
     }
 
-    // `map` tests the common suffix before the common prefix. For every x and y of up to four characters from "ab"
-    // and up to three from "abc", and every offset of x, it gives what testing the prefix first gave, except where the
-    // part of x that differs is empty and x and y differ, at that part: there it gives the end of the text y added.
+    // For every x and y of up to four characters from "ab" and up to three from "abc", and every offset of x, `map`
+    // gives what testing the common prefix first gave, except, with `afterAddedText`, where the part of x that differs
+    // is empty and x and y differ, at that part: there it gives the end of the text y added. Without `afterAddedText`
+    // it gives what testing the prefix first gave everywhere.
     @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
-    func testingTheSuffixFirstChangesOnlyAnOffsetWhereTextWasAdded(_ alphabet: [Character], _ length: Int) {
-        func prefixFirst(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
-            let (prefix, suffix) = TextDifference.affixes(x, y)
-            if offset <= prefix { return offset }
-            if offset >= x.count - suffix { return y.count - (x.count - offset) }
-            return y.count - suffix
-        }
+    func aTieGoesAfterTheAddedTextOnlyWhenAsked(_ alphabet: [Character], _ length: Int) {
         let texts = Self.texts(of: alphabet, upTo: length).map(Array.init)
         var failures: [String] = []
         var changed = 0
@@ -93,15 +90,61 @@ struct TextDifferenceTests {
                 let (prefix, suffix) = TextDifference.affixes(x, y)
                 let added = x != y && prefix + suffix == x.count
                 for offset in 0...x.count {
-                    let mapped = TextDifference.map(offset, from: x, to: y)
-                    let expected = added && offset == prefix ? y.count - suffix : prefixFirst(offset, from: x, to: y)
+                    let old = Self.prefixFirst(offset, from: x, to: y)
+                    let after = TextDifference.map(offset, from: x, to: y, afterAddedText: true)
+                    let before = TextDifference.map(offset, from: x, to: y, afterAddedText: false)
+                    let expected = added && offset == prefix ? y.count - suffix : old
                     if added && offset == prefix { changed += 1 }
-                    if mapped != expected { failures.append("\(String(x))|\(offset) to \(String(y)): \(mapped)") }
+                    if after != expected || before != old {
+                        failures.append("\(String(x))|\(offset) to \(String(y)): \(after), \(before)")
+                    }
                 }
             }
         }
         #expect(failures.isEmpty, "\(failures.count) cases, first \(failures.prefix(5))")
         #expect(changed > 0)
+    }
+
+    /// `map` as it was before a tie went after the added text: the common prefix tested first.
+    private static func prefixFirst(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
+        let (prefix, suffix) = TextDifference.affixes(x, y)
+        if offset <= prefix { return offset }
+        if offset >= x.count - suffix { return y.count - (x.count - offset) }
+        return y.count - suffix
+    }
+
+    /// `map` with the common suffix tested first, so a tie goes after the added text.
+    private static func suffixFirst(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
+        let (prefix, suffix) = TextDifference.affixes(x, y)
+        if offset >= x.count - suffix { return y.count - (x.count - offset) }
+        if offset <= prefix { return offset }
+        return y.count - suffix
+    }
+
+    // For every x and y as above, and every selection of x: a caret maps as the suffix first places it, and stays a
+    // caret; a selection that is not empty starts where the suffix first places its start and ends where the prefix
+    // first places its end, and its start never passes its end. So a selection never grows over text the model only
+    // added at its end. The letters are ASCII, so UTF-16 offsets are character offsets.
+    @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
+    func aSelectionStartsAfterAndEndsBeforeTextAddedAtIt(_ alphabet: [Character], _ length: Int) {
+        let texts = Self.texts(of: alphabet, upTo: length)
+        var failures: [String] = []
+        for x in texts {
+            for y in texts {
+                let from = Array(x), to = Array(y)
+                for lower in 0...x.count {
+                    for upper in lower...x.count {
+                        let start = Self.suffixFirst(lower, from: from, to: to)
+                        let end = lower == upper ? start : Self.prefixFirst(upper, from: from, to: to)
+                        let mapped = TextDifference.map(lower..<upper, from: x, to: y)
+                        if start > end || mapped != start..<max(start, end) {
+                            failures.append("\(x) \(lower)..<\(upper) to \(y): \(mapped), not \(start) \(end)")
+                        }
+                    }
+                }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.count) cases, first \(failures.prefix(5))")
     }
 
     struct Rebase: CustomTestStringConvertible, Sendable {
@@ -237,6 +280,15 @@ struct TextDifferenceTests {
             label: "text the model inserted at the caret comes before it", selection: 2..<2, x: "1234", y: "12-34",
             mapped: 3..<3),
         .init(label: "equal texts", selection: 1..<2, x: "abc", y: "abc", mapped: 1..<2),
+        .init(
+            label: "a selection that the model added text at the end of does not grow over it", selection: 0..<2,
+            x: "ab", y: "abc", mapped: 0..<2),
+        .init(
+            label: "a selection that starts where the model added text starts after it", selection: 1..<2, x: "ab",
+            y: "aXb", mapped: 2..<3),
+        .init(
+            label: "a caret where the model added text goes after it", selection: 1..<1, x: "ab", y: "aXb",
+            mapped: 2..<2),
         .init(label: "all of the text replaced", selection: 3..<3, x: "abc", y: "", mapped: 0..<0),
         .init(
             label: "a refused key after an emoji with a skin tone", selection: 5..<5, x: "👍🏽1x", y: "👍🏽x",

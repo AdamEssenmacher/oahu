@@ -1231,6 +1231,21 @@ struct SettledTextTests {
         #expect(harness.input.selection == 3..<3)
     }
 
+    // A backspace of the "c" of "abc" is refused, and the user selects all of "ab" before the release: the write of
+    // "abc" keeps the selection on "ab", and does not grow it over the "c", which the next key would then replace.
+    @available(macOS 14, *)
+    @Test func theWriteOfTextAddedAtTheEndOfASelectionLeavesItOutOfTheSelection() {
+        let harness = Harness()
+        harness.answer = { $0.count < 3 ? harness.value : $0 }
+        harness.value = "abc"
+        harness.key("ab", selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        harness.input.selection = 0..<2
+        harness.writeShown()
+        #expect(harness.input.text == "abc")
+        #expect(harness.input.selection == 0..<2)
+    }
+
     // MARK: Which write keeps the selection
 
     // raf:03fdd5aa8f: "1" typed into the middle of "ab" is refused, and a backspace 20 ms later gives "ab", accepted,
