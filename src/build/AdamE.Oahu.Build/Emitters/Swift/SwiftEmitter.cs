@@ -38,6 +38,11 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// the cycles of inline storage over every type of the run, a field or payload of a type or of its optional being
 /// stored inline and a list not, and stores each field or payload whose type is in its own type's cycle out of line.
 /// </para>
+/// <para>
+/// A contract with previews in the run, captured from its C# preview fixtures, also has its preview catalog, as
+/// <see cref="SwiftCatalog"/> says: <c>{Model}Previews.swift</c> in the same folder, a name of the module as the model's
+/// is, whose cases are its previews' methods' names as members are named.
+/// </para>
 /// </remarks>
 internal sealed class SwiftEmitter : INativeEmitter
 {
@@ -114,7 +119,10 @@ internal sealed class SwiftEmitter : INativeEmitter
         var cycleOf = Cycles(types.Select(each => each.Type).ToList());
         var bodies = types.Select(each => new SwiftValueTypes(
             each.Type, held => cycleOf.TryGetValue(held, out var component) && component == cycleOf[each.Type.Name])).ToList();
-        var aliased = new HashSet<string>(bodies.SelectMany(body => body.Aliased).Concat(models.SelectMany(each => each.Model.Aliased)), StringComparer.Ordinal);
+        var catalogs = Catalogs(context, models.Select(each => (each.Contract, each.Origin)));
+        var aliased = new HashSet<string>(
+            bodies.SelectMany(body => body.Aliased).Concat(models.SelectMany(each => each.Model.Aliased)).Concat(catalogs.SelectMany(each => each.Catalog.Aliased)),
+            StringComparer.Ordinal);
         foreach (var (model, name, origin, _) in models)
         {
             // A model that names itself through its alias declares it; the module has no type of its name.
@@ -137,6 +145,38 @@ internal sealed class SwiftEmitter : INativeEmitter
             context.AddFile(
                 new OutputPath([], SwiftScreenProvider.ClassName(name), NativeLanguage.Swift.Extension), origin, new SwiftScreenProvider(contract.Stamp.Model).Source());
         }
+
+        foreach (var (catalog, contract, origin) in catalogs)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            if (catalog.NamesModel)
+                context.Names.Declare(ModuleScope, SwiftNames.Alias(contract.Stamp.Model.NativeName), origin);
+            context.AddFile(new OutputPath([], SwiftCatalog.Name(contract.Stamp.Model.NativeName), NativeLanguage.Swift.Extension), origin, catalog.Source());
+        }
+    }
+
+    // The preview catalog of each generated model whose contract has previews: its name, in the scope of the module, and
+    // its cases, each a preview's method's name as a member's, which two previews of the contract cannot share and which
+    // cannot be a member the enum has. A catalog with any of these problems is not generated.
+    private static List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)> Catalogs(
+        EmitContext context, IEnumerable<(SetContract Contract, ModelRef Origin)> models)
+    {
+        var catalogs = new List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)>();
+        foreach (var (contract, origin) in models)
+        {
+            var previews = context.Previews.Where(preview => ReferenceEquals(preview.Contract, contract)).ToList();
+            if (previews.Count == 0)
+                continue;
+
+            var name = SwiftCatalog.Name(contract.Stamp.Model.NativeName);
+            if (!context.Names.Declare(ModuleScope, name, origin, $"the preview catalog of contract {contract.Stamp.Model.NativeName}"))
+                continue;
+            var cases = context.CatalogCases(origin, name, previews, SwiftNames.Member, SwiftCatalog.Reserved);
+            if (cases is not null)
+                catalogs.Add((new SwiftCatalog(contract.Stamp.Model, cases), contract, origin));
+        }
+
+        return catalogs;
     }
 
     // The model's streams and methods, in the scope of the model, and the names of its preview handle, in the scope of

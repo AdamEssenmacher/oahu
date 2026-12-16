@@ -166,7 +166,7 @@ public sealed class KotlinConformanceSourcesTests
         "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
         "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
 
-    public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
+    public static TheoryData<string> Folders => new() { "oahu", "oahu-catalog", "oahu-catalog-previews", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
 
     // The JVM module compiles each folder but the Compose module's, which holds screen providers. A provider needs
     // Android and Compose, so the JVM module's folders hold what the emitter writes in the run's package alone.
@@ -178,22 +178,27 @@ public sealed class KotlinConformanceSourcesTests
     [MemberData(nameof(Folders))]
     public void The_conformance_module_s_generated_folder_is_what_the_emitter_writes(string root)
     {
-        var (set, package) = SetOf(root);
-        var emitted = EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken);
+        // The catalog's previews folder holds the preview files of the catalog's run, under the name it is owned by.
+        var previewsFolder = root.EndsWith("-previews", StringComparison.Ordinal);
+        var (set, package) = SetOf(previewsFolder ? root[..^"-previews".Length] : root);
+        var emitted = EmitContext.Run(
+            new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = package }, TestContext.Current.CancellationToken,
+            root.StartsWith("oahu-catalog", StringComparison.Ordinal) ? CatalogConformance.Previews(set) : []);
         Assert.Empty(emitted.Diagnostics);
 
         var (folder, providers) = FolderOf(root);
-        var files = emitted.Files
+        var files = (previewsFolder ? emitted.PreviewFiles : emitted.Files)
             .Where(file => providers || !file.Path.Relative.StartsWith("com/adamessenmacher/oahu/screens/", StringComparison.Ordinal))
             .ToList();
+        var owner = previewsFolder ? NativePipeline.PreviewsName(emitted.Language) : emitted.Language;
         if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
         {
-            var written = OwnedFolder.Write(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
+            var written = OwnedFolder.Write(folder, owner, files, [], TestContext.Current.CancellationToken);
             Assert.Empty(written.Diagnostics);
             return;
         }
 
-        var result = OwnedFolder.Check(folder, emitted.Language, files, [], TestContext.Current.CancellationToken);
+        var result = OwnedFolder.Check(folder, owner, files, [], TestContext.Current.CancellationToken);
         Assert.True(
             result.IsCurrent,
             $"The folder {folder} is not what the Kotlin emitter writes. Run the tests with {WriteVariable}=1 to write it, " +
@@ -203,6 +208,7 @@ public sealed class KotlinConformanceSourcesTests
     private static (ContractSet Set, string Package) SetOf(string root) => root switch
     {
         "oahu" => (Set(), "conformance.values"),
+        "oahu-catalog" => (EmitContextTests.Set((CatalogConformance.FullName, CatalogConformance.Signature)), "conformance.catalog"),
         "oahu-names" => (EmitContextTests.Set(("Conformance.INames", Names), ("Conformance.ILimits", Limits), ("Conformance.IMembers", Members)), "conformance.names"),
         "oahu-nested" => (EmitContextTests.Set(("Conformance.IPreview", Preview), ("Conformance.ICompanion", Companion), ("Conformance.IOahuConnection", Connection)), "conformance.nested"),
         "oahu-sessions" => (EmitContextTests.Set(("Sessions.ISessionViewModel", Sessions())), "conformance.sessions"),
@@ -218,7 +224,7 @@ public sealed class KotlinConformanceSourcesTests
     public void A_conformance_module_s_class_files_are_what_the_emitter_predicts(string module)
     {
         var lines = new SortedSet<string>(StringComparer.Ordinal);
-        var roots = module == "oahu-compose" ? new[] { "oahu-screens" } : ["oahu", "oahu-names", "oahu-nested", "oahu-sessions"];
+        var roots = module == "oahu-compose" ? new[] { "oahu-screens" } : ["oahu", "oahu-catalog", "oahu-names", "oahu-nested", "oahu-sessions"];
         foreach (var root in roots)
         {
             var (set, package) = SetOf(root);
@@ -228,6 +234,8 @@ public sealed class KotlinConformanceSourcesTests
             foreach (var contract in set.Contracts)
             {
                 lines.UnionWith(KotlinClassFiles.Of(contract.Stamp.Model).Select(name => $"{folder}/{name}"));
+                if (root == "oahu-catalog")
+                    lines.UnionWith(KotlinClassFiles.OfCatalog(contract.Stamp.Model).Select(name => $"{folder}/{name}"));
                 if (module == "oahu-compose")
                     lines.UnionWith(KotlinClassFiles.OfProvider(contract.Stamp.Model).Select(name => $"{KotlinScreenProvider.Package.Replace('.', '/')}/{name}"));
             }
@@ -277,11 +285,18 @@ public sealed class KotlinConformanceSourcesTests
             Environment.GetEnvironmentVariable(WriteVariable) == "1",
             $"{WriteVariable}=1 writes the folders, so this run does not check their names. Run the tests again without it.");
 
-        var files = Directory.GetFiles(FolderOf(root).Folder, "*.kt", SearchOption.AllDirectories);
+        var folder = FolderOf(root).Folder;
+        var files = Directory.GetFiles(folder, "*.kt", SearchOption.AllDirectories);
+        // A catalog's package is the one its model's folder generates too, which its debug source set compiles with it.
+        var package = root.EndsWith("-previews", StringComparison.Ordinal) ? FolderOf(root[..^"-previews".Length]).Folder : folder;
+        var packageFiles = files.Concat(package == folder ? [] : Directory.GetFiles(package, "*.kt", SearchOption.AllDirectories)).ToList();
 
         Assert.NotEmpty(files);
         Assert.All(files, file => Assert.Empty(
-            UnresolvedNames(File.ReadAllText(file), PackageNames(files.Where(other => Path.GetDirectoryName(other) == Path.GetDirectoryName(file))))
+            UnresolvedNames(
+                    File.ReadAllText(file),
+                    PackageNames(packageFiles.Where(other => Path.GetRelativePath(other.StartsWith(folder, StringComparison.Ordinal) ? folder : package, Path.GetDirectoryName(other)!) ==
+                        Path.GetRelativePath(folder, Path.GetDirectoryName(file)!))))
                 .Select(name => $"{Path.GetFileName(file)}: {name}")));
     }
 
@@ -311,13 +326,14 @@ public sealed class KotlinConformanceSourcesTests
         body = Regex.Replace(body, @"""(?:[^""\\]|\\.)*""", "\"\"");
 
         // What the file declares: classes, objects, functions, properties, parameters, lambda parameters, type parameters
-        // and an enum's entries, one to a line.
+        // and an enum's entries, one to a line, with or without arguments, which are strings.
         foreach (var pattern in new[]
         {
             @"\b(?:class|object|interface|fun|val|var)\s+(?:<[^>]*>\s*)?`?(\w+)`?",
             @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
             @"[{,]\s*`?(\w+)`?\s*(?=,|->)",
             @"(?m)^\s+`?(\w+)`?,\s*$",
+            @"(?m)^\s+`?(\w+)`?\(""""(?:, """")*\),\s*$",
         })
         {
             foreach (Match match in Regex.Matches(body, pattern))
