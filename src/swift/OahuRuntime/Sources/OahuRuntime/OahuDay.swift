@@ -46,17 +46,22 @@ public struct OahuDay: Hashable, Comparable, Sendable {
     public var day: Int { components.day }
 
     /// The day the zone's clocks show at that instant, or nil when the date is not finite or that day is outside
-    /// 0001-01-01 through 9999-12-31. The zone's offset from GMT at that instant is added to it, and the day is the
-    /// one that the local reading falls in.
+    /// 0001-01-01 through 9999-12-31. The zone's offset from GMT is the one it has at the start of the whole second the
+    /// date falls in, and the day is the one that second's local reading falls in.
     public init?(_ date: Date, in zone: TimeZone) {
         let seconds = date.timeIntervalSinceReferenceDate
-        // Far wider than the valid days, so the day count below fits and is exact.
+        // Far wider than the valid days, so the whole second and the day count fit.
         guard seconds.isFinite, abs(seconds) < 1e12 else { return nil }
-        let offset = zone.secondsFromGMT(for: date)
-        self.init(daysSince1970: Self.daysSince1970(seconds, offset: offset))
+        let second = seconds.rounded(.down)
+        let offset = zone.secondsFromGMT(for: Date(timeIntervalSinceReferenceDate: second))
+        self.init(daysSince1970: Self.floorDivide(Int(second) + offset, 86_400) + Self.referenceDays)
     }
 
-    /// Midnight GMT at the start of the day.
+    /// Midnight GMT at the start of the day, exactly.
+    ///
+    /// Foundation's Gregorian calendar follows the Julian calendar before 1582-10-15, so a date picker or a date
+    /// formatter in GMT labels an earlier day wrongly: 1582-10-10 shows as 1582-09-30, and 0001-01-01 as 0001-01-03.
+    /// Show such a day from `year`, `month` and `day` instead.
     public var gmtDate: Date {
         Date(timeIntervalSince1970: Double(daysSince1970) * 86_400)
     }
@@ -70,14 +75,10 @@ public struct OahuDay: Hashable, Comparable, Sendable {
     // The days of 1970 to 2001, which Date counts from.
     static let referenceDays = 11_323
 
-    /// The days since 1970 of the local day that `seconds` since 2001 fall in, `offset` seconds ahead of GMT.
-    /// Exact: a midnight is an integer of seconds well inside a Double, and only comparisons decide the day.
-    static func daysSince1970(_ seconds: Double, offset: Int) -> Int {
-        var days = Int(((seconds + Double(offset)) / 86_400).rounded(.down))
-        func midnight(_ days: Int) -> Double { Double(days) * 86_400 - Double(offset) }
-        if seconds < midnight(days) { days -= 1 }
-        if seconds >= midnight(days + 1) { days += 1 }
-        return days + referenceDays
+    /// The quotient rounded down, towards negative infinity, for a positive divisor.
+    static func floorDivide(_ dividend: Int, _ divisor: Int) -> Int {
+        let (quotient, remainder) = dividend.quotientAndRemainder(dividingBy: divisor)
+        return remainder < 0 ? quotient - 1 : quotient
     }
 
     static func isLeap(_ year: Int) -> Bool {

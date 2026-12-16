@@ -216,7 +216,11 @@ struct TimeOfDayTests {
             + (0..<4_000).map { _ in Int64.random(in: 0...latestTicks, using: &random) }
         for count in ticks {
             let value = try #require(OahuTime(ticksSinceMidnight: count))
-            #expect(value.gmtDate == Date(timeIntervalSinceReferenceDate: Double(count) / 10_000_000))
+            // The earliest Date not before the tick: at or after it, and the Date before it is before the tick.
+            let seconds = value.gmtDate.timeIntervalSinceReferenceDate
+            #expect(exactTicks(seconds) >= count, "ticks \(count)")
+            #expect(count == 0 || exactTicks(seconds.nextDown) < count, "ticks \(count)")
+            if count.isMultiple(of: 10_000_000) { #expect(seconds == Double(count / 10_000_000)) }
             #expect(OahuTime(value.gmtDate, in: .gmt) == value, "ticks \(count)")
             // The instant just before a tick's reading is in the tick before.
             let before = Date(timeIntervalSinceReferenceDate: value.gmtDate.timeIntervalSinceReferenceDate.nextDown)
@@ -313,4 +317,141 @@ struct DayAndTimeOracleTests {
             #expect([parts.year, parts.month, parts.day, parts.hour] == [value.year, value.month, value.day, 0])
         }
     }
+}
+
+/// The ticks of the exact local reading of `seconds` since 2001, `offset` seconds ahead of GMT, rounded down, from
+/// 0 to 863,999,999,999. Integer arithmetic only: a Double is an integer times a power of two.
+private func exactTicks(_ seconds: Double, offset: Int = 0) -> Int64 {
+    let day: UInt64 = 864_000_000_000
+    let offsetTicks = Int64(offset) * 10_000_000
+    func reduce(_ value: Int64) -> Int64 { (value % Int64(day) + Int64(day)) % Int64(day) }
+    guard seconds != 0 else { return reduce(offsetTicks) }
+    let normal = seconds.exponentBitPattern != 0
+    let significand = seconds.significandBitPattern | (normal ? 1 << 52 : 0)
+    let exponent = (normal ? Int(seconds.exponentBitPattern) : 1) - 1075
+    let negative = seconds < 0
+    let magnitude: Int64
+    if exponent >= 0 {
+        // Whole seconds: the significand times 2^exponent, modulo a day.
+        var power: UInt64 = 1
+        for _ in 0..<exponent { power = power * 2 % 86_400 }
+        magnitude = Int64(significand % 86_400 * power % 86_400) * 10_000_000
+    } else {
+        // The ticks are significand * 10^7 / 2^shift: a 128-bit product shifted right, rounded away from zero for a
+        // negative value, so that its negation is the floor.
+        let shift = -exponent
+        let (high, low) = significand.multipliedFullWidth(by: 10_000_000)
+        var quotient: (high: UInt64, low: UInt64)
+        var inexact: Bool
+        if shift >= 128 {
+            quotient = (0, 0)
+            inexact = true
+        } else if shift >= 64 {
+            let rest = shift - 64
+            quotient = (0, rest == 0 ? high : high >> rest)
+            inexact = low != 0 || (rest > 0 && high & ((1 << rest) - 1) != 0)
+        } else {
+            quotient = (high >> shift, (low >> shift) | (high << (64 - shift)))
+            inexact = low & ((1 << shift) - 1) != 0
+        }
+        if negative && inexact {
+            let (sum, carry) = quotient.low.addingReportingOverflow(1)
+            quotient = (quotient.high + (carry ? 1 : 0), sum)
+        }
+        magnitude = Int64(day.dividingFullWidth((quotient.high % day, quotient.low)).remainder)
+    }
+    return reduce((negative ? -magnitude : magnitude) + offsetTicks)
+}
+
+struct ExactReadingTests {
+    @Test func theOracleReadsKnownValues() {
+        #expect(exactTicks(0) == 0)
+        #expect(exactTicks(0.5) == 5_000_000)
+        #expect(exactTicks(-0.5) == 863_995_000_000)
+        #expect(exactTicks(-1e-20) == latestTicks)
+        #expect(exactTicks(-5e-324) == latestTicks)
+        #expect(exactTicks(5e-324) == 0)
+        #expect(exactTicks(86_400) == 0)
+        #expect(exactTicks(90_000, offset: -3_600) == 0)
+        #expect(exactTicks(0x1p60) == Int64((1 << 60) % 86_400) * 10_000_000)
+        #expect(exactTicks(-0x1p60) == reduceDay(-Int64((1 << 60) % 86_400) * 10_000_000))
+    }
+
+    // Reported by review: a Date rebuilt near the value is coarser than a tick.
+    @Test func theReadingIsTheExactOneRoundedDown() throws {
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: 794_646_000.0000005), in: .gmt)?.ticksSinceMidnight == 252_000_000_004)
+        let near = 800_000_000.0.nextUp.nextUp.nextUp
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: near), in: .gmt)?.ticksSinceMidnight == 224_000_000_003)
+        let west = try #require(TimeZone(secondsFromGMT: -3_600))
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: 0.000000200001), in: west)?.ticksSinceMidnight == 828_000_000_002)
+    }
+
+    @Test func theReadingAgreesWithTheExactOracle() throws {
+        let offsets = [0, 3_600, -3_600, 19_800, -12_600, 20_700, 50_400, -43_200, -34_200]
+        var random = SeededGenerator(state: 5)
+        var dates: [Double] = [-1e-20, -5e-324, 5e-324, -Double.leastNormalMagnitude, 1e-20, 0, -0.0, 1e300, -1e300,
+                               .greatestFiniteMagnitude, -.greatestFiniteMagnitude, 0x1p53, -0x1p53, 0x1p53.nextUp]
+        for _ in 0..<1_000 {
+            dates.append(Double.random(in: -100_000...100_000, using: &random))
+            dates.append(Double.random(in: 700_000_000...900_000_000, using: &random))
+            dates.append(Double.random(in: -63_000_000_000...0, using: &random))
+            dates.append(-Double.random(in: 0...1, using: &random) * 0x1p-60)
+            dates.append(Double.random(in: 0x1p53...0x1p70, using: &random) * (Bool.random(using: &random) ? 1 : -1))
+            let whole = Double(Int.random(in: -1_000_000_000...1_000_000_000, using: &random))
+            dates.append(Bool.random(using: &random) ? whole.nextDown : whole.nextUp)
+        }
+        var failures: [String] = []
+        for (index, seconds) in dates.enumerated() where failures.count < 10 {
+            let offset = offsets[index % offsets.count]
+            let zone = try #require(TimeZone(secondsFromGMT: offset))
+            let expected = exactTicks(seconds, offset: offset)
+            let actual = OahuTime(Date(timeIntervalSinceReferenceDate: seconds), in: zone)?.ticksSinceMidnight
+            if actual != expected { failures.append("\(seconds) at \(offset): \(String(describing: actual)), exactly \(expected)") }
+        }
+        #expect(failures.isEmpty, "\(failures)")
+    }
+
+    @Test func theLastTickOfADayNeverBecomesMidnight() throws {
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: -1e-20), in: .gmt)?.ticksSinceMidnight == latestTicks)
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: -5e-324), in: .gmt)?.ticksSinceMidnight == latestTicks)
+        let east = try #require(TimeZone(secondsFromGMT: 3_600))
+        #expect(OahuTime(Date(timeIntervalSinceReferenceDate: -3_600 - 1e-12), in: east)?.ticksSinceMidnight == latestTicks)
+        var random = SeededGenerator(state: 6)
+        for _ in 0..<2_000 {
+            let midnight = Double(Int.random(in: -700_000...3_000_000, using: &random)) * 86_400
+            let ticks = OahuTime(Date(timeIntervalSinceReferenceDate: midnight.nextDown), in: .gmt)?.ticksSinceMidnight
+            #expect(ticks.map { $0 >= 863_999_990_000 } == true, "\(midnight)")
+        }
+    }
+
+    /// A transition at `instant`, from `before` seconds ahead of GMT to `after`; the days the clocks show just before
+    /// and from it.
+    @Test(arguments: [
+        ("America/New_York", "2026-03-08T07:00:00Z", -18_000, -14_400, (2026, 3, 8), (2026, 3, 8)),
+        ("America/New_York", "2026-11-01T06:00:00Z", -14_400, -18_000, (2026, 11, 1), (2026, 11, 1)),
+        ("Pacific/Apia", "2011-12-30T10:00:00Z", -36_000, 50_400, (2011, 12, 29), (2011, 12, 31)),
+        // Foundation answers Apia's offset for a date within about 100 ns before a transition as after it, and this
+        // transition, unlike the skipped day's, moves the clocks by an hour, not a whole day.
+        ("Pacific/Apia", "2010-09-26T11:00:00Z", -39_600, -36_000, (2010, 9, 25), (2010, 9, 26)),
+        ("Asia/Beirut", "2023-03-25T22:00:00Z", 7_200, 10_800, (2023, 3, 25), (2023, 3, 26)),
+    ])
+    func aTransitionTakesEffectAtItsWholeSecond(
+        _ identifier: String, _ at: String, _ before: Int, _ after: Int, _ dayBefore: (Int, Int, Int),
+        _ dayAfter: (Int, Int, Int)
+    ) throws {
+        let zone = try zone(identifier)
+        let seconds = try instant(at).timeIntervalSinceReferenceDate
+        for (date, offset, expectedDay) in [
+            (seconds.nextDown, before, dayBefore), (seconds - 0.5, before, dayBefore), (seconds, after, dayAfter),
+            (seconds.nextUp, after, dayAfter),
+        ] {
+            let value = Date(timeIntervalSinceReferenceDate: date)
+            #expect(OahuTime(value, in: zone)?.ticksSinceMidnight == exactTicks(date, offset: offset), "\(date)")
+            #expect(OahuDay(value, in: zone) == (try day(expectedDay.0, expectedDay.1, expectedDay.2)), "\(date)")
+        }
+    }
+}
+
+private func reduceDay(_ ticks: Int64) -> Int64 {
+    (ticks % 864_000_000_000 + 864_000_000_000) % 864_000_000_000
 }
