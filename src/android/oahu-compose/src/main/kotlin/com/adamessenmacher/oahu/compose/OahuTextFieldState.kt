@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.text.TextRange
 import kotlin.reflect.KMutableProperty0
 
 /**
@@ -20,9 +21,11 @@ import kotlin.reflect.KMutableProperty0
  * field, such as `OutlinedTextField(state = name.state, inputTransformation = name.inputTransformation)`. The field
  * shows the value the model settled on. Each edit the user makes is proposed to the model as it is made, during a
  * composition too, and when the model settles on another text, the field shows that text in the same edit. If the
- * model refused the edit, settling on the text from before it, the field shows the selection from before it too, its
- * direction included; if it changed the proposal, the caret keeps its place relative to the text around it, by
- * [TextDifference.map]. A text written to
+ * model settled back on the text from before the edit, as when it refused it, the caret goes to the end of the
+ * selection from before the edit, and nothing stays selected; if it settled on another text, the caret keeps its
+ * place relative to the text around it, by [TextDifference.map]. A model that adds text back at once, as "12" to "12/",
+ * makes a backspace after the added text do nothing, as that settles back on the text from before it: such a model
+ * handles that deletion itself, or adds the text only with the next key. A text written to
  * [state] past the input transformation, by undo or by the app's own code, is proposed once the code that wrote it has
  * run, and the field then shows what the model settled on. A change the model makes on its own is shown at once,
  * focused or not.
@@ -57,8 +60,8 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
 
     /**
      * Proposes each change the user makes to the text, then shows the model's value in its place if it differs: with
-     * the selection from before the edit when the model refused it, and with the selection mapped by
-     * [TextDifference.map] otherwise. A call in which only the selection or the composition changed proposes nothing.
+     * the caret at the end of the selection from before the edit when the model settled back on the text from before
+     * it, and with the selection mapped by [TextDifference.map] otherwise. A call in which only the selection or the composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
@@ -68,11 +71,14 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         propose(typed)
         val settled = value()
         if (originalText.contentEquals(settled)) {
-            // The model refused the edit: the field shows the text from before it, with the selection from before it,
-            // its direction included, rather than one mapped from the typed text.
-            val before = originalSelection
+            // The model settled back on the text from before the edit. The field shows it with the caret at the end of
+            // the selection from before the edit, collapsed: where a plain caret was, and after a selected range. That
+            // the model refused a key typed over a selection cannot be told from its normalizing the key back to the
+            // replaced text, as an upper-casing model does for "a" typed over "A", so nothing stays selected, and the
+            // next key goes after it. TextDifference.map is not used: deleting the first "ab" of "abab" maps to 0.
+            val end = originalSelection.max
             replace(0, length, settled)
-            selection = before
+            selection = TextRange(end)
         } else if (settled != typed) {
             replaceWith(typed, settled)
         }

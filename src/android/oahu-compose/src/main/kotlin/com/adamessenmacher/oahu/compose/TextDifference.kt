@@ -28,30 +28,39 @@ internal object TextDifference {
     }
 
     /**
-     * Where unit offset [offset] of [x] is in [y]: an offset in the common suffix keeps its distance from the end, one
-     * in the common prefix is the same, and one strictly inside the part of [x] that differs goes to the end of the part
-     * of [y] that replaces it. The suffix wins where both hold, which is where [x] has nothing in the part that
-     * differs, so text added exactly at the offset comes before it: "5" at 1 is "5.00" at 4.
+     * Where unit offset [offset] of [x], a caret, is in [y]: an offset in the common suffix keeps its distance from the
+     * end, one in the common prefix is the same, and one strictly inside the part of [x] that differs goes to the end of
+     * the part of [y] that replaces it. The suffix wins where both hold, which is where [x] has nothing in the part that
+     * differs, so text added exactly at the caret comes before it: "5" at 1 is "5.00" at 4.
      */
-    fun map(offset: Int, x: List<String>, y: List<String>): Int = map(offset, affixes(x, y), x.size, y.size)
+    fun map(offset: Int, x: List<String>, y: List<String>): Int = map(offset, affixes(x, y), x.size, y.size, true)
 
-    /** [map] with the [affixes] of texts of [xSize] and [ySize] units already found. */
-    private fun map(offset: Int, affixes: Affixes, xSize: Int, ySize: Int): Int {
+    /**
+     * [map] with the [affixes] of texts of [xSize] and [ySize] units already found, the suffix winning where both hold
+     * when [suffixFirst] is true, and the prefix otherwise.
+     */
+    private fun map(offset: Int, affixes: Affixes, xSize: Int, ySize: Int, suffixFirst: Boolean): Int {
         val (prefix, suffix) = affixes
-        if (offset >= xSize - suffix) return ySize - (xSize - offset)
-        if (offset <= prefix) return offset
+        val inSuffix = offset >= xSize - suffix
+        val inPrefix = offset <= prefix
+        if (inSuffix && (suffixFirst || !inPrefix)) return ySize - (xSize - offset)
+        if (inPrefix) return offset
         return ySize - suffix
     }
 
     /**
      * Where [selection] of [x] is in [y], in UTF-16 offsets as a text field counts them: each end is turned into units,
-     * mapped by [map] through affixes found once, and turned back, and an end that would come before the start is put
-     * at the start. A reversed selection, whose start is after its end, stays reversed.
+     * mapped through affixes found once, and turned back. The start, and a caret, is mapped as [map] maps an offset; the
+     * end lets the prefix win where both hold, so text added right after a selection, or right before it, stays outside
+     * it. The start then never comes after the end. A reversed selection, whose start is after its end, stays reversed.
      */
     fun map(selection: TextRange, x: List<String>, y: List<String>): TextRange {
         val affixes = affixes(x, y)
-        val start = map(units(selection.min, x), affixes, x.size, y.size)
-        val end = maxOf(start, map(units(selection.max, x), affixes, x.size, y.size))
+        val from = units(selection.min, x)
+        val to = units(selection.max, x)
+        // Ends in one unit, as a caret is, or both inside one emoji, are one offset, mapped as a caret.
+        val start = map(from, affixes, x.size, y.size, true)
+        val end = if (to == from) start else map(to, affixes, x.size, y.size, false)
         val mapped = TextRange(utf16(start, y), utf16(end, y))
         return if (selection.reversed) TextRange(mapped.end, mapped.start) else mapped
     }

@@ -59,6 +59,7 @@ private val noDigits = { c: String, p: String -> if (p.any(Char::isDigit)) c els
 private val atMostFive = { _: String, p: String -> p.take(5) }
 private val notEmpty = { c: String, p: String -> p.ifEmpty { c } }
 private val refuseAll = { c: String, _: String -> c }
+private val slashAfterTwoDigits = { _: String, p: String -> if (p.length == 2 && p.all(Char::isDigit)) "$p/" else p }
 
 /**
  * A bound field driven as an input method drives it, through the [InputConnection] the field's view creates. Each
@@ -195,8 +196,8 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "Ab", "A"), model.proposals)
     }
 
-    // A refused edit: the model settles on the text from before it, so the field shows that text with the selection
-    // from before it, rather than a caret mapped from the typed text.
+    // An edit the model settles back on the text from before it, as a refusal does: the field shows that text with the
+    // caret at the end of the selection from before the edit, collapsed, rather than a caret mapped from the typed text.
 
     @Test
     fun aRefusedBackspaceAtTheEndLeavesTheCaretAtTheEnd() {
@@ -251,25 +252,50 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aRefusedKeyTypedOverASelectionLeavesItSelected() {
+    fun aRefusedKeyTypedOverASelectionPutsTheCaretAfterIt() {
         val model = Model("abc", noDigits)
         show(model)
         select(1, 3)
         type("1")
-        assertShows("abc", TextRange(1, 3))
+        assertShows("abc", TextRange(3))
         assertEquals(listOf("a1"), model.proposals)
     }
 
     @Test
-    fun aRefusedKeyTypedOverAReversedSelectionLeavesItReversed() {
+    fun aRefusedKeyTypedOverAReversedSelectionPutsTheCaretAfterIt() {
         val model = Model("abc", noDigits)
         show(model)
         // Only the selection changes, so nothing is proposed.
         ui.runOnIdle { field.state.edit { selection = TextRange(3, 1) } }
         assertShows("abc", TextRange(3, 1))
         type("1")
-        assertShows("abc", TextRange(3, 1))
+        assertShows("abc", TextRange(3))
         assertEquals(listOf("a1"), model.proposals)
+    }
+
+    /** The caret rule would map the start of "ab", where the deletion leaves the caret, to 0. */
+    @Test
+    fun aRefusedDeletionOfARepeatedRunPutsTheCaretAfterIt() {
+        val model = Model("abab", refuseAll)
+        show(model)
+        select(0, 2)
+        // A keyboard deletes a selection by committing an empty text over it.
+        type("")
+        assertShows("abab", TextRange(2))
+        assertEquals(listOf("ab"), model.proposals)
+    }
+
+    /** A key the model normalizes back to the text it replaced is not told from a refusal, and is not overwritten. */
+    @Test
+    fun aKeyTheModelNormalizesBackToTheSelectedTextPutsTheCaretAfterIt() {
+        val model = Model("A", upper)
+        show(model)
+        select(0, 1)
+        type("a")
+        assertShows("A", TextRange(1))
+        type("b")
+        assertShows("AB", TextRange(2))
+        assertEquals(listOf("a", "Ab"), model.proposals)
     }
 
     @Test
@@ -316,12 +342,55 @@ class OahuTextFieldStateTest {
 
     @Test
     fun aSeparatorTheModelAddsAtTheCaretComesBeforeIt() {
-        val model = Model("1") { _, p -> if (p.length == 2 && p.all(Char::isDigit)) "$p/" else p }
+        val model = Model("1", slashAfterTwoDigits)
         show(model)
         select(1)
         type("2")
         assertShows("12/", TextRange(3))
         assertEquals(listOf("12"), model.proposals)
+    }
+
+    // The known limit: a backspace after text the model adds back at once settles back on the text from before it, as
+    // a refused backspace does, so it changes nothing. Such a model handles that deletion itself, or adds the text only
+    // with the next key.
+
+    @Test
+    fun aBackspaceAfterASeparatorTheModelAddsBackDoesNothing() {
+        val model = Model("1", slashAfterTwoDigits)
+        show(model)
+        select(1)
+        type("2")
+        backspace()
+        backspace()
+        assertShows("12/", TextRange(3))
+        assertEquals(listOf("12", "12", "12"), model.proposals)
+    }
+
+    @Test
+    fun aModelThatHandlesTheDeletionOfItsSeparatorLetsABackspaceThroughIt() {
+        val model = Model("1") { c, p -> if (c == "$p/") p.dropLast(1) else slashAfterTwoDigits(c, p) }
+        show(model)
+        select(1)
+        type("2")
+        assertShows("12/", TextRange(3))
+        backspace()
+        assertShows("1", TextRange(1))
+        assertEquals(listOf("12", "12"), model.proposals)
+    }
+
+    @Test
+    fun aModelThatAddsItsSeparatorWithTheNextDigitLetsABackspaceThroughIt() {
+        val model = Model("") { _, p -> if (p.length == 3 && p.all(Char::isDigit)) p.take(2) + "/" + p.drop(2) else p }
+        show(model)
+        type("1", "2")
+        assertShows("12", TextRange(2))
+        type("3")
+        assertShows("12/3", TextRange(4))
+        backspace()
+        assertShows("12/", TextRange(3))
+        backspace()
+        assertShows("12", TextRange(2))
+        assertEquals(listOf("1", "12", "123", "12/", "12"), model.proposals)
     }
 
     @Test
