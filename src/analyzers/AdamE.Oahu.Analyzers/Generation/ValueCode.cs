@@ -61,6 +61,8 @@ internal sealed class ValueCode(IEnumerable<NamedTypeModel> types)
             ValueKind.String => "string",
             ValueKind.Instant => "global::System.DateTimeOffset",
             ValueKind.Duration => "global::System.TimeSpan",
+            ValueKind.Day => "global::System.DateOnly",
+            ValueKind.Time => "global::System.TimeOnly",
             ValueKind.Color => "global::AdamE.Oahu.OahuColor",
             ValueKind.Unit => "global::AdamE.Oahu.OahuUnit",
             ValueKind.List => $"global::AdamE.Oahu.OahuList<{TypeName(type.Item!)}>",
@@ -210,6 +212,8 @@ internal sealed class ValueCode(IEnumerable<NamedTypeModel> types)
         ValueKind.String => "String",
         ValueKind.Instant => "Instant",
         ValueKind.Duration => "Duration",
+        ValueKind.Day => "Day",
+        ValueKind.Time => "Time",
         ValueKind.Color => "Color",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type.Kind, "The writer and the reader have no method for it."),
     };

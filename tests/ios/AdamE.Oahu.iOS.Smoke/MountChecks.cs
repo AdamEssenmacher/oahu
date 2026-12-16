@@ -180,7 +180,7 @@ internal static class MountChecks
         var mismatch = Fail<ISmokeMismatch>();
         if (mismatch.Failure is not InvalidOperationException ||
             !mismatch.Failure.Message.StartsWith(
-                "Contract SmokeMismatch has exporter hash e26031dc6396f897 and screen provider hash 0123456789abcdef. ",
+                "Contract SmokeMismatch has exporter hash 0f1133c39567b073 and screen provider hash 0123456789abcdef. ",
                 StringComparison.Ordinal))
             throw new InvalidOperationException("A mount with a hash mismatch did not throw the core's exception.", mismatch.Failure);
         if (Screens.MismatchCreateCount() != 0)

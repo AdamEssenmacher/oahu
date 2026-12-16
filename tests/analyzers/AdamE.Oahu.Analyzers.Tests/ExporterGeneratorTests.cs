@@ -54,6 +54,24 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // A day and a time of day are written and read by the wire format's own methods, as a value, nullable, in a list
+    // and as a field, and the exporter compiles.
+    [Fact]
+    public void A_contract_of_days_and_times_of_day_gets_an_exporter_that_writes_and_reads_them()
+    {
+        var run = Generated.Run(ContractModelTests.DaysAndTimesSource);
+
+        var file = Assert.Single(run.Files);
+        Assert.Contains("Forward<global::System.DateOnly>(stream, _viewModel.Today,", file.Text, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteDay(", file.Text, StringComparison.Ordinal);
+        Assert.Contains("reader.ReadDay()", file.Text, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteTime(", file.Text, StringComparison.Ordinal);
+        Assert.Contains("reader.ReadTime()", file.Text, StringComparison.Ordinal);
+        Assert.Contains("default(global::System.DateOnly?)", file.Text, StringComparison.Ordinal);
+        Assert.Contains("global::AdamE.Oahu.OahuList<global::System.TimeOnly?>", file.Text, StringComparison.Ordinal);
+        AssertCompilesClean(run);
+    }
+
     // A state is only written, a member's argument only read, and an editable both.
     [Theory]
     [InlineData("IOahuState<T0> Value { get; }", true, false)]
@@ -1337,7 +1355,7 @@ public sealed class ExporterGeneratorTests
         // A contract with no value records them too: its interface and the types its methods return can rebind.
         var parameterless = run.Output.GetTypeByMetadataName("B.TwoExporter")!;
         Assert.True(expected.SetEquals(GeneratorInputs.Parse(GeneratorInputs.Read(parameterless))));
-        Assert.Equal("oahu 2 contract Two\nmember 0 method Stop()", ExporterSignature.Recorded(parameterless, ExporterSignature.Signature));
+        Assert.Equal("oahu 3 contract Two\nmember 0 method Stop()", ExporterSignature.Recorded(parameterless, ExporterSignature.Signature));
     }
 
     [Fact]

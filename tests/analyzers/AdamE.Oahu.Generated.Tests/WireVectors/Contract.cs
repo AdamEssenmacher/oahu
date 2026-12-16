@@ -19,6 +19,8 @@ internal interface IVectorsViewModel
     IOahuEvents<string> SendString { get; }
     IOahuEvents<DateTimeOffset> SendInstant { get; }
     IOahuEvents<TimeSpan> SendDuration { get; }
+    IOahuEvents<DateOnly> SendDay { get; }
+    IOahuEvents<TimeOnly> SendTime { get; }
     IOahuEvents<OahuColor> SendColor { get; }
     IOahuEvents<int?> SendMaybeInt { get; }
     IOahuEvents<string?> SendMaybeString { get; }
@@ -27,6 +29,8 @@ internal interface IVectorsViewModel
     IOahuEvents<long?> SendMaybeLong { get; }
     IOahuEvents<DateTimeOffset?> SendMaybeInstant { get; }
     IOahuEvents<TimeSpan?> SendMaybeDuration { get; }
+    IOahuEvents<DateOnly?> SendMaybeDay { get; }
+    IOahuEvents<TimeOnly?> SendMaybeTime { get; }
     IOahuEvents<OahuColor?> SendMaybeColor { get; }
     IOahuEvents<OahuList<int>?> SendMaybeListOfInt { get; }
     IOahuEvents<OahuList<int>> SendListOfInt { get; }
@@ -38,6 +42,8 @@ internal interface IVectorsViewModel
     IOahuEvents<OahuList<OahuList<OahuList<int>>>> SendListOfListOfListOfInt { get; }
     IOahuEvents<OahuList<int?>> SendListOfMaybeInt { get; }
     IOahuEvents<OahuList<DateTimeOffset>> SendListOfInstant { get; }
+    IOahuEvents<OahuList<DateOnly>> SendListOfDay { get; }
+    IOahuEvents<OahuList<TimeOnly>> SendListOfTime { get; }
     IOahuEvents<OahuList<OahuColor>> SendListOfColor { get; }
     IOahuEvents<Item> SendItem { get; }
     IOahuEvents<Empty> SendEmpty { get; }
@@ -50,6 +56,7 @@ internal interface IVectorsViewModel
     IOahuEvents<Point> SendPoint { get; }
     IOahuEvents<Sampler> SendSampler { get; }
     IOahuEvents<Swatch> SendSwatch { get; }
+    IOahuEvents<Schedule> SendSchedule { get; }
     IOahuEvents<OahuUnit> SendUnit { get; }
     IOahuEvents<Priority> SendPriority { get; }
     IOahuEvents<Priority?> SendMaybePriority { get; }
@@ -81,6 +88,8 @@ internal interface IVectorsViewModel
     void TakeString(string value);
     void TakeInstant(DateTimeOffset value);
     void TakeDuration(TimeSpan value);
+    void TakeDay(DateOnly value);
+    void TakeTime(TimeOnly value);
     void TakeColor(OahuColor value);
     void TakeMaybeInt(int? value);
     void TakeMaybeString(string? value);
@@ -89,6 +98,8 @@ internal interface IVectorsViewModel
     void TakeMaybeLong(long? value);
     void TakeMaybeInstant(DateTimeOffset? value);
     void TakeMaybeDuration(TimeSpan? value);
+    void TakeMaybeDay(DateOnly? value);
+    void TakeMaybeTime(TimeOnly? value);
     void TakeMaybeColor(OahuColor? value);
     void TakeMaybeListOfInt(OahuList<int>? value);
     void TakeListOfInt(OahuList<int> value);
@@ -100,6 +111,8 @@ internal interface IVectorsViewModel
     void TakeListOfListOfListOfInt(OahuList<OahuList<OahuList<int>>> value);
     void TakeListOfMaybeInt(OahuList<int?> value);
     void TakeListOfInstant(OahuList<DateTimeOffset> value);
+    void TakeListOfDay(OahuList<DateOnly> value);
+    void TakeListOfTime(OahuList<TimeOnly> value);
     void TakeListOfColor(OahuList<OahuColor> value);
     void TakeItem(Item value);
     void TakeEmpty(Empty value);
@@ -112,6 +125,7 @@ internal interface IVectorsViewModel
     void TakePoint(Point value);
     void TakeSampler(Sampler value);
     void TakeSwatch(Swatch value);
+    void TakeSchedule(Schedule value);
     void TakePriority(Priority value);
     void TakeMaybePriority(Priority? value);
     void TakeListOfPriority(OahuList<Priority> value);

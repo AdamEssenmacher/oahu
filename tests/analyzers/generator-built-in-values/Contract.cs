@@ -18,6 +18,8 @@ public interface IClockViewModel
     IOahuState<DateTimeOffset> Started { get; }
     IOahuEditable<TimeSpan> Interval { get; }
     IOahuState<OahuColor> Tint { get; }
+    IOahuState<DateOnly> Due { get; }
+    IOahuEditable<TimeOnly> Alarm { get; }
     IOahuEvents<string> Messages { get; }
 
     void Reset();
@@ -26,4 +28,5 @@ public interface IClockViewModel
     Task Load(string name);
     Task Sync(CancellationToken cancellation);
     Task Find(string text, CancellationToken cancellation);
+    void Skip(DateOnly? day);
 }

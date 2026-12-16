@@ -16,10 +16,10 @@ public sealed partial class ContractModelTests
     // Where a signature writes a value's type, as {0}, with the line and the column the type starts at.
     public static TheoryData<string, string, int, int> WrittenPlaces => new()
     {
-        { "a stream's value", "oahu 2 contract Deep\nstream 0 state Top: {0}", 2, 21 },
-        { "a method's value", "oahu 2 contract Deep\nmember 0 method Send(value: {0})", 2, 29 },
-        { "a record's field", "oahu 2 contract Deep\nstream 0 events Top: Row\ntype Row = record {Cells: {0}}", 3, 27 },
-        { "a case's field", "oahu 2 contract Deep\nstream 0 state Top: Shape\ntype Shape = union {Group {Shapes: {0}}}", 3, 36 },
+        { "a stream's value", "oahu 3 contract Deep\nstream 0 state Top: {0}", 2, 21 },
+        { "a method's value", "oahu 3 contract Deep\nmember 0 method Send(value: {0})", 2, 29 },
+        { "a record's field", "oahu 3 contract Deep\nstream 0 events Top: Row\ntype Row = record {Cells: {0}}", 3, 27 },
+        { "a case's field", "oahu 3 contract Deep\nstream 0 state Top: Shape\ntype Shape = union {Group {Shapes: {0}}}", 3, 36 },
     };
 
     // Where a contract declares a value's type, as {0}: the member, the types beside the contract, the same place in
@@ -158,7 +158,7 @@ public sealed partial class ContractModelTests
             foreach (var model in Readings(source))
             {
                 Assert.Equal(
-                    "oahu 2 contract Deep\n" + signature.Replace("{0}", Lists(8, "list<", item, nullable), StringComparison.Ordinal),
+                    "oahu 3 contract Deep\n" + signature.Replace("{0}", Lists(8, "list<", item, nullable), StringComparison.Ordinal),
                     model.Signature);
             }
         }
@@ -201,7 +201,7 @@ public sealed partial class ContractModelTests
     public void A_record_or_union_between_two_lists_starts_the_count_again()
     {
         var signature = string.Join('\n', [
-            "oahu 2 contract Deep",
+            "oahu 3 contract Deep",
             $"stream 0 state Top: {Lists(8, "list<", "Row")}",
             $"type Row = record {{Cells: {Lists(8, "list<", "Shape?", nullable: true)}}}",
             $"type Shape = union {{Group {{Rows: {Lists(8, "list<", "Row")}}}}}",

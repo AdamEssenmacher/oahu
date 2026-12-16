@@ -12,7 +12,8 @@ set -euo pipefail
 # - override: so too with the reference's VersionOverride, and a PackageVersion of a version that does not exist;
 # - named: another AAR's JavaArtifact names a library the package brings, which is left to the app;
 # - maven: an AndroidMavenLibrary names a library the package brings, which is left to the app too. Its build runs
-#   to the check alone, as the library's classes are the package's too, which a whole build would refuse twice.
+#   to the check alone, as the library's classes are the package's too, which a whole build would refuse twice. The
+#   SDK takes the library's jar from Gradle's cache when Gradle has it, and downloads it only otherwise.
 # PACKAGES is a folder with the AdamE.Oahu.Android and AdamE.Oahu packages of one version. Needs the Android workload
 # and Python 3; packages the folder does not hold come from nuget.org. The JDK is the one JavaSdkDirectory, an
 # environment variable MSBuild reads as a property, or the SDK finds.
@@ -151,7 +152,13 @@ app missing "$direct" "$brought_ui" "com.example:widgets:1.0"
 build missing "error XA4241: Java dependency 'com.example:widgets:1.0' is not satisfied."
 
 app newer "$direct" "$newer_ui" "$brought_runtime"
-build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
+# The error names the package that brings the library from a list the SDK downloads into its Maven cache when it has
+# none of today, and without the list it is XA4241 with no package named. So the case's cache holds a list of today
+# with that one entry, and the SDK asks for nothing; it reads the list of another day too when a download fails.
+mkdir -p "$work/newer/cache"
+echo "{\"packages\": [{\"javaId\": \"${newer_ui%:*}\", \"nugetId\": \"Xamarin.AndroidX.Compose.UI\"}]}" \
+    > "$work/newer/cache/microsoft-packages-$(date +%Y%m%d).json"
+MavenCacheDirectory="$work/newer/cache" build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
 
 app central '<PackageReference Include="AdamE.Oahu.Android" /><PackageReference Include="Xamarin.AndroidX.Compose.UI" />' \
     "$brought_ui" "$brought_kotlin_stdlib"
@@ -187,9 +194,19 @@ app named "$direct<AndroidLibrary Include=\"coroutines.aar\" Bind=\"false\" Java
 cp "$work/named/screens.aar" "$work/named/coroutines.aar"
 build named
 
-stdlib=${brought_kotlin_stdlib%:*}
-app maven "$direct<AndroidMavenLibrary Include=\"$stdlib\" Version=\"${brought_kotlin_stdlib##*:}\" Bind=\"false\" Pack=\"false\" VerifyDependencies=\"false\" />" \
+stdlib=${brought_kotlin_stdlib%:*} stdlib_version=${brought_kotlin_stdlib##*:}
+app maven "$direct<AndroidMavenLibrary Include=\"$stdlib\" Version=\"$stdlib_version\" Bind=\"false\" Pack=\"false\" VerifyDependencies=\"false\" />" \
     "$brought_ui" "$brought_kotlin_stdlib"
-BUILD_TARGETS='AndroidPrepareForBuild;_CategorizeAndroidLibraries' build maven
+# The SDK downloads the library's jar from Maven Central into its Maven cache, and asks for nothing when the jar is
+# there. Central refuses at times, so the case's cache is a folder of its own, given the jar that Gradle resolved and
+# verified for the binding's build, as on CI. Without that jar the SDK downloads it.
+stdlib_path="${stdlib/://}/$stdlib_version"
+stdlib_jars=("${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/$stdlib_path"/*/"${stdlib#*:}-$stdlib_version.jar")
+if [[ -f ${stdlib_jars[0]} ]]; then
+    mkdir -p "$work/maven/cache/central/$stdlib_path"
+    cp "${stdlib_jars[0]}" "$work/maven/cache/central/$stdlib_path/"
+    echo "maven: the jar from Gradle's cache, ${stdlib_jars[0]}"
+fi
+MavenCacheDirectory="$work/maven/cache" BUILD_TARGETS='AndroidPrepareForBuild;_CategorizeAndroidLibraries' build maven
 
 exit $status
