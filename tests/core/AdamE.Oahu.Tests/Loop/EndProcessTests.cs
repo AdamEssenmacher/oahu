@@ -197,6 +197,22 @@ public sealed class EndProcessTests
 
     [Theory]
     [MemberData(nameof(Runtimes))]
+    public void A_keyed_list_over_a_collection_of_row_states_follows_it_and_its_items_states(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a collection of row states");
+
+        // The read before the turn has the new row; the turn delivers it, and after the last observer a read maps afresh.
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(
+            [
+                "Clear { } Insert { Index = 0, Item = a }, Insert { Index = 1, Item = b }, c b, " +
+                "Remove { Index = 0 } Insert { Index = 0, Item = c }, d b",
+            ],
+            output);
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
     public void A_keyed_list_over_a_collection_property_follows_its_replacement(string runtime)
     {
         var (exitCode, output, error) = RunProbe(runtime, "a collection property");
