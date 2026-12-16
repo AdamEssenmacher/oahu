@@ -140,7 +140,8 @@ final class SettledText {
     /// is a new edit of A only if the field was given B in between.
     ///
     /// The text proposed for T is T itself, except while a text B is held and M differs from B: then it is the user's
-    /// change from B to T made to M, unless T equals B or the change has no place in M (see `edit`). The record above is of T either way, as T is what SwiftUI sets again.
+    /// change from B to T made to M, unless T equals B or the change has no place in M (see `edit`). The record above
+    /// is of T either way, as T is what SwiftUI sets again.
     ///
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
