@@ -18,11 +18,11 @@ public sealed class OahuScopeOwner : IDisposable
         Scope = new OahuScope(loop);
     }
 
-    /// <summary>The scope this owner closes. It may be read on any thread.</summary>
-    public OahuScope Scope { get; }
+    // The scope this owner closes. A host reaches it only through Build, so the view model is always the scope's.
+    internal OahuScope Scope { get; }
 
     /// <summary>
-    /// Runs <paramref name="factory"/> with <see cref="Scope"/> on the UI thread, and returns the view model it builds,
+    /// Runs <paramref name="factory"/> with this owner's scope on the UI thread, and returns the view model it builds,
     /// which belongs to the scope from then on if it is <see cref="IDisposable"/>.
     /// </summary>
     /// <typeparam name="TViewModel">The view model's type.</typeparam>

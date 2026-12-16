@@ -313,6 +313,5 @@ AdamE.Oahu.Hosting.OahuScopeOwner
 AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
 AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
-AdamE.Oahu.Hosting.OahuScopeOwner.Scope.get -> AdamE.Oahu.OahuScope!
 AdamE.Oahu.OahuScope
 AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!

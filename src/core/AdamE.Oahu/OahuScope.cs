@@ -59,10 +59,10 @@ public sealed class OahuScope
     /// <remarks>
     /// The scope disposes the resource once when it closes, after the view model, unless it is a mount that has closed
     /// before then, which the scope forgets. A resource added more than once is disposed once, at the place of its
-    /// newest addition. Once the close has begun, including inside a held
-    /// resource's own disposal, this disposes <paramref name="resource"/> and then throws; if that disposal throws, its
-    /// exception is thrown instead. A call on another thread is a fault: it is reported to the loop's host, the caller
-    /// is thrown an <see cref="OahuFaultException"/>, and nothing is held.
+    /// newest addition. Once the close has begun, including inside a held resource's own disposal, this disposes
+    /// <paramref name="resource"/> and then throws; if that disposal throws, its exception is thrown instead. A call on
+    /// another thread is a fault: it is reported to the loop's host, the caller is thrown an
+    /// <see cref="OahuFaultException"/>, and nothing is held.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is null.</exception>
     /// <exception cref="ObjectDisposedException">The scope's close has begun.</exception>
