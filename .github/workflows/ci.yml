@@ -288,8 +288,9 @@ jobs:
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet pack src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -o "$RUNNER_TEMP/android-package"
 
-      # The core package, which the Android package depends on, and AdamE.Oahu.Build, packed beside it at its version
-      # for the apps below that are built from the packages. A step of their own, so that their failure leaves the Android
+      # The core package, which the Android package depends on, AdamE.Oahu.Build, and AdamE.Oahu.Testing, which the
+      # Gradle module app's preview fixtures reference, packed beside it at its version for the apps below that are
+      # built from the packages. A step of their own, so that their failure leaves the Android
       # package's own checks to run.
       - name: Pack the core and build packages beside it
         id: companion-pack
@@ -297,6 +298,7 @@ jobs:
         run: |
           dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/android-package"
           dotnet pack src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -c Release -o "$RUNNER_TEMP/android-package"
+          dotnet pack src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj -c Release -o "$RUNNER_TEMP/android-package"
 
       - name: Check the Android package's layout
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
@@ -323,7 +325,7 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.AndroidBuildTests --fail-skips on
 
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
-      # APK holds the module's screen and the generated model, a build that runs no Gradle, a changed screen, a renamed
+      # APK holds the module's screen, the generated model and the preview catalog, a build that runs no Gradle, a changed screen, a renamed
       # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
       # a module that compiles no Kotlin, and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
       - name: Check the build of an app's Gradle module
