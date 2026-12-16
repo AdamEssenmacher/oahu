@@ -61,7 +61,8 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     /**
      * Proposes each change the user makes to the text, then shows the model's value in its place if it differs: with
      * the caret at the end of the selection from before the edit when the model settled back on the text from before
-     * it, and with the selection mapped by [TextDifference.map] otherwise. A call in which only the selection or the composition changed proposes nothing.
+     * it, and with the selection mapped by [TextDifference.map] otherwise. A call in which only the selection or the
+     * composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
