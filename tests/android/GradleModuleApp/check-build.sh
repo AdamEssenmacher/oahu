@@ -3,10 +3,12 @@ set -Eeuo pipefail
 
 # Builds the Gradle module app for android-x64 from the packed packages, as an app that references AdamE.Oahu.Build and
 # AdamE.Oahu.Android is built, with real Gradle, and checks the Gradle build's steps, each on the build before it:
-# 1. cold: Gradle builds the module, and the APK holds the screen's class, the generated model's and, from the
+# 1. cold, as a fresh clone is built: no obj or bin, an empty packages folder and no restore before a plain build of
+#    the app; Gradle builds the module, and the APK holds the screen's class, the generated model's and, from the
 #    debug source set, the preview catalog's, which the build captured from the app's preview project;
 # 2. again with nothing changed: no Gradle runs, no capture, and the restore, now with the build package's targets
-#    imported, is up to date and leaves the app's assets as the first restore, without them, wrote them;
+#    imported, is up to date and leaves the app's assets as the cold build wrote them; so does a plain restore after
+#    one without the targets, in a copy of its own;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
 # 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
 #    and passes once the screen and the app's C# follow, with the new model and catalog in the APK and not the old;
@@ -220,15 +222,30 @@ LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'T
 defines Debug "$types/CounterViewModelPreviews;" || fail 'The APK has no class of the preview catalog.'
 
 step '2. A build with nothing changed' again
-log=$copy/logs/restore-again.log
-(cd "$copy" && dotnet restore "$app" -r android-x64 "-p:OahuPackageVersion=$version" "-p:RestorePackagesPath=$copy/packages" -v:n) > "$log" 2>&1 ||
-    fail 'The restore with the build package'"'"'s targets failed.'
-LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail "The restore with the build package's targets restored again."
-cmp -s "$copy/assets-cold.json" "$assets" || fail "The restore with the build package's targets changed the app's assets."
-log=$copy/logs/again.log
 build Debug || fail 'The build with nothing changed failed.'
 LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail 'The build with nothing changed restored again.'
-cmp -s "$copy/assets-cold.json" "$assets" || fail "The restore with the build package's targets changed the app's assets."
+cmp -s "$copy/assets-cold.json" "$assets" || fail "The build with the build package's targets changed the app's assets."
+# A plain restore, in a copy of its own with nothing restored, and again now that the build package's targets are
+# imported: the second is up to date and leaves the app's assets as they were. A plain restore is compared with a
+# plain restore, as a build's restore of an app with a runtime identifier also downloads the runtime pack.
+restored=$copy/restore/GradleModuleApp
+rm -rf "$copy/restore"
+mkdir -p "$restored"
+rsync -r --exclude bin/ --exclude obj/ --exclude generated/ --exclude build/ --exclude .gradle/ --exclude .kotlin/ \
+    "$copy/checkout/" "$restored/"
+restore() {
+    (cd "$copy" && dotnet restore "$restored/App/GradleModuleApp.csproj" -r android-x64 "-p:OahuPackageVersion=$version" \
+        "-p:RestorePackagesPath=$copy/packages" -v:n) > "$log" 2>&1
+}
+log=$copy/logs/restore-first.log
+restore || fail 'The first plain restore failed.'
+cp "$restored/App/obj/project.assets.json" "$copy/assets-restore.json"
+log=$copy/logs/restore-again.log
+restore || fail "The plain restore with the build package's targets failed."
+LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail "The plain restore with the build package's targets restored again."
+cmp -s "$copy/assets-restore.json" "$restored/App/obj/project.assets.json" ||
+    fail "The plain restore with the build package's targets changed the app's assets."
+log=$copy/logs/again.log
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
 LC_ALL=C grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'
