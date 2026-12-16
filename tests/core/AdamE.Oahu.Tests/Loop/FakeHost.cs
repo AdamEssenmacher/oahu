@@ -265,9 +265,9 @@ internal sealed class LoopHarness : IDisposable
     private readonly Lock _gate = new();
     private readonly List<string> _failFasts = [];
 
-    public LoopHarness()
+    public LoopHarness(Action<OahuTraceEvent>? onTrace = null)
     {
-        Loop = new OahuLoop(Dispatcher, Sink, Failures);
+        Loop = new OahuLoop(Dispatcher, Sink, Failures) { OnTrace = onTrace };
         Loop.FailFast = message =>
         {
             lock (_gate)

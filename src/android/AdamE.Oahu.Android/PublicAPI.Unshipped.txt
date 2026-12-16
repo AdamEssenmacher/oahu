@@ -15,3 +15,6 @@ static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
+AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
+AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!

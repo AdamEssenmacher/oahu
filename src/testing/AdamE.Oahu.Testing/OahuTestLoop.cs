@@ -37,7 +37,7 @@ namespace AdamE.Oahu.Testing;
 /// waits for a later pass. <see cref="Finish"/> throws if such a mount is still open.
 /// </para>
 /// </remarks>
-public sealed class OahuTestLoop : IDisposable
+public sealed partial class OahuTestLoop : IDisposable
 {
     private readonly Host _host;
 
@@ -116,7 +116,7 @@ public sealed class OahuTestLoop : IDisposable
         _host = new Host(this);
         try
         {
-            Loop = new OahuLoop(_host, _host, _host);
+            Loop = new OahuLoop(_host, _host, _host) { OnTrace = Record };
         }
         catch (InvalidOperationException alreadyHasALoop) when (CurrentOnThread is not null)
         {

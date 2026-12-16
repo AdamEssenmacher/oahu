@@ -18,7 +18,7 @@ namespace AdamE.Oahu;
 /// the code after an <see langword="await"/> in a view model's method resumes on the main thread.
 /// </para>
 /// </remarks>
-public static class OahuScreens
+public static partial class OahuScreens
 {
     // The main thread's only: Initialize checks the thread before it reads or writes them.
     private static IosMainThreadHost? s_host;
@@ -318,7 +318,7 @@ public static class OahuScreens
 
         var host = new IosMainThreadHost(options);
         // Throws if code on this thread created a loop of its own: a thread has at most one.
-        s_loop = new OahuLoop(host, host, host);
+        s_loop = new OahuLoop(host, host, host) { OnTrace = options?.OnTrace };
         s_host = host;
     }
 }
