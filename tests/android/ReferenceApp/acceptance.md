@@ -14,6 +14,8 @@
 | [Task creation](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_creation.py](check_task_creation.py) | Keep and discard drafts, filter, search, swipe a result and undo. |
 | [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
 | [Task identity](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_identity.py](check_task_identity.py) | Switch workspaces with a draft, add a duplicate title, delete one from Favorites and undo while its detail stays open. |
+| [Task editing](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_editor.py](check_task_editor.py) | Expand and dismiss, guard dirty drafts, discard, fail and retry, reject an empty title. |
+| [Inline rename](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_rename.py](check_task_rename.py) | Protect Back, Up and tab changes, then save across visits. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
@@ -126,4 +128,20 @@ Home opened with a blank draft. Studio retained its draft across the switch. Add
 3141162933a59bd4427c5f4189cca0d23ae5f03b356cf8b1684afe66ec9f3d65  AdamE.Oahu.0.0.0-local.nupkg
 cb13f009cc61f609f5c48379482535d63c02166ca2b11125e476fc44af3ed282  AdamE.Oahu.Android.0.0.0-local.nupkg
 93627d42a7a5e3bf37347c1672ff684edcdcacb2334053f0b642c40dd874cea1  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Task editing and dismissal · December 16, 2026 · API 36 · arm64
+
+The signed Release APK used an isolated consumer, a fresh NuGet cache, cached third-party dependencies and three freshly packed Oahu packages. The build passed with zero warnings and errors. All three restored archives matched the feed byte for byte.
+
+On the Pixel emulator the sheet check ran in consecutive sections on the same visit. Expanding an unchanged sheet kept Save disabled. Swipe, Cancel and Back closed a clean draft. Changing 60 minutes to 75 made swipe, Back and an outside tap ask before dismissal. Keep editing preserved 75 minutes. Cancel and Discard restored 60 on reopen.
+
+Fail next save kept Check the proof revised and 75 minutes in the editor alongside the saved Check the proof and 60 minutes. Retry updated the project row. Reopening the editor showed 75 minutes. An empty title disabled Save while Cancel still required confirmation. In a separate check Back immediately after Save left the failed draft available.
+
+The inline rename check kept the draft on Back and Up. Discard completed a pending switch to Favorites without publishing the draft. Saving from Favorites updated the existing Projects visit and its starred list row.
+
+```text
+79cad6940c6de8eb217865f9bc33c068567db75088021a4a2963c7e9710c91d7  AdamE.Oahu.0.0.0-local.nupkg
+ca89d2a070e68957c2e4449571a238d57235a0520d977b170dcb81268cf8f1dd  AdamE.Oahu.Android.0.0.0-local.nupkg
+0dfd13d210cee036cae2310c4b4d9d9c8c75588ccf19cafc2a24c53f9c2d66c9  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

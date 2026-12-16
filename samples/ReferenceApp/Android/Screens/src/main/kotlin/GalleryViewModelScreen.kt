@@ -38,6 +38,7 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
     var tab by remember(model) { mutableStateOf(Tab.Explore) }
     val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
     val drafts = remember(model) { mutableStateMapOf<Workspace, String>() }
+    val rename = remember(model) { InlineRename() }
     val visits = rememberSaveableStateHolder()
     val stack = stacks.getValue(tab)
     val page = stack.lastOrNull()
@@ -56,38 +57,45 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
         }
     }
     BackHandler(enabled = page != null || tab != Tab.Explore) {
-        if (page != null) pop() else tab = Tab.Explore
+        rename.leave { if (page != null) pop() else tab = Tab.Explore }
     }
     val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF83D5CB))
                  else lightColorScheme(primary = Color(0xFF006B61), surface = Color(0xFFF5F8F7))
     MaterialTheme(colorScheme = colors) {
-        Surface(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.safeDrawingPadding()) {
-                val wide = maxWidth >= 840.dp
-                val body: @Composable (() -> Unit) -> Unit = { show ->
-                    GalleryLayout(model, tab, page, wide, { tab = it }, ::pop, ::select) {
-                        visits.SaveableStateProvider("${tab.name}:${stack.size}") {
-                            val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
-                            when (page) {
-                                Page.Drawer -> DrawerExample(model.selection, show)
-                                Page.Inbox -> OahuMount(model.inboxId)
-                                is Page.Tasks -> TaskList(model, drafts, openTask)
-                                is Page.Task -> Form { TaskDestination(model, page.key) }
-                                is Page.Screen -> Form {
-                                    OahuMount(page.mountId)
-                                    if (page.mountId == model.digestId) DigestDemoActions(model)
-                                }
-                                null -> if (tab == Tab.Favorites) {
-                                    FavoritesGrid(model, openTask)
-                                } else {
-                                    Form { Gallery(model, tab) { stack.add(it) } }
+        CompositionLocalProvider(LocalRename provides rename) {
+            Surface(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.safeDrawingPadding()) {
+                    val wide = maxWidth >= 840.dp
+                    val body: @Composable (() -> Unit) -> Unit = { show ->
+                        GalleryLayout(
+                            model, tab, page, wide,
+                            switchTab = { target -> if (tab != target) rename.leave { tab = target } },
+                            up = { rename.leave(::pop) },
+                            select = { target -> if (model.selection != target) rename.leave { select(target) } },
+                        ) {
+                            visits.SaveableStateProvider("${tab.name}:${stack.size}") {
+                                val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
+                                when (page) {
+                                    Page.Drawer -> DrawerExample(model.selection, show)
+                                    Page.Inbox -> OahuMount(model.inboxId)
+                                    is Page.Tasks -> TaskList(model, drafts, openTask)
+                                    is Page.Task -> Form { TaskDestination(model, page.key) }
+                                    is Page.Screen -> Form {
+                                        OahuMount(page.mountId)
+                                        if (page.mountId == model.digestId) DigestDemoActions(model)
+                                    }
+                                    null -> if (tab == Tab.Favorites) {
+                                        FavoritesGrid(model, openTask)
+                                    } else {
+                                        Form { Gallery(model, tab) { stack.add(it) } }
+                                    }
                                 }
                             }
                         }
                     }
+                    if (page == Page.Drawer) WorkspaceDrawer(model.selection, ::select, maxWidth, body)
+                    else body {}
                 }
-                if (page == Page.Drawer) WorkspaceDrawer(model.selection, ::select, maxWidth, body)
-                else body {}
             }
         }
     }
@@ -122,7 +130,7 @@ private fun GalleryLayout(
         }
         Column(Modifier.weight(1f)) {
             TopAppBar(
-                title = { Text(page?.title ?: tab.name, maxLines = 1) },
+                title = { Text(if (LocalRename.current.task != null) "Rename task" else page?.title ?: tab.name, maxLines = 1) },
                 navigationIcon = {
                     if (page != null) {
                         IconButton(onClick = up) {

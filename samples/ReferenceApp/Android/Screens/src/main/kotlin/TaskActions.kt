@@ -36,9 +36,10 @@ internal fun TaskDestination(model: GalleryViewModel, taskKey: String) {
         Text("Task deleted", style = MaterialTheme.typography.headlineSmall)
         return
     }
-    Text(task.title, style = MaterialTheme.typography.headlineSmall)
     key(task.mountId) { OahuMount(task.mountId) }
-    OutlinedButton(onClick = shareTask(task)) { Text("Share task link") }
+    if (LocalRename.current.task == null) {
+        OutlinedButton(onClick = shareTask(task)) { Text("Share task link") }
+    }
 }
 
 @Composable
