@@ -102,7 +102,8 @@ struct TextDifferenceTests {
         .init(
             label: "a second backspace during the hold of a refused one", base: "ab", typed: "a", model: "abc",
             rebased: nil),
-        .init(label: "a key into an empty held text the model prefixed", base: "", typed: "5", model: "$", rebased: nil),
+        .init(
+            label: "a key into an empty held text the model prefixed", base: "", typed: "5", model: "$", rebased: nil),
         .init(
             label: "a key away from where the model only added text", base: "1234", typed: "12345", model: "1,234",
             rebased: "1,2345"),
@@ -244,7 +245,8 @@ struct TextDifferenceTests {
         for base in texts {
             for model in texts {
                 for typed in [model, ""] {
-                    let proposed = (model != base ? TextDifference.rebase(typed, from: base, onto: model) : nil) ?? typed
+                    let rebased = model != base ? TextDifference.rebase(typed, from: base, onto: model) : nil
+                    let proposed = rebased ?? typed
                     if proposed != typed {
                         failures.append("B \"\(base)\" M \"\(model)\" T \"\(typed)\" proposes \"\(proposed)\"")
                     }
