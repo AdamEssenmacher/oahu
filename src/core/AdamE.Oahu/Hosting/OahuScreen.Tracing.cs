@@ -7,7 +7,7 @@ public sealed partial class OahuScreen<TScreen>
     private string? _contractName;
     private long? _mountId;
 
-    // Clock readings, taken only when the loop traces.
+    // Clock readings, taken only when the loop traces, and stored before the event they start is raised.
     private long _openedAt;
     private long _requestedAt;
 
@@ -19,7 +19,8 @@ public sealed partial class OahuScreen<TScreen>
     {
         _contractName = contractName;
         _screenId = screenId;
-        _openedAt = _loop.ScreenOpened(contractName, screenId, openingAt);
+        _openedAt = _loop.Now();
+        _loop.ScreenOpened(contractName, screenId, openingAt, _openedAt);
     }
 
     private static void Mounted(OahuScreen<TScreen> screen, long mountId)
@@ -35,7 +36,8 @@ public sealed partial class OahuScreen<TScreen>
         if (_screenId == 0 || _requestTraced)
             return;
         _requestTraced = true;
-        _requestedAt = _loop.ScreenCloseRequested(_contractName!, _screenId, _mountId, _openedAt);
+        _requestedAt = _loop.Now();
+        _loop.ScreenCloseRequested(_contractName!, _screenId, _mountId, _openedAt, _requestedAt);
     }
 
     // The close has begun. Every close was requested first, and traced then.

@@ -248,6 +248,7 @@ public sealed class ScreenTracingTests
         OahuScreen<Provider>? first = null;
         OahuScreen<Provider>? second = null;
         var states = new List<OahuScreenState>();
+        var listedAtClosed = new List<OahuOpenScreen>();
         LoopHarness? harness = null;
         using var host = harness = Harness(traced =>
         {
@@ -262,22 +263,26 @@ public sealed class ScreenTracingTests
                     first.Dispose();
                     break;
                 case (OahuTraceKind.ScreenClosed, 1):
+                    listedAtClosed.AddRange(harness!.Loop.OpenScreens);
                     second!.Dispose();
                     break;
             }
         });
 
         first = new Exporter().CreateOwnedScreen(new Provider(), _ => _log.Add("native close 1"));
-        first.Dispose();
+        var mount = first.RegisterMount(_ => 5, static _ => { });
+        mount.Dispose();
 
         Assert.Equal(
             [
                 "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "ScreenOpening Screen 2 -", "ScreenOpened Screen 2 -",
-                "ScreenCloseRequested Screen 1 -", "native close 1", "ScreenClosed Screen 1 -",
+                "ScreenCloseRequested Screen 1 5", "native close 1", "ScreenClosed Screen 1 5",
                 "ScreenCloseRequested Screen 2 -", "native close 2", "ScreenClosed Screen 2 -",
             ],
             _log);
         Assert.Equal([OahuScreenState.CloseRequested], states);
+        Assert.Equal([new OahuOpenScreen("Screen", 2, null, OahuScreenState.Open)], listedAtClosed);
+        AssertElapsedIsMeasured();
         Assert.Empty(host.Loop.OpenScreens);
         Assert.Empty(host.Sink.Faults);
     }
@@ -303,7 +308,13 @@ public sealed class ScreenTracingTests
             ],
             _log);
         Assert.Empty(host.Loop.OpenScreens);
+        AssertElapsedIsMeasured();
     }
+
+    // Each elapsed time after the first event runs from a reading taken in this test, not from no reading at all.
+    private void AssertElapsedIsMeasured() =>
+        Assert.All(_events.Where(traced => traced.Kind != OahuTraceKind.ScreenOpening), traced =>
+            Assert.InRange(traced.Elapsed!.Value, TimeSpan.Zero, TimeSpan.FromMinutes(1)));
 
     [Fact]
     public void What_a_handler_throws_is_a_fault_and_a_faulted_loop_goes_on_tracing()
@@ -386,9 +397,11 @@ public sealed class ScreenTracingTests
         var allocated = Allocations.Smallest(() =>
         {
             var screenId = loop.ScreenOpening("Screen", out var openingAt);
-            var openedAt = loop.ScreenOpened("Screen", screenId, openingAt);
+            var openedAt = loop.Now();
+            loop.ScreenOpened("Screen", screenId, openingAt, openedAt);
             loop.ScreenMounted(screenId, 9);
-            var requestedAt = loop.ScreenCloseRequested("Screen", screenId, 9, openedAt);
+            var requestedAt = loop.Now();
+            loop.ScreenCloseRequested("Screen", screenId, 9, openedAt, requestedAt);
             loop.ScreenClosing(screenId);
             loop.ScreenClosed("Screen", screenId, 9, requestedAt);
             readings |= openingAt | openedAt | requestedAt;

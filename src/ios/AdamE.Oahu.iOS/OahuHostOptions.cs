@@ -55,7 +55,7 @@ public sealed class OahuHostOptions
 
     /// <summary>
     /// Receives each point in the life of a screen: opening, opened or failed, close requested, closed.
-    /// <see langword="null"/>, the default, traces nothing and costs nothing.
+    /// <see langword="null"/>, the default, reads no clock and builds no event.
     /// </summary>
     /// <remarks>
     /// <para>

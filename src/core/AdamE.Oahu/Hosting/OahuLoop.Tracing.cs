@@ -56,7 +56,7 @@ public sealed partial class OahuLoop
     }
 
     // A clock reading for an event's elapsed time, or 0 when nothing is traced.
-    private long Now() => OnTrace is null ? 0 : Stopwatch.GetTimestamp();
+    internal long Now() => OnTrace is null ? 0 : Stopwatch.GetTimestamp();
 
     // Issues the screen's number and raises ScreenOpening. Returns the number, and the clock reading at the start.
     internal long ScreenOpening(string contractName, out long openingAt)
@@ -70,13 +70,12 @@ public sealed partial class OahuLoop
     internal void ScreenOpenFailed(string contractName, long screenId, long openingAt) =>
         TraceSince(OahuTraceKind.ScreenOpenFailed, contractName, screenId, null, openingAt, Now());
 
-    // Lists the screen, then raises ScreenOpened. Returns the clock reading when it opened.
-    internal long ScreenOpened(string contractName, long screenId, long openingAt)
+    // Lists the screen, then raises ScreenOpened. The caller has stored openedAt, a reading of Now, first: the handler
+    // can close the screen, and that close's elapsed time runs from it.
+    internal void ScreenOpened(string contractName, long screenId, long openingAt, long openedAt)
     {
         (_openScreens ??= []).Add(screenId, new OahuOpenScreen(contractName, screenId, null, OahuScreenState.Open));
-        var openedAt = Now();
         TraceSince(OahuTraceKind.ScreenOpened, contractName, screenId, null, openingAt, openedAt);
-        return openedAt;
     }
 
     internal void ScreenMounted(long screenId, long mountId)
@@ -85,13 +84,12 @@ public sealed partial class OahuLoop
             open[screenId] = entry with { MountId = mountId };
     }
 
-    // Marks the request, then raises ScreenCloseRequested. Returns the clock reading at the request.
-    internal long ScreenCloseRequested(string contractName, long screenId, long? mountId, long openedAt)
+    // Marks the request, then raises ScreenCloseRequested. The caller has stored requestedAt, a reading of Now, first:
+    // the handler can finish the close, and ScreenClosed's elapsed time runs from it.
+    internal void ScreenCloseRequested(string contractName, long screenId, long? mountId, long openedAt, long requestedAt)
     {
         SetState(screenId, OahuScreenState.CloseRequested);
-        var requestedAt = Now();
         TraceSince(OahuTraceKind.ScreenCloseRequested, contractName, screenId, mountId, openedAt, requestedAt);
-        return requestedAt;
     }
 
     internal void ScreenClosing(long screenId) => SetState(screenId, OahuScreenState.Closing);
