@@ -8,7 +8,8 @@ set -Eeuo pipefail
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped and the framework is not rewritten, and
 #    the app, linked again, still embeds and links the three;
 # 3. a resource changed: the framework is built again, and the app holds the new file;
-# 4. a resource removed: the framework is built again, and the app's bundle no longer holds it;
+# 4. a resource removed, archived in a build that then fails before the SDK copies the frameworks: the next build
+#    archives nothing, and the app's bundle no longer holds it;
 # 5. a runtime framework's slice changed in place, its Info.plist not: the framework is built again;
 # 6. a renamed contract: the framework is built again, with the new provider class and without the old one;
 # 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
@@ -174,6 +175,8 @@ printf '\n' >> "$app/Main.cs"
 build || fail 'The incremental build failed.'
 grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
     fail 'The incremental build archived the Swift package again.'
+grep -qF 'Skipping target "_OahuRemoveEmbeddedSwiftFramework" because all output files are up-to-date' "$log" ||
+    fail "The incremental build removed the app's copy of the framework."
 [[ $(stat -f %m "$framework/Info.plist") == "$built" ]] || fail 'The incremental build rewrote the framework.'
 [[ $(stat -f %m "$bundle/SwiftPackageApp") != "$linked" ]] || fail 'The incremental build did not link the app again.'
 embedded
@@ -188,9 +191,28 @@ build || fail 'The build after a resource changed failed.'
 [[ $(stat -f %m "$framework/Info.plist") != "$built" ]] || fail 'The build after a resource changed left the framework.'
 resources "$bundle" 'A changed plain file'
 
+# First in a build that archives and then fails before the SDK copies the frameworks into the app, so that the next
+# build, which archives nothing, is the one that must remove the app's earlier copy.
 step '4. A resource removed' resource-removed
 rm "$note"
+log=$copy/logs/resource-removed-failed.log
+cat > "$copy/fail-after-archive.targets" <<'XML'
+<Project>
+    <Target Name="FailAfterArchive" AfterTargets="OahuBuildSwiftPackage">
+        <Error Text="A failure after the archive, before the SDK copies the frameworks." />
+    </Target>
+</Project>
+XML
+if build "-p:CustomAfterMicrosoftCommonTargets=$copy/fail-after-archive.targets"; then
+    fail 'The build made to fail after the archive succeeded.'
+fi
+grep -qF 'A failure after the archive, before the SDK copies the frameworks.' "$log" || fail 'The build failed before the archive.'
+[[ ! -e $(echo "$framework"/ios-*-simulator/Screens.framework)/Screens_Screens.bundle/note.txt ]] ||
+    fail 'The failed build did not archive the package without note.txt.'
+log=$copy/logs/resource-removed.log
 build || fail 'The build after a resource was removed failed.'
+grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
+    fail 'The build after the failed one archived the Swift package again.'
 for holder in "$framework"/ios-*-simulator/Screens.framework "$bundle/Frameworks/Screens.framework"; do
     [[ -d $holder/Screens_Screens.bundle && ! -e $holder/Screens_Screens.bundle/note.txt ]] ||
         fail "After note.txt was removed, $holder still holds it, or holds no package bundle."

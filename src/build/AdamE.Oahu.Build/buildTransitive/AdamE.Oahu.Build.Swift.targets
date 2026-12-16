@@ -188,19 +188,26 @@ let package = Package(
         </Exec>
         <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
                Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
-        <PropertyGroup>
-            <_OahuSwiftArchived>true</_OahuSwiftArchived>
-        </PropertyGroup>
     </Target>
 
     <!--
         The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
-        resource removed from the package would stay in the app's copy of the framework. When the package was archived
-        again, that copy is removed first, and the SDK copies the new framework whole, as it does into a new app.
+        resource removed from the package would stay in the app's copy of the framework. When the XCFramework is newer
+        than the stamp this target writes after it, that copy is removed, and the SDK copies the new framework whole, as
+        it does into a new app. The stamp is a file, so a build that archived and failed before the copy leaves the
+        removal to the next build.
     -->
-    <Target Name="_OahuRemoveEmbeddedSwiftFramework" BeforeTargets="_CopyDirectoriesToBundle" Condition="'$(_OahuSwiftArchived)' == 'true'">
+    <Target Name="_OahuRemoveEmbeddedSwiftFramework"
+            BeforeTargets="_CopyDirectoriesToBundle"
+            Condition="'$(_OahuSwiftBuildHere)' == 'true'"
+            Inputs="$(_OahuSwiftFramework)/Info.plist"
+            Outputs="$(_OahuSwiftWork)embedded.stamp">
         <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
                    Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)'))" />
+        <Touch Files="$(_OahuSwiftWork)embedded.stamp" AlwaysCreate="true" />
+        <ItemGroup>
+            <FileWrites Include="$(_OahuSwiftWork)embedded.stamp" />
+        </ItemGroup>
     </Target>
 
     <Target Name="_OahuNoteNativeReferencesExpanded" AfterTargets="_ExpandNativeReferences">
