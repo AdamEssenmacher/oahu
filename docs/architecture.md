@@ -37,7 +37,7 @@ From the contract, Oahu generates both halves of the **seam**:
 - In C#, an **exporter**: it subscribes to the view model's streams, encodes each value to bytes, and decodes and runs incoming member calls. A source generator writes it during compilation.
 - In Swift or Kotlin, a **model**: an observable object with the contract's shape, which decodes the bytes and encodes member calls. A build step writes it into the app's native library.
 
-The **screen** is hand-written native code that renders the model, in a file the app owns. On iOS it is a SwiftUI view. It has the whole toolkit available, runs in Xcode previews without .NET, and never touches bytes or the bridge.
+The **screen** is hand-written native code that renders the model, in a file the app owns. On iOS it is a SwiftUI view, and on Android a Jetpack Compose function. It has the whole toolkit available, runs in previews without .NET, and never touches bytes or the bridge.
 
 The **host** is the Oahu package for one platform, such as `AdamE.Oahu.iOS`. It connects a view model to its native screen inside a .NET app for that platform.
 
@@ -398,7 +398,7 @@ Every active collector has its own buffer for the newest 64 unread occurrences. 
 
 #### Previewing a Kotlin screen without .NET
 
-The [preview port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuPreviewPort.kt) plays the exporter for one screen on its UI thread. A preview seeds state and rows, configures member handlers, and constructs the same connection its model will use on a device. The connection keeps this Kotlin port alive until close. No Android SDK, emulator or managed exporter is needed for a JVM test.
+The [preview port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuPreviewPort.kt) plays the exporter for one screen on its UI thread. A preview seeds state and rows, configures member handlers, and constructs the same connection its model will use on a device. The connection keeps this Kotlin port alive until close. No Android SDK, emulator or managed exporter is needed for a JVM test. The port's `liveSubscriptions` is the number of streams the screen is subscribed to at that moment, so a test can check that closing a screen leaves none.
 
 A generated model's `preview { }` builds it over a new port, and its `Preview` has a function for each stream and method. For a keyed list `X` it has `setX(rows)`, which seeds or replaces the rows, and `updateX(operations: List<ListOp<Row>>)`. `updateX` changes the rows by one batch, which is checked against them as a device checks a batch: a batch that breaks a rule throws and leaves the rows unchanged. Seed the rows with `setX` first. Called in `configure`, the batch changes what the model replays when it is built. Called later, the batch is delivered to the model. `ListOp` is plain public API, so a preview needs no opt-in to call it.
 
@@ -430,6 +430,8 @@ The [Compose library](../src/android/oahu-compose) supplies an `OahuComposeScree
 For container saved state, set `handle.view.id` to a distinct resource ID for each logical placement under the same saved-state owner, before attaching it. Reuse that ID when recreating the placement. While the composition is retained, it stays registered with the original saved-state owner. Moving the view under a different owner in the same window can leave edits visible on screen, but the new owner cannot restore them after activity recreation. To move between owners, persist any state you need to carry over and create a new screen for the destination owner. When replacing it with another container that uses the same ID, close the old container before attaching the replacement. If that close reports a failure, or an earlier disposal of the container's composition threw, close still unregisters each saved-state provider that the container's compositions registered under its ID and that is still registered there. It leaves any other view's provider in place.
 
 The host unregisters a mount and then closes the handle. Closing also drops a still-registered mount. Close is terminal as soon as it starts. It attempts each cleanup step and invokes the provider's close action once, including when that action reenters or throws. The first failure reaches the caller with any later failures attached as suppressed exceptions. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
+
+The Compose library has no counterpart of the SwiftUI library's `.onMoveRow`. SwiftUI's `onMove` gives offsets that must be turned into the contract's `Move` indexes. Compose Foundation has no reordering of a lazy list of its own, so there are no offsets to turn. A screen that lets the user reorder rows detects the gesture itself and calls the contract's method that moves a row, as `model.move(from, to)`. Its indexes are those of [`Move(From, To)`](contracts.md#keyed-lists): `From` is the row's index in the model's rows before the move, and `To` is its index after it, both from 0 to the count, exclusive. Both are indexes of the model's rows when the call is made, not of a copy the screen reorders while a drag is in progress.
 
 #### Text fields in Compose
 
@@ -467,6 +469,8 @@ val name = key(recordId) { rememberOahuTextFieldState({ record.name }, { record.
 If the model and the field both changed before the binding saw either, the model's value wins.
 
 A proposal that throws is not caught, and where it is raised depends on the path. A typed edit is proposed inside the input transformation, so the exception reaches the keyboard's call, as one thrown by any input transformation does. A text written past the transformation, by undo, redo, `clearText()` or other app code, is proposed by the binding's effect, so the exception is raised in the composition's coroutine. A caller cannot catch it around `clearText()`.
+
+The [binding's tests](../src/android/oahu-compose/src/test/kotlin/com/adamessenmacher/oahu/compose/OahuTextFieldStateTest.kt) drive a bound field through the `InputConnection` its view creates, as a keyboard does, on the JVM under Robolectric, on API levels 28 and 36. No keyboard app is driven in CI. The Swift binding's [text-editing harness](../tests/swift/TextEditing) differs: it types with the simulator's keyboard.
 
 ## The native code generator
 
@@ -617,7 +621,7 @@ A generation error stops the build before Gradle, and the last AAR stays. When G
 
 ## Layers
 
-The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.
+The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift, iOS, Kotlin or Android layers. The [roadmap](roadmap.md) follows this order.
 
 | Layer | Language | Owns |
 | --- | --- | --- |
@@ -633,25 +637,30 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Build integration | C#, MSBuild | The native code generator, with one command line that writes its output or checks that it is current, and the build targets that run it and package the app's native library with each build |
 | iOS host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET iOS app |
 | Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on, as [Adapters](adapters.md) shows |
+| Kotlin runtime | Kotlin | The Kotlin reader and writer, the fixed interface, the connection, events, keyed lists, awaited calls, the preview port, and the Compose library: the screen handle, the mount registry and `OahuMount`, text fields and colors |
+| Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
+| Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
 
-The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. Android has the same three native layers with a Kotlin runtime, a Kotlin emitter and an Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
+The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
-Three properties hold across the layers:
+Four properties hold across the layers:
 
-- **The C# layers need no device, apart from the iOS host.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift emitter and the build integration run on the build machine.
+- **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
-- **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state.
+- **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
+- **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
 
 ## Packages
 
 | Package | Holds |
 | --- | --- |
 | `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
-| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it and build the app's Swift package into the app. |
+| `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it. On iOS they build the app's Swift package into the app. On Android they write the generated Kotlin into the app's Gradle module, build the module with the app's Gradle wrapper, and add its AAR to the app as an Android library. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
+| `AdamE.Oahu.Android` | The Android host, the Kotlin runtime and the Compose library, and a Maven repository of the two that the app's Gradle module builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule. It brings the core, with its analyzer and C# generator. |
 
-An iOS app references the first three. Its view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
+An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 
 The `AdamE.Oahu.Hosting` namespace is for platform hosts. `OahuMount`, which `RegisterMount` returns, and `OahuMountState` are app-facing and are in the `AdamE.Oahu` namespace, so such a library can hold the mounts of the child screens its view models compose.
 
@@ -686,4 +695,4 @@ A host **must not**:
 
 ## Not part of this design yet
 
-Some things are expected to follow the first iOS preview and are not designed here, among them adapters for Rx and DynamicData, services, navigation paths over mounts, and hosts for other platforms. The [roadmap](roadmap.md#not-scheduled) keeps the list.
+Some things are expected to follow the first iOS preview and are not designed here, among them adapters for Rx and DynamicData, services, navigation paths over mounts, and hosts for platforms other than iOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.
