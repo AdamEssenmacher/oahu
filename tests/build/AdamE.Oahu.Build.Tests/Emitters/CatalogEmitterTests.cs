@@ -182,7 +182,7 @@ public sealed partial class CatalogEmitterTests
     [Fact]
     public void A_kotlin_catalog_of_too_many_constants_is_OAHU404()
     {
-        var signature = string.Join("\n", ["oahu 2 contract Many", .. Enumerable.Range(0, 20).Select(number => $"stream {number} state S{number}: int")]);
+        var signature = string.Join("\n", ["oahu 3 contract Many", .. Enumerable.Range(0, 20).Select(number => $"stream {number} state S{number}: int")]);
         var set = EmitContextTests.Set(("App.IMany", signature));
         var previews = Enumerable.Range(0, 1500).Select(number => Preview(
             set, $"P{number}", $"p{number}",

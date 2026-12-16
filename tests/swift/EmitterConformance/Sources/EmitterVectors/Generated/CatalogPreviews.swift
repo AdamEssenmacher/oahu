@@ -44,6 +44,8 @@ enum CatalogPreviews: Swift.String, Swift.CaseIterable, Swift.Identifiable {
                 lists: OahuRuntime._OahuCaptured.value("AA==", read: Catalog._readStream12),
                 title: OahuRuntime._OahuCaptured.value("AA==", read: Catalog._readStream13),
                 rows: OahuRuntime._OahuCaptured.rows("AQQ=", readRow: CatalogRow._read),
+                due: OahuRuntime._OahuCaptured.value("8+RX", read: Catalog._readStream16),
+                alarm: OahuRuntime._OahuCaptured.value("AA==", read: Catalog._readStream17),
                 configure
             )
         case .filled:
@@ -63,6 +65,8 @@ enum CatalogPreviews: Swift.String, Swift.CaseIterable, Swift.Identifiable {
                 lists: OahuRuntime._OahuCaptured.value("AwECAgQAAQA=", read: Catalog._readStream12),
                 title: OahuRuntime._OahuCaptured.value("BURyYWZ0", read: Catalog._readStream13),
                 rows: OahuRuntime._OahuCaptured.rows("AwQAAAFhBUFscGhhAAEBYgRCZXRh", readRow: CatalogRow._read),
+                due: OahuRuntime._OahuCaptured.value("jLUC", read: Catalog._readStream16),
+                alarm: OahuRuntime._OahuCaptured.value("/v/NpqUy", read: Catalog._readStream17),
                 configure
             )
         }
