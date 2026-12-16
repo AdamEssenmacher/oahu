@@ -120,7 +120,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_Task_method_has_a_suspend_form_that_runs_its_member_awaited()
     {
-        var text = Model(Run("oahu 2 contract Feed\nstream 0 state Busy: bool\nmember 0 method Refresh() task\nmember 1 method Search(text: string) task\nmember 2 method Stop()"), "Feed");
+        var text = Model(Run("oahu 3 contract Feed\nstream 0 state Busy: bool\nmember 0 method Refresh() task\nmember 1 method Search(text: string) task\nmember 2 method Stop()"), "Feed");
 
         Assert.Contains(
             "\n    /** Calls Refresh on the view model without waiting for asynchronous work to finish. */\n    public fun refresh() {\n        _connection.call(0)\n    }\n\n" +
@@ -157,7 +157,7 @@ public sealed class KotlinModelTests
     public void A_suspend_form_s_name_is_await_and_the_capitalized_name(string method, string expected)
     {
         Assert.Equal(expected, KotlinModel.AwaitedName(method));
-        var text = Model(Run($"oahu 2 contract Feed\nmember 0 method {method}() task"), "Feed");
+        var text = Model(Run($"oahu 3 contract Feed\nmember 0 method {method}() task"), "Feed");
         Assert.Contains($"\n    public suspend fun {expected}() {{\n", text, StringComparison.Ordinal);
     }
 
@@ -188,7 +188,7 @@ public sealed class KotlinModelTests
         var stream = lines[0].StartsWith("stream", StringComparison.Ordinal) ? lines[0] + "\n" : "";
         var members = string.Join("", lines.Where(line => line.StartsWith("member", StringComparison.Ordinal)).Select(line => "\n" + line));
         var row = other.Contains(" list ", StringComparison.Ordinal) ? "\ntype Row = keyed record {Key: string}" : "";
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 2 contract Screen\n{stream}member 0 method {task} task{members}{row}"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", $"oahu 3 contract Screen\n{stream}member 0 method {task} task{members}{row}"));
 
         if (clash is null)
         {
@@ -211,7 +211,7 @@ public sealed class KotlinModelTests
     [Fact]
     public void A_Task_method_whose_name_clashes_declares_no_suspend_form()
     {
-        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 2 contract Screen\nmember 0 method Save() task\nmember 1 method save() task"));
+        var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel", "oahu 3 contract Screen\nmember 0 method Save() task\nmember 1 method save() task"));
 
         Assert.Empty(emitted.Files);
         Assert.Equal(
@@ -225,7 +225,7 @@ public sealed class KotlinModelTests
     public void A_Task_method_whose_JVM_name_clashes_declares_no_suspend_form()
     {
         var emitted = KotlinEmitterTests.Unchecked(("App.IScreenViewModel",
-            "oahu 2 contract Screen\nstream 0 state Title: string\nmember 0 method GetTitle() task\nmember 1 method AwaitGetTitle()"));
+            "oahu 3 contract Screen\nstream 0 state Title: string\nmember 0 method GetTitle() task\nmember 1 method AwaitGetTitle()"));
 
         Assert.DoesNotContain(emitted.Files, file => file.Path.Stem == "Screen");
         Assert.Equal(
@@ -266,7 +266,7 @@ public sealed class KotlinModelTests
     public void Two_streams_whose_accessors_are_one_JVM_method_are_a_clash_of_names(string kind, string? jvm)
     {
         var edits = kind == "editable" ? "\nmember 0 edit IsOpen: stream 0\nmember 1 edit Open: stream 1" : "";
-        var emitted = Run($"oahu 2 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
+        var emitted = Run($"oahu 3 contract Screen\nstream 0 {kind} IsOpen: bool\nstream 1 {kind} Open: bool{edits}");
 
         if (jvm is null)
         {

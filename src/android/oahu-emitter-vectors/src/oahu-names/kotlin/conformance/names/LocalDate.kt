@@ -23,7 +23,7 @@ internal object LocalDateCodec {
         LocalDate(
             reader.readDay(),
             reader.readTime(),
-            reader.readNullable { LocalTimeCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
@@ -31,7 +31,14 @@ internal object LocalDateCodec {
         writer.nested {
             writer.writeDay(value.on)
             writer.writeTime(value.at)
-            writer.writeNullable(value.clock) { _, item1 -> LocalTimeCodec.write(writer, item1) }
+            writeValue0(writer, value.clock)
         }
+    }
+
+    private fun readValue0(reader: RuntimeOahuReader): LocalTime? =
+        reader.readNullable { LocalTimeCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: LocalTime?) {
+        writer.writeNullable(value) { _, item1 -> LocalTimeCodec.write(writer, item1) }
     }
 }

@@ -152,22 +152,22 @@ public sealed class KotlinConformanceSourcesTests
     /// state named as its preview function's parameter, value, and a method named, and taking a value named, as its
     /// preview handler's parameter, handler.
     /// </summary>
-    internal static readonly string Connection = "oahu 2 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
+    internal static readonly string Connection = "oahu 3 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
 
     /// <summary>
     /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
     /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
     /// </summary>
-    internal static readonly string Welcome = "oahu 2 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
+    internal static readonly string Welcome = "oahu 3 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
 
-    internal static readonly string Context = "oahu 2 contract Context\nstream 0 state Shown: int";
+    internal static readonly string Context = "oahu 3 contract Context\nstream 0 state Shown: int";
 
     /// <summary>
     /// The contract of the examples in docs/contracts.md's Awaiting a call and Cancelling an awaited call, whose
     /// Kotlin the Compose module's tests compile against its generated model.
     /// </summary>
     internal static readonly string Editor =
-        "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
+        "oahu 3 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
         "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
