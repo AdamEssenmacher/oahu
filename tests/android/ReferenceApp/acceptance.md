@@ -1,12 +1,13 @@
 # Android reference app acceptance
 
-[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the three Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
+[Build and launch the packed consumer](../../../samples/ReferenceApp/README.md#run-on-android), then run the four Python checks with the serial of the same unlocked emulator. Each check restarts the app. The editing check uses Android input events and reads the installed app's accessibility tree. Keep the emulator's hardware keyboard enabled so the controls fit above the keyboard.
 
 | Example | Check | Expected behavior |
 | --- | --- | --- |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, refuse edits, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
 | [Password form](../../../samples/ReferenceApp/Guides/password.md) | [check_password.py](check_password.py) | Check focus, matching, visibility controls, Submit, Reset and clearing across visits. |
+| [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -32,4 +33,16 @@ The test inspects focus, secure field semantics, button states and the visibilit
 57e81deab49c5f88a32e849aad99089f2f6cfebdadcfa826bb1a4882253f47a7  AdamE.Oahu.0.0.0-local.nupkg
 b4e5f0ba46daf4a8ea801c1bb0c691a7a78a00d6050349cd04e1fd3fd08a25c8  AdamE.Oahu.Android.0.0.0-local.nupkg
 48dd5a9edc68b64fb2a40e4c2253b5c2db0a955bdf91c6cfffe945b693308973  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Dependent controls · December 16, 2026 · API 36 · arm64
+
+The isolated Release APK used packages built after rebasing onto cf4f0f8b. The Pixel emulator kept Alerts off both after a refused edit and after granting simulated permission. Switching on showed Daily · 50% · 1x. After selecting Weekly and increasing plays, a drag settled at 70%. Lowering the maximum clamped the volume to 30% and disabled the button. Dragging to the midpoint then produced Weekly · 15% · 2x.
+
+The play buttons disabled at one and five. Switching off hid the controls. Switching back on restored Weekly · 15% · 4x and the 30% maximum. Reset required permission again and restored the original defaults.
+
+```text
+f7e9fa0356dcd6e101f7fd3cf1409f3b4d51f76fe084e49856c1a4c9d7390748  AdamE.Oahu.0.0.0-local.nupkg
+ed0898f25da780dde535dc8ad17a60467fcac2d0e6a5c57aab4657ba8c97851d  AdamE.Oahu.Android.0.0.0-local.nupkg
+ae075f3d7738a43a5aef3c5c7f287ede127f7e4f4051e09c7d4403331d7f6171  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

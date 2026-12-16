@@ -1,6 +1,6 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [Text editing](Guides/editing.md) and [Password form](Guides/password.md). The other Android destinations show smaller interactions with the shared models. The complete planner, tabs and walkthroughs are currently on iOS.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md) and [Dependent controls](Guides/controls.md). The other Android destinations show smaller interactions with the shared models. The complete planner, tabs and walkthroughs are currently on iOS.
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
@@ -65,6 +65,13 @@ bash tests/android/ReferenceApp/run.sh emulator-5554
 
 The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
 
-Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and check that 42 survived. Reset returns to 41. To automate these steps, run `python3 tests/android/ReferenceApp/check_counter.py emulator-5554`. The check restarts the sample and leaves it on Explore. Run `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` to check settlement, saving, multiline input and search on the installed APK. Run `python3 tests/android/ReferenceApp/check_password.py emulator-5554` to check focus, matching, visibility and clearing with disposable input.
+Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and check that 42 survived. Reset returns to 41. Each of these checks restarts the installed sample.
+
+| Interaction | Command |
+| --- | --- |
+| Counter and navigation | `python3 tests/android/ReferenceApp/check_counter.py emulator-5554` |
+| Text settlement, saving and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |
+| Password confirmation with disposable input | `python3 tests/android/ReferenceApp/check_password.py emulator-5554` |
+| Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
 
 The gallery belongs to the activity. Recreating the activity starts a new gallery with fresh example data.

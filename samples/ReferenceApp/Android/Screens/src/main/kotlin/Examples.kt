@@ -4,21 +4,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 
 @Composable
-fun ControlsViewModelScreen(model: ControlsViewModel) {
-    Text(model.summary)
-    if (!model.allowed) Button(onClick = model::grant) { Text("Allow alerts") }
-    Text("Alerts")
-    Switch(checked = model.enabled, onCheckedChange = { model.enabled = it }, enabled = model.allowed)
-    if (model.enabled) {
-        Text("Volume")
-        Slider(value = model.volume.toFloat(), onValueChange = { model.volume = it.toDouble() },
-            valueRange = 0f..model.limit.toFloat())
-        OutlinedButton(onClick = model::lowerLimit) { Text("Lower limit") }
-    }
-    TextButton(onClick = model::reset) { Text("Reset") }
-}
-
-@Composable
 fun DigestViewModelScreen(model: DigestViewModel) {
     Text(model.summary)
     Text("Daily digest")

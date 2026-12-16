@@ -1,6 +1,6 @@
 # How do I bind controls that depend on one another?
 
-[Run the app](../README.md#run-the-example) and choose **Explore → Dependent controls**. The example simulates an alert setting. It never asks the device for notification permission.
+[Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and choose **Explore → Dependent controls**. The example simulates an alert setting. It never asks the device for notification permission.
 
 1. Turn on Alerts before choosing Allow alerts. The toggle should settle back to off and the dependent controls should stay hidden.
 2. Tap Allow alerts, then turn on Alerts. The initial summary is **Daily · 50% · 1x**.
@@ -17,3 +17,11 @@ Changing a limit does not itself propose another volume. `LowerLimit` sets the l
 ## Let SwiftUI build the form
 
 [ControlsViewModelScreen.swift](../iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift) binds a Toggle, Picker, Slider and Stepper to the generated model. Reading `model.enabled` decides whether the dependent sections appear. The slider range comes from `model.limit`. SwiftUI handles the gesture and the layout. No second volume field or change listener is required.
+
+## Build the same form in Compose
+
+[ControlsViewModelScreen.kt](../Android/Screens/src/main/kotlin/ControlsViewModelScreen.kt) makes the Alerts row a single switch. Leave it interactive before permission is granted. Tapping it proposes a change to `model.enabled`. C# refuses the proposal, so the switch stays off. **Allow alerts** grants permission without turning alerts on.
+
+The segmented buttons set `model.frequency`. The minus and plus buttons change `model.repeats` and disable at one and five. The continuous Material slider converts between Compose’s `Float` and the generated property’s `Double`. Its range comes from `model.limit`. C# rounds the value and supplies the summary, so Compose needs no second copy of the settings.
+
+After lowering the maximum, drag the slider to the middle. It should now read 15%. Switch Alerts off and back on. The choices survive while the controls are hidden. **Reset** clears them.
