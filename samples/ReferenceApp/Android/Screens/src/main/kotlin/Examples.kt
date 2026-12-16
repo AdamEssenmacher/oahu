@@ -5,19 +5,6 @@ import androidx.compose.runtime.*
 import com.adamessenmacher.oahu.compose.rememberOahuTextFieldState
 
 @Composable
-fun EditingViewModelScreen(model: EditingViewModel) {
-    val title = rememberOahuTextFieldState(model::title)
-    OutlinedTextField(state = title.state, inputTransformation = title.inputTransformation, label = { Text("Title") })
-    Text("Managed: ${model.title}")
-    Text("Saved: ${model.savedTitle}")
-    for (policy in EditPolicy.entries) {
-        FilterChip(selected = model.policy == policy, onClick = { model.policy = policy }, label = { Text(policy.name) })
-    }
-    Button(onClick = model::save) { Text("Save") }
-    OutlinedButton(onClick = model::replaceTitle) { Text("Replace from C#") }
-}
-
-@Composable
 fun PasswordFormViewModelScreen(model: PasswordFormViewModel) {
     val first = rememberOahuTextFieldState(model::password)
     val second = rememberOahuTextFieldState(model::confirmation)
