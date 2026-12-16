@@ -147,12 +147,13 @@ public static class OahuScreens
     /// <remarks>
     /// <para>
     /// As <see cref="CreateContainer{TContract}(TContract, IDisposable)"/>, with the scope's owner as
-    /// <c>owned</c>. After the argument and thread checks, this calls <see cref="Initialize()"/> and runs
-    /// <paramref name="factory"/> on the main thread with a new <see cref="OahuScope"/>, to which the view model adds
-    /// its child mounts and other resources. If the factory throws or returns null, the scope closes before the
-    /// exception leaves. From then on the scope is closed as that overload closes <c>owned</c>. A view model the
-    /// factory returns that is <see cref="IDisposable"/> is added to the scope, so it is disposed first when the scope
-    /// closes.
+    /// <c>owned</c>. After the argument and thread checks, this calls <see cref="Initialize()"/> and builds the view
+    /// model with <see cref="OahuScopeOwner.Build{TViewModel}"/>, which runs <paramref name="factory"/> on the main
+    /// thread with a new <see cref="OahuScope"/>, to which the view model adds its child mounts and other resources. If
+    /// the factory throws or returns null, the scope closes before the exception leaves, and what the close throws is
+    /// reported to <see cref="OahuHostOptions.OnFailure"/>. From then on the scope is closed as that overload closes
+    /// <c>owned</c>. The close disposes the view model first, if it is <see cref="IDisposable"/>, and then each
+    /// resource once, newest first, those added after the factory returned included.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
@@ -274,11 +275,13 @@ public static class OahuScreens
     /// <remarks>
     /// <para>
     /// As <see cref="Mount{TContract}(TContract, IDisposable)"/>, with the scope's owner as <c>owned</c>. After the
-    /// argument and thread checks, this calls <see cref="Initialize()"/> and runs <paramref name="factory"/> on the
-    /// main thread with a new <see cref="OahuScope"/>, to which the view model adds its child mounts and other
-    /// resources. If the factory throws or returns null, the scope closes before the exception leaves. From then on the
-    /// scope is closed as that overload closes <c>owned</c>. A view model the factory returns that is
-    /// <see cref="IDisposable"/> is added to the scope, so it is disposed first when the scope closes.
+    /// argument and thread checks, this calls <see cref="Initialize()"/> and builds the view model with
+    /// <see cref="OahuScopeOwner.Build{TViewModel}"/>, which runs <paramref name="factory"/> on the main thread with a
+    /// new <see cref="OahuScope"/>, to which the view model adds its child mounts and other resources. If the factory
+    /// throws or returns null, the scope closes before the exception leaves, and what the close throws is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>. From then on the scope is closed as that overload closes <c>owned</c>.
+    /// The close disposes the view model first, if it is <see cref="IDisposable"/>, and then each resource once, newest
+    /// first, those added after the factory returned included.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>
