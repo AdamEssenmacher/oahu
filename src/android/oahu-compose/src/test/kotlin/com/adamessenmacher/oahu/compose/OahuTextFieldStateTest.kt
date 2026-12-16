@@ -144,7 +144,7 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aRefusedKeyIsRemovedAndTheCaretStaysWhereItWas() {
+    fun aRefusedDigitIsRemovedAndTheCaretStaysWhereItWas() {
         val model = Model("abc", noDigits)
         show(model)
         select(2)
@@ -254,7 +254,7 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aRefusedKeyTypedOverASelectionPutsTheCaretAfterIt() {
+    fun aRefusedDigitTypedOverASelectionPutsTheCaretAfterIt() {
         val model = Model("abc", noDigits)
         show(model)
         select(1, 3)
@@ -264,7 +264,7 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aRefusedKeyTypedOverAReversedSelectionPutsTheCaretAfterIt() {
+    fun aRefusedDigitTypedOverAReversedSelectionPutsTheCaretAfterIt() {
         val model = Model("abc", noDigits)
         show(model)
         // Only the selection changes, so nothing is proposed.
@@ -397,15 +397,106 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a👍🏽👍🏽b", "a👍🏽z👍🏽b"), model.proposals)
     }
 
-    /** A known limit: a paste the limit cuts goes back to where it started, not to where the kept part of it ends. */
+    /**
+     * A known limit: a paste the limit cuts back to the text from before it goes back to where it started, not to where
+     * the kept part of it ends, unless the pasted text is the text after the caret.
+     */
     @Test
-    fun aPasteALengthLimitCutsLeavesTheCaretWhereThePasteStarted() {
+    fun aPasteALengthLimitCutsBackToTheOldTextLeavesTheCaretWhereThePasteStarted() {
         val model = Model("0000", atMostFour)
         show(model)
         select(3)
         type("0a")
         assertShows("0000", TextRange(3))
+        select(1)
+        type("00")
+        assertShows("0000", TextRange(3))
     }
+
+    /** A paste the limit cuts to another text goes through the caret rule. */
+    @Test
+    fun aPasteALengthLimitCutsToAnotherTextIsMappedByTheCaretRule() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(3)
+        type("12")
+        assertShows("0001", TextRange(4))
+    }
+
+    /** raf:d4fee50903. The typed text up to the caret starts the restored text, but the caret splits a grapheme. */
+    @Test
+    fun aRefusedKeyThatWouldEndInsideAGraphemeLeavesTheCaret() {
+        val model = Model("👍🏽b", refuseAll)
+        show(model)
+        select(0)
+        type("👍")
+        assertShows("👍🏽b", TextRange(0))
+        ui.runOnIdle { model.rule = { _, p -> p } }
+        type("x")
+        assertShows("x👍🏽b", TextRange(1))
+    }
+
+    @Test
+    fun aRefusedLetterBeforeTheSameLetterWithACombiningMarkLeavesTheCaret() {
+        val model = Model("e\u0301x", refuseAll)
+        show(model)
+        select(0)
+        type("e")
+        assertShows("e\u0301x", TextRange(0))
+    }
+
+    /** A refused key over a selection that the restored text starts with, up to the caret, keeps the caret there. */
+    @Test
+    fun aRefusedKeyOverASelectionThatTheTextStartsWithKeepsTheCaretAfterIt() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(0, 2)
+        type("a")
+        assertShows("abc", TextRange(1))
+    }
+
+    /**
+     * Every text of up to 3 parts over "a", "👍", a skin tone and a combining acute, which join into graphemes, every
+     * caret between two graphemes and every single part typed there, under a model that refuses every edit and one
+     * that keeps the first 2 graphemes: where the model settled on another text than the typed one, the field's caret
+     * is between two graphemes of the text it shows. An edit settled as typed keeps the caret the field gave it, which
+     * can be inside a grapheme: "a" typed before a lone combining acute joins it, and the caret is between them.
+     */
+    @Test
+    fun eachKeyOverPartsThatJoinLeavesTheCaretBetweenGraphemes() {
+        val parts = listOf("a", "👍", "\uD83C\uDFFD", "\u0301")
+        val texts = mutableListOf("")
+        var level = listOf("")
+        repeat(3) {
+            level = level.flatMap { text -> parts.map { text + it } }
+            texts += level
+        }
+        val rules = listOf(refuseAll, { _: String, p: String -> graphemes(p).take(2).joinToString("") })
+        val model = Model("")
+        show(model)
+        val wrong = mutableListOf<String>()
+        for (rule in rules) for (text in texts) {
+            val boundaries = graphemes(text).runningFold(0) { at, unit -> at + unit.length }
+            for (caret in boundaries) for (key in parts) {
+                ui.runOnIdle {
+                    model.rule = { _, p -> p }
+                    model.change(text)
+                }
+                select(caret)
+                ui.runOnIdle { model.rule = rule }
+                type(key)
+                val (shown, selection) = ui.runOnIdle { field.state.text.toString() to field.state.selection }
+                if (shown == text.substring(0, caret) + key + text.substring(caret)) continue
+                val shownBoundaries = graphemes(shown).runningFold(0) { at, unit -> at + unit.length }
+                if (!selection.collapsed || selection.start !in shownBoundaries) {
+                    wrong += "${codes(text)} at $caret, ${codes(key)}: ${codes(shown)} $selection"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    private fun codes(text: String) = text.codePoints().toArray().joinToString(" ", "[", "]") { "%X".format(it) }
 
     /** A known limit: a model that changes a key and cuts the text in one step settles on a third text, mapped. */
     @Test
