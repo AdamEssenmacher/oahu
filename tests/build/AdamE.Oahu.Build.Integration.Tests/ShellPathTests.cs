@@ -40,7 +40,7 @@ public sealed class ShellPathTests
     }
 
     // The Swift build's commands, which run on macOS alone, through the targets with stand-ins for xcodebuild and plutil:
-    // the links to the runtime's XCFrameworks, and the script that builds the package, which a Debug build runs as xcodebuild build.
+    // the links to the runtime's XCFrameworks, and the script that archives the package.
     [Fact]
     public void The_Swift_build_runs_for_a_package_and_a_runtime_whose_paths_are_shell_syntax_and_runs_none_of_it()
     {
@@ -59,20 +59,19 @@ public sealed class ShellPathTests
         var tools = Directory.CreateDirectory(Path.Combine(app.Root, "stand-ins")).FullName;
         Tool(tools, "plutil", "exit 0");
         Tool(tools, "xcodebuild", """
-            action=$1 output= derived= framework=
+            output= archive=
             while (( $# )); do
                 case $1 in
-                    -derivedDataPath) derived=$2; shift ;;
-                    -framework) framework=$2; shift ;;
+                    -archivePath) archive=$2; shift ;;
                     -output) output=$2; shift ;;
                 esac
                 shift
             done
-            if [[ $action == build ]]; then
-                mkdir -p "$derived/Build/Products/Debug-iphonesimulator/PackageFrameworks/Screens.framework"
-                touch "$derived/Build/Products/Debug-iphonesimulator/PackageFrameworks/Screens.framework/Info.plist"
+            if [[ -n $archive ]]; then
+                mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
+                touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
             else
-                mkdir -p "$output/ios-arm64-simulator" && cp -R "$framework" "$output/ios-arm64-simulator/" && touch "$output/Info.plist"
+                mkdir -p "$output" && touch "$output/Info.plist"
             fi
             """);
         app.Variables["PATH"] = $"{tools}:{Environment.GetEnvironmentVariable("PATH")}";
