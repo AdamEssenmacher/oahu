@@ -28,7 +28,7 @@ val oahuModule = setting("OAHU_GRADLE_MODULE")
 val oahuModuleFolder = File(setting("OAHU_GRADLE_MODULE_FOLDER"))
 
 // A folder's path as the file system has it, links followed and letter case as on disk, so that screens and Screens
-// are one folder where the file system does not tell case; canonicalFile keeps the case it was given on macOS.
+// are one folder where the file system does not tell case.
 fun realPath(folder: File): String = try { folder.toPath().toRealPath().toString() } catch (e: java.io.IOException) { folder.canonicalPath }
 val oahuVariant = setting("OAHU_GRADLE_VARIANT")
 val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')

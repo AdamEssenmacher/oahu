@@ -222,7 +222,9 @@
                 A file's URI encodes its path, as %20 for a space and %C3%A9 for an é; and a Windows path is file:///C:/…,
                 whose / before the drive is not the path's. Each path is made in the item's own Include, from its own
                 line: a later update of the items would batch them by path, which MSBuild compares ignoring case, and
-                give Foo.kt's error FOO.kt's path. Lines are distinct by case too, for the same reason.
+                give Foo.kt's error FOO.kt's path. Two errors whose whole lines differ only in case, the same place and
+                message in Foo.kt and in FOO.kt, are still one batch, and one of them is shown. The build fails all the
+                same, and shows the other once the first is fixed.
             -->
             <_OahuGradleError Include="@(_OahuGradleLogLine->DistinctWithCase())" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_OahuKotlinUriError)'))">
                 <Path>$([System.Text.RegularExpressions.Regex]::Replace($([System.Uri]::UnescapeDataString($([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '$(_OahuKotlinUriError)', '$1')))), '^/([A-Za-z]:)', '$1'))</Path>
@@ -283,6 +285,10 @@
         folders are Gradle's, and the project's folder is never another project's whole. An item the project writes
         itself, with Include, stays the app's wherever it is: MSBuild records the file that defined each item, and only
         those that AutoImport.props defined go. An item of an Update keeps the file of its Include, and goes with it.
+        The SDK's items are paths relative to the project's folder, as its globs write them, so the files here are
+        made relative to it too, and the two match on those paths, not on full paths: once a target changes an item's
+        metadata, MSBuild makes its full path from the current folder, which follows any link on the way, such as
+        macOS's /var to /private/var, while a path made here keeps the project's path as written.
         This holds whenever the project declares a module, with OahuKotlin false too, as the Gradle build is there all
         the same; each module of a project that declares several is a batch of this target.
     -->
@@ -299,13 +305,19 @@
             <_OahuGradleItemsRoot>$(_OahuGradleItemsRootKts)</_OahuGradleItemsRoot>
             <_OahuGradleItemsRoot Condition="$(_OahuGradleItemsRootGroovy.Length) &gt; $(_OahuGradleItemsRoot.Length)">$(_OahuGradleItemsRootGroovy)</_OahuGradleItemsRoot>
             <_OahuGradleItemsRoot Condition="'$(_OahuGradleItemsRoot)' != ''">$([MSBuild]::NormalizeDirectory('$(_OahuGradleItemsRoot)'))</_OahuGradleItemsRoot>
+            <!-- The module's folder and the root's, relative to the project's: empty for the project's own. -->
+            <_OahuGradleItemsModule>$([MSBuild]::MakeRelative('$(_OahuGradleItemsProject)', '$(_OahuGradleItemsModule)'))</_OahuGradleItemsModule>
+            <_OahuGradleItemsModule Condition="'$(_OahuGradleItemsModule)' == '.'"></_OahuGradleItemsModule>
+            <_OahuGradleItemsRoot Condition="'$(_OahuGradleItemsRoot)' != ''">$([MSBuild]::MakeRelative('$(_OahuGradleItemsProject)', '$(_OahuGradleItemsRoot)'))</_OahuGradleItemsRoot>
+            <_OahuGradleItemsRoot Condition="'$(_OahuGradleItemsRoot)' == '.'"></_OahuGradleItemsRoot>
         </PropertyGroup>
         <ItemGroup>
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsModule)" Condition="'$(_OahuGradleItemsShared)' != 'true'" />
             <_OahuGradleItemsFolder Include="$(_OahuGradleItemsModule)src/;$(_OahuGradleItemsModule)libs/;$(_OahuGradleItemsModule)build/;$(_OahuGradleItemsModule).gradle/" Condition="'$(_OahuGradleItemsShared)' == 'true'" />
-            <_OahuGradleItemsFolder Include="$(_OahuGradleItemsRoot)gradle/;$(_OahuGradleItemsRoot)buildSrc/;$(_OahuGradleItemsRoot)build/;$(_OahuGradleItemsRoot).gradle/" Condition="'$(_OahuGradleItemsRoot)' != ''" />
+            <_OahuGradleItemsFolder Include="$(_OahuGradleItemsRoot)gradle/;$(_OahuGradleItemsRoot)buildSrc/;$(_OahuGradleItemsRoot)build/;$(_OahuGradleItemsRoot).gradle/" Condition="'$(_OahuGradleItemsRootKts)$(_OahuGradleItemsRootGroovy)' != ''" />
             <_OahuGradleItemsScript Include="**/build.gradle.kts;**/build.gradle;**/settings.gradle.kts;**/settings.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
-            <_OahuGradleItemsFolder Include="@(_OahuGradleItemsScript->'%(RootDir)%(Directory)')" Exclude="$(_OahuGradleItemsProject)" />
+            <!-- A script's folder relative to the project's, which a script of the project's own folder does not add. -->
+            <_OahuGradleItemsFolder Include="@(_OahuGradleItemsScript->'%(RelativeDir)')" />
         </ItemGroup>
         <!--
             The globs of each folder, as a transform writes them: each path as it is, where Distinct and batching would
@@ -322,11 +334,11 @@
             <AndroidNativeLibrary Condition="'%(AndroidNativeLibrary.DefiningProjectName)%(AndroidNativeLibrary.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />
             <JavaSourceJar Condition="'%(JavaSourceJar.DefiningProjectName)%(JavaSourceJar.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />
             <ProguardConfiguration Condition="'%(ProguardConfiguration.DefiningProjectName)%(ProguardConfiguration.DefiningProjectExtension)' == 'AutoImport.props'" OahuSdkDefault="true" />
-            <AndroidLibrary Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
-            <AndroidJavaSource Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
-            <AndroidNativeLibrary Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
-            <JavaSourceJar Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
-            <ProguardConfiguration Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="FullPath;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <AndroidLibrary Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="Identity;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <AndroidJavaSource Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="Identity;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <AndroidNativeLibrary Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="Identity;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <JavaSourceJar Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="Identity;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
+            <ProguardConfiguration Remove="@(_OahuGradleItemsFile)" MatchOnMetadata="Identity;OahuSdkDefault" MatchOnMetadataOptions="PathLike" />
             <_OahuGradleItemsScript Remove="@(_OahuGradleItemsScript)" />
             <_OahuGradleItemsFolder Remove="@(_OahuGradleItemsFolder)" />
             <_OahuGradleItemsFile Remove="@(_OahuGradleItemsFile)" />

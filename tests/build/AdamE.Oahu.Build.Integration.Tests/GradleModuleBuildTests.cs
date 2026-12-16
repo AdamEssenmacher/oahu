@@ -66,6 +66,14 @@ public sealed class GradleModuleBuildTests : IDisposable
         $"-p:AndroidSdkDirectory={Sdk}", "-clp:NoSummary", .. properties,
     ]);
 
+    // The same, of the project at the path given, from the folder that holds the projects.
+    private BuildRun BuildAt(string project, params string[] properties) => _app.Run(
+    [
+        "msbuild", project, "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
+        $"-p:OahuAndroidMavenRepository={Repository}", "-p:OahuAndroidVersion=1.2.3", $"-p:JavaSdkDirectory={Jdk}",
+        $"-p:AndroidSdkDirectory={Sdk}", "-clp:NoSummary", .. properties,
+    ]);
+
     private BuildRun Refused(params string[] properties)
     {
         var run = Build(properties);
@@ -152,11 +160,15 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // Each item's path from the project's folder, and its Bind, of the types given, after the SDK read the libraries.
-    private string[] Items(string[] types, params string[] properties)
+    private string[] Items(string[] types, params string[] properties) => ItemsAt(Path.Combine(_app.Root, "App"), types, properties);
+
+    // The items of the project in the folder given, by their paths in it.
+    private string[] ItemsAt(string folder, string[] types, params string[] properties)
     {
-        var run = Build(["-t:_CategorizeAndroidLibraries", .. properties, .. types.Select(type => $"-getItem:{type}")]).Succeeded();
+        var run = BuildAt(
+            Path.Combine(folder, "App.csproj"), ["-t:_CategorizeAndroidLibraries", .. properties, .. types.Select(type => $"-getItem:{type}")]).Succeeded();
         using var json = Json(run.Output);
-        var project = Path.Combine(_app.Root, "App") + S;
+        var project = folder + S;
         return
         [
             .. types.SelectMany(type => json.RootElement.GetProperty("Items").TryGetProperty(type, out var items)
@@ -182,6 +194,45 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(
             ["Android/Screens/libs/vendor.aar Bind=false", "Java/Helper.java", "Kept/kept.aar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false"],
             Items(Types));
+    }
+
+    // A project reached through a link, as the system's temporary folder is on macOS, and by its own path: the paths
+    // the SDK's items have and those the targets make follow one rule, so the Gradle build's items go and the
+    // project's own stay either way.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Through_a_link_or_not_the_Gradle_builds_items_are_not_the_apps_and_the_projects_own_stay(bool linked)
+    {
+        Files("Android/gradle/wrapper/gradle-wrapper.jar", "Android/Screens/libs/vendor.aar", "Kept/kept.aar");
+        SdkDefaults("""<AndroidLibrary Include="Android/Screens/libs/vendor.aar" Bind="false" />""");
+        var folder = Path.Combine(_app.Root, "App");
+        var link = Path.Combine(Path.GetTempPath(), $"oahu-link-{Guid.NewGuid():N}");
+        if (linked)
+        {
+            // The link alone is skipped where the system does not let the test make one, as on Windows without the
+            // right to; the case by the project's own path runs everywhere.
+            try
+            {
+                Directory.CreateSymbolicLink(link, _app.Root);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Assert.Skip("This system does not let the test make a symbolic link.");
+            }
+        }
+
+        try
+        {
+            Assert.Equal(
+                ["Android/Screens/libs/vendor.aar Bind=false", "Kept/kept.aar", $"obj/Debug/{AppBuild.Framework}/oahu/gradle/module.aar Bind=false"],
+                ItemsAt(linked ? Path.Combine(link, "App") : folder, ["AndroidLibrary"]));
+        }
+        finally
+        {
+            if (linked)
+                Directory.Delete(link);
+        }
     }
 
     // A module that is the project's folder, in a build of one project: of the module only its src, libs, build and
