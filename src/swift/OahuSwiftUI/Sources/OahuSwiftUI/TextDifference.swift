@@ -17,6 +17,17 @@ enum TextDifference {
         return (prefix, suffix)
     }
 
+    /// Where `y` only adds text to `x`, the offsets of `x` it may have been added at: more than one where the text
+    /// added is in a run of equal characters, as "bok" and "book" at 1 and 2. `affixes` puts the change at the last.
+    /// Nil when `y` does not only add text to `x`.
+    static func insertions(_ x: [Character], _ y: [Character]) -> ClosedRange<Int>? {
+        let (prefix, suffix) = affixes(x, y)
+        guard y.count > x.count, prefix + suffix == x.count else { return nil }
+        var fullSuffix = suffix
+        while fullSuffix < x.count, x[x.count - 1 - fullSuffix] == y[y.count - 1 - fullSuffix] { fullSuffix += 1 }
+        return (x.count - fullSuffix)...prefix
+    }
+
     /// Where offset `offset` of `x` is in `y`: an offset in the common suffix keeps its distance from the end, one in
     /// the common prefix is the same, and one strictly inside the part of `x` that differs goes to the end of the part
     /// of `y` that replaces it. The two affixes meet only where the part of `x` that differs is empty, as when `y` only
@@ -31,25 +42,35 @@ enum TextDifference {
         return y.count - suffix
     }
 
+    /// Where a caret at offset `offset` of `x` is in `y`: as `map` puts it after added text, except that where `y`
+    /// only added text to `x` it goes after it at any of the `insertions`, as inserting the text there makes `y`.
+    static func caret(_ offset: Int, from x: [Character], to y: [Character]) -> Int {
+        if let added = insertions(x, y), added.contains(offset) { return y.count - (x.count - offset) }
+        return map(offset, from: x, to: y, afterAddedText: true)
+    }
+
     /// Where the selection `selection` of `x` is in `y`, in UTF-16 offsets, as UIKit counts them: each end is turned
     /// into characters, mapped by `map`, and turned back, and an end that would come before the start is put at it.
-    /// Where the model only added text exactly at an end, a caret, and the start of a selection, go after the added
-    /// text, and the end of a selection stays before it, so a selection never grows over text the user did not select:
-    /// "ab" all selected, settled as "abc", stays "ab" selected, and the next key does not replace the "c". A caret is
-    /// mapped once and stays a caret. So a refused backspace, "abc" with the caret at 3 giving "ab", settled as "abc",
-    /// puts the caret back at 3; "" settled as "$" puts it after the "$"; "12" settled as "12/" after the "/"; and at
-    /// the end of a text it goes to the end, as UIKit puts it. Two cases are wrong, and the texts cannot tell them: a
-    /// refused forward delete, "ab|cd" giving "ab|d", settled as "abcd", puts the caret at 3 where it was at 2, as a
-    /// refused backspace from "abc|d" gives the same two texts and the same caret, and there 3 is right. Only the
-    /// selection before the edit could tell the two apart, and the view first learns of an edit after it; the backspace
-    /// is preferred, as it is the key the software keyboard has. And a model that settles "12" as "12/" makes a
-    /// backspace after the "/" seem to do nothing, as "12" settled as "12/" looks the same as a refused backspace; so
-    /// it does without the view too, where the caret goes to the end.
+    /// Where the model only added text exactly at an end, the start of a selection goes after the added text, and its
+    /// end stays before it, so a selection never grows over text the user did not select: "ab" all selected, settled as
+    /// "abc", stays "ab" selected, and the next key does not replace the "c". A caret is mapped once and stays a caret,
+    /// placed by `caret`, so after the added text wherever in `insertions` it is. So a refused backspace, "abc" with
+    /// the caret at 3 giving "ab", settled as "abc", puts the caret back at 3, and "bo|ok" giving "b|ok", settled as
+    /// "book", back at 2; "" settled as "$" puts it after the "$"; "12" settled as "12/" after the "/"; and at the end
+    /// of a text it goes to the end, as UIKit puts it. The ends of a selection keep to the one offset `affixes` gives,
+    /// as the range would collapse "bok" with the "o" selected, settled as "book". Two cases are wrong, and the texts
+    /// cannot tell them: a refused forward delete, "ab|cd" giving "ab|d", settled as "abcd", puts the caret at 3 where
+    /// it was at 2, as a refused backspace from "abc|d" gives the same two texts and the same caret, and there 3 is
+    /// right. Only the selection before the edit could tell the two apart, and the view first learns of an edit after
+    /// it; the backspace is preferred, as it is the key the software keyboard has. And a model that settles "12" as
+    /// "12/" makes a backspace after the "/" seem to do nothing, as "12" settled as "12/" looks the same as a refused
+    /// backspace; so it does without the view too, where the caret goes to the end.
     static func map(_ selection: Range<Int>, from x: String, to y: String) -> Range<Int> {
         let from = Array(x), to = Array(y)
         let lower = characters(utf16: selection.lowerBound, in: x)
         let upper = characters(utf16: selection.upperBound, in: x)
-        let start = map(lower, from: from, to: to, afterAddedText: true)
+        let start = lower == upper
+            ? caret(lower, from: from, to: to) : map(lower, from: from, to: to, afterAddedText: true)
         let end = lower == upper ? start : max(start, map(upper, from: from, to: to, afterAddedText: false))
         return utf16(characters: start, in: y)..<utf16(characters: end, in: y)
     }
@@ -77,14 +98,16 @@ enum TextDifference {
     /// `typed` is to be proposed as it is:
     /// - `typed` equals `base`: the user changed nothing of the held text, so there is no change to make;
     /// - an end of the change has no place in `model`: it lies strictly inside the part where `base` and `model`
-    ///   differ, where no offset of `model` corresponds to it; or that part of `base` is empty, as when the model only
-    ///   added text to `base`, and the end is at it, where it cannot be told whether the change goes before or after
-    ///   the text the model added.
+    ///   differ, where no offset of `model` corresponds to it; or the model only added text to `base`, and the end is
+    ///   at one of the `insertions`, where it cannot be told whether the change goes before or after the text the
+    ///   model added.
     /// So a key typed at the end of "ab" held over the model's "abc" proposes the field's text "abc", not "abcc"; a
-    /// clear of it proposes "", not "c"; and "5" typed into an empty held text over the model's "$" proposes "5", not
-    /// "5$". A change elsewhere is still made to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345".
-    /// An end at an empty part that differs never reaches `map`, so which side wins a tie there, `afterAddedText`, does
-    /// not change what is proposed.
+    /// clear of it proposes "", not "c"; "5" typed into an empty held text over the model's "$" proposes "5", not
+    /// "5$"; and "x" typed after the "b" of "bok" held over "book" proposes "bxok", not "bxook". A second backspace,
+    /// "50" held over "50%" giving "5", proposes "5", not "5%": typed after the hold, the caret is back after the "%"
+    /// and that backspace is refused too, so the result is the same fast and slow. A change elsewhere is still made
+    /// to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345". An end where the model only added
+    /// text never reaches `map`, so which side wins a tie there, `afterAddedText`, does not change what is proposed.
     static func rebase(_ typed: String, from base: String, onto model: String) -> String? {
         if typed == base { return nil }
         let base = Array(base), typed = Array(typed), model = Array(model)
@@ -92,9 +115,9 @@ enum TextDifference {
         let (same, sameEnd) = affixes(base, model)
         let differs = same..<(base.count - sameEnd)
         let ends = [prefix, base.count - suffix]
+        let added = insertions(base, model)
         let noPlace = { (end: Int) in
-            (end > differs.lowerBound && end < differs.upperBound)
-                || (differs.isEmpty && base != model && end == differs.lowerBound)
+            (end > differs.lowerBound && end < differs.upperBound) || added?.contains(end) == true
         }
         if ends.contains(where: noPlace) { return nil }
         let start = map(ends[0], from: base, to: model, afterAddedText: true)

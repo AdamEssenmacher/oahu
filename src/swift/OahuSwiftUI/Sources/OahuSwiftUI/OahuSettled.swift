@@ -42,13 +42,14 @@ import SwiftUI
 ///   under upper case "a", "b", "c" typed fast propose "a", "Ab" and "ABc". The set itself is still the text recorded
 ///   as the last proposal. The field's whole text is proposed instead when it is B, as the user changed nothing of
 ///   the held text, and when an end of the change has no place in S: when it lies strictly inside the part where B
-///   and S differ, as a backspace under upper case of "ab" held over "AB" proposes "a"; and when that part of B is
-///   empty, as when S only added text to B, and the end is at it, where it cannot be told whether the change goes
-///   before or after the added text, so a key that brings a refused backspace of "abc" back to "abc" proposes "abc",
-///   not "abcc", and "5" typed into an empty field held over "$" proposes "5", not "5$". A change elsewhere is still
-///   made to S: "5" at the end of "1234" held over "1,234" proposes "1,2345". A key SwiftUI did not set, which the
-///   field reports (see below), is proposed as the field's text, so after a refusal such a key can still be refused
-///   with the refused text, and lost. Typed after the hold, a key is a new edit of the value the field shows.
+///   and S differ, as a backspace under upper case of "ab" held over "AB" proposes "a"; and when S only added text to B
+///   and the end is where it may have added it, as anywhere in a run of equal characters, where it cannot be told
+///   whether the change goes before or after the added text, so a key that brings a refused backspace of "abc" back to
+///   "abc" proposes "abc", not "abcc", and "5" typed into an empty field held over "$" proposes "5", not "5$". A change
+///   elsewhere is still made to S: "5" at the end of "1234" held over "1,234" proposes "1,2345". A key SwiftUI did not
+///   set, which the field reports (see below), is proposed as the field's text, so after a refusal such a key can still
+///   be refused with the refused text, and lost. Typed after the hold, a key is a new edit of the value the field
+///   shows.
 /// - The view model changes the value by itself: the field is given the new value at once, except during a hold,
 ///   which shows it when it ends, and during a composition.
 /// - The field has marked text (an input method is composing): it is given its own text, so no value, settled or
@@ -87,6 +88,8 @@ import SwiftUI
 /// that changed goes to the end of what replaced it. At the place where the view model only added text, which is in
 /// both, a caret or the start of a selection goes after the added text, and the end of a selection stays before it, so
 /// a selection never grows over text the user did not select: "ab" all selected, settled as "abc", stays "ab" selected.
+/// A caret also goes after it anywhere in a run of equal characters the text may have been added in: "bo|ok" giving
+/// "b|ok", settled as "book", puts it back between the two "o"s.
 /// So a refused backspace of the "c" of "abc" puts the caret back after the "c", "" settled as "$" leaves it after the
 /// "$", "12" settled as "12/" after the "/", and a caret at the end of "5", settled as "5.00", goes to the end, as
 /// SwiftUI's write alone puts it. Two cases are wrong: a refused forward delete of the "c" of "abcd", with the caret

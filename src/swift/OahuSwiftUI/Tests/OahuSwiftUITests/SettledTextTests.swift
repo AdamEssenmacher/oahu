@@ -1205,6 +1205,26 @@ struct SettledTextTests {
         #expect(harness.input.selection == 3..<3)
     }
 
+    // raf:3ad1ad571e: a refused backspace after the first "o" of "book" leaves "b|ok". The "o" the model keeps could
+    // have been added before or after the caret, and the caret goes back after it, between the two "o"s, where it was
+    // before the key, so an "x" typed next gives "boxok".
+    @available(macOS 14, *)
+    @Test func theWriteOfARefusedBackspaceInARunPutsTheCaretBackWhereItWas() throws {
+        let harness = Harness()
+        harness.answer = { $0.count < harness.value.count ? harness.value : $0 }
+        harness.value = "book"
+        harness.key("bok", selection: 1..<1)
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "book")
+        let caret = try #require(harness.input.selection)
+        #expect(caret == 2..<2)
+        var text = harness.input.text
+        text.insert("x", at: text.index(text.startIndex, offsetBy: caret.lowerBound))
+        harness.key(text, selection: (caret.lowerBound + 1)..<(caret.lowerBound + 1))
+        #expect(harness.value == "boxok")
+    }
+
     // A model that keeps a "$" in front: the field cleared settles as "$", and the caret goes after it.
     @available(macOS 14, *)
     @Test func theWriteOfAPrefixTheModelAddedToAnEmptyFieldPutsTheCaretAfterIt() {
@@ -1411,6 +1431,21 @@ struct SettledTextTests {
         harness.advance(milliseconds: 100)
         #expect(!harness.settled.checking)
         #expect(harness.shown == "abc")
+    }
+
+    // A backspace after the first "o" of "book" is refused, and "x" is typed after the "b" during the hold of "bok":
+    // the "o" the model keeps could have been added on either side of the key, so the field's text "bxok" is proposed,
+    // not "bxook".
+    @available(macOS 14, *)
+    @Test func aKeyDuringTheHoldOfARefusedBackspaceInARunProposesTheFieldsText() {
+        let harness = Harness()
+        harness.answer = { $0.count < harness.value.count ? harness.value : $0 }
+        harness.type("book")
+        harness.type("bok")
+        #expect(harness.settled.held == "bok")
+        harness.type("bxok")
+        #expect(harness.proposals == ["book", "bok", "bxok"])
+        #expect(harness.value == "bxok")
     }
 
     // raf:de38818a65: a model that formats with a leading "$" keeps it after the field is cleared, and "5" is typed

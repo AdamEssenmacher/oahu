@@ -67,13 +67,42 @@ struct TextDifferenceTests {
         .init(label: "before an emoji that lost its skin tone", offset: 1, x: "a👍🏽b", y: "a👍b", mapped: 1),
         .init(label: "after a family emoji that lost a member", offset: 1, x: "👨‍👩‍👧x", y: "👨‍👩x", mapped: 1),
         .init(label: "after a letter that lost its combining mark", offset: 1, x: "e\u{301}x", y: "ex", mapped: 1),
+        .init(
+            label: "a refused backspace of \"bo|ok\", before the run the \"o\" was added in", offset: 1, x: "bok",
+            y: "book", mapped: 2),
+        .init(label: "\"bok\" settled as \"book\", after the run", offset: 2, x: "bok", y: "book", mapped: 3),
+        .init(label: "\"bok\" settled as \"book\", at the start", offset: 0, x: "bok", y: "book", mapped: 0),
+        .init(label: "\"bok\" settled as \"book\", at the end", offset: 3, x: "bok", y: "book", mapped: 4),
+        .init(label: "a refused \"o\" typed into a run", offset: 3, x: "boook", y: "book", mapped: 3),
     ]
 
     @Test(arguments: maps)
-    func anOffsetIsMappedThroughTheCommonPrefixOrSuffix(_ row: Map) {
-        // As a caret is mapped: a tie goes after the added text.
-        let mapped = TextDifference.map(row.offset, from: Array(row.x), to: Array(row.y), afterAddedText: true)
-        #expect(mapped == row.mapped)
+    func aCaretIsMappedThroughTheCommonPrefixOrSuffix(_ row: Map) {
+        #expect(TextDifference.caret(row.offset, from: Array(row.x), to: Array(row.y)) == row.mapped)
+    }
+
+    // For every x and y as below, and every offset of x: where y is longer and inserting some text at the offset
+    // makes y, a caret there goes after that text; anywhere else it goes where `map` puts it after added text.
+    @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
+    func aCaretGoesAfterTextThatInsertedAtItMakesTheNewText(_ alphabet: [Character], _ length: Int) {
+        let texts = Self.texts(of: alphabet, upTo: length).map(Array.init)
+        var failures: [String] = []
+        var moved = 0
+        for x in texts {
+            for y in texts {
+                for offset in 0...x.count {
+                    let fits = y.count > x.count && y.starts(with: x[..<offset])
+                        && y.reversed().starts(with: x[offset...].reversed())
+                    let old = TextDifference.map(offset, from: x, to: y, afterAddedText: true)
+                    let expected = fits ? y.count - (x.count - offset) : old
+                    if expected != old { moved += 1 }
+                    let caret = TextDifference.caret(offset, from: x, to: y)
+                    if caret != expected { failures.append("\(String(x))|\(offset) to \(String(y)): \(caret)") }
+                }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.count) cases, first \(failures.prefix(5))")
+        #expect(moved > 0)
     }
 
     // For every x and y of up to four characters from "ab" and up to three from "abc", and every offset of x, `map`
@@ -121,10 +150,10 @@ struct TextDifferenceTests {
         return y.count - suffix
     }
 
-    // For every x and y as above, and every selection of x: a caret maps as the suffix first places it, and stays a
-    // caret; a selection that is not empty starts where the suffix first places its start and ends where the prefix
-    // first places its end, and its start never passes its end. So a selection never grows over text the model only
-    // added at its end. The letters are ASCII, so UTF-16 offsets are character offsets.
+    // For every x and y as above, and every selection of x: a caret maps as `caret` places it, and stays a caret; a
+    // selection that is not empty starts where the suffix first places its start and ends where the prefix first
+    // places its end, and its start never passes its end. So a selection never grows over text the model only added
+    // at its end. The letters are ASCII, so UTF-16 offsets are character offsets.
     @Test(arguments: [(Array("ab"), 4), (Array("abc"), 3)])
     func aSelectionStartsAfterAndEndsBeforeTextAddedAtIt(_ alphabet: [Character], _ length: Int) {
         let texts = Self.texts(of: alphabet, upTo: length)
@@ -134,7 +163,9 @@ struct TextDifferenceTests {
                 let from = Array(x), to = Array(y)
                 for lower in 0...x.count {
                     for upper in lower...x.count {
-                        let start = Self.suffixFirst(lower, from: from, to: to)
+                        let start = lower == upper
+                            ? TextDifference.caret(lower, from: from, to: to)
+                            : Self.suffixFirst(lower, from: from, to: to)
                         let end = lower == upper ? start : Self.prefixFirst(upper, from: from, to: to)
                         let mapped = TextDifference.map(lower..<upper, from: x, to: y)
                         if start > end || mapped != start..<max(start, end) {
@@ -205,6 +236,13 @@ struct TextDifferenceTests {
         .init(
             label: "a combining mark that makes a new character of one the model changed", base: "ab",
             typed: "ab\u{301}", model: "aB", rebased: "ab\u{301}"),
+        .init(
+            label: "a key in a run of equal characters the model added to", base: "bok", typed: "bxok", model: "book",
+            rebased: nil),
+        .init(
+            label: "a second backspace during the hold of a refused one at the end", base: "50", typed: "5",
+            model: "50%", rebased: nil),
+        .init(label: "a clear of a held text the model added to", base: "50", typed: "", model: "50%", rebased: nil),
     ]
 
     @Test(arguments: rebases)
@@ -305,6 +343,13 @@ struct TextDifferenceTests {
         .init(
             label: "a caret after a letter with a combining mark", selection: 2..<2, x: "e\u{301}1", y: "e\u{301}",
             mapped: 2..<2),
+        .init(
+            label: "a refused backspace of \"bo|ok\" puts the caret back between the two \"o\"s", selection: 1..<1,
+            x: "bok", y: "book", mapped: 2..<2),
+        .init(
+            label: "the \"o\" of \"bok\" selected, settled as \"book\", stays one character", selection: 1..<2,
+            x: "bok", y: "book", mapped: 1..<2),
+        .init(label: "a refused \"o\" typed into a run", selection: 3..<3, x: "boook", y: "book", mapped: 3..<3),
     ]
 
     @Test(arguments: selections)
