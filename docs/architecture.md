@@ -460,7 +460,7 @@ An edit is refused when the model settles on the text from before it. If the edi
 
 A model that adds text back at once, as "12" settled as "12/", has a limit: a backspace after the "/" proposes "12", the model settles on "12/" again, and the binding sees what it sees for a refused backspace, so the caret stays after the "/" and the backspace does nothing. Such a model handles that deletion itself, for example by settling "12" proposed over "12/" as "1", or adds the separator only with the next digit, settling "123" as "12/3".
 
-Two more cases can leave the caret short of where the user expects it. A paste of several characters that a length limit cuts goes back to where it started: "0a" pasted at 3 in "0000", kept at 4 characters, leaves the caret at 3, not 4. A model that both changes a key and cuts the text in one step settles on a third text, which goes through the caret rule: with a model that upper-cases and keeps 3 characters, "a" typed at the start of "00A" settles as "A00", and the caret goes to 3, not 1.
+In two more cases the caret can be elsewhere than the user expects. A paste of several characters that a length limit cuts goes back to where it started: "0a" pasted at 3 in "0000", kept at 4 characters, leaves the caret at 3, not 4. A model that both changes a key and cuts the text in one step settles on a third text, which goes through the caret rule: with a model that upper-cases and keeps 3 characters, "a" typed at the start of "00A" settles as "A00", and the caret goes to 3, not 1.
 
 The SwiftUI binding differs: once its hold ends, a settled value that replaces the text puts the caret at the end of the field, as [Text fields in SwiftUI](#text-fields-in-swiftui) says, after a refused backspace or forward delete too.
 
