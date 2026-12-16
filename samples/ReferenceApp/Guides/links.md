@@ -26,7 +26,7 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 
 [Info.plist](../iOS/Info.plist) registers the sample URL scheme. [The scene delegate](../iOS/Main.cs) reads the launch options for a new scene and handles incoming URLs for a running one. A normal launch can have no URL contexts.
 
-[Gallery.Links.cs](../iOS/Gallery.Links.cs) accepts a workspace and task key in the form `oahu-reference://task/studio-proof`. It ignores malformed links and unknown workspaces. The [gallery contract](../Contracts/Gallery.cs) holds a pending request until SwiftUI takes it. A request number distinguishes two visits to the same key. The newest request replaces any earlier pending one.
+[Gallery.Links.cs](../Shared/Gallery.Links.cs) accepts a workspace and task key in the form `oahu-reference://task/studio-proof`. It ignores malformed links and unknown workspaces. The [gallery contract](../Contracts/Gallery.cs) holds a pending request until SwiftUI takes it. A request number distinguishes two visits to the same key. The newest request replaces any earlier pending one.
 
 [ProjectNavigation.swift](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) selects Projects and replaces the path with the list and detail. [The gallery](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) uses that same path in compact and split layouts. [TaskDestination](../iOS/Screens/Sources/Screens/TaskList.swift) resolves the key in the current board and embeds the registered child with `OahuMountView`. A mount ID is only valid in the current process.
 
@@ -34,4 +34,4 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 
 Delete Check the proof and create another task with that title. Open the old link again. You should see **Task unavailable**. Back returns to the list, where the new task still opens. [TaskBoard.cs](../Contracts/TaskBoard.cs) retires the deleted task’s mount and gives new tasks distinct keys.
 
-The sample stores changes in memory. [Seeded tasks](../iOS/Gallery.cs) have fixed keys and are recreated on launch. A newly created task’s link works for the lifetime of that data. For links across devices or launches, load the task from persistent storage by its domain key before resolving a mount.
+The sample stores changes in memory. [Seeded tasks](../Shared/Gallery.cs) have fixed keys and are recreated on launch. A newly created task’s link works for the lifetime of that data. For links across devices or launches, load the task from persistent storage by its domain key before resolving a mount.

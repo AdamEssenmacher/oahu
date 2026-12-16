@@ -30,7 +30,7 @@ The await returns no value and does not throw. It ends when that invocation fini
 
 ## Cancel a request or leave the screen
 
-[Gallery.cs](../iOS/Gallery.cs) keeps the workspace inbox registered for the scene. When Swift awaits a token-taking method, Oahu supplies a token for that invocation. Cancelling the awaiting task requests cancellation in C#. The caller still waits for the method to finish or the mount to close. The [preview example](cancellation.md) shows SwiftUI cancelling one such task automatically.
+[Gallery.cs](../Shared/Gallery.cs) keeps the workspace inbox registered for the scene. When Swift awaits a token-taking method, Oahu supplies a token for that invocation. Cancelling the awaiting task requests cancellation in C#. The caller still waits for the method to finish or the mount to close. The [preview example](cancellation.md) shows SwiftUI cancelling one such task automatically.
 
 The inbox also starts work from buttons. **Refresh inbox** uses the synchronous overload, whose token lasts until screen close. **Hold next reply** creates an independent Swift task. Removing the inbox view alone does not cancel either of those calls. The model links each request to its supplied token so **Cancel** can stop work too. Going Back or switching tabs triggers `onDisappear`, where the inbox explicitly calls `cancel()` to cover all these paths. The workspace keeps the last successful suggestion.
 

@@ -26,4 +26,4 @@ Pass the owner, property name, getter and row mapping to `FromCollection`. Passi
 
 Both phones have the key `phone`. The new phone is a different object in a different position. The adapter reconciles rows by key and follows notifications from the new objects. Renaming the previous phone tests item notifications. Adding a watch tests collection notifications.
 
-[Gallery.cs](../iOS/Gallery.cs) mounts the adapter. [DigestViewModelScreen.swift](../iOS/Screens/Sources/Screens/DigestViewModelScreen.swift) contains the reusable form and its demo wrapper. Only the [gallery controls](../iOS/Gallery.Digest.cs) retain the previous collection so you can change it deliberately. You can omit those controls in your app.
+[Gallery.cs](../Shared/Gallery.cs) mounts the adapter. [DigestViewModelScreen.swift](../iOS/Screens/Sources/Screens/DigestViewModelScreen.swift) contains the reusable form and its demo wrapper. Only the [gallery controls](../Shared/Gallery.Digest.cs) retain the previous collection so you can change it deliberately. You can omit those controls in your app.

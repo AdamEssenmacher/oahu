@@ -14,7 +14,7 @@ In **Explore → Workspace drawer**, tap **Show workspaces**. Drag the panel tow
 
 ## Decide what crosses the seam
 
-[The gallery contract](../Contracts/Gallery.cs) exposes a workspace enum as an editable. [Gallery.cs](../iOS/Gallery.cs) derives the active project and routes commands to the chosen board. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) reads that workspace’s keyed list. Both boards retain their rows and mounts across switches.
+[The gallery contract](../Contracts/Gallery.cs) exposes a workspace enum as an editable. [Gallery.cs](../Shared/Gallery.cs) derives the active project and routes commands to the chosen board. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) reads that workspace’s keyed list. Both boards retain their rows and mounts across switches.
 
 [WorkspaceBrowser.swift](../iOS/Screens/Sources/Screens/WorkspaceBrowser.swift) uses a single binding in both layouts. SwiftUI owns the size class, panel position and gesture progress. Choosing a row requests a workspace change. A regular layout uses a navigation split view. A compact layout presents a menu. The separate drawer example reuses the same workspace binding and sidebar list while keeping the system Back gesture free.
 

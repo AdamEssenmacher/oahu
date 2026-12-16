@@ -18,7 +18,7 @@
 }
 ```
 
-Hiding the preview removes that view. SwiftUI cancels its task and Oahu requests cancellation of that invocation on the main actor. C# observes the token in `WaitAsync(cancellation)`. The parent owns the counter and the details task, so both survive. [Gallery.cs](../iOS/Gallery.cs) keeps the mount alive throughout.
+Hiding the preview removes that view. SwiftUI cancels its task and Oahu requests cancellation of that invocation on the main actor. C# observes the token in `WaitAsync(cancellation)`. The parent owns the counter and the details task, so both survive. [Gallery.cs](../Shared/Gallery.cs) keeps the mount alive throughout.
 
 The example pauses preview cleanup until the details reply is released. This makes it easy to see that Swift still waits for the managed method to finish while the screen is open. Leaving the whole view also cancels the details task, which releases the pause in `finally`. In a real loader, pass the token to your I/O and finish any required cleanup before returning.
 

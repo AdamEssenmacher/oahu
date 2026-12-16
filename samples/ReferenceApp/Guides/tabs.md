@@ -12,6 +12,6 @@
 
 ## Keep the registration as long as its owner
 
-[Gallery.cs](../iOS/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated Swift model receives the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
+[Gallery.cs](../Shared/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated Swift model receives the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
 
 [Main.cs](../iOS/Main.cs) passes the gallery as both the root model and the resource owned by its container. Disconnecting the scene disposes the container and then releases the child registrations. Never persist these process-local IDs. Save a domain key if you need to find a task after relaunch.

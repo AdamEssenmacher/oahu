@@ -2,7 +2,7 @@ using AdamE.Oahu;
 
 namespace ReferenceApp;
 
-// The scene owns the registrations. A visit can end while another tab still displays the same task.
+// The host owns the registrations. A visit can end while another tab still displays the same task.
 internal sealed partial class Gallery : IGalleryViewModel, IDisposable
 {
     private readonly List<OahuMount> _mounts = [];

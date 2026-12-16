@@ -1,6 +1,8 @@
-# Oahu reference app for iOS
+# Oahu reference app
 
-[How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label are SwiftUI views.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) starts with Explore and Counter. The other Android destinations show smaller interactions with the shared models. The complete planner, tabs and walkthroughs are currently on iOS.
+
+[How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
 [How do I put Oahu screens in tabs?](Guides/tabs.md) Share one task across two navigation stacks while preserving each tab's history.
 
@@ -52,3 +54,17 @@ NUGET_PACKAGES="$PWD/packages" dotnet build app/iOS -c Release -r iossimulator-a
 ```
 
 The [test instructions](../../tests/ios/README.md#reference-app) explain how to supply existing packages.
+
+## Run on Android
+
+Install the .NET 11 SDK with the Android workload, JDK 21 and the Android SDK with API 37 and platform tools. Set `JAVA_HOME` and `ANDROID_HOME` and put `adb` on your path. Start an arm64 or x86_64 emulator running API 28 or later. From the repository root, substitute its serial from `adb devices`.
+
+```sh
+bash tests/android/ReferenceApp/run.sh emulator-5554
+```
+
+The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
+
+Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and check that 42 survived. Reset returns to 41. To automate these steps, run `python3 tests/android/ReferenceApp/check_counter.py emulator-5554`. The check restarts the sample and leaves it on Explore.
+
+The gallery belongs to the activity. Recreating the activity starts a new gallery with fresh example data.
