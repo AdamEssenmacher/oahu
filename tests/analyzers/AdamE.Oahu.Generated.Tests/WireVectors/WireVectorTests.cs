@@ -59,15 +59,16 @@ public sealed class WireVectorTests
     }
 
     // What is left out, so that nothing is left out by accident: the format's two building blocks, which are not
-    // values of a contract; bytes for a type the screen never sends, which no generated code reads; and a batch the
-    // writer refuses for the batch itself, before any generated code runs.
+    // values of a contract; days and times of day, until a contract can hold one; bytes for a type the screen never
+    // sends, which no generated code reads; and a batch the writer refuses for the batch itself, before any generated
+    // code runs.
     [Fact]
     public void The_vectors_left_out_are_the_ones_no_generated_code_runs_for()
     {
         var left = VectorFile.Current.Vectors.Where(vector => !IsInScope(vector)).ToList();
 
         Assert.All(left, vector => Assert.True(
-            vector.Type is "varuint" or "count" ||
+            vector.Type is "varuint" or "count" || HasDayOrTime(vector.Type) ||
             (vector.Kind == "reject" && !IsReceived(vector)) ||
             (vector.Kind == "refuse" && vector.IsBatch && vector.Reason != "too-deep"),
             vector.Name));
@@ -80,7 +81,8 @@ public sealed class WireVectorTests
     [Fact]
     public void Every_type_the_vectors_have_a_value_of_has_its_stream_and_its_method_in_the_contract()
     {
-        foreach (var vector in VectorFile.Current.Vectors.Where(vector => vector.Type is not ("varuint" or "count")))
+        foreach (var vector in VectorFile.Current.Vectors.Where(vector =>
+            vector.Type is not ("varuint" or "count") && !HasDayOrTime(vector.Type)))
         {
             Assert.Contains(Streams, stream => stream.Name == "Send" + NameOf(vector.Type));
             if (IsReceived(vector))
@@ -89,9 +91,14 @@ public sealed class WireVectorTests
     }
 
     private static bool IsInScope(Vector vector) =>
-        vector.Type is not ("varuint" or "count") &&
+        vector.Type is not ("varuint" or "count") && !HasDayOrTime(vector.Type) &&
         (vector.Kind != "reject" || IsReceived(vector)) &&
         (vector.Kind != "refuse" || !vector.IsBatch || vector.Reason == "too-deep");
+
+    // Left out until a contract can hold a day or a time of day: whether the type names either, as day, day?,
+    // list<time> and so on.
+    private static bool HasDayOrTime(string type) =>
+        type.Split(['<', '>', '?']).Any(name => name is "day" or "time");
 
     // The screen sends a value of any type but the no-value type, which is only ever an events stream's, and a keyed
     // list's batch, which only the view model sends.

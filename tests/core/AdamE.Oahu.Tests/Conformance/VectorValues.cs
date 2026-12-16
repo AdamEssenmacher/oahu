@@ -42,6 +42,24 @@ internal static partial class VectorValues
             ? number
             : throw Invalid("a long, an instant or a duration is a decimal string of a 64-bit signed integer", value);
 
+    // The days and the ticks of a valid day and a valid time of day, the range of DateOnly and of TimeOnly.
+    public const int MinDay = -719_162;
+    public const int MaxDay = 2_932_896;
+    public const long MaxTimeTicks = 863_999_999_999;
+
+    public static int ToDay(JsonNode? value) =>
+        value is JsonValue json && json.GetValueKind() == JsonValueKind.Number && json.TryGetValue<int>(out var days) &&
+        days is >= MinDay and <= MaxDay
+            ? days
+            : throw Invalid("a day is a JSON integer of the days since 1970-01-01, from -719162 to 2932896", value);
+
+    public static long ToTime(JsonNode? value) =>
+        TextOf(value) is { } text && SignedPattern().IsMatch(text) &&
+        long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var ticks) &&
+        ticks is >= 0 and <= MaxTimeTicks
+            ? ticks
+            : throw Invalid("a time of day is a decimal string of the ticks since midnight, from 0 to 863999999999", value);
+
     // The no-value type has one value, written as JSON null. Its type is never nullable, so null is not also an absent
     // value there.
     public static void ToUnit(JsonNode? value)
@@ -315,6 +333,8 @@ internal static partial class VectorValues
             Primitive.Int or Primitive.Count => ToInt(value).ToString(CultureInfo.InvariantCulture),
             Primitive.Long or Primitive.Instant or Primitive.Duration =>
                 VectorFileLayout.Quote(ToLong(value).ToString(CultureInfo.InvariantCulture)),
+            Primitive.Day => ToDay(value).ToString(CultureInfo.InvariantCulture),
+            Primitive.Time => VectorFileLayout.Quote(ToTime(value).ToString(CultureInfo.InvariantCulture)),
             Primitive.VarUInt => VectorFileLayout.Quote(ToVarUInt(value).ToString(CultureInfo.InvariantCulture)),
             Primitive.Double => VectorFileLayout.Quote(DoubleBits(ToDouble(value))),
             Primitive.Color => VectorFileLayout.Inline(ColorNode(ToColor(value))),

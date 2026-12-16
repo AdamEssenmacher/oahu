@@ -153,6 +153,8 @@ extension OahuFormatError.Reason {
         case .intOverflow: "int-overflow"
         case .stringLengthExceedsBytes: "string-length-exceeds-bytes"
         case .instantOutOfRange: "instant-range"
+        case .dayOutOfRange: "day-range"
+        case .timeOutOfRange: "time-range"
         case .invalidUTF8: "string-utf8"
         case .listCountExceedsBytes: "list-count-exceeds-bytes"
         case .indexOutOfRange: "index-range"
