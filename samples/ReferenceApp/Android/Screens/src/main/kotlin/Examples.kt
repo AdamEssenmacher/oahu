@@ -9,16 +9,3 @@ fun TaskDetailViewModelScreen(model: TaskDetailViewModel) {
         Text(if (model.isFavorite) "Remove from Favorites" else "Add to Favorites")
     }
 }
-
-@Composable
-fun InboxViewModelScreen(model: InboxViewModel) {
-    DisposableEffect(model) { onDispose { model.cancel() } }
-    model.suggestion?.let {
-        Text(it)
-        Button(onClick = model::accept, enabled = !model.busy) { Text("Add to project") }
-    }
-    model.problem?.let { Text(it) }
-    Button(onClick = { model.refresh(ReplyMode.Normal) }, enabled = !model.busy) {
-        Text(if (model.busy) "Refreshing…" else "Refresh inbox")
-    }
-}

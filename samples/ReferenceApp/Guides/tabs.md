@@ -1,10 +1,18 @@
 # How do I put Oahu screens in tabs?
 
-[Run the app](../README.md#run-the-example). In **Projects → Field guide → Check the proof**, tap **Add to Favorites**. Switch to Favorites, check the count above the grid and open the same task. Go back, reopen it and remove the favorite. Switch to Projects. You should still be two levels deep, looking at a task you can add again. Back takes you to Field guide.
+[Run on iOS](../README.md#run-the-example). In **Projects → Field guide → Check the proof**, tap **Add to Favorites**. Switch to Favorites, check the count above the grid and open the same task. Go back, reopen it and remove the favorite. Switch to Projects. You should still be two levels deep, looking at a task you can add again. Back takes you to Field guide.
 
 ## Give each tab its own history
 
 [GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) puts a separate SwiftUI `NavigationStack` inside each tab. The links present `OahuMountView` just like other destinations. SwiftUI owns which tab is selected, each visit and the Back gesture. Keep the tab roots stable when the count changes. The detail view needs no knowledge of which tab presented it.
+
+## Switch destinations in Compose
+
+[Run on Android](../README.md#run-on-android) and open **Projects → Task inbox**. Refresh, then tap **Hold next reply**. Switch to **Favorites** and back to **Projects**. The inbox is still open, the pending request has stopped and the success count survives. Press Back and reopen the inbox to start a new count.
+
+[GalleryViewModelScreen.kt](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) uses a Material navigation bar. It remembers a destination and scroll position per tab. A `SaveableStateHolder` keeps the visit’s `rememberSaveable` values across switches. Back and Up remove the saved visit. The mount stays registered in C#.
+
+The navigation icons come from Material Icons Core. When you add a Compose dependency, check that the .NET host packages its Android classes too. Here the [Gradle catalog](../Android/gradle/libs.versions.toml) selects `material-icons-core` for Kotlin and the [host project](../Android/ReferenceApp.csproj) references the matching `Xamarin.AndroidX.Compose.Material.Icons.Core` package.
 
 ## Share the task
 

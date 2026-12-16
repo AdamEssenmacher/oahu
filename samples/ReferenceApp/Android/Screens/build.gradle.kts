@@ -29,6 +29,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.material3)
+    implementation(libs.material.icons)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime)
     implementation(libs.savedstate.compose)

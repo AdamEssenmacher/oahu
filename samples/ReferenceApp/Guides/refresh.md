@@ -1,20 +1,20 @@
 # How do I refresh, cancel and report errors?
 
-[Run the app](../README.md#run-the-example) and open **Projects → Task inbox**. Each workspace has a separate inbox. The service runs locally and numbers each request, including failed and cancelled requests. Start with a fresh launch to match these numbers.
+[Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and open **Projects → Task inbox**. Each workspace has a separate inbox. The service runs locally and numbers each request, including failed and cancelled requests. Start with a fresh launch to match these numbers.
 
 1. Tap **Hold next reply**. This starts request 1 and keeps it pending. Tap **Refresh inbox** and wait for **Review delivery 2**. Check that **Completed refreshes** is 1 and **Held calls returned** is still 0. Tap **Release reply**. The held count reaches 1 even though the superseded request publishes no event. The suggestion stays at 2 and the completed count stays at 1.
 2. Tap **Simulate offline**. The last suggestion stays visible alongside the error. Tap **Retry**. Delivery 4 replaces delivery 2 and the count reaches 2. Both successes sent the same event.
-3. Tap **Add to project**, go back and open **Field guide**. Delivery 4 is now an ordinary [keyed task](collections.md) you can edit or favorite.
+3. Tap **Add to project**, then go back. On Android, open **Review delivery 4** under Field guide in Projects. On iOS, open **Field guide** to find it. You can favorite this [keyed task](collections.md) on either platform.
 
 Return to the inbox and pull down to refresh. Hold another reply and cancel it. The spinner should stop without losing the suggestion. Hold another reply, switch to Favorites, then return to Projects. The request stops and the count stays at one. Hold one more reply and go Back. Reopen the inbox. The suggestion survives, the held request is gone and the count for this visit starts at zero.
 
 ## Separate a result from an occurrence
 
-[Inbox.cs](../Contracts/Inbox.cs) defines the contract, its implementation and a service that can pause one response. The suggestion, busy indicator, pending reply and error have current values. A view that opens later needs those values. The generated Swift model exposes them as observable properties.
+[Inbox.cs](../Contracts/Inbox.cs) defines the contract, its implementation and a service that can pause one response. The suggestion, busy indicator, pending reply and error have current values. A view that opens later needs those values. The generated Swift and Kotlin models expose them as observable properties.
 
 Each outcome of the current refresh goes through `IOahuEvents<RefreshOutcome>`. [InboxViewModelScreen.swift](../iOS/Screens/Sources/Screens/InboxViewModelScreen.swift) uses a SwiftUI task to count successful occurrences while the view is present. Two equal successes count twice. The counter belongs to that visit. Keep information that must survive a missed event in managed state.
 
-## Await one invocation
+## Await one invocation in SwiftUI
 
 The C# contract declares `Task Refresh(ReplyMode mode, CancellationToken cancellation)`. Oahu generates two Swift overloads. The **Refresh inbox** button calls `model.refresh(.normal)` and returns immediately. For pull-to-refresh, let SwiftUI keep its indicator active for this call.
 
@@ -26,7 +26,36 @@ Include `await` explicitly. A closure that only calls `model.refresh(.normal)` s
 
 **Hold next reply** starts a Swift task and increments a local counter after `await model.refresh(.held)`. A later call can publish a success while the first is still waiting. C# checks the request identity before updating the suggestion, so releasing an older reply ends its wait without overwriting the newer result.
 
-The await returns no value and does not throw. It ends when that invocation finishes or the mounted screen closes. For an action that depends on success, read an explicit managed outcome as in the [task editor](journey.md). The event counter here measures successful refreshes only.
+The Swift await returns no value and does not throw. It ends when that invocation finishes or the mounted screen closes. For an action that depends on success, read an explicit managed outcome as in the [task editor](journey.md). The event counter here measures successful refreshes only.
+
+## Refresh in Compose
+
+[InboxViewModelScreen.kt](../Android/Screens/src/main/kotlin/InboxViewModelScreen.kt) wraps a scrolling column in Material 3’s `PullToRefreshBox`. The refresh button calls `model.refresh(ReplyMode.Normal)` and stays available while a reply is held. A pull runs this code in a scope from `rememberCoroutineScope()`.
+
+```kotlin
+scope.launch {
+    pulling = true
+    try {
+        model.awaitRefresh(ReplyMode.Normal)
+    } finally {
+        pulling = false
+    }
+}
+```
+
+The pull indicator follows that invocation. The Cancel button follows `model.busy`, which describes the latest request. **Hold next reply** awaits its own call too. Releasing a superseded reply increments its return count but produces no success event.
+
+Collect the generated flow directly in a `LaunchedEffect(model)` so consecutive successes both count.
+
+```kotlin
+model.finished.collect { outcome ->
+    if (outcome == RefreshOutcome.Succeeded) completions++
+}
+```
+
+The [gallery](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) keeps the destination and saves the two counters across tab changes. Back or Up discards that visit. The suggestion belongs to the mounted C# model and survives both actions.
+
+Leaving the composition cancels the remembered scope. A cancelled Kotlin await can throw `CancellationException` after managed cleanup, so the pull resets its indicator in `finally`. The plain button calls use the screen token. A `DisposableEffect` calls `model.cancel()` on disposal to stop those requests too.
 
 ## Cancel a request or leave the screen
 

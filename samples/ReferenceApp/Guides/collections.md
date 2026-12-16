@@ -19,7 +19,7 @@ Use the sheet when trying this example on iOS 17.5. In an earlier version, a Swi
 
 ## Keep a row in sync with its detail
 
-To try row updates [on Android](../README.md#run-on-android), scroll down in Explore and open **Check the proof**. Tap **Add to Favorites** and go back. The title now has a star. Reopen it, remove the favorite and go back to see the star disappear.
+To try row updates [on Android](../README.md#run-on-android), open **Projects → Check the proof**. Tap **Add to Favorites** and go back. The title now has a star. Reopen it, remove the favorite and go back to see the star disappear.
 
 Each mounted entry creates one row state. Derive it from the saved title and favorite flag, so typing in the editor leaves the list alone until Save succeeds.
 

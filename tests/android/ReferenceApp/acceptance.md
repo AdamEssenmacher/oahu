@@ -11,6 +11,7 @@
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
 | [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
+| [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -74,4 +75,20 @@ On the next visit the counter started at zero. Pressing Android Back during prev
 fbcfc6765182c94e2a289d64f20dd98be98e05b50ca7e4730ed5199784c3588b  AdamE.Oahu.0.0.0-local.nupkg
 9d435fb5d310c21b36d053019491d9214ba5a1a9d51835aa08132059408c5457  AdamE.Oahu.Android.0.0.0-local.nupkg
 865bb6873da325dbcb00883593327730024e3fa1f75f625ca0c04e019abb3e87  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Task inbox · December 16, 2026 · API 36 · arm64
+
+The first launch timed out during process startup. After restarting the Pixel emulator with 4096 MB of memory, the same installed Release APK passed both inbox scenarios. The favorites, password and counter checks passed with the new navigation.
+
+At 420 dpi the emulator reported a 125 px target for Hold and Release. After increasing the minimum height of the example controls, the rebuilt APK cold-launched successfully. Both inbox scenarios passed again, including checks for 48 dp minimum button bounds in the accessibility tree. TalkBack and larger font sizes need separate checks.
+
+While request 1 was held, request 2 supplied the suggestion and the first success. Releasing 1 incremented only the held-call count. The offline request kept delivery 2 visible. Retry supplied delivery 4 and the second success. Import cleared the suggestion and delivery 4 opened from Projects as a task.
+
+A downward swipe fetched delivery 1 on a fresh launch. Cancel stopped a held request and preserved the suggestion. Switching to Favorites during another held request stopped it and kept the inbox visit and its counters. Back during a held request ended the visit. Reopening showed delivery 1 with both counters at zero.
+
+```text
+5ceb432cac92f2289e8d7dccbb38b28e6af409e4160567121569ab698427cca1  AdamE.Oahu.0.0.0-local.nupkg
+2ddf11723948877dc91ce4f715d7be575b66602f08594626ce124976ae26184e  AdamE.Oahu.Android.0.0.0-local.nupkg
+2b9b225f04112f35dcf4ea326c0eed667ddde4c4c87aaa823dd8ddcff92d60de  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```
