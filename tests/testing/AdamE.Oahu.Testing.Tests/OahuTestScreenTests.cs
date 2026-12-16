@@ -300,6 +300,30 @@ public sealed class OahuTestScreenTests
         test.Finish();
     }
 
+    // The core runs a close requested in a delivery after it, so the delivery reaches every observer, and then each ends.
+    [Fact]
+    public void A_close_requested_by_an_observer_waits_for_the_delivery_to_reach_the_rest()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        using var screen = test.Open<IBoardViewModel>(viewModel);
+        var second = new List<int>();
+        var ended = 0;
+        using var first = screen.Model.Count.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                screen.Close();
+        }));
+        using var other = screen.Model.Count.Subscribe(new Observer<int>(second.Add, () => ended++));
+
+        test.Run(viewModel.Increment);
+
+        Assert.True(screen.IsClosed);
+        Assert.Equal([0, 1], second);
+        Assert.Equal(1, ended);
+        test.Finish();
+    }
+
     [Fact]
     public void A_contract_that_is_internal_or_nested_in_an_internal_class_opens()
     {
