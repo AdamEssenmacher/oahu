@@ -14,6 +14,8 @@
 
 The navigation icons come from Material Icons Core. When you add a Compose dependency, check that the .NET host packages its Android classes too. Here the [Gradle catalog](../Android/gradle/libs.versions.toml) selects `material-icons-core` for Kotlin and the [host project](../Android/ReferenceApp.csproj) references the matching `Xamarin.AndroidX.Compose.Material.Icons.Core` package.
 
+To try two open visits on Android, open **Projects → Field guide → Check the proof** and star it. Open it from Favorites and remove the star. Return to Projects. The original visit is still open and shows **Add to Favorites**.
+
 ## Share the task
 
 [ProjectTask](../Contracts/Gallery.cs) owns a single favorite flag. [TaskDetailViewModelScreen.swift](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) calls the generated `toggleFavorite()` method. [TaskBoard](../Contracts/TaskBoard.cs) replaces the changed row. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) filters the active board to starred rows. The grid and its count read the same projection, so both follow changes made in either tab.

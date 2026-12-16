@@ -24,6 +24,7 @@ private sealed class Page(val title: String) {
     object Drawer : Page("Workspace drawer")
     object Inbox : Page("Task inbox")
     class Tasks(project: String) : Page(project)
+    class Task(val key: String) : Page("Task")
     class Screen(title: String, val mountId: Long) : Page(title)
 }
 
@@ -36,6 +37,7 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
     // Mount IDs belong to this gallery. Never restore an ID into a new activity.
     var tab by remember(model) { mutableStateOf(Tab.Explore) }
     val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
+    val drafts = remember(model) { mutableStateMapOf<Workspace, String>() }
     val visits = rememberSaveableStateHolder()
     val stack = stacks.getValue(tab)
     val page = stack.lastOrNull()
@@ -65,14 +67,21 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
                 val body: @Composable (() -> Unit) -> Unit = { show ->
                     GalleryLayout(model, tab, page, wide, { tab = it }, ::pop, ::select) {
                         visits.SaveableStateProvider("${tab.name}:${stack.size}") {
+                            val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
                             when (page) {
                                 Page.Drawer -> DrawerExample(model.selection, show)
                                 Page.Inbox -> OahuMount(model.inboxId)
+                                is Page.Tasks -> TaskList(model, drafts, openTask)
+                                is Page.Task -> Form { TaskDestination(model, page.key) }
                                 is Page.Screen -> Form {
                                     OahuMount(page.mountId)
                                     if (page.mountId == model.digestId) DigestDemoActions(model)
                                 }
-                                else -> Form { Gallery(model, tab, page) { stack.add(it) } }
+                                null -> if (tab == Tab.Favorites) {
+                                    FavoritesGrid(model, openTask)
+                                } else {
+                                    Form { Gallery(model, tab) { stack.add(it) } }
+                                }
                             }
                         }
                     }
@@ -158,7 +167,7 @@ private fun Form(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Gallery(model: GalleryViewModel, tab: Tab, page: Page?, open: (Page) -> Unit) {
+private fun Gallery(model: GalleryViewModel, tab: Tab, open: (Page) -> Unit) {
     if (tab == Tab.Explore) {
         @Composable
         fun Sample(title: String, id: Long) {
@@ -174,19 +183,9 @@ private fun Gallery(model: GalleryViewModel, tab: Tab, page: Page?, open: (Page)
         Section("Settings")
         Sample("Digest settings", model.digestId)
         Example(Page.Drawer.title) { open(Page.Drawer) }
-    } else if (tab == Tab.Projects && page == null) {
+    } else {
         Example(Page.Inbox.title) { open(Page.Inbox) }
         Example(model.project) { open(Page.Tasks(model.project)) }
-    } else {
-        val tasks = if (model.selection == Workspace.Studio) model.studioTasks else model.homeTasks
-        if (tab == Tab.Favorites && tasks.none { it.isFavorite }) Text("No favorites")
-        for (task in tasks) {
-            if (tab == Tab.Projects || task.isFavorite) {
-                Example(if (task.isFavorite) "★  ${task.title}" else task.title) {
-                    open(Page.Screen(task.title, task.mountId))
-                }
-            }
-        }
     }
 }
 

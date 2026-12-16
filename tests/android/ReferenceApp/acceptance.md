@@ -11,6 +11,9 @@
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
 | [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
+| [Task creation](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_creation.py](check_task_creation.py) | Keep and discard drafts, filter, search, swipe a result and undo. |
+| [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
+| [Task identity](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_identity.py](check_task_identity.py) | Switch workspaces with a draft, add a duplicate title, delete one from Favorites and undo while its detail stays open. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
@@ -107,4 +110,20 @@ The initial run hit an Android launch timeout. The emulator was restarted before
 a64d00bfc559439b79b2e3557ffb9d6acc2feef8f493a970d8c201d5b63b76f8  AdamE.Oahu.0.0.0-local.nupkg
 0cb6d504674269cac5a157f67bcc3e0e763805c40f22cd02be6b8c21cdcc7155  AdamE.Oahu.Android.0.0.0-local.nupkg
 c30dc3c4ec8728f9a32f1f6b9f621833919fdefdbb248e629d106badae0d8a6d  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Task creation and keyed collections · December 16, 2026 · API 36 · arm64
+
+The Pixel emulator ran a signed Release APK from an isolated copy of the consumer. Online restore stalled, so the build used cached third-party dependencies and a fresh private NuGet cache. All three restored Oahu archives matched the newly packed feed byte for byte. The build completed with zero warnings and zero errors.
+
+The creation check verified disabled Add for a blank title, swipe to keep a draft, Keep editing, Discard and Add. Cancelling the filter kept the list unchanged. Applying Favorites only showed the empty state. Searching for COPIES found Print copies and hid reorder handles. Swiping left deleted only that result. Clearing search showed all three original tasks. Undo restored a task that opened successfully.
+
+With a Favorites detail open, dragging Check the proof to the end kept that visit on the same task. Deleting two nonadjacent starred rows left Update references and showed Task deleted in Favorites. One Undo restored the order and both stars. Removing a star in the restored detail updated Projects. Move up also worked without a drag.
+
+Home opened with a blank draft. Studio retained its draft across the switch. Adding it produced two tasks named Check the proof. Deleting the starred duplicate through Favorites retired its Projects detail. Undo from Favorites reconnected that visit and only the restored duplicate had a star. The check waits for the sheet to close before navigating back. A separate tap on Share task link opened the Android Sharesheet, which was dismissed without sending anything.
+
+```text
+3141162933a59bd4427c5f4189cca0d23ae5f03b356cf8b1684afe66ec9f3d65  AdamE.Oahu.0.0.0-local.nupkg
+cb13f009cc61f609f5c48379482535d63c02166ca2b11125e476fc44af3ed282  AdamE.Oahu.Android.0.0.0-local.nupkg
+93627d42a7a5e3bf37347c1672ff684edcdcacb2334053f0b642c40dd874cea1  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

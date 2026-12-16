@@ -1,6 +1,6 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s tasks. Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Star a task to see it in **Favorites**. The full planner, including editing and scheduling, is currently on iOS.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. The full planner, including editing and scheduling, is currently on iOS.
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
@@ -76,6 +76,9 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
 | Digest settings and device replacement | `python3 tests/android/ReferenceApp/check_digest.py emulator-5554` |
 | Task detail and gallery favorite state | `python3 tests/android/ReferenceApp/check_favorites.py emulator-5554` |
+| New task drafts, filters and swipe deletion | `python3 tests/android/ReferenceApp/check_task_creation.py emulator-5554` |
+| Keyed moves, multiple selection and undo | `python3 tests/android/ReferenceApp/check_task_list.py emulator-5554` |
+| Workspace drafts and duplicate task titles | `python3 tests/android/ReferenceApp/check_task_identity.py emulator-5554` |
 | Inbox refresh, import, cancellation and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
 | Workspace menu, drawer and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
 | Sidebar and resizing | `python3 tests/android/ReferenceApp/check_workspace_resize.py emulator-5554` |

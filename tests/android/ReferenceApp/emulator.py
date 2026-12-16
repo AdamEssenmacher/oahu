@@ -12,7 +12,7 @@ if len(sys.argv) != 2 or not re.fullmatch(r"emulator-\d+", sys.argv[1]):
 
 
 def adb(*args):
-    return subprocess.check_output(["adb", "-s", sys.argv[1], *args], timeout=20, text=True)
+    return subprocess.check_output(["adb", "-s", sys.argv[1], *args], timeout=60, text=True)
 
 
 def screen():
