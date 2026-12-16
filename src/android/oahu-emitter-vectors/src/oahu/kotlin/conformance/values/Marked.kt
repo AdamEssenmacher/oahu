@@ -19,14 +19,21 @@ internal object MarkedCodec {
     fun read(reader: OahuReader): Marked = reader.nested {
         Marked(
             EmptyCodec.read(reader),
-            reader.readNullable { MarkedCodec.read(reader) },
+            readValue0(reader),
         )
     }
 
     fun write(writer: OahuWriter, value: Marked) {
         writer.nested {
             EmptyCodec.write(writer, value.marker)
-            writer.writeNullable(value.next) { _, item1 -> MarkedCodec.write(writer, item1) }
+            writeValue0(writer, value.next)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): Marked? =
+        reader.readNullable { MarkedCodec.read(reader) }
+
+    private fun writeValue0(writer: OahuWriter, value: Marked?) {
+        writer.writeNullable(value) { _, item1 -> MarkedCodec.write(writer, item1) }
     }
 }

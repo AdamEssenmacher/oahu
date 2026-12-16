@@ -22,17 +22,31 @@ public data class Schedule(
 internal object ScheduleCodec {
     fun read(reader: OahuReader): Schedule = reader.nested {
         Schedule(
-            reader.readNullable { reader.readDay() },
+            readValue0(reader),
             reader.readTime(),
-            reader.readList { reader.readDay() },
+            readValue1(reader),
         )
     }
 
     fun write(writer: OahuWriter, value: Schedule) {
         writer.nested {
-            writer.writeNullable(value.due) { _, item1 -> writer.writeDay(item1) }
+            writeValue0(writer, value.due)
             writer.writeTime(value.reminder)
-            writer.writeList(value.closed) { _, item1 -> writer.writeDay(item1) }
+            writeValue1(writer, value.closed)
         }
+    }
+
+    private fun readValue0(reader: OahuReader): LocalDate? =
+        reader.readNullable { reader.readDay() }
+
+    private fun writeValue0(writer: OahuWriter, value: LocalDate?) {
+        writer.writeNullable(value) { _, item1 -> writer.writeDay(item1) }
+    }
+
+    private fun readValue1(reader: OahuReader): List<LocalDate> =
+        reader.readList { reader.readDay() }
+
+    private fun writeValue1(writer: OahuWriter, value: List<LocalDate>) {
+        writer.writeList(value) { _, item1 -> writer.writeDay(item1) }
     }
 }

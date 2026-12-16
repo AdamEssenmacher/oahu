@@ -35,16 +35,34 @@ shift 5
 run_adb 120 install -r "$apk"
 run_adb 10 shell am force-stop "$package"
 
+# An awk function: whether an activity manager entry's message names the package, as one of its fields: the package,
+# which is also its main process's name, one of its processes whose name starts with a colon, such as "$package:remote",
+# or one of its components, such as "$package/.Main". Another app whose name only starts with the package's, such as
+# "$package.other", is not named, and nor is a process the app gives a global name of its own, such as
+# "com.example.worker". Such a process's start is still named, as am_proc_start ends with the component it hosts, such
+# as "$package/.Worker", but its end is not: am_kill, am_proc_died and am_crash give only the process's name. So the
+# report can show such a process starting and never ending. The smoke app and the probe declare no such process.
+names_package_awk='
+    function names_package(message,    fields, count, i) {
+        count = split(message, fields, /[][,]/)
+        for (i = 1; i <= count; i++) {
+            if (fields[i] == ENVIRON["SMOKE_PACKAGE"] || index(fields[i], ENVIRON["SMOKE_PACKAGE"] ":") == 1 ||
+                index(fields[i], ENVIRON["SMOKE_PACKAGE"] "/") == 1) return 1
+        }
+        return 0
+    }'
+
 # Clearing the logs just after boot can fail while logd is busy, so retry it. A clear can also answer success and leave
 # the entries: on API 28 one issued within about three seconds of an earlier run did. So a clear counts only once a read
-# after it finds none of what an earlier run of this app leaves: an entry under its tag, a process start for its
-# package, or, with --ends-the-process, the pass line under any tag. An uncleared main log could hold an old PASS, and
-# an uncleared event log an old process's start, so the run stops if every attempt fails, a scan that fails included.
+# after it finds none of what an earlier run of this app leaves: an entry under its tag, an activity manager entry that
+# names its package, such as a process start or kill, or, with --ends-the-process, the pass line under any tag. An
+# uncleared main log could hold an old PASS, an uncleared event log an old process's start, and either would put an
+# earlier run's entries in a failure report, so the run stops if every attempt fails, a scan that fails included.
 # The values reach awk through the environment, as awk -v would rewrite backslash escapes in them.
 log_is_clear() {
     # Each line is "P/tag: message", the tag padded with spaces. Status 0 only for a scan that read every line and
     # found nothing stale: 1 for a stale entry, and awk's own status for an error.
-    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk '
+    SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process SMOKE_PACKAGE=$package awk "$names_package_awk"'
         {
             at = index($0, ": ")
             if (at == 0) next
@@ -53,8 +71,7 @@ log_is_clear() {
             message = substr($0, at + 2)
             if (entry_tag == ENVIRON["SMOKE_TAG"]) stale = 1
             if (ENVIRON["SMOKE_ANY_TAG"] != "" && message == ENVIRON["SMOKE_PASS_LINE"]) stale = 1
-            if (entry_tag == "am_proc_bound" && split(message, f, /[][,]/) == 5 &&
-                f[4] == ENVIRON["SMOKE_PACKAGE"]) stale = 1
+            if (entry_tag ~ /^am_/ && names_package(message)) stale = 1
         }
         END { exit stale ? 1 : 0 }'
 }
@@ -82,10 +99,44 @@ if ! launch=$(run_adb 10 shell am start -n "$package/$activity" "$@" 2>&1) ||
 fi
 printf '%s\n' "$launch"
 
+# The activity manager's event-log entries that name the package, in the order logged, with their times: among them
+# each process's start (am_proc_start, am_proc_bound), its end and the reason (am_kill, am_proc_died, am_crash, am_anr)
+# and each relaunch of the activity (am_restart_activity). The app's own lifecycle callbacks, am_on_*, are left out.
+# The arguments are the command that makes the adb call with its time bound. The clear before the launch left no entry
+# that names the package, so the entries are this run's.
+app_events() {
+    local entries
+    entries=$("$@" logcat -b events -d -v time) || return
+    # Each line is "MM-DD HH:MM:SS.mmm P/tag( PID): message", a tag shorter than eight characters padded with spaces.
+    SMOKE_PACKAGE=$package awk "$names_package_awk"'
+        {
+            at = index($0, "): ")
+            if (at == 0) next
+            header = substr($0, 1, at)
+            slash = index(header, "/")
+            paren = index(header, "(")
+            if (slash == 0 || paren < slash) next
+            # Only the start of the tag is matched, so the padding of a short tag, as "am_kill (", needs no trimming.
+            entry_tag = substr(header, slash + 1, paren - slash - 1)
+            if (entry_tag ~ /^am_/ && entry_tag !~ /^am_on_/ && names_package(substr($0, at + 3)))
+                print
+        }' <<< "$entries"
+}
+
 report_logs() {
-    # The runtime's own message is in the main log, the signal in the crash log.
+    # The runtime's own message is in the main log, the signal in the crash log, and why the system ended or started a
+    # process in the activity manager's events. A failed read prints nothing more, and the run still fails as reported.
     run_adb 3 logcat -b main -d >&2 || true
     run_adb 3 logcat -b crash -d >&2 || true
+    local events
+    if events=$(app_events run_adb 3); then
+        if [[ -n $events ]]; then
+            echo "The activity manager's events for $package since the launch, at most the last 30:" >&2
+            tail -n 30 <<< "$events" >&2
+        else
+            echo "The activity manager logged no events for $package since the launch." >&2
+        fi
+    fi
 }
 
 # The runner's own tests shorten the wait.
@@ -130,8 +181,9 @@ report_result() {
 }
 
 # Each poll makes up to three adb calls, each of which answers, fails or stalls until its bound:
-#   1. The event log read (optional). Its am_proc_bound entries give the IDs of the package's process. On Android 9
-#      the entry comes before the process takes the package's name, so pidof cannot name it yet.
+#   1. The event log read (optional), the one a failure report prints. Its am_proc_bound entries give the IDs of the
+#      package's process. On Android 9 the entry comes before the process takes the package's name, so pidof cannot
+#      name it yet.
 #   2. The liveness check (optional): the /proc entry of each known ID, or, while no ID is known, pidof.
 #   3. The main log read, after the liveness check, so a result logged just before an exit is in it.
 # State kept between polls: the known IDs, which only grow; whether pidof has named the process; the deadline.
@@ -147,8 +199,8 @@ pids=()
 saw_process=
 while (( SECONDS < deadline )); do
     # Only an entry whose process name is exactly the package counts, not another process such as "$package:remote".
-    if bound=$(poll_optional logcat -b events -d -v raw -s am_proc_bound:I); then
-        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
+    if bound=$(app_events poll_optional); then
+        for pid in $(SMOKE_PACKAGE=$package awk -F '[][,]' 'index($1, "/am_proc_bound(") && NF == 5 && $4 == ENVIRON["SMOKE_PACKAGE"] && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$bound"); do
             [[ " ${pids[*]-} " == *" $pid "* ]] || pids+=("$pid")
         done
     fi
