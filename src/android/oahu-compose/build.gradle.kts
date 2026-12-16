@@ -91,6 +91,7 @@ dependencies {
     api(libs.compose.runtime)
     // OahuColor.toColor() returns its Color, so a screen that calls it names this library's type.
     api(libs.compose.ui.graphics)
+    api(libs.compose.foundation)
     implementation(libs.compose.runtime.saveable)
     implementation(libs.compose.ui)
     implementation(libs.lifecycle.runtime)
@@ -101,7 +102,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.activity)
-    testImplementation(libs.compose.foundation)
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.compose.ui.test.manifest)
     testRuntimeOnly(libs.espresso.core)
