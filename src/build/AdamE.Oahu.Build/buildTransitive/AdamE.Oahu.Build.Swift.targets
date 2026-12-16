@@ -15,10 +15,11 @@
         OahuBuildSwiftPackage runs after Compile, and archives the package with xcodebuild for the build's runtime
         identifier alone: the simulator's arm64 or x86_64, or a device's arm64. It makes <Module>.xcframework in the
         project's intermediate folder, under oahu/swift, whose bundle identifier is $(ApplicationId).<Module> and whose
-        versions are the app's. It runs again only when an input changed: a file of the package or of the generated folder,
-        an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a setting of
-        the build, which a file in that folder records with the list of the inputs, so that a file added, removed or
-        renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
+        versions are the app's, and whose framework holds the resource bundles of the targets linked into it, as
+        oahu-swift-build.sh says. It runs again only when an input changed: a file of the package or of the generated
+        folder, an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a
+        setting of the build, which a file in that folder records with the list of the inputs, so that a file added,
+        removed or renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
         and the runtime's two as native references, which the SDK embeds in the app.
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is built by the SDK once for each of
@@ -187,6 +188,19 @@ let package = Package(
         </Exec>
         <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
                Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
+        <PropertyGroup>
+            <_OahuSwiftArchived>true</_OahuSwiftArchived>
+        </PropertyGroup>
+    </Target>
+
+    <!--
+        The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
+        resource removed from the package would stay in the app's copy of the framework. When the package was archived
+        again, that copy is removed first, and the SDK copies the new framework whole, as it does into a new app.
+    -->
+    <Target Name="_OahuRemoveEmbeddedSwiftFramework" BeforeTargets="_CopyDirectoriesToBundle" Condition="'$(_OahuSwiftArchived)' == 'true'">
+        <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
+                   Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)'))" />
     </Target>
 
     <Target Name="_OahuNoteNativeReferencesExpanded" AfterTargets="_ExpandNativeReferences">

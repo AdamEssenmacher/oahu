@@ -9,6 +9,10 @@
 # names a file, once, in the form MSBuild reads as an error with its file, line and column, and xcodebuild's own
 # errors as text; nothing else of the log. The framework's bundle identifier and versions are set from the app's.
 #
+# The framework holds, at its root, every resource bundle the archive built: one for each target with resources that
+# is linked into it, the package's own and those of the packages it depends on. The root of an iOS framework is its
+# resource folder, where the Bundle.module that SwiftPM generates looks, so the app embeds and signs them with it.
+#
 # Errors are not left to set -e: each command that can fail is checked where it runs, and says what failed, so that
 # any failure is a nonzero exit, which the targets make OAHU223.
 set -uo pipefail
@@ -27,6 +31,19 @@ fail() {
 
 mkdir -p "$work" || fail "Could not make $work." 2
 rm -rf "$archive" || fail "Could not remove the earlier archive, $archive." 2
+# The archive's products for its configuration and platform, where it builds each resource bundle, as a link to the
+# bundle in its intermediate folder. Both are removed first, so that the folder holds only the bundles this archive
+# builds, which xcodebuild builds again, and none of a target that has no resources now.
+case $destination in
+    *Simulator*) platform=iphonesimulator ;;
+    *) platform=iphoneos ;;
+esac
+products=$work/DerivedData/Build/Intermediates.noindex/ArchiveIntermediates/$module/BuildProductsPath/$configuration-$platform
+shopt -s nullglob
+for bundle in "$products"/*.bundle; do
+    target=$(cd "$bundle" 2> /dev/null && pwd -P) || target=
+    rm -rf "$bundle" ${target:+"$target"} || fail "Could not remove the earlier resource bundle, $bundle." 2
+done
 cd "$package" || fail "Could not enter the package's folder, $package." 2
 xcodebuild archive -scheme "$module" -destination "$destination" -configuration "$configuration" \
     -archivePath "$archive" -derivedDataPath "$work/DerivedData" -clonedSourcePackagesDirPath "$work/SourcePackages" \
@@ -54,7 +71,15 @@ if [[ -n $version ]]; then
 fi
 # As XML, whose bytes follow from its contents alone: the SDK merges the apps of a build for several runtime
 # identifiers, and refuses a file that differs between them, as two binary property lists of the same contents can.
+# Each resource bundle's Info.plist is written as XML too.
 plutil -convert xml1 "$framework/Info.plist" || fail "Could not write the framework's Info.plist as XML." 4
+for bundle in "$products"/*.bundle; do
+    name=${bundle##*/}
+    cp -RH "$bundle" "$framework/$name" || fail "Could not copy the resource bundle $name into the framework." 4
+    if [[ -f $framework/$name/Info.plist ]]; then
+        plutil -convert xml1 "$framework/$name/Info.plist" || fail "Could not write $name's Info.plist as XML." 4
+    fi
+done
 
 staged=$work/staged/$module.xcframework
 rm -rf "$work/staged" || fail "Could not remove the earlier staging folder, $work/staged." 5

@@ -3,16 +3,19 @@ set -Eeuo pipefail
 
 # Builds the Swift package app for the simulator, as an app that references AdamE.Oahu.Build is built, and checks the
 # Swift build's steps, each on the build before it:
-# 1. cold: the app embeds its Swift package's framework and the runtime's two, and links all three;
+# 1. cold: the app embeds its Swift package's framework and the runtime's two, and links all three, and the package's
+#    resource bundle is in its framework, with the compiled asset catalog, the localized string and the plain file;
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped and the framework is not rewritten, and
 #    the app, linked again, still embeds and links the three;
-# 3. a runtime framework's slice changed in place, its Info.plist not: the framework is built again;
-# 4. a renamed contract: the framework is built again, with the new provider class and without the old one;
-# 5. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
-# 6. a Swift compile error: the build fails with the error at its file and line;
-# 7. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
-#    embeds the three frameworks of its own architecture, and the merged app has both of each;
-# 8. that build again with only the app's C# changed: neither architecture archives the Swift package again;
+# 3. a resource changed: the framework is built again, and the app holds the new file;
+# 4. a resource removed: the framework is built again, and the app's bundle no longer holds it;
+# 5. a runtime framework's slice changed in place, its Info.plist not: the framework is built again;
+# 6. a renamed contract: the framework is built again, with the new provider class and without the old one;
+# 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
+# 8. a Swift compile error: the build fails with the error at its file and line;
+# 9. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
+#    embeds the three frameworks of its own architecture and the resource bundle, and the merged app has both of each;
+# 10. that build again with only the app's C# changed: neither architecture archives the Swift package again;
 # and last builds the app as it is checked in, for the simulator run: from the checkout, or, given PACKAGE_FOLDER, cold
 # from the packed packages, as an app that installs them is built, with the generated Swift written again.
 #
@@ -62,6 +65,8 @@ framework=$work/Screens.xcframework
 bundle=$app/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app
 screens=$app/Screens/Sources/Screens
 screen=$screens/CounterViewModelScreen.swift
+note=$screens/Resources/note.txt
+note_text='A plain file of the package'
 log=
 
 # The step's log, printed when the step fails, as a failure on CI shows nothing else.
@@ -113,6 +118,20 @@ architectures() {
     done
 }
 
+# Checks that the app at $1 holds the package's resource bundle in its framework, where Bundle.module finds it, and not
+# in its own folder: the compiled asset catalog, the localized string, the plain file with the text $2, and the
+# bundle's Info.plist as XML.
+resources() {
+    local folder=$1/Frameworks/Screens.framework/Screens_Screens.bundle greeting
+    [[ -f $folder/Assets.car ]] || fail "$1's package bundle holds no compiled asset catalog."
+    greeting=$(plutil -extract greeting raw -o - "$folder/en.lproj/Localizable.strings") ||
+        fail "$1's package bundle holds no localized greeting."
+    [[ $greeting == 'Hello from the package' ]] || fail "$1's package bundle's greeting is $greeting."
+    [[ -f $folder/note.txt && $(< "$folder/note.txt") == "$2" ]] || fail "$1's package bundle does not hold note.txt with $2."
+    [[ $(head -c 5 "$folder/Info.plist") == '<?xml' ]] || fail "$1's package bundle's Info.plist is not XML."
+    [[ ! -e $1/Screens_Screens.bundle ]] || fail "$1 holds the package bundle in its own folder."
+}
+
 # The provider classes the framework's binary declares to the Objective-C runtime.
 providers() {
     nm "$framework"/ios-*-simulator/Screens.framework/Screens | grep -oE 'OBJC_CLASS_\$_OAHU[A-Za-z]+ScreenProvider' | sort -u
@@ -144,6 +163,8 @@ identifier=$(plutil -extract CFBundleIdentifier raw "$bundle/Frameworks/Screens.
 ls "$bundle/Frameworks"
 otool -L "$bundle/SwiftPackageApp" | grep -E 'Screens|Oahu'
 [[ $(providers) == 'OBJC_CLASS_$_OAHUCounterViewModelScreenProvider' ]] || fail "The framework's providers are $(providers)."
+resources "$bundle" "$note_text"
+find "$bundle/Frameworks/Screens.framework/Screens_Screens.bundle" -type f | sed "s|^$bundle/||"
 
 step '2. An incremental build' incremental
 built=$(stat -f %m "$framework/Info.plist")
@@ -158,7 +179,25 @@ grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files ar
 embedded
 sync_sources
 
-step "3. A runtime framework's slice changed in place" slice
+# The archive runs again for a resource, as for any file of the package, and the app holds the new bundle.
+step '3. A resource changed' resource
+built=$(stat -f %m "$framework/Info.plist")
+sleep 1
+printf 'A changed plain file\n' > "$note"
+build || fail 'The build after a resource changed failed.'
+[[ $(stat -f %m "$framework/Info.plist") != "$built" ]] || fail 'The build after a resource changed left the framework.'
+resources "$bundle" 'A changed plain file'
+
+step '4. A resource removed' resource-removed
+rm "$note"
+build || fail 'The build after a resource was removed failed.'
+for holder in "$framework"/ios-*-simulator/Screens.framework "$bundle/Frameworks/Screens.framework"; do
+    [[ -d $holder/Screens_Screens.bundle && ! -e $holder/Screens_Screens.bundle/note.txt ]] ||
+        fail "After note.txt was removed, $holder still holds it, or holds no package bundle."
+done
+sync_sources
+
+step "5. A runtime framework's slice changed in place" slice
 built=$(stat -f %m "$framework/Info.plist")
 sleep 1
 touch "$runtime"/OahuRuntime.xcframework/ios-*-simulator/OahuRuntime.framework/Modules/OahuRuntime.swiftmodule/arm64-apple-ios-simulator.swiftinterface
@@ -168,7 +207,7 @@ if grep -qF 'Skipping target "_OahuArchiveSwiftPackage"' "$log"; then
 fi
 [[ $(stat -f %m "$framework/Info.plist") != "$built" ]] || fail "The build after the slice's change left the framework."
 
-step '4. A renamed contract' rename
+step '6. A renamed contract' rename
 sed -i '' 's/CounterViewModel/TallyViewModel/g' "$copy/SwiftPackageApp/Contracts/Contract.cs" "$app/Main.cs" "$screen"
 mv "$screen" "$screens/TallyViewModelScreen.swift"
 build || fail 'The build after the rename failed.'
@@ -177,7 +216,7 @@ build || fail 'The build after the rename failed.'
 sync_sources
 [[ -f $screen && ! -e $screens/TallyViewModelScreen.swift ]] || fail "The copy's sources are not the checkout's again."
 
-step '5. A generation error' generation
+step '7. A generation error' generation
 log=$copy/logs/generation-before.log
 build || fail 'The build after undoing the rename failed.'
 log=$copy/logs/generation.log
@@ -191,7 +230,7 @@ grep -m 1 -E 'oahu-native : error OAHU300:' "$log" || fail "The build gave no er
 [[ ! -e $work/SwiftUI.xcframework ]] || fail 'The build made an XCFramework after a generation error.'
 [[ $(stat -f %m "$framework/Info.plist") == "$built" ]] || fail 'The build changed the framework after a generation error.'
 
-step '6. A Swift compile error' swift
+step '8. A Swift compile error' swift
 printf '\nlet notANumber: Int = "text"\n' >> "$screen"
 line=$(wc -l < "$screen" | tr -d ' ')
 if build; then
@@ -204,7 +243,7 @@ grep -m 1 -E 'error OAHU223: xcodebuild could not build the Swift package' "$log
     fail 'The build gave no error that names the log.'
 sync_sources
 
-step '7. A cold build for both simulator architectures' universal
+step '9. A cold build for both simulator architectures' universal
 rm -rf "$app/bin" "$app/obj"
 build_universal || fail 'The build for both architectures failed.'
 runs=$(grep -cE 'swift: [0-9]+ written, [0-9]+ deleted, [0-9]+ unchanged in ' "$log" || true)
@@ -214,8 +253,11 @@ architectures "$products/iossimulator-arm64/SwiftPackageApp.app" arm64
 architectures "$products/iossimulator-x64/SwiftPackageApp.app" x86_64
 architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
 lipo -archs "$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens"
+for each in iossimulator-arm64/SwiftPackageApp.app iossimulator-x64/SwiftPackageApp.app SwiftPackageApp.app; do
+    resources "$products/$each" "$note_text"
+done
 
-step '8. That build again, with only the C# changed' universal-incremental
+step '10. That build again, with only the C# changed' universal-incremental
 intermediate=$app/obj/Release/net11.0-ios
 built_arm64=$(stat -f %m "$intermediate/iossimulator-arm64/oahu/swift/Screens.xcframework/Info.plist")
 built_x64=$(stat -f %m "$intermediate/iossimulator-x64/oahu/swift/Screens.xcframework/Info.plist")
@@ -288,4 +330,5 @@ XML
 fi
 [[ $(providers) == 'OBJC_CLASS_$_OAHUCounterViewModelScreenProvider' ]] || fail "The last build's providers are $(providers)."
 embedded
+resources "$bundle" "$note_text"
 echo "check-build.sh: every step passed. The app is $bundle."
