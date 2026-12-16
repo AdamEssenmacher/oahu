@@ -27,7 +27,13 @@ public sealed record Values(
     string? Note,
     OahuList<string?> Names,
     OahuList<OahuList<int>> Grid,
-    Node Tree);
+    Node Tree,
+    DateOnly Day,
+    TimeOnly Time,
+    DateOnly? MaybeDay,
+    TimeOnly? MaybeTime,
+    OahuList<DateOnly> Days,
+    OahuList<TimeOnly> Times);
 
 /// <summary>An enum whose numbers are not its members' order.</summary>
 public enum Level

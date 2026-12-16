@@ -13,7 +13,9 @@ public sealed class OahuTestScreenTests
         true, -3, long.MinValue, 1.5, "héllo 😀", DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_123),
         TimeSpan.FromTicks(-12_345), new OahuColor(1, 2, 3, 4), Level.Low, shape, new Point(-1, 2), null, "a note",
         OahuList.Create<string?>("a", null, ""), OahuList.Create(OahuList.Create(1), OahuList<int>.Empty, OahuList.Create(2, 3)),
-        new Node("root", OahuList.Create(new Node("leaf", OahuList<Node>.Empty))));
+        new Node("root", OahuList.Create(new Node("leaf", OahuList<Node>.Empty))), new DateOnly(2024, 2, 29),
+        new TimeOnly(23, 59, 59, 999).Add(TimeSpan.FromTicks(9_999)), DateOnly.MinValue, TimeOnly.MinValue,
+        OahuList.Create(DateOnly.MaxValue, new DateOnly(1969, 12, 31)), OahuList.Create(TimeOnly.MaxValue, new TimeOnly(9, 15)));
 
     // Values.
 
@@ -27,7 +29,7 @@ public sealed class OahuTestScreenTests
         using var _ = screen.Model.Sent.Subscribe(new Observer<OahuUnit>(_ => sent++));
 
         Assert.Null(screen.Model.Last.Current);
-        foreach (var value in new[] { Sample(new Shape.Dot()), Sample(new Shape.Circle(new Point(5, 6), 0.25)) with { Where = null, Maybe = 9, Note = null, Level = Level.High } })
+        foreach (var value in new[] { Sample(new Shape.Dot()), Sample(new Shape.Circle(new Point(5, 6), 0.25)) with { Where = null, Maybe = 9, Note = null, Level = Level.High, MaybeDay = null, MaybeTime = null, Days = OahuList<DateOnly>.Empty } })
         {
             test.Run(() => screen.Model.Send(value));
 
