@@ -2,7 +2,7 @@ import XCTest
 
 /// Types into SwiftUI text fields bound to editables, with the simulator's keyboard, and checks what each field shows
 /// against the text-editing promises of milestone 8. The fields are wrapped in `OahuSettled` unless a test launches
-/// the plain screen (`-plain`):
+/// the plain screen (`-plain`), and bound to the generated-style model unless it launches the native one (`-native`):
 /// 1. an edit settled as typed never resets the field, the caret or marked text;
 /// 2. an edit the view model changes or refuses shows the settled value while editing, the caret at the end;
 /// 3. a change from the view model shows at once, except during a composition, after which it shows;
@@ -303,6 +303,87 @@ final class TextEditingUITests: XCTestCase {
         field.typeText("ab")
         field.typeText("1")
         waitFor(field, toShow: "ab")
+    }
+
+    // MARK: A native model, wrapped or not, and the generated-style one
+
+    /// The forms an edit settled as typed must not tell apart: a native `@Observable` model on a plain binding, as an
+    /// app without Oahu has it, the same model wrapped in `OahuSettled`, and the generated-style model wrapped.
+    private static let forms = [
+        ("native plain", ["-native", "-plain"]), ("native wrapped", ["-native"]), ("generated wrapped", []),
+    ]
+
+    /// Launches each form with `arguments`, makes `edit` in it, and checks the focused field's state after it against
+    /// `expected`, naming the form that differs.
+    private func checkEachForm(
+        _ arguments: [String] = [], shows expected: String, after edit: () -> Void, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for (name, form) in Self.forms {
+            launch("accept", form + arguments)
+            focus()
+            edit()
+            XCTAssertEqual(state(), expected, name, file: file, line: line)
+        }
+    }
+
+    /// "b" typed between "a" and "c": in every form the field shows "abc" with the caret after the "b", and the model
+    /// holds "abc".
+    func testAnInsertInTheMiddleShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(shows: "field=abc caret=2 marked=false title=abc") {
+            field.typeText("ac")
+            app.buttons["caret1"].tap()
+            field.typeText("b")
+        }
+    }
+
+    /// "xy" pasted over the "bc" of "abcd", through UIKit's paste: in every form the field shows "axyd" with the caret
+    /// after the "y", and the model holds "axyd".
+    func testAPasteOverASelectionShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(shows: "field=axyd caret=3 marked=false title=axyd") {
+            field.typeText("abcd")
+            app.buttons["select13"].tap()
+            app.buttons["pasteXY"].tap()
+        }
+    }
+
+    /// The insert in the middle in a multi-line field.
+    func testAnInsertInTheMiddleOfAMultiLineFieldShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(["-vertical"], shows: "field=abc caret=2 marked=false title=abc") {
+            field.typeText("ac")
+            app.buttons["caret1"].tap()
+            field.typeText("b")
+        }
+    }
+
+    /// Focus leaves the title one main-queue turn after "a", inside the hold of its upper-cased answer (`Leave on
+    /// key`): in both wrapped forms the title still held "a" when UIKit reported its editing ended (the `ended`
+    /// label), so focus left inside the hold and not after it; the title field ends showing "A", the model holds "A",
+    /// and the model received the key's edit alone, after the one the focusing tap makes, so leaving neither loses the
+    /// settled value nor proposes it back (measured on iOS 17.5 and 27.2). A native model on a plain binding is left
+    /// out, as it differs by OS: on iOS 27.2 its field showed "A" and set "A" back twice as editing ended, and on iOS
+    /// 17.5 it kept "a".
+    func testLeavingTheFieldInsideAHoldShowsTheSettledValueAndProposesNothingMore() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("uppercase", form)
+            focus()
+            app.buttons["leaveOnKey"].tap()
+            type("a", into: field)
+            let subtitle = app.textFields["subtitle"]
+            let focused = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
+            XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, name)
+            // UIKit reports the end of the title's editing before the subtitle has focus, but SwiftUI may draw the
+            // label after it. The wait only waits: the text is checked on one reading after it.
+            let ended = app.staticTexts["ended"].firstMatch
+            let reported = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label.integerValue >= 1"), object: ended)
+            _ = XCTWaiter.wait(for: [reported], timeout: 15)
+            XCTAssertEqual(ended.label, "1 [a]", name)
+            waitFor(field, toShow: "A")
+            XCTAssertEqual(state(), "field= caret=0 marked=false title=A", name)
+            XCTAssertEqual(app.staticTexts["proposals"].label, "2 [|a]", name)
+        }
     }
 
     // MARK: The plain binding, without OahuSettled
