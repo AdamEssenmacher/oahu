@@ -34,17 +34,18 @@ public sealed class OahuScopeOwner : IDisposable
     /// added. A view model that the factory or the view model itself also added to the scope is disposed once.
     /// </para>
     /// <para>
-    /// An owner builds one view model. Once a call has returned one, a later call throws and runs no factory. If the
-    /// factory throws, its exception leaves as itself, and the scope stays open with what the factory added: the host
-    /// disposes the owner, and decides where what the close throws goes. If the close begins while the factory runs,
-    /// this disposes the view model the factory returns, if it is <see cref="IDisposable"/>, and then throws; if that
-    /// disposal throws, its exception is thrown instead. A call on another thread is a fault: it is reported to the
+    /// An owner runs one factory. A later call, or one from inside the factory, throws and runs no factory, whatever
+    /// the first factory returned or threw. If the factory throws, its exception leaves as itself, and the scope stays
+    /// open with what the factory added: the host disposes the owner, and decides where what the close throws goes. If
+    /// the close begins while the factory runs, this disposes the view model the factory returns, if it is
+    /// <see cref="IDisposable"/> and the close has not disposed it, and then throws; if that disposal throws, its
+    /// exception is thrown instead. A call on another thread is a fault: it is reported to the
     /// loop's host, the caller is thrown an <see cref="OahuFaultException"/>, and no factory runs.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="factory"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The factory returned null; or a call has returned a view model already, or the factory is still running.
+    /// The factory returned null; or this owner has run a factory already, or is running it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// The scope's close began before the call or while the factory ran.

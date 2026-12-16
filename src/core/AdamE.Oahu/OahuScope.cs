@@ -43,14 +43,20 @@ public sealed class OahuScope
     // The view model Build returned, if it is disposable. The close disposes it first.
     private IDisposable? _viewModel;
 
-    // Whether Build has returned a view model, or is running its factory.
-    private bool _built;
-    private bool _building;
+    // How far Build has got. An owner runs one factory, whatever it returns or throws.
+    private BuildState _build;
+
+    // What the close has disposed, by reference, so that nothing is disposed twice. Set as the close begins, and let
+    // go once the close has ended and no factory is running, so a closed scope keeps nothing it disposed.
+    private HashSet<IDisposable>? _disposed;
 
     internal OahuScope(OahuLoop loop) => _loop = loop;
 
     // How many resources the scope holds now.
     internal int HeldCount => _held?.Count ?? 0;
+
+    // Whether the scope still keeps what its close disposed.
+    internal bool KeepsDisposed => _disposed is not null;
 
     /// <summary>Holds <paramref name="resource"/> until the scope closes, on the UI thread.</summary>
     /// <typeparam name="T">The resource's type.</typeparam>
@@ -60,9 +66,9 @@ public sealed class OahuScope
     /// The scope disposes the resource once when it closes, after the view model, unless it is a mount that has closed
     /// before then, which the scope forgets. A resource added more than once is disposed once, at the place of its
     /// newest addition. Once the close has begun, including inside a held resource's own disposal, this disposes
-    /// <paramref name="resource"/> and then throws; if that disposal throws, its exception is thrown instead. A call on
-    /// another thread is a fault: it is reported to the loop's host, the caller is thrown an
-    /// <see cref="OahuFaultException"/>, and nothing is held.
+    /// <paramref name="resource"/>, unless the close has disposed it, and then throws; if that disposal throws, its
+    /// exception is thrown instead. A call on another thread is a fault: it is reported to the loop's host, the caller
+    /// is thrown an <see cref="OahuFaultException"/>, and nothing is held.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="resource"/> is null.</exception>
     /// <exception cref="ObjectDisposedException">The scope's close has begun.</exception>
@@ -73,7 +79,9 @@ public sealed class OahuScope
         _loop.CheckThread(AddOffThreadMessage);
         if (_held is not { } held)
         {
-            resource.Dispose();
+            // Once the close has ended and let go of its set, there is nothing to check against.
+            if (_disposed?.Add(resource) ?? true)
+                resource.Dispose();
             throw new ObjectDisposedException(nameof(OahuScope), "The scope has begun to close and takes no resource.");
         }
 
@@ -97,29 +105,42 @@ public sealed class OahuScope
             throw new ObjectDisposedException(
                 nameof(OahuScope), "The scope has begun to close and builds no view model.");
         }
-        if (_built || _building)
-            throw new InvalidOperationException("The scope's view model has been built already. A scope has one.");
+        if (_build == BuildState.Running)
+            throw new InvalidOperationException("The scope's view model is still being built.");
+        if (_build == BuildState.Done)
+            throw new InvalidOperationException("The scope's owner has run a factory already. An owner runs one.");
 
-        TViewModel? viewModel;
-        _building = true;
+        TViewModel? viewModel = null;
+        _build = BuildState.Running;
         try
         {
             viewModel = factory(this);
         }
         finally
         {
-            _building = false;
+            _build = BuildState.Done;
+            // A close begun while the factory ran has ended by now, and kept its set for this.
+            if (_held is null)
+            {
+                try
+                {
+                    if (viewModel is IDisposable each && _disposed!.Add(each))
+                        each.Dispose();
+                }
+                finally
+                {
+                    _disposed = null;
+                }
+            }
         }
 
-        if (viewModel is null)
-            throw new InvalidOperationException("The factory returned no view model.");
-        _built = true;
         if (_held is null)
         {
-            (viewModel as IDisposable)?.Dispose();
             throw new ObjectDisposedException(
                 nameof(OahuScope), "The scope began to close while its view model was built, and keeps none.");
         }
+        if (viewModel is null)
+            throw new InvalidOperationException("The factory returned no view model.");
 
         _viewModel = viewModel as IDisposable;
         return viewModel;
@@ -145,11 +166,11 @@ public sealed class OahuScope
         if (_viewModel is { } viewModel)
             held.Add(viewModel);
         _viewModel = null;
-        var disposed = new HashSet<IDisposable>(held.Count, ReferenceEqualityComparer.Instance);
+        var disposed = _disposed = new HashSet<IDisposable>(held.Count, ReferenceEqualityComparer.Instance);
         List<Exception>? failures = null;
         for (var index = held.Count - 1; index >= 0; index--)
         {
-            // A resource held more than once is disposed once, at its newest place.
+            // A resource held more than once, or disposed already in this close, is disposed once.
             if (!disposed.Add(held[index]))
                 continue;
             try
@@ -164,10 +185,21 @@ public sealed class OahuScope
             }
         }
 
+        // A factory still running checks its view model against the set, and lets it go.
+        if (_build != BuildState.Running)
+            _disposed = null;
+
         if (failures is null)
             return;
         if (failures.Count == 1)
             ExceptionDispatchInfo.Throw(failures[0]);
         throw new AggregateException("Closing the scope failed.", failures);
+    }
+
+    private enum BuildState
+    {
+        NotBegun,
+        Running,
+        Done,
     }
 }
