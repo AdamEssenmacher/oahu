@@ -832,8 +832,8 @@ In Swift, generated code holds a day as the runtime's `OahuDay` and a time of da
 
 Foundation has no type for either, so a screen converts at the control that needs a `Date`:
 
-- **From a `Date`**, `OahuDay(date, in: zone)` is the day that zone's clocks show at that instant, and `OahuTime(date, in: zone)` is the reading they show. Today for the user is `OahuDay(.now, in: .current)`.
-- **To a `Date`**, `gmtDate` is midnight GMT at the start of the day, or the reading on 2001-01-01 GMT. It is for a control or a format pinned to GMT, where no clock change can move it:
+- **From a `Date`**, `OahuDay(date, in: zone)` is the day that zone's clocks show at that instant, and `OahuTime(date, in: zone)` is the reading they show. Both are optional: the day is nil outside the years 0001 to 9999, and either is nil for a `Date` that is not finite. Today for the user is `OahuDay(.now, in: .current)`, unwrapped with `if let` or `guard let`.
+- **To a `Date`**, `gmtDate` is midnight GMT at the start of the day, or the reading on 2001-01-01 GMT. It is for a control or a format pinned to GMT, where no clock change can move it. Here `Due` is an editable `DateOnly` of the model, not a nullable one:
 
   ```swift
   DatePicker("Due", selection: Binding(
