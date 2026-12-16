@@ -1,6 +1,6 @@
 # Previews
 
-A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures and the capture. Nothing generates native previews from a capture yet.
+A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures, the capture, and how an app's build captures its fixtures and generates a [catalog](architecture.md#preview-catalogs) of them for SwiftUI and for Compose.
 
 ## Preview fixtures
 
@@ -36,3 +36,23 @@ The capture is UTF-8 JSON, with a line feed at its end. Each stream's value is t
 ```
 
 The contract is named by its full metadata name and its assembly's name, with its [hash](contract-model.md#the-contract-hash) in 16 hexadecimal digits, so that what reads the capture can tell it was made from another version of the contract. `Capture` finds fixtures and creates exporters by reflection, so it runs on a JIT, as tests do, and not in an app.
+
+## In an app's build
+
+An app keeps its fixtures in a project of their own, a `net11.0` library that references `AdamE.Oahu.Testing` and the app's contracts, and declares it in the app's project:
+
+```xml
+<ItemGroup>
+  <OahuPreviewProject Include="../App.Previews/App.Previews.csproj" />
+</ItemGroup>
+```
+
+The project is restored and built with the app, and nothing of it is the app's: it is no reference of the app's compiler, and none of its assemblies, `AdamE.Oahu.Testing` among them, is in the app's output or package. It builds without the app's runtime identifier and self-contained settings.
+
+Each build of the app that generates native code, as an iOS or Android build does, captures the fixtures of each preview project before the generator runs, and the generator writes their catalogs: the Swift ones in the Swift folder, inside `#if DEBUG`, and the Kotlin ones in the Gradle module's `src/debug/kotlin/generated`, which only its debug variant compiles, or in the folder `OahuKotlinPreviewsFolder` names. Debug and Release builds write the same files. The capture is `oahu/previews/<assembly>.json` in the app's intermediate folder.
+
+A build captures again only when an assembly or the dependencies file in the preview project's output folder is newer than the capture, so a change to a library the fixtures use is seen, as is a new version of the build package's runner. The capture runs in a process of its own, with the preview project's dependencies, so a fixture loads what its project references, at its versions. It runs with the invariant culture, and with the time zone UTC on macOS and Linux; on Windows the time zone is the machine's. A capture that takes longer than `OahuPreviewTimeout` milliseconds, five minutes unless set, is ended.
+
+A fixture that fails is a build error, `OAHU260`, that names it by its type and method and its ID, and the build stops before the generator. A failed or ended capture leaves no capture, so the next build captures again.
+
+`OahuPreviews` set to `false` turns captures off, and the preview project is not built. A build without captures, so turned off or once the app has no preview project, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder. A design-time build captures nothing.

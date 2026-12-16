@@ -28,8 +28,36 @@
         with the Kotlin Android plugin, org.jetbrains.kotlin.android: com.android.library alone on plugin 8 compiles no
         Kotlin. OahuKotlin set to false leaves Kotlin out. That build generates early, before the Android SDK reads
         the app's Android libraries, as _OahuGenerateNativeForAndroid says, and then builds the module with Gradle
-        and adds its AAR to them, as AdamE.Oahu.Build.Kotlin.targets says.
+        and adds its AAR to them, as AdamE.Oahu.Build.Kotlin.targets says. The Kotlin item's PreviewsFolder, the
+        module's src/debug/kotlin/generated unless OahuKotlinPreviewsFolder says where, is the folder of its preview
+        catalogs, which the debug variant alone compiles.
+
+        An app's preview fixtures are in a project of their own, a net11.0 library that references AdamE.Oahu.Testing,
+        which the app declares:
+
+            <OahuPreviewProject Include="../App.Previews/App.Previews.csproj" />
+
+        Each build that generates captures them before the generator runs, as _OahuCapturePreviews says, and the
+        generator writes a catalog of them beside each language's files. OahuPreviews set to false captures none.
     -->
+
+    <!--
+        Each preview project is a reference of the app's, so that restore restores it and the build builds it, before
+        the capture runs it, and none of it is the app's: it is no reference of the compiler, nothing of it is copied
+        to the app's output or put in its package, and its build has none of the app's runtime identifier and
+        self-contained settings, as a library built for any runtime. The project's TargetFramework is the one the
+        reference protocol picks for the app's framework, net11.0 for an app's net11.0-ios or net11.0-android. Its
+        build's outputs reach _OahuCapturePreviews as _OahuPreviewFixtures items. An item's own GlobalPropertiesToRemove
+        is kept.
+    -->
+    <ItemGroup Condition="'$(OahuPreviews)' != 'false'">
+        <ProjectReference Include="@(OahuPreviewProject)"
+                          ReferenceOutputAssembly="false"
+                          OutputItemType="_OahuPreviewFixtures"
+                          Private="false"
+                          PrivateAssets="all"
+                          GlobalPropertiesToRemove="%(GlobalPropertiesToRemove);RuntimeIdentifier;SelfContained" />
+    </ItemGroup>
 
     <!--
         A build that is one of several an outer build runs, for one runtime identifier each, generates nothing: the outer
@@ -103,9 +131,10 @@
             <_OahuGradleModuleFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_OahuGradleModule)'))</_OahuGradleModuleFolder>
             <_OahuKotlinPackage>@(OahuGradleModule->'%(Package)')</_OahuKotlinPackage>
             <OahuKotlinGeneratedFolder Condition="'$(OahuKotlinGeneratedFolder)' == ''">$(_OahuGradleModuleFolder)src/main/kotlin/generated</OahuKotlinGeneratedFolder>
+            <OahuKotlinPreviewsFolder Condition="'$(OahuKotlinPreviewsFolder)' == ''">$(_OahuGradleModuleFolder)src/debug/kotlin/generated</OahuKotlinPreviewsFolder>
         </PropertyGroup>
         <ItemGroup Condition="'$(_OahuKotlinPackage)' != ''">
-            <OahuNativeLanguage Include="kotlin" Folder="$(OahuKotlinGeneratedFolder)" Name="$(_OahuKotlinPackage)" />
+            <OahuNativeLanguage Include="kotlin" Folder="$(OahuKotlinGeneratedFolder)" Name="$(_OahuKotlinPackage)" PreviewsFolder="$(OahuKotlinPreviewsFolder)" />
         </ItemGroup>
     </Target>
 
@@ -155,8 +184,8 @@
     -->
 
     <!--
-        The folders this build generates into, with its framework: each a full path in lower case, and its Folder relative
-        to the project's folder with forward slashes, as an error names it. Another framework's build runs it in this
+        The folders this build generates into, with its framework: each language's Folder and its PreviewsFolder, each a
+        full path in lower case, and the folder relative to the project's folder with forward slashes, as an error names it. Another framework's build runs it in this
         framework's evaluation, so it and what it depends on report nothing and build nothing: a target that adds an
         OahuNativeLanguage item inside a target, as _OahuSwiftLanguage and _OahuKotlinLanguage do, must be among its
         dependencies, or the check does not see that language, and its checks stay in the build's own path, as
@@ -168,6 +197,11 @@
                                Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.Folder)' != ''"
                                Folder="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(OahuNativeLanguage.Folder)'))))).Replace('\', '/'))"
                                Language="%(OahuNativeLanguage.Identity)"
+                               TargetFramework="$(TargetFramework)" />
+            <_OahuNativeFolder Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(OahuNativeLanguage.PreviewsFolder)').ToLowerInvariant())"
+                               Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.PreviewsFolder)' != ''"
+                               Folder="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(OahuNativeLanguage.PreviewsFolder)'))))).Replace('\', '/'))"
+                               Language="%(OahuNativeLanguage.Identity) previews"
                                TargetFramework="$(TargetFramework)" />
         </ItemGroup>
     </Target>
@@ -232,11 +266,129 @@
             Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''" />
 
     <!--
+        The capture of the app's preview fixtures, in each build that generates, before the generator runs: one capture
+        for each preview project, a file in oahu/previews in the project's intermediate folder, named after the
+        fixtures' assembly, which the generator reads as its previews. It runs the preview runner, which the props name,
+        in a process of its own, as dotnet exec with the fixtures' own dependencies file, the runner's runtime settings
+        and each NuGet packages folder of the app's restore to probe, so that what a fixture loads is the fixtures
+        project's, AdamE.Oahu.Testing among it, at its versions. The runner pins the invariant culture; TZ is UTC, the
+        time zone .NET reads on macOS and Linux; and a capture that takes longer than OahuPreviewTimeout milliseconds,
+        five minutes unless set, is ended.
+
+        It captures again only when an input is newer than the capture: an assembly or the dependencies file in the
+        fixtures' output folder, as a change to a project or package the fixtures use changes the assemblies copied
+        there and not the fixtures' own, or the runner. The runner writes the capture under a staged name and moves it
+        into place only when every fixture was captured, and this deletes the capture before the run: a capture that
+        fails or is ended leaves none, and the next build captures again. Each fixture that fails is an error, OAHU260,
+        at the fixtures' assembly, that names it, and the build stops before the generator.
+
+        The fixtures are the outputs of the preview projects' references, which ResolveProjectReferences builds first,
+        in every build, the Android build that generates early among them; a build with BuildProjectReferences false
+        captures what was built before. A design-time build captures nothing, nor a build an outer build generated for.
+        OahuPreviews false, or no preview project, captures nothing, and the generator gets no capture: it deletes the
+        catalogs it wrote, as AdamE.Oahu.Build.targets' _OahuNativeArguments says.
+    -->
+    <PropertyGroup>
+        <OahuPreviewTimeout Condition="'$(OahuPreviewTimeout)' == ''">300000</OahuPreviewTimeout>
+    </PropertyGroup>
+
+    <Target Name="_OahuPreviewInputs" DependsOnTargets="ResolveProjectReferences"
+            Condition="'$(OahuPreviews)' != 'false' and '@(OahuPreviewProject)' != '' and '@(OahuNativeLanguage)' != '' and '$(DesignTimeBuild)' != 'true' and '$(_OahuNativeGeneratedOutside)' != 'true'">
+        <PropertyGroup>
+            <_OahuPreviewFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'oahu', 'previews'))</_OahuPreviewFolder>
+            <_OahuPreviewRunnerConfig>$([System.IO.Path]::ChangeExtension('$(OahuPreviewRunnerPath)', '.runtimeconfig.json'))</_OahuPreviewRunnerConfig>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuPreviewFixture Include="@(_OahuPreviewFixtures->'%(FullPath)')" />
+            <_OahuPreviewFixture>
+                <Capture>$(_OahuPreviewFolder)%(Filename).json</Capture>
+                <DepsFile>%(RootDir)%(Directory)%(Filename).deps.json</DepsFile>
+                <Project>%(MSBuildSourceProjectFile)</Project>
+            </_OahuPreviewFixture>
+        </ItemGroup>
+        <Error Code="OAHU215" Condition="!Exists('$(OahuPreviewRunnerPath)') or !Exists('$(_OahuPreviewRunnerConfig)')"
+               Text="The preview runner is not at $(OahuPreviewRunnerPath), with its runtime settings beside it." />
+        <PropertyGroup>
+            <_OahuPreviewNames>@(_OahuPreviewFixture->'%(Filename)'->Distinct()->Count())</_OahuPreviewNames>
+        </PropertyGroup>
+        <Error Code="OAHU260" Condition="'@(_OahuPreviewFixture)' != '' and !Exists('%(_OahuPreviewFixture.Identity)')"
+               Text="The preview project %(_OahuPreviewFixture.Project) is not built: there is no %(_OahuPreviewFixture.Identity). Build it, or build the app with its references." />
+        <Error Code="OAHU260" Condition="'@(_OahuPreviewFixture)' != '' and Exists('%(_OahuPreviewFixture.Identity)') and !Exists('%(_OahuPreviewFixture.DepsFile)')"
+               Text="The preview project %(_OahuPreviewFixture.Project) has no dependencies file, %(_OahuPreviewFixture.DepsFile), which its fixtures are run with. Leave GenerateDependencyFile on in it." />
+        <Error Code="OAHU260" Condition="'$(_OahuPreviewNames)' != '@(_OahuPreviewFixture->Count())'"
+               Text="Two preview projects of $(MSBuildProjectName) build an assembly of one name, @(_OahuPreviewFixture->'%(Filename)%(Extension)', ' and '), and their captures would be one file. Give each its own AssemblyName." />
+        <ItemGroup>
+            <_OahuPreviewCapture Include="@(_OahuPreviewFixture->'%(Capture)')" />
+            <!-- Each assembly and the dependencies file of the fixtures' folder, and the runner, by the capture they make. -->
+            <_OahuPreviewInput Include="%(_OahuPreviewFixture.RootDir)%(_OahuPreviewFixture.Directory)*.dll;%(_OahuPreviewFixture.DepsFile);$(OahuPreviewRunnerPath);$(_OahuPreviewRunnerConfig)"
+                               Capture="%(_OahuPreviewFixture.Capture)" Fixtures="%(_OahuPreviewFixture.Identity)"
+                               DepsFile="%(_OahuPreviewFixture.DepsFile)" Project="%(_OahuPreviewFixture.Project)" />
+            <FileWrites Include="@(_OahuPreviewCapture)" />
+            <!-- Each folder to probe, as a variable of the command: a path that ends in a separator would escape cmd's closing quote. -->
+            <_OahuPreviewProbe Include="$(NuGetPackageFolders)" />
+            <_OahuPreviewProbe Variable="OAHU_PROBE_$([MSBuild]::StableStringHash('%(Identity)').ToString('x8'))"
+                               Folder="$([System.IO.Path]::TrimEndingDirectorySeparator('%(Identity)'))" />
+        </ItemGroup>
+    </Target>
+
+    <!-- The captures, each when one of its inputs changed. -->
+    <Target Name="_OahuCapturePreviews" DependsOnTargets="_OahuPreviewInputs;_OahuCapturePreview" />
+
+    <!--
+        One capture, as a batch of this target for each preview project's capture. Its condition is read before its
+        dependencies run, so _OahuCapturePreviews runs _OahuPreviewInputs before it.
+    -->
+    <Target Name="_OahuCapturePreview"
+            Condition="'@(_OahuPreviewInput)' != ''"
+            Inputs="@(_OahuPreviewInput)" Outputs="%(_OahuPreviewInput.Capture)">
+        <PropertyGroup>
+            <_OahuDotnetHost>$(DOTNET_HOST_PATH)</_OahuDotnetHost>
+            <_OahuDotnetHost Condition="'$(_OahuDotnetHost)' == ''">dotnet</_OahuDotnetHost>
+            <_OahuPreviewCaptureFile>%(_OahuPreviewInput.Capture)</_OahuPreviewCaptureFile>
+            <_OahuPreviewFixturesFile>%(_OahuPreviewInput.Fixtures)</_OahuPreviewFixturesFile>
+            <_OahuPreviewDepsFile>%(_OahuPreviewInput.DepsFile)</_OahuPreviewDepsFile>
+            <_OahuPreviewProjectFile>%(_OahuPreviewInput.Project)</_OahuPreviewProjectFile>
+            <!-- Every path is a variable of the command, as AdamE.Oahu.Build.targets' generator's are. -->
+            <_OahuPreviewEnvironment>TZ=UTC;OAHU_DOTNET=$([MSBuild]::Escape('$(_OahuDotnetHost)'));OAHU_PREVIEW_RUNNER=$([MSBuild]::Escape('$(OahuPreviewRunnerPath)'));OAHU_PREVIEW_CONFIG=$([MSBuild]::Escape('$(_OahuPreviewRunnerConfig)'));OAHU_PREVIEW_DEPS=$([MSBuild]::Escape('$(_OahuPreviewDepsFile)'));OAHU_PREVIEW_FIXTURES=$([MSBuild]::Escape('$(_OahuPreviewFixturesFile)'));OAHU_PREVIEW_CAPTURE=$([MSBuild]::Escape('$(_OahuPreviewCaptureFile)'))</_OahuPreviewEnvironment>
+            <_OahuPreviewEnvironment Condition="'@(_OahuPreviewProbe)' != ''">$(_OahuPreviewEnvironment);@(_OahuPreviewProbe->'%(Variable)=%(Folder)')</_OahuPreviewEnvironment>
+            <_OahuPreviewExec>"$OAHU_DOTNET" exec --depsfile "$OAHU_PREVIEW_DEPS" --runtimeconfig "$OAHU_PREVIEW_CONFIG" @(_OahuPreviewProbe->'--additionalprobingpath "$%(Variable)"', ' ') "$OAHU_PREVIEW_RUNNER" "$OAHU_PREVIEW_FIXTURES" "$OAHU_PREVIEW_CAPTURE"</_OahuPreviewExec>
+            <_OahuPreviewExec Condition="$([MSBuild]::IsOSPlatform('Windows'))">"%OAHU_DOTNET%" exec --depsfile "%OAHU_PREVIEW_DEPS%" --runtimeconfig "%OAHU_PREVIEW_CONFIG%" @(_OahuPreviewProbe->'--additionalprobingpath "%25%(Variable)%25"', ' ') "%OAHU_PREVIEW_RUNNER%" "%OAHU_PREVIEW_FIXTURES%" "%OAHU_PREVIEW_CAPTURE%"</_OahuPreviewExec>
+            <_OahuPreviewExitCode></_OahuPreviewExitCode>
+            <_OahuPreviewOutput></_OahuPreviewOutput>
+        </PropertyGroup>
+        <Delete Files="$(_OahuPreviewCaptureFile)" />
+        <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_OahuPreviewCaptureFile)'))" />
+        <Message Importance="high" Text="$(MSBuildProjectName): captures the previews of $(_OahuPreviewFixturesFile)" />
+        <Exec Command="$(_OahuPreviewExec)"
+              EnvironmentVariables="$(_OahuPreviewEnvironment)"
+              WorkingDirectory="$(MSBuildProjectDirectory)"
+              Timeout="$(OahuPreviewTimeout)"
+              StandardOutputImportance="normal"
+              IgnoreExitCode="true"
+              StdOutEncoding="utf-8"
+              StdErrEncoding="utf-8"
+              ConsoleToMSBuild="true"
+              ContinueOnError="ErrorAndContinue">
+            <Output TaskParameter="ExitCode" PropertyName="_OahuPreviewExitCode" />
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OahuPreviewOutput" />
+        </Exec>
+        <!-- A run that was ended, or failed, leaves no capture, whatever it wrote. -->
+        <Delete Files="$(_OahuPreviewCaptureFile)" Condition="'$(_OahuPreviewExitCode)' != '0'" />
+        <Error Code="OAHU260" Condition="'$(_OahuPreviewExitCode)' != '0' and $(_OahuPreviewOutput.Contains(': error OAHU'))"
+               Text="The previews of $(_OahuPreviewProjectFile) could not be captured, so the build stops." />
+        <!-- Exec ends a run past the timeout with a warning, MSB5002, and the error that it failed, MSB4181. -->
+        <Error Code="OAHU260" Condition="'$(_OahuPreviewExitCode)' != '0' and !$(_OahuPreviewOutput.Contains(': error OAHU'))"
+               Text="The capture of the previews of $(_OahuPreviewProjectFile) exited with $(_OahuPreviewExitCode) and no error of its own, or was ended after OahuPreviewTimeout, $(OahuPreviewTimeout) milliseconds: $(_OahuPreviewExec)" />
+        <Error Code="OAHU260" Condition="'$(_OahuPreviewExitCode)' == '0' and !Exists('$(_OahuPreviewCaptureFile)')"
+               Text="The preview runner wrote no capture of the previews of $(_OahuPreviewProjectFile) at $(_OahuPreviewCaptureFile)." />
+    </Target>
+
+    <!--
         The generator's arguments, in a response file that is written only when they change. The assemblies it reads are
         every assembly the project references, of which those that register no contract are no warning; or the
         OahuContractAssembly items, when the project names its contracts' assemblies itself.
     -->
-    <Target Name="_OahuNativeArguments" DependsOnTargets="_OahuResolveReferences;_OahuResolveAssemblyReferences;_OahuAddSwiftLanguage;_OahuAddKotlinLanguage">
+    <Target Name="_OahuNativeArguments" DependsOnTargets="_OahuResolveReferences;_OahuResolveAssemblyReferences;_OahuAddSwiftLanguage;_OahuAddKotlinLanguage;_OahuCapturePreviews">
         <!--
             Batching over an empty list still runs the task once, with every metadata empty, so the check is of a list
             that has items.
@@ -263,6 +415,9 @@
             <_OahuNativeExec Condition="$([MSBuild]::IsOSPlatform('Windows'))">"%OAHU_DOTNET%" exec "%OAHU_GENERATOR%" "@%OAHU_RESPONSE_FILE%"</_OahuNativeExec>
             <_OahuIntermediateFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)').ToLowerInvariant())</_OahuIntermediateFolder>
         </PropertyGroup>
+        <PropertyGroup>
+            <_OahuNativeCaptures>@(_OahuPreviewCapture)</_OahuNativeCaptures>
+        </PropertyGroup>
         <ItemGroup>
             <_OahuNativeLanguage Include="@(OahuNativeLanguage)">
                 <NameOption>name</NameOption>
@@ -283,7 +438,20 @@
             <_OahuNativeArgument Include="@(_OahuNativeReference->'--reference &quot;%(FullPath)&quot;')" />
             <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-out &quot;%(Folder)&quot;')" />
             <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-%(NameOption) &quot;%(Name)&quot;')" />
+            <!--
+                The captures, and each language's previews folder, as Kotlin's, when the build has captures or the folder
+                holds the generator's marker, as one that a build with previews wrote: a build without previews, as with
+                OahuPreviews false or once the last preview project is gone, deletes the catalogs it wrote there, as it
+                deletes the Swift catalogs of the Swift folder, and makes no previews folder in an app that never had one.
+            -->
+            <_OahuNativeArgument Include="@(_OahuPreviewCapture->'--previews &quot;%(Identity)&quot;')" />
+            <_OahuNativePreviewsLanguage Include="@(_OahuNativeLanguage)" Condition="'%(_OahuNativeLanguage.PreviewsFolder)' != ''" />
+            <_OahuNativePreviewsLanguage Marker="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(PreviewsFolder)')).oahu-generated" />
+            <_OahuNativePreviewsLanguage Remove="@(_OahuNativePreviewsLanguage)" Condition="'$(_OahuNativeCaptures)' == '' and !Exists('%(_OahuNativePreviewsLanguage.Marker)')" />
+            <_OahuNativeArgument Include="@(_OahuNativePreviewsLanguage->'--%(Identity)-previews-out &quot;%(PreviewsFolder)&quot;')" />
         </ItemGroup>
+        <Error Code="OAHU216" Condition="'@(_OahuPreviewCapture)' != '' and '@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.Identity)' == 'kotlin' and '%(OahuNativeLanguage.PreviewsFolder)' == ''"
+               Text="The OahuNativeLanguage kotlin needs a PreviewsFolder, the folder of the preview catalogs of the app's OahuPreviewProject, as its Gradle module's src/debug/kotlin/generated." />
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_OahuNativeResponseFile)'))" />
         <WriteLinesToFile File="$(_OahuNativeResponseFile)" Lines="@(_OahuNativeArgument)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
