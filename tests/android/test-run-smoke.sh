@@ -8,6 +8,8 @@ export PATH="$test_dir:$PATH"
 export POLL_COUNT_FILE="$test_dir/polls"
 export MARK_TAG_FILE="$test_dir/mark-tag"
 export SNAPSHOT_COUNT_FILE="$test_dir/snapshots"
+export SETTLE_FILE="$test_dir/settle"
+export LATE_COUNT_FILE="$test_dir/late"
 export STOP_COUNT_FILE="$test_dir/stops"
 export STARTED_FILE="$test_dir/started"
 export LAUNCH_FILE="$test_dir/launched"
@@ -45,6 +47,7 @@ set -euo pipefail
 read -r polls < "$POLL_COUNT_FILE"
 read -r started < "$STARTED_FILE"
 read -r mark_tag < "$MARK_TAG_FILE" || mark_tag=
+read -r late < "$LATE_COUNT_FILE"
 # This run's entries are stamped from 2000 on and its marker at 1500, after an earlier run's at 1000. A clock that
 # stepped back after the launch stamps this run's entries at 500, before the earlier run's and the marker; one that
 # stepped back before it stamps the marker at 600 and the entries from 650 on. No time decides what is this run's.
@@ -55,7 +58,18 @@ case "$SMOKE_CASE" in
 esac
 # An earlier run of the app in each log: its result, the runtime's line, its marker under that run's tag, its
 # diagnostics, its process start and kill, and its crash. Every read holds them, and a runner that counts them fails.
+# In empty_first_read the logs hold nothing before the launch. The earlier process's late entries, in the late cases,
+# are in every read once they have arrived: in late_pass a PASS, in late_died an am_proc_died, in late_end_line the
+# runtime's line, and in never_settles a new PASS before each settle read.
 earlier_main() {
+    [[ $SMOKE_CASE != empty_first_read ]] || return 0
+    local i
+    for (( i = 1; i <= late; i++ )); do
+        case "$SMOKE_CASE" in
+            late_pass|never_settles) printf '%14.3f %5d %5d I %s: %s\n' "1000.5$i" 77 77 "$EXPECT_TAG" PASS ;;
+            late_end_line) printf '%14.3f %5d %5d E DOTNET  : %s\n' "1000.5$i" 77 77 "$EXPECT_END_LINE" ;;
+        esac
+    done
     printf '%14.3f %5d %5d I %s: %s\n' 1000.000 77 77 "$EXPECT_TAG" PASS
     [[ $SMOKE_CASE != uncleared_log ]] || printf '%14.3f %5d %5d I %s: %s\n' 1000.001 77 77 "$EXPECT_TAG" 'FAIL from an earlier run'
     [[ -z $EXPECT_END_LINE ]] || printf '%14.3f %5d %5d E DOTNET  : %s\n' 1000.002 77 77 "$EXPECT_END_LINE"
@@ -63,10 +77,13 @@ earlier_main() {
     printf '%14.3f %5d %5d I Diag    : earlier run diagnostics\n' 1000.004 77 77
 }
 earlier_events() {
+    [[ $SMOKE_CASE != empty_first_read ]] || return 0
+    (( late == 0 )) || [[ $SMOKE_CASE != late_died ]] ||
+        printf '%14.3f %5d %5d I am_proc_died: [0,77,%s]\n' 1000.600 600 600 "$EXPECT_PACKAGE"
     printf '%14.3f %5d %5d I am_proc_bound: [0,77,%s]\n' 1000.000 600 600 "$EXPECT_PACKAGE"
     printf '%14.3f %5d %5d I am_kill : [0,77,%s,0,earlier run]\n' 1000.100 600 600 "$EXPECT_PACKAGE"
 }
-earlier_crash() { printf '%14.3f %5d %5d F libc    : earlier run crash\n' 1000.000 77 77; }
+earlier_crash() { [[ $SMOKE_CASE != empty_first_read ]] || return 0; printf '%14.3f %5d %5d F libc    : earlier run crash\n' 1000.000 77 77; }
 # The lines of the earlier run's main log under the tags of a read filtered with -s.
 earlier_main_under() { earlier_main | awk -v tag="$1" -v other="$2" '{ t = $5; sub(/:$/, "", t) } t == tag || t == other'; }
 marker() { printf '%14.3f %5d %5d I %s: start\n' "$marked" 2516 2516 "$mark_tag"; }
@@ -83,23 +100,36 @@ case "$*" in
             *) echo none ;;
         esac
         ;;
-    # The read of every log before the launch, which fails twice while the log is busy.
+    # The read of every log before the launch, which fails twice while the log is busy, and the settle read after
+    # the marker, before which the earlier process's late entries arrive in the late cases.
     'logcat -b main -b events -b crash -d -v epoch')
-        read -r snapshots < "$SNAPSHOT_COUNT_FILE"
-        echo "$((snapshots + 1))" > "$SNAPSHOT_COUNT_FILE"
-        case "$SMOKE_CASE:$snapshots" in
-            busy_log:0|busy_log:1)
-                echo 'logcat: failed to read the log' >&2
-                exit 1
-                ;;
-        esac
-        [[ -z $mark_tag ]] || { echo 'The logs were read after the marker was written.' >&2; exit 2; }
-        echo '--------- beginning of main'
-        earlier_main
-        echo '--------- beginning of events'
-        earlier_events
-        echo '--------- beginning of crash'
-        earlier_crash
+        if [[ -s $SETTLE_FILE ]]; then
+            : > "$SETTLE_FILE"
+            case "$SMOKE_CASE:$late" in
+                late_pass:0|late_died:0|late_end_line:0|never_settles:*) late=$((late + 1)); echo "$late" > "$LATE_COUNT_FILE" ;;
+            esac
+        else
+            read -r snapshots < "$SNAPSHOT_COUNT_FILE"
+            echo "$((snapshots + 1))" > "$SNAPSHOT_COUNT_FILE"
+            case "$SMOKE_CASE:$snapshots" in
+                busy_log:0|busy_log:1)
+                    echo 'logcat: failed to read the log' >&2
+                    exit 1
+                    ;;
+            esac
+            : > "$MARK_TAG_FILE"
+            mark_tag=
+        fi
+        # A first read of zero bytes in empty_first_read: no entry and no buffer heading.
+        if [[ $SMOKE_CASE != empty_first_read || -n $mark_tag ]]; then
+            echo '--------- beginning of main'
+            earlier_main
+            [[ -z $mark_tag ]] || marker
+            echo '--------- beginning of events'
+            earlier_events
+            echo '--------- beginning of crash'
+            earlier_crash
+        fi
         ;;
     # The marker, under a tag of the run's own, which neither the app's tag nor a fixed one is.
     "shell log -t $mark_tag start"|shell\ log\ -t\ *\ start)
@@ -108,6 +138,7 @@ case "$*" in
             exit 2
         fi
         printf '%s\n' "$4" > "$MARK_TAG_FILE"
+        echo 1 > "$SETTLE_FILE"
         ;;
     "shell am start -n $EXPECT_PACKAGE/$EXPECT_ACTIVITY${EXPECT_START_ARGS:+ $EXPECT_START_ARGS}")
         [[ -n $mark_tag ]] || { echo 'Launched before the marker was written.' >&2; exit 2; }
@@ -225,8 +256,8 @@ case "$*" in
             pidof_stalls:0) exec sleep 20 ;;
             # Named at the first sample, gone at the next.
             # pidof always names the process in ends_bound, so only the event and /proc path can see it end.
-            ends_expected:0|ends_lost_marker:0|ends_backslash:0|ends_other_line:0|ends_reports:*|ends_never:*|ends_bound:*) echo 1234 ;;
-            ends_expected:*|ends_lost_marker:*|ends_backslash:*|ends_other_line:*|ends_never_started:*) echo gone ;;
+            ends_expected:0|ends_lost_marker:0|ends_backslash:0|ends_other_line:0|late_end_line:0|ends_reports:*|ends_never:*|ends_bound:*) echo 1234 ;;
+            ends_expected:*|ends_lost_marker:*|ends_backslash:*|ends_other_line:*|late_end_line:*|ends_never_started:*) echo gone ;;
             delayed_start:0|slow_start:[0-6]|late_result:1|late_result:2|crash:1|crash_after_bound:1|registration_crash:1|stalled_diagnostics:1|never_started:*|early_crash:*|other_process:*|remote_process:*|pre_initialized:*|bound_read_fails:*|events_unavailable:1|liveness_fails:*|liveness_stalls:*) echo gone ;;
             *) echo 1234 ;;
         esac
@@ -248,7 +279,7 @@ case "$*" in
         esac
         {
         case "$SMOKE_CASE:$polls" in
-            delayed_start:1|uncleared_log:1|lost_marker:*|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|slow_stop:0|clock_back_after_launch:1|clock_back_before_launch:1|tag_like_marker:1) echo PASS ;;
+            delayed_start:1|uncleared_log:1|lost_marker:*|slow_start:7|bound_slow_start:4|pre_initialized:3|bound_read_fails:3|liveness_fails:2|liveness_stalls:1|pidof_stalls:1|bound_exit_after_pass:0|failed_process_check:2|late_result:2|stalled_poll:1|busy_log:0|slow_stop:0|clock_back_after_launch:1|clock_back_before_launch:1|tag_like_marker:1|empty_first_read:1) echo PASS ;;
             # Only an entry that is exactly PASS counts.
             no_result:*) echo PASSED ;;
             late_result:1) exit 1 ;;
@@ -324,6 +355,8 @@ check() {
     echo 0 > "$SNAPSHOT_COUNT_FILE"
     echo 0 > "$STOP_COUNT_FILE"
     : > "$MARK_TAG_FILE"
+    : > "$SETTLE_FILE"
+    echo 0 > "$LATE_COUNT_FILE"
     echo 0 > "$STARTED_FILE"
     rm -f "$REPORTED_FILE"
     # Bound the test itself in case the runner stops enforcing an adb timeout.
@@ -392,6 +425,15 @@ check still_running 1 'The process of com.adamessenmacher.oahu.jnismoke did not 
 check clock_back_after_launch 0 'com.adamessenmacher.oahu.jnismoke passed.'
 # The clock stepped back before the launch: the marker and this run's entries are stamped before the earlier run's.
 check clock_back_before_launch 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The logs hold nothing before the launch: an empty first read leaves every later line this run's.
+check empty_first_read 0 'com.adamessenmacher.oahu.jnismoke passed.'
+# The earlier process's PASS arrives after the first read: the settle read finds it, the first read and the marker
+# are taken again, and this run, which logs nothing, times out.
+SMOKE_TIMEOUT_SECONDS=3 check late_pass 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
+# Its am_proc_died arrives after the first read, and the failure report does not show it.
+SMOKE_TIMEOUT_SECONDS=3 check late_died 1 'com.adamessenmacher.oahu.jnismoke did not log PASS within 3 seconds.'
+# A new PASS arrives before every settle read.
+check never_settles 1 "Could not read the logs before launch: the app's earlier process was still logging."
 # Every read holds an earlier run of the app, which the read before the launch also holds, here its FAIL, its process start and its kill,
 # and its crash log. The run passes on this run's PASS, and its output shows none of them.
 check uncleared_log 0 'com.adamessenmacher.oahu.jnismoke passed.'
@@ -494,6 +536,8 @@ SMOKE_TIMEOUT_SECONDS=3 check ends_never_started 1 \
 backslash_line='Ended in C:\temp\new with \n'
 runner_args=("${smoke_app[@]}" "$backslash_line" --es oahu_mode foreign-run)
 check ends_backslash 0 'com.adamessenmacher.oahu.jnismoke ended the process with the expected line.'
+# The runtime's line of the earlier process arrives after the first read, and this run's process ends without it.
+check late_end_line 1 "The process of com.adamessenmacher.oahu.jnismoke exited without logging $backslash_line." 'main diagnostics'
 # The mode has no default app or line.
 runner_args=()
 start_args=''

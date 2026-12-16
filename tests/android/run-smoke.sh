@@ -72,26 +72,13 @@ if [[ -z $stopped ]]; then
 fi
 earlier=$(mktemp)
 trap 'rm -f "$earlier"' EXIT
-mark_tag=
-until [[ -n $mark_tag && $mark_tag != "$tag" ]]; do
-    mark_tag=OahuMark$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-done
-read_before=
-for _ in 1 2 3 4 5; do
-    if run_adb 10 logcat -b main -b events -b crash -d -v epoch > "$earlier" && run_adb 10 shell log -t "$mark_tag" start; then
-        read_before=1
-        break
-    fi
-    sleep 1
-done
-if [[ -z $read_before ]]; then
-    echo 'Could not read the logs and write the marker before launch.' >&2
-    exit 1
-fi
 
-# The lines of a read, on stdin, that the read before the launch does not hold.
+# The lines of a read, on stdin, that the read before the launch does not hold. That read is taken in whole first, so
+# an empty one leaves every line.
 this_run() {
-    awk 'NR == FNR { earlier[$0] = 1; next } !($0 in earlier)' "$earlier" -
+    SMOKE_EARLIER=$earlier awk '
+        BEGIN { while ((getline line < ENVIRON["SMOKE_EARLIER"]) > 0) earlier[line] = 1 }
+        !($0 in earlier)'
 }
 
 # An awk function: the tag and message of an entry, a line "seconds.millis pid tid P tag: message", the tag padded
@@ -107,6 +94,37 @@ entry_awk='
         message = substr(rest, at + 2)
         return 1
     }'
+
+# The earlier process's last entries can arrive after the read before the launch: the activity manager can log its
+# am_proc_died once /proc no longer has it, and the logger can take in a write it queued before it died. So after the
+# marker the script reads the logs once more, and if that read's new lines hold what an earlier run of this app
+# leaves, an entry under its tag, an activity manager entry that names its package or, with --ends-the-process, the
+# pass line under any tag, it takes the read before the launch and a marker under a new tag again. Left open: an
+# entry of the earlier process that arrives after a settle read that found none.
+settled=
+for _ in 1 2 3 4 5; do
+    mark_tag=
+    until [[ -n $mark_tag && $mark_tag != "$tag" ]]; do
+        mark_tag=OahuMark$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+    done
+    if run_adb 10 logcat -b main -b events -b crash -d -v epoch > "$earlier" &&
+        run_adb 10 shell log -t "$mark_tag" start &&
+        settle=$(run_adb 10 logcat -b main -b events -b crash -d -v epoch) &&
+        this_run <<< "$settle" | SMOKE_TAG=$tag SMOKE_PASS_LINE=$pass_line SMOKE_ANY_TAG=$ends_the_process \
+            SMOKE_PACKAGE=$package awk "$names_package_awk$entry_awk"'
+            entry($0) && (entry_tag == ENVIRON["SMOKE_TAG"] ||
+                (ENVIRON["SMOKE_ANY_TAG"] != "" && message == ENVIRON["SMOKE_PASS_LINE"]) ||
+                (entry_tag ~ /^am_/ && names_package(message))) { stale = 1 }
+            END { exit stale ? 1 : 0 }'; then
+        settled=1
+        break
+    fi
+    sleep 1
+done
+if [[ -z $settled ]]; then
+    echo "Could not read the logs before launch: the app's earlier process was still logging." >&2
+    exit 1
+fi
 
 # The activity finishes from OnCreate, so waiting for its window with -W can hang.
 # A rejected launch can exit 0 and print an error to stderr.
