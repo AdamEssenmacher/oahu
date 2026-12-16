@@ -139,11 +139,59 @@ public sealed partial class CatalogEmitterTests
 
         var text = Assert.Single(Kotlin(set, Preview(set, "Long", "long", (0, bytes), (2, [1, 4]))).PreviewFiles).Text;
 
-        var call = Regex.Match(text, @"setTitle\(OahuCaptured\.value\((?<pieces>[^)]*)\)");
+        var call = Regex.Match(text, @"_stream0\(_preview, (?<pieces>[^)]*)\)");
         var pieces = PieceRegex().Matches(call.Groups["pieces"].Value).Select(match => match.Groups[1].Value).ToList();
         Assert.Equal(2, pieces.Count);
         Assert.All(pieces, piece => Assert.InRange(piece.Length, 1, KotlinCatalog.MostPiece));
         Assert.Equal(Convert.ToBase64String(bytes), string.Concat(pieces));
+    }
+
+    // An ID or a title is one constant of the catalog's class, which a Kotlin string constant cannot be split into.
+    [Theory]
+    [InlineData("ID")]
+    [InlineData("title")]
+    public void A_kotlin_id_or_title_past_one_constant_is_OAHU404(string what)
+    {
+        var set = Tasks();
+        var longest = new string('\u00e9', (KotlinLimits.MaxConstantBytes / 2) + 1);
+        var fits = Preview(set, "Fits", "fits") with { Title = new string('x', KotlinLimits.MaxConstantBytes) };
+        var preview = what == "ID" ? Preview(set, "Long", longest) : Preview(set, "Long", "long") with { Title = longest };
+
+        var emitted = Kotlin(set, fits, preview);
+
+        var diagnostic = Assert.Single(emitted.Diagnostics);
+        Assert.Equal(KotlinRules.TooLarge, diagnostic.Id);
+        Assert.Contains($"the preview App.TaskPreviews.Long has a {what} of 65,536 bytes in a class file's modified UTF-8, more than the 65,535 of one constant", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Empty(emitted.PreviewFiles);
+    }
+
+    [Fact]
+    public void A_kotlin_catalog_of_more_entries_than_its_limit_is_OAHU404()
+    {
+        var set = Tasks();
+        var previews = Enumerable.Range(0, KotlinCatalog.MaxEntries + 1).Select(number => Preview(set, $"P{number}", $"p{number}")).ToArray();
+
+        Assert.Empty(Kotlin(set, previews[..KotlinCatalog.MaxEntries]).Diagnostics);
+        var diagnostic = Assert.Single(Kotlin(set, previews).Diagnostics);
+        Assert.Equal(KotlinRules.TooLarge, diagnostic.Id);
+        Assert.Contains("the preview catalog TasksPreviews has 2,001 previews, more than the 2,000 of a catalog", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    // Values that differ between previews are constants of their own: a catalog of too many is refused, though its
+    // entries are fewer than their limit.
+    [Fact]
+    public void A_kotlin_catalog_of_too_many_constants_is_OAHU404()
+    {
+        var signature = string.Join("\n", ["oahu 2 contract Many", .. Enumerable.Range(0, 20).Select(number => $"stream {number} state S{number}: int")]);
+        var set = EmitContextTests.Set(("App.IMany", signature));
+        var previews = Enumerable.Range(0, 1500).Select(number => Preview(
+            set, $"P{number}", $"p{number}",
+            [.. Enumerable.Range(0, 20).Select(stream => (stream, new AdamE.Oahu.Wire.OahuWriter().WriteMessage((number * 20) + stream, (writer, value) => writer.WriteInt(value)).ToArray()))])).ToArray();
+
+        var diagnostic = Assert.Single(Kotlin(set, previews).Diagnostics);
+
+        Assert.Equal(KotlinRules.TooLarge, diagnostic.Id);
+        Assert.Contains("the preview catalog ManyPreviews would have about 75,740 constants in its class, more than the 58,000 a catalog may have", diagnostic.Message, StringComparison.Ordinal);
     }
 
     [Theory]

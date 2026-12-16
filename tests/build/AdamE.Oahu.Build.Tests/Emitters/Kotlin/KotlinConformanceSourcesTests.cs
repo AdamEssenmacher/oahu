@@ -330,7 +330,7 @@ public sealed class KotlinConformanceSourcesTests
         foreach (var pattern in new[]
         {
             @"\b(?:class|object|interface|fun|val|var)\s+(?:<[^>]*>\s*)?`?(\w+)`?",
-            @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
+            @"[(,]\s*(?:@\w+\s+)?(?:(?:public|private|internal|override|vararg)\s+)*(?:val\s+|var\s+)?`?(\w+)`?\s*:",
             @"[{,]\s*`?(\w+)`?\s*(?=,|->)",
             @"(?m)^\s+`?(\w+)`?,\s*$",
             @"(?m)^\s+`?(\w+)`?\(""""(?:, """")*\),\s*$",

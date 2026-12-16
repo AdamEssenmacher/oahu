@@ -308,7 +308,11 @@ internal sealed class KotlinEmitter : INativeEmitter
             if (!context.Names.Declare(packageScope, name, origin, $"the preview catalog of contract {model.NativeName}"))
                 continue;
             generated.Add(name);
-            if (context.CatalogCases(origin, $"{package}.{name}", previews, entry => entry, KotlinCatalog.Reserved) is { } cases)
+            if (context.CatalogCases(origin, $"{package}.{name}", previews, entry => entry, KotlinCatalog.Reserved) is not { } cases)
+                continue;
+            if (KotlinCatalog.Check(model, cases) is { } catalogTooLarge)
+                context.Report(KotlinRules.TooLarge, origin, catalogTooLarge);
+            else
                 catalogs.Add((model, origin, cases));
         }
 

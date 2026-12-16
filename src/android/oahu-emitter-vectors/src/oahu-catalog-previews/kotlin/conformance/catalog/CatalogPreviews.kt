@@ -29,44 +29,108 @@ public enum class CatalogPreviews(public val id: String, public val title: Strin
         val _case = this
         return Catalog.preview {
             when {
-                _case === Empty -> {
-                    this.setFlag(OahuCaptured.value("AA==") { _reader -> _reader.readBool() })
-                    this.setCount(OahuCaptured.value("AA==") { _reader -> _reader.readInt() })
-                    this.setTotal(OahuCaptured.value("AA==") { _reader -> _reader.readLong() })
-                    this.setRatio(OahuCaptured.value("AAAAAAAAAAA=") { _reader -> _reader.readDouble() })
-                    this.setName(OahuCaptured.value("AA==") { _reader -> _reader.readString() })
-                    this.setAt(OahuCaptured.value("AA==") { _reader -> _reader.readInstant() })
-                    this.setTook(OahuCaptured.value("AA==") { _reader -> _readDuration(_reader) })
-                    this.setTint(OahuCaptured.value("AAAA/w==") { _reader -> _reader.readColor() })
-                    this.setShape(OahuCaptured.value("AAAAAAAAAPg/") { _reader -> CatalogShapeCodec.read(_reader) })
-                    this.setSize(OahuCaptured.value("AA==") { _reader -> CatalogSizeCodec.read(_reader) })
-                    this.setSpot(OahuCaptured.value("AAEK") { _reader -> CatalogSpotCodec.read(_reader) })
-                    this.setNote(OahuCaptured.value("AA==") { _reader -> _reader.readNullable { _reader.readString() } })
-                    this.setLists(OahuCaptured.value("AA==") { _reader -> _reader.readList { _reader.readNullable { _reader.readList { _reader.readInt() } } } })
-                    this.setTitle(OahuCaptured.value("AA==") { _reader -> _reader.readString() })
-                    this.setRows(OahuCaptured.rows("AQQ=") { _reader -> CatalogRowCodec.read(_reader) })
-                }
-                _case === Filled -> {
-                    this.setFlag(OahuCaptured.value("AQ==") { _reader -> _reader.readBool() })
-                    this.setCount(OahuCaptured.value("Uw==") { _reader -> _reader.readInt() })
-                    this.setTotal(OahuCaptured.value("9sHsnO+LBA==") { _reader -> _reader.readLong() })
-                    this.setRatio(OahuCaptured.value("AAAAAAAABEA=") { _reader -> _reader.readDouble() })
-                    this.setName(OahuCaptured.value("B0dyw7zDn2U=") { _reader -> _reader.readString() })
-                    this.setAt(OahuCaptured.value("xuDZy+lj") { _reader -> _reader.readInstant() })
-                    this.setTook(OahuCaptured.value("gvC0qpID") { _reader -> _readDuration(_reader) })
-                    this.setTint(OahuCaptured.value("ChQeKA==") { _reader -> _reader.readColor() })
-                    this.setShape(OahuCaptured.value("AQ4=") { _reader -> CatalogShapeCodec.read(_reader) })
-                    this.setSize(OahuCaptured.value("AQ==") { _reader -> CatalogSizeCodec.read(_reader) })
-                    this.setSpot(OahuCaptured.value("BgA=") { _reader -> CatalogSpotCodec.read(_reader) })
-                    this.setNote(OahuCaptured.value("AQdwcmVzZW50") { _reader -> _reader.readNullable { _reader.readString() } })
-                    this.setLists(OahuCaptured.value("AwECAgQAAQA=") { _reader -> _reader.readList { _reader.readNullable { _reader.readList { _reader.readInt() } } } })
-                    this.setTitle(OahuCaptured.value("BURyYWZ0") { _reader -> _reader.readString() })
-                    this.setRows(OahuCaptured.rows("AwQAAAFhBUFscGhhAAEBYgRCZXRh") { _reader -> CatalogRowCodec.read(_reader) })
-                }
+                _case === Empty -> _entryEmpty(this)
+                _case === Filled -> _entryFilled(this)
             }
             this.onTitle { _value -> _value }
             configure()
         }
+    }
+
+    private fun _entryEmpty(_preview: Catalog.Preview) {
+        _stream0(_preview, "AA==")
+        _stream1(_preview, "AA==")
+        _stream2(_preview, "AA==")
+        _stream3(_preview, "AAAAAAAAAAA=")
+        _stream4(_preview, "AA==")
+        _stream5(_preview, "AA==")
+        _stream6(_preview, "AA==")
+        _stream7(_preview, "AAAA/w==")
+        _stream8(_preview, "AAAAAAAAAPg/")
+        _stream9(_preview, "AA==")
+        _stream10(_preview, "AAEK")
+        _stream11(_preview, "AA==")
+        _stream12(_preview, "AA==")
+        _stream13(_preview, "AA==")
+        _stream15(_preview, "AQQ=")
+    }
+
+    private fun _entryFilled(_preview: Catalog.Preview) {
+        _stream0(_preview, "AQ==")
+        _stream1(_preview, "Uw==")
+        _stream2(_preview, "9sHsnO+LBA==")
+        _stream3(_preview, "AAAAAAAABEA=")
+        _stream4(_preview, "B0dyw7zDn2U=")
+        _stream5(_preview, "xuDZy+lj")
+        _stream6(_preview, "gvC0qpID")
+        _stream7(_preview, "ChQeKA==")
+        _stream8(_preview, "AQ4=")
+        _stream9(_preview, "AQ==")
+        _stream10(_preview, "BgA=")
+        _stream11(_preview, "AQdwcmVzZW50")
+        _stream12(_preview, "AwECAgQAAQA=")
+        _stream13(_preview, "BURyYWZ0")
+        _stream15(_preview, "AwQAAAFhBUFscGhhAAEBYgRCZXRh")
+    }
+
+    private fun _stream0(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setFlag(OahuCaptured.value(*_base64) { _reader -> _reader.readBool() })
+    }
+
+    private fun _stream1(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setCount(OahuCaptured.value(*_base64) { _reader -> _reader.readInt() })
+    }
+
+    private fun _stream2(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setTotal(OahuCaptured.value(*_base64) { _reader -> _reader.readLong() })
+    }
+
+    private fun _stream3(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setRatio(OahuCaptured.value(*_base64) { _reader -> _reader.readDouble() })
+    }
+
+    private fun _stream4(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setName(OahuCaptured.value(*_base64) { _reader -> _reader.readString() })
+    }
+
+    private fun _stream5(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setAt(OahuCaptured.value(*_base64) { _reader -> _reader.readInstant() })
+    }
+
+    private fun _stream6(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setTook(OahuCaptured.value(*_base64) { _reader -> _readDuration(_reader) })
+    }
+
+    private fun _stream7(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setTint(OahuCaptured.value(*_base64) { _reader -> _reader.readColor() })
+    }
+
+    private fun _stream8(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setShape(OahuCaptured.value(*_base64) { _reader -> CatalogShapeCodec.read(_reader) })
+    }
+
+    private fun _stream9(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setSize(OahuCaptured.value(*_base64) { _reader -> CatalogSizeCodec.read(_reader) })
+    }
+
+    private fun _stream10(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setSpot(OahuCaptured.value(*_base64) { _reader -> CatalogSpotCodec.read(_reader) })
+    }
+
+    private fun _stream11(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setNote(OahuCaptured.value(*_base64) { _reader -> _reader.readNullable { _reader.readString() } })
+    }
+
+    private fun _stream12(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setLists(OahuCaptured.value(*_base64) { _reader -> _reader.readList { _reader.readNullable { _reader.readList { _reader.readInt() } } } })
+    }
+
+    private fun _stream13(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setTitle(OahuCaptured.value(*_base64) { _reader -> _reader.readString() })
+    }
+
+    private fun _stream15(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setRows(OahuCaptured.rows(*_base64) { _reader -> CatalogRowCodec.read(_reader) })
     }
 
     // A duration is a count of 100-nanosecond ticks.
