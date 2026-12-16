@@ -143,7 +143,7 @@ public sealed class OahuTestLoopScopeTests
         test.Finish();
     }
 
-    // The view model is the newest resource of its scope, so it is disposed first, before what it added while built.
+    // The scope disposes the view model first, before what it added while built.
     [Fact]
     public void A_disposable_view_model_the_factory_returns_is_disposed_once_first_when_its_mount_closes()
     {
@@ -165,6 +165,97 @@ public sealed class OahuTestLoopScopeTests
         Assert.Equal(1, viewModel!.Disposals);
         Assert.Equal(OahuMountState.Closed, child!.State);
         test.Finish();
+    }
+
+    // A resource added after the mount was made is newer than the view model, and is still disposed after it.
+    [Fact]
+    public void A_disposable_view_model_is_disposed_before_a_resource_added_after_its_mount_was_made()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+        OahuScope? held = null;
+
+        var parent = test.Mount<IDisposableChild>(scope =>
+        {
+            held = scope;
+            scope.Add(new Owned(() => log.Add("during")));
+            return new DisposableChild(() => log.Add("view model"));
+        });
+        var later = held!.Add(test.Mount<IChild>(new Child()));
+        held.Add(new Owned(() => log.Add($"later: child {later.State}")));
+
+        parent.Dispose();
+
+        Assert.Equal(["view model", "later: child Open", "during"], log);
+        Assert.Equal(OahuMountState.Closed, later.State);
+        test.Finish();
+    }
+
+    // A factory that disposes the test loop's Loop and makes another test loop on the thread is refused once it
+    // returns, so its child's exporter never binds to the replacement's loop. Its scope closes, and the replacement
+    // holds nothing of it.
+    [Fact]
+    public void A_factory_that_disposes_the_loop_and_makes_a_replacement_is_refused_and_its_scope_closes()
+    {
+        using var test = new OahuTestLoop();
+        OahuTestLoop? replacement = null;
+        var owned = new Owned();
+        var child = new Child();
+
+        // A replacement left on the thread would break the tests that run on it next.
+        try
+        {
+            var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+            {
+                scope.Add(owned);
+                test.Loop.Dispose();
+                replacement = new OahuTestLoop();
+                return child;
+            }));
+
+            Assert.Equal(
+                "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
+                "reach the thread's other loop, if it has one.",
+                Assert.IsType<ObjectDisposedException>(thrown).Message);
+            Assert.Null(child.Exporter);
+            Assert.Equal(1, owned.Disposals);
+            replacement!.Finish();
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
+    }
+
+    // As above, for a factory that ends the test loop itself.
+    [Fact]
+    public void A_factory_that_disposes_the_test_loop_and_makes_a_replacement_is_refused_and_its_scope_closes()
+    {
+        var test = new OahuTestLoop();
+        OahuTestLoop? replacement = null;
+        var owned = new Owned();
+        var child = new Child();
+
+        // A replacement left on the thread would break the tests that run on it next.
+        try
+        {
+            var thrown = Record.Exception(() => test.Mount<IChild>(scope =>
+            {
+                scope.Add(owned);
+                test.Dispose();
+                replacement = new OahuTestLoop();
+                return child;
+            }));
+
+            Assert.StartsWith("The test loop is over.", Assert.IsType<ObjectDisposedException>(thrown).Message);
+            Assert.Null(child.Exporter);
+            Assert.Equal(1, owned.Disposals);
+            replacement!.Finish();
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
     }
 
     [Fact]
