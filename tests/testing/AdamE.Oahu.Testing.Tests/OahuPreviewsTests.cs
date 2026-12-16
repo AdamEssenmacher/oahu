@@ -269,7 +269,8 @@ public sealed class OahuPreviewsTests
     }
 
     // A fixture whose return type's assembly is missing: its signature cannot be read, and its ID, given, is still
-    // checked against the others'. The other fixture of its type is checked too.
+    // checked against the others'. One with an attribute of that assembly cannot have its attributes read. The other
+    // fixture of their type is checked too.
     [Fact]
     public void A_fixture_whose_signature_cannot_be_read_is_reported_and_the_others_are_checked()
     {
@@ -278,7 +279,7 @@ public sealed class OahuPreviewsTests
         var thrown = Assert.Throws<InvalidOperationException>(() => OahuPreviews.Capture(FixturesOfAMissingContract(), output));
 
         var lines = thrown.Message.Split('\n');
-        Assert.Equal(Header(2).TrimEnd('\n'), lines[0]);
+        Assert.Equal(Header(3).TrimEnd('\n'), lines[0]);
         Assert.StartsWith(
             "Missing.Previews.Fixtures.Gone (missing): its signature could not be read: " +
             "System.IO.FileNotFoundException: Could not load file or assembly 'Missing.Contracts",
@@ -288,7 +289,13 @@ public sealed class OahuPreviewsTests
             "Missing.Previews.Fixtures.Hidden (missing): it is not public; its ID is also the ID of " +
             "Missing.Previews.Fixtures.Gone.",
             lines[2]);
-        Assert.IsType<FileNotFoundException>(thrown.InnerException);
+        Assert.StartsWith(
+            "Missing.Previews.Fixtures.Marked (no ID): its attributes could not be read, so it may be a fixture: " +
+            "System.IO.FileNotFoundException: Could not load file or assembly 'Missing.Contracts",
+            lines[3]);
+        var inner = Assert.IsType<AggregateException>(thrown.InnerException);
+        Assert.All(inner.InnerExceptions, exception => Assert.IsType<FileNotFoundException>(exception));
+        Assert.Equal(2, inner.InnerExceptions.Count);
         Assert.Equal(0, output.Length);
     }
 
@@ -407,9 +414,14 @@ public sealed class OahuPreviewsTests
     private static Assembly FixturesOfAMissingContract()
     {
         var contracts = new PersistedAssemblyBuilder(new AssemblyName("Missing.Contracts"), typeof(object).Assembly);
-        var gone = contracts.DefineDynamicModule("Missing.Contracts")
+        var contractsModule = contracts.DefineDynamicModule("Missing.Contracts");
+        var gone = contractsModule
             .DefineType("Missing.IGone", TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
         gone.CreateType();
+        var goneAttribute = contractsModule
+            .DefineType("Missing.GoneAttribute", TypeAttributes.Public | TypeAttributes.Sealed, typeof(Attribute));
+        var goneConstructor = goneAttribute.DefineDefaultConstructor(MethodAttributes.Public);
+        goneAttribute.CreateType();
 
         var fixtures = new PersistedAssemblyBuilder(new AssemblyName("Missing.Previews"), typeof(object).Assembly);
         var type = fixtures.DefineDynamicModule("Missing.Previews").DefineType(
@@ -427,6 +439,15 @@ public sealed class OahuPreviewsTests
             il.Emit(OpCodes.Ldnull);
             il.Emit(OpCodes.Ret);
         }
+
+        // A fixture with another attribute, of a type in the missing assembly, so its attributes cannot be read.
+        var marked = type.DefineMethod("Marked", MethodAttributes.Public | MethodAttributes.Static,
+            typeof(ICounterViewModel), Type.EmptyTypes);
+        marked.SetCustomAttribute(new CustomAttributeBuilder(typeof(OahuPreviewAttribute).GetConstructor([typeof(string)])!, ["marked"]));
+        marked.SetCustomAttribute(new CustomAttributeBuilder(goneConstructor, []));
+        var markedIl = marked.GetILGenerator();
+        markedIl.Emit(OpCodes.Ldnull);
+        markedIl.Emit(OpCodes.Ret);
 
         type.CreateType();
         using var bytes = new MemoryStream();

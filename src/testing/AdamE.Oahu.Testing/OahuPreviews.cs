@@ -93,7 +93,24 @@ public static class OahuPreviews
                 BindingFlags.Instance | BindingFlags.DeclaredOnly;
             foreach (var method in type.GetMethods(Declared))
             {
-                if (method.GetCustomAttribute<OahuPreviewAttribute>() is { } preview)
+                OahuPreviewAttribute? preview;
+                try
+                {
+                    preview = method.GetCustomAttribute<OahuPreviewAttribute>();
+                }
+                catch (Exception unreadable)
+                {
+                    // Such as an attribute of a type whose assembly is missing: the method may be a fixture.
+                    var unknown = new Fixture(method, SourceOf(method)) { Title = method.Name };
+                    unknown.Fail(
+                        "its attributes could not be read, so it may be a fixture: " +
+                        $"{unreadable.GetType()}: {unreadable.Message}",
+                        unreadable);
+                    fixtures.Add(unknown);
+                    continue;
+                }
+
+                if (preview is not null)
                     fixtures.Add(Read(method, preview));
             }
         }
@@ -140,7 +157,7 @@ public static class OahuPreviews
     [RequiresUnreferencedCode("Reads a contract's registration and its signature by reflection.")]
     private static Fixture Read(MethodInfo method, OahuPreviewAttribute preview)
     {
-        var fixture = new Fixture(method, method.DeclaringType!.FullName + "." + method.Name)
+        var fixture = new Fixture(method, SourceOf(method))
         {
             Id = preview.Id is "" ? null : preview.Id,
             Title = preview.Title ?? method.Name.Replace('_', ' '),
@@ -196,6 +213,8 @@ public static class OahuPreviews
 
         return fixture;
     }
+
+    private static string SourceOf(MethodInfo method) => method.DeclaringType!.FullName + "." + method.Name;
 
     // Runs one fixture on its own test loop, and keeps the replays of its streams or the reason it failed.
     [RequiresDynamicCode("Creates the exporter of a contract found by reflection.")]
