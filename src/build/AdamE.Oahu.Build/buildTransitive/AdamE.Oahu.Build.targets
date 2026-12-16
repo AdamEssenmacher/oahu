@@ -27,7 +27,8 @@
         it hold the files. The module compiles Kotlin with the Android Gradle plugin 9's built-in Kotlin, or on plugin 8
         with the Kotlin Android plugin, org.jetbrains.kotlin.android: com.android.library alone on plugin 8 compiles no
         Kotlin. OahuKotlin set to false leaves Kotlin out. That build generates early, before the Android SDK reads
-        the app's Android libraries, as _OahuGenerateNativeForAndroid says.
+        the app's Android libraries, as _OahuGenerateNativeForAndroid says, and then builds the module with Gradle
+        and adds its AAR to them, as AdamE.Oahu.Build.Kotlin.targets says.
     -->
 
     <!--
@@ -353,4 +354,5 @@
     </Target>
 
     <Import Project="$(MSBuildThisFileDirectory)AdamE.Oahu.Build.Swift.targets" />
+    <Import Project="$(MSBuildThisFileDirectory)AdamE.Oahu.Build.Kotlin.targets" />
 </Project>
