@@ -152,7 +152,13 @@ app missing "$direct" "$brought_ui" "com.example:widgets:1.0"
 build missing "error XA4241: Java dependency 'com.example:widgets:1.0' is not satisfied."
 
 app newer "$direct" "$newer_ui" "$brought_runtime"
-build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
+# The error names the package that brings the library from a list the SDK downloads into its Maven cache when it has
+# none of today, and without the list it is XA4241 with no package named. So the case's cache holds a list of today
+# with that one entry, and the SDK asks for nothing; it reads the list of another day too when a download fails.
+mkdir -p "$work/newer/cache"
+echo "{\"packages\": [{\"javaId\": \"${newer_ui%:*}\", \"nugetId\": \"Xamarin.AndroidX.Compose.UI\"}]}" \
+    > "$work/newer/cache/microsoft-packages-$(date +%Y%m%d).json"
+MavenCacheDirectory="$work/newer/cache" build newer "error XA4242: Java dependency '$newer_ui' is not satisfied. Microsoft maintains the NuGet package 'Xamarin.AndroidX.Compose.UI' that could fulfill this dependency."
 
 app central '<PackageReference Include="AdamE.Oahu.Android" /><PackageReference Include="Xamarin.AndroidX.Compose.UI" />' \
     "$brought_ui" "$brought_kotlin_stdlib"
