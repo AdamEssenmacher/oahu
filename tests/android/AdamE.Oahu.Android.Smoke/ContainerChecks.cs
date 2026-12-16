@@ -181,7 +181,7 @@ internal static class ContainerChecks
         var owned = new Owned(log);
         var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(context, new Counter(log), owned));
         if (failure is not InvalidOperationException ||
-            failure.Message != "Contract SmokeMismatch has exporter hash e26031dc6396f897 and screen provider hash 0123456789abcdef. " +
+            failure.Message != "Contract SmokeMismatch has exporter hash 0f1133c39567b073 and screen provider hash 0123456789abcdef. " +
             "The native code was generated from another version of the contract: rebuild the app so that the native code " +
             "is generated and built again.")
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
