@@ -313,18 +313,259 @@ public sealed class ScopeTests
     }
 
     [Fact]
-    public void A_resource_added_twice_is_disposed_twice()
+    public void A_resource_added_twice_is_disposed_once_at_its_newest_place()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        var twice = new Cleanup(() => log.Add("twice"));
+        owner.Scope.Add(twice);
+        owner.Scope.Add(new Cleanup(() => log.Add("between")));
+        owner.Scope.Add(twice);
+
+        owner.Dispose();
+
+        Assert.Equal(["twice", "between"], log);
+    }
+
+    [Fact]
+    public void Build_runs_the_factory_with_the_scope_and_returns_its_view_model()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        OahuScope? given = null;
+        var built = new object();
+
+        var returned = owner.Build(scope =>
+        {
+            given = scope;
+            return built;
+        });
+
+        Assert.Same(owner.Scope, given);
+        Assert.Same(built, returned);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void Build_with_a_null_factory_throws_ArgumentNullException()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+
+        var thrown = Assert.Throws<ArgumentNullException>(() => owner.Build<object>(null!));
+
+        Assert.Equal("factory", thrown.ParamName);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void A_factory_that_returns_null_throws_and_the_scope_stays_open()
     {
         using var host = new LoopHarness();
         var disposals = 0;
         var owner = new OahuScopeOwner();
-        var resource = new Cleanup(() => disposals++);
-        owner.Scope.Add(resource);
-        owner.Scope.Add(resource);
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => owner.Build<object>(scope =>
+        {
+            scope.Add(new Cleanup(() => disposals++));
+            return null!;
+        }));
+
+        Assert.Equal("The factory returned no view model.", thrown.Message);
+        Assert.Equal(0, disposals);
+        owner.Dispose();
+        Assert.Equal(1, disposals);
+    }
+
+    // Build closes nothing on a failure: the host disposes the owner, and decides where what the close throws goes.
+    [Fact]
+    public void A_factory_that_throws_leaves_its_exception_as_itself_and_the_scope_open()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var broke = new FormatException();
+        var owner = new OahuScopeOwner();
+
+        var thrown = Record.Exception(() => owner.Build<object>(scope =>
+        {
+            scope.Add(new Cleanup(() => log.Add("added")));
+            throw broke;
+        }));
+
+        Assert.Same(broke, thrown);
+        Assert.Empty(log);
+        owner.Scope.Add(new Cleanup(() => log.Add("later")));
+        owner.Dispose();
+        Assert.Equal(["later", "added"], log);
+    }
+
+    [Fact]
+    public void A_second_Build_after_one_returned_a_view_model_throws_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var first = new Cleanup(() => { });
+        owner.Build(_ => first);
+        var called = false;
+
+        Assert.Throws<InvalidOperationException>(() => owner.Build(_ =>
+        {
+            called = true;
+            return new Cleanup(() => { });
+        }));
+
+        Assert.False(called);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void A_Build_from_inside_the_factory_throws_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var called = false;
+        Exception? nested = null;
+
+        owner.Build(_ =>
+        {
+            nested = Record.Exception(() => owner.Build(_ =>
+            {
+                called = true;
+                return new object();
+            }));
+            return new object();
+        });
+
+        Assert.IsType<InvalidOperationException>(nested);
+        Assert.False(called);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void Build_after_the_close_throws_ObjectDisposedException_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        owner.Dispose();
+        var called = false;
+
+        Assert.Throws<ObjectDisposedException>(() => owner.Build(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void A_close_begun_inside_the_factory_disposes_the_view_model_once_and_Build_throws()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+
+        Assert.Throws<ObjectDisposedException>(() => owner.Build(scope =>
+        {
+            scope.Add(new Cleanup(() => log.Add("resource")));
+            owner.Dispose();
+            return new Cleanup(() => log.Add("view model"));
+        }));
+
+        Assert.Equal(["resource", "view model"], log);
+        owner.Dispose();
+        Assert.Equal(["resource", "view model"], log);
+    }
+
+    [Fact]
+    public void Build_off_the_UI_thread_is_a_fault_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var called = false;
+
+        var thrown = OtherThread.Catch(() => owner.Build(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.False(called);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void A_view_model_that_is_not_disposable_leaves_the_close_to_its_resources()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Build(scope =>
+        {
+            scope.Add(new Cleanup(() => log.Add("resource")));
+            return new object();
+        });
 
         owner.Dispose();
 
-        Assert.Equal(2, disposals);
+        Assert.Equal(["resource"], log);
+    }
+
+    // The view model is disposed first, before a resource added while it was built and one added after Build returned,
+    // which is newer than the view model.
+    [Fact]
+    public void The_close_disposes_the_view_model_first_and_then_each_resource_newest_first_one_added_later_included()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Build(scope =>
+        {
+            scope.Add(new Cleanup(() => log.Add("during")));
+            return new Cleanup(() => log.Add("view model"));
+        });
+        owner.Scope.Add(new Cleanup(() => log.Add("later")));
+
+        owner.Dispose();
+
+        Assert.Equal(["view model", "later", "during"], log);
+    }
+
+    [Fact]
+    public void A_view_model_that_adds_itself_in_its_constructor_is_disposed_once_and_first()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Build(scope =>
+        {
+            scope.Add(new Cleanup(() => log.Add("before")));
+            var viewModel = new SelfAdding(scope, () => log.Add("view model"));
+            scope.Add(new Cleanup(() => log.Add("after")));
+            return viewModel;
+        });
+        owner.Scope.Add(new Cleanup(() => log.Add("later")));
+
+        owner.Dispose();
+
+        Assert.Equal(["view model", "later", "after", "before"], log);
+    }
+
+    [Fact]
+    public void A_view_model_the_factory_adds_as_it_returns_it_is_disposed_once_and_first()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var owner = new OahuScopeOwner();
+        owner.Build(scope => scope.Add(new Built(scope, log)));
+        owner.Scope.Add(new Cleanup(() => log.Add("later")));
+
+        owner.Dispose();
+
+        Assert.Equal(["view model", "later", "during"], log);
     }
 
     // The fault a source's thread check throws to the code that set it off the loop's thread: reported, and marked so.
@@ -344,6 +585,34 @@ public sealed class ScopeTests
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();
+    }
+
+    // A view model that adds itself to its scope as it is constructed.
+    private sealed class SelfAdding : IDisposable
+    {
+        private readonly Action _disposing;
+
+        public SelfAdding(OahuScope scope, Action disposing)
+        {
+            _disposing = disposing;
+            scope.Add(this);
+        }
+
+        public void Dispose() => _disposing();
+    }
+
+    // A view model that adds a resource as it is constructed.
+    private sealed class Built : IDisposable
+    {
+        private readonly List<string> _log;
+
+        public Built(OahuScope scope, List<string> log)
+        {
+            _log = log;
+            scope.Add(new Cleanup(() => log.Add("during")));
+        }
+
+        public void Dispose() => _log.Add("view model");
     }
 
     private sealed class Provider : IOahuScreenProvider<Provider>, IOahuSink
